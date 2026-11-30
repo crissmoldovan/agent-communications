@@ -7,18 +7,25 @@ together under one version.
 
 **Gmail forwards keep their attachments, and organising takes a search.**
 - **`gmail_draft_forward` / `agent-gmail draft forward`** forwards a message — or with `threadId` / `--thread`, a
-  whole conversation, oldest first, its drafts left out, at most 25 messages — into a new draft with an optional note.
-  The original's named attachments travel byte for byte (`keepAttachments: false` / `--no-attachments` to leave them);
-  an image its HTML embedded does not, and a warning says so. A sender's file names reach the model inside the
-  untrusted-content envelope. The forward is an ordinary draft: it is sent only through `gmail_send_prepare`, its
+  whole conversation, oldest first, its drafts and anything in the bin or spam left out, at most 25 messages — into a
+  new draft with an optional note. The original's named attachments travel byte for byte (`keepAttachments: false` /
+  `--no-attachments` to leave them), small ones Gmail kept inside the message included; an image its HTML embedded
+  does not, and a warning says so. A forward too large for Gmail is refused before any file is fetched. A declared
+  type that is not a plain MIME type goes as `application/octet-stream`, on the wire and in the preview. A sender's
+  file names reach the model inside the untrusted-content envelope — in the forward's result, and when the draft is
+  read back with `gmail_draft_get` or rewritten with `gmail_draft_update`. The forward is an ordinary draft: it is sent only through `gmail_send_prepare`, its
   preview listing every file, and a person's approval under the mailbox's send policy. `gmail_draft_reply` with
   `mode: "forward"` is the same operation, so it now keeps attachments too, and a forward with `quote: false` is
   refused: a forward always quotes the original.
 - **`gmail_organise` and `gmail_trash` select by search.** `query` / `--query` selects every message a Gmail search
   matches, beside `messageIds` and `threadIds`, held to `limit` / `--limit` (default 100, at most 500): a search
   matching more is refused whole, and nothing changes. Results carry `selection` — the search as sent, how many it
-  matched, and the first 25 messages by date, sender and subject, enveloped — so a dry run shows what it would touch.
-  Taking mail out of the bin by search searches the bin.
+  matched, every selected id, and the first 25 messages by date, sender and subject, enveloped — so a dry run shows
+  what it would touch, and the change can be made with exactly those ids. A search never reaches the bin or spam:
+  `in:trash`, `in:spam` and `in:anywhere` in it are refused. Taking mail out of the bin by search searches the bin,
+  and only the bin. A bin move that fails part-way names the messages that already moved.
+- **Every send and draft preview shows an attachment's declared type escaped**, so a type cannot write a line of
+  the preview's own.
 - **`unarchive` / `--unarchive`** puts mail back in the inbox; its undo takes it out again.
 
 ## 0.37.0

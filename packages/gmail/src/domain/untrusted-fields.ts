@@ -71,6 +71,18 @@ export function mimeTypeField(value: string, envelope: FieldEnvelope): string {
     : wrapField(trimmed.slice(0, MAX_TOKEN_CHARS), 'mime-type', envelope);
 }
 
+/**
+ * A declared type fit to go on the wire and into a preview as this package's own words: a bare MIME type, lower-cased,
+ * and never `multipart/*`, which would ask the composer to build a part tree out of bytes a sender chose. Anything else
+ * — parameters, a line break, a sentence — is `undefined`, and the caller sends `application/octet-stream` instead.
+ */
+export function bareMimeType(value: string | undefined): string | undefined {
+  const trimmed = (value ?? '').trim();
+  if (!MIME_TYPE.test(trimmed)) return undefined;
+  const lowered = trimmed.toLowerCase();
+  return lowered.startsWith('multipart/') ? undefined : lowered;
+}
+
 /** Whether an address may be shown bare, in this package's own words: a plain address and nothing more. */
 export function isPlainAddress(address: string): boolean {
   return PLAIN_ADDRESS.test(address);

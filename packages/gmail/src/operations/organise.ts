@@ -34,7 +34,9 @@ export interface Selection {
   /** Whole threads to change — every message in them. */
   threadIds?: string[] | undefined;
   /**
-   * A Gmail search, in the same language `gmail_search` takes: every message it matches. Never the bin or spam.
+   * A Gmail search, in the same language `gmail_search` takes: every message it matches. Never the bin or spam: Gmail
+   * leaves both out unless asked (`includeSpamTrash`), and a query that asks with `in:trash`, `in:spam`,
+   * `in:anywhere` or `label:` either is refused. Only taking mail out of the bin searches the bin, and it says so itself.
    *
    * Held to `limit`: a search that matches more is refused whole, never cut to the first page, because "archive
    * everything from this sender" acting on an unknown subset is worse than not acting.
@@ -63,6 +65,11 @@ export interface SelectionReport {
   query: string | null;
   /** How many messages the search matched (all of them: a search over its limit is refused). */
   matched: number;
+  /**
+   * Every message the change touches, by id: what a dry run selected, so the change itself can be made with these ids
+   * rather than by running the search again, which may match mail that arrived since.
+   */
+  messageIds: string[];
   /**
    * The first messages of the selection: ids as given, then conversations, then a search's matches newest first.
    * Sender and subject are the sender's words, enveloped.
@@ -241,8 +248,10 @@ async function selectMessages(
   context: GmailContext,
   transport: GmailTransport,
   selection: Selection,
+  where: 'mailbox' | 'bin' = 'mailbox',
 ): Promise<{ ids: string[]; threads: number; query: string | null; matched: number }> {
   const query = selection.query?.trim() ? selection.query.trim() : undefined;
+  if (query !== undefined) refuseBinOrSpam(query);
   // Checked before anything is read, so a limit out of range is refused the same way from either surface — and a
   // limit with no search to bound is a mistake worth saying rather than ignoring.
   const limit = numberOption(context, selection.limit, SELECTION_LIMIT);
@@ -271,6 +280,9 @@ async function selectMessages(
     const cap = limit ?? SELECTION_DEFAULT;
     const config = await context.config();
     compiled = compileQuery(query, { timezone: config.defaults.timezone }).compiled;
+    // Taking mail out of the bin searches the bin, and only the bin: `includeSpamTrash` lets Gmail return binned mail
+    // at all, and `in:trash` keeps spam out of it.
+    if (where === 'bin') compiled = `in:trash (${compiled})`;
     const found: string[] = [];
     let pageToken: string | undefined;
     // One more than the cap is enough to know the search is over it.
@@ -279,6 +291,7 @@ async function selectMessages(
         query: compiled,
         pageToken,
         maxResults: Math.min(500, cap + 1 - found.length),
+        includeSpamTrash: where === 'bin',
       });
       for (const entry of page.ids) if (entry.id) found.push(entry.id);
       pageToken = page.nextPageToken;
@@ -296,6 +309,22 @@ async function selectMessages(
     expanded.push(...found);
   }
   return { ids: [...new Set(expanded)], threads: threadIds.length, query: compiled, matched };
+}
+
+/** Search words that would reach into the bin or spam, which only the bin's own undo does. Negated ones are fine. */
+const BIN_OR_SPAM = /(?:^|[\s({])(?:in|label|is):(?:trash|spam|anywhere|bin)(?=$|[\s)}])/i;
+
+function refuseBinOrSpam(query: string): void {
+  const found = BIN_OR_SPAM.exec(query);
+  if (found) {
+    throw new CommsError(
+      'USAGE',
+      `a search here never reaches the bin or spam, and this one asks to (${found[0].trim()})`,
+      {
+        hint: 'Take that part out. To take mail out of the bin, use the bin with undo, which searches the bin itself.',
+      },
+    );
+  }
 }
 
 /** One selected message as a row a person can recognise. The sender's words travel inside the envelope. */
@@ -329,7 +358,7 @@ function emptyModify(
     threads: selected.threads,
     addLabelIds: add,
     removeLabelIds: remove,
-    selection: { query: selected.query, matched: selected.matched, sample: [] },
+    selection: { query: selected.query, matched: selected.matched, messageIds: [], sample: [] },
     undo: [],
   };
 }
@@ -345,7 +374,12 @@ export async function modify(context: GmailContext, alias: string, options: Modi
     options.dryRun ? 'read' : 'write',
     alias,
     () => modifyLabels(context, alias, options),
-    (result) => ({ count: result.messages, items: namedIds(options) }),
+    // A search-chosen change is recorded by every message it touched, as the bin's moves are; one named by id or
+    // conversation, by what was named.
+    (result) => ({
+      count: result.messages,
+      items: options.query?.trim() ? result.selection.messageIds.map((id) => ({ id })) : namedIds(options),
+    }),
   );
 }
 
@@ -424,7 +458,7 @@ async function modifyLabels(context: GmailContext, alias: string, options: Modif
     threads: selected.threads,
     addLabelIds: [...add],
     removeLabelIds: [...remove],
-    selection: { query: selected.query, matched: selected.matched, sample },
+    selection: { query: selected.query, matched: selected.matched, messageIds: unique, sample },
     undo: undo.filter((entry) => entry.addLabelIds.length > 0 || entry.removeLabelIds.length > 0),
   };
   if (options.dryRun) return result;
@@ -488,11 +522,7 @@ async function moveToBin(
 
   const action = options.undo ? 'untrash' : 'trash';
   // Taking mail out of the bin by search has to search the bin: Gmail leaves it out of every other search.
-  const selection =
-    action === 'untrash' && options.query?.trim()
-      ? { ...options, query: `in:trash (${options.query.trim()})` }
-      : options;
-  const selected = await selectMessages(context, transport, selection);
+  const selected = await selectMessages(context, transport, options, action === 'untrash' ? 'bin' : 'mailbox');
   const unique = selected.ids;
   if (unique.length === 0 && selected.query === null) {
     throw new CommsError('USAGE', 'name the messages or threads to move', { hint: 'Pass messageIds or threadIds.' });
@@ -508,14 +538,30 @@ async function moveToBin(
     const metadata = await transport.getMessageMetadata(messageId).catch(() => undefined);
     sample.push(selectedRow(messageId, metadata, envelope));
   }
-  const report: SelectionReport = { query: selected.query, matched: selected.matched, sample };
+  const report: SelectionReport = { query: selected.query, matched: selected.matched, messageIds: unique, sample };
   if (options.dryRun || unique.length === 0) {
     return { inbox: alias, dryRun: Boolean(options.dryRun), messages: unique, action, selection: report };
   }
 
+  // One call per message. If one fails, the ones before it have moved: say which, so the move can be put back.
+  const moved: string[] = [];
   for (const messageId of unique) {
-    if (action === 'trash') await transport.trashMessage(messageId);
-    else await transport.untrashMessage(messageId);
+    try {
+      if (action === 'trash') await transport.trashMessage(messageId);
+      else await transport.untrashMessage(messageId);
+    } catch (error) {
+      if (moved.length === 0) throw error;
+      const cause = error instanceof CommsError ? error : undefined;
+      throw new CommsError(
+        cause?.code ?? 'TRANSIENT',
+        `${moved.length} of ${unique.length} message(s) were ${action === 'trash' ? 'moved to' : 'taken out of'} the bin before this failed: ${cause?.message ?? String(error)}`,
+        {
+          hint: `The ones that moved are in details.moved. Pass them back as messageIds${action === 'trash' ? ' with undo' : ''} to put them back, or retry the rest.`,
+          details: { moved, notMoved: unique.slice(moved.length) },
+        },
+      );
+    }
+    moved.push(messageId);
   }
   await context.core.audit.append({
     inboxId: resolved.inbox.id,

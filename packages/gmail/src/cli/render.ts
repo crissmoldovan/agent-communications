@@ -704,8 +704,11 @@ function renderSelection(selection: ModifyResult['selection'], total: number, co
   if (selection.query !== null) {
     lines.push(paint(color, 'dim', `search: ${selection.query} — ${selection.matched} matched`));
   }
+  // A block per message: the subject comes wrapped, several lines, and printed inside this line it would read as the
+  // tool's own words. So it gets lines of its own, as an attachment's name does.
   for (const row of selection.sample) {
-    lines.push(`  ${row.date?.slice(0, 10) ?? '—'}  ${row.from}  ${row.subject}`);
+    lines.push(`  ${row.date?.slice(0, 10) ?? '—'}  ${row.from}  ${paint(color, 'dim', row.messageId)}`);
+    for (const subjectLine of row.subject.split('\n')) lines.push(`    ${subjectLine}`);
   }
   if (total > selection.sample.length && selection.sample.length > 0) {
     lines.push(paint(color, 'dim', `  …and ${total - selection.sample.length} more`));

@@ -18,6 +18,7 @@ import {
   type MessagePreview,
   neutralise,
   newBoundary,
+  type PreviewAttachment,
   parseAddressList,
   readComposeProfile,
   recipientDomains,
@@ -43,12 +44,13 @@ import {
   type ComposeAttachment,
   composeMessage,
   formatAddress,
+  MAX_MESSAGE_BYTES,
   planReply,
   type QuotedOriginal,
   WARN_ATTACHMENT_BYTES,
 } from '../domain/compose.ts';
-import { headerValue, readParts } from '../domain/mime.ts';
-import { filenameField, mimeTypeField } from '../domain/untrusted-fields.ts';
+import { type GmailPart, headerValue, readParts } from '../domain/mime.ts';
+import { bareMimeType, type FieldEnvelope, filenameField, mimeTypeField } from '../domain/untrusted-fields.ts';
 import type { GmailTransport, RawMessage } from '../gmail-api/transport.ts';
 import { refuseGmailHeldElsewhere, requireGmailTake, threadAnswered } from '../takes.ts';
 import { ownAddresses } from './analyse.ts';
@@ -454,28 +456,70 @@ function labelledPreview(
 /** How much of an original is quoted. Long enough for context, short enough not to dominate the message. */
 const QUOTE_MAX_CHARS = 4000;
 
-/** The attachments already on a draft, fetched by their bytes so an update can put them back. */
+/**
+ * The attachments already on a draft, fetched by their bytes so an update can put them back.
+ *
+ * A draft's files used to be the person's own, through the attachment jail. A forward puts a sender's file names and
+ * declared types into Drafts, so what comes back from here is enveloped like any field a sender wrote; `shown` holds
+ * the same names defused, for the preview, which is this package's own text.
+ */
 async function carriedAttachments(
   transport: GmailTransport,
   messageId: string,
   parts: ReturnType<typeof readParts>,
-): Promise<{ attachments: ComposeAttachment[]; described: DraftResult['attachments']; warnings: string[] }> {
+  envelope: FieldEnvelope,
+): Promise<{
+  attachments: ComposeAttachment[];
+  described: DraftResult['attachments'];
+  shown: PreviewAttachment[];
+  warnings: string[];
+}> {
   const attachments: ComposeAttachment[] = [];
   const described: DraftResult['attachments'] = [];
+  const shown: PreviewAttachment[] = [];
   const warnings: string[] = [];
   for (const part of parts.attachments) {
     if (!part.attachmentId || !messageId) continue;
+    const filename = decodeHeaderWords(part.filename ?? 'attachment');
+    const contentType = bareMimeType(part.mimeType) ?? 'application/octet-stream';
     try {
       const content = await transport.getAttachment(messageId, part.attachmentId);
-      const filename = part.filename ?? 'attachment';
-      attachments.push({ filename, content, contentType: part.mimeType });
-      described.push({ filename, size: content.length, mimeType: part.mimeType, source: 'kept from the draft' });
+      attachments.push({ filename, content, contentType });
+      described.push({
+        filename: filenameField(filename, envelope),
+        size: content.length,
+        mimeType: mimeTypeField(contentType, envelope),
+        source: 'kept from the draft',
+      });
+      shown.push({ filename: neutralise(filename).text, size: content.length, mimeType: contentType });
     } catch {
-      // Better to say a file was lost than to save a draft that quietly no longer has it.
-      warnings.push(`could not keep the attachment "${part.filename ?? 'attachment'}"; it is no longer on the draft`);
+      // Better to say a file was lost than to save a draft that quietly no longer has it — without quoting a name a
+      // sender may have chosen in the tool's own words.
+      warnings.push('could not keep one of the attachments; it is no longer on the draft');
     }
   }
-  return { attachments, described, warnings };
+  return { attachments, described, shown, warnings };
+}
+
+/** One draft's attachments as a read shows them: enveloped for the result, defused for the preview. */
+function draftAttachments(
+  parts: ReturnType<typeof readParts>,
+  envelope: FieldEnvelope,
+): { described: DraftResult['attachments']; shown: PreviewAttachment[] } {
+  const described: DraftResult['attachments'] = [];
+  const shown: PreviewAttachment[] = [];
+  for (const part of parts.attachments) {
+    const filename = part.filename ? decodeHeaderWords(part.filename) : undefined;
+    const mimeType = bareMimeType(part.mimeType) ?? 'application/octet-stream';
+    described.push({
+      filename: filenameField(filename, envelope),
+      size: part.size,
+      mimeType: mimeTypeField(part.mimeType, envelope),
+      source: 'in the draft',
+    });
+    shown.push({ filename: filename ? neutralise(filename).text : '(unnamed)', size: part.size, mimeType });
+  }
+  return { described, shown };
 }
 
 /**
@@ -709,39 +753,81 @@ async function forwardedAttachments(
   const described: DraftResult['attachments'] = [];
   const warnings: string[] = [];
   let unnamed = 0;
-  for (const message of messages) {
-    const messageId = message.id ?? '';
-    for (const part of readParts(message.payload).attachments) {
-      if (!part.filename) {
+  let retyped = 0;
+  const named = messages.flatMap((message) =>
+    readParts(message.payload)
+      .attachments.filter((part) => {
+        if (part.filename) return true;
         unnamed += 1;
-        continue;
-      }
-      // The name is the sender's: it goes on the wire as it was, and reaches the model only inside the envelope.
-      const fields = { ...envelope, id: messageId };
-      const named = filenameField(part.filename, fields);
-      if (!part.attachmentId || !messageId) {
-        warnings.push(`could not carry an attachment of message ${messageId}: Gmail gave no way to fetch it`);
-        continue;
-      }
-      try {
-        const content = await transport.getAttachment(messageId, part.attachmentId);
-        attachments.push({ filename: part.filename, content, contentType: part.mimeType });
-        described.push({
-          filename: named,
-          size: content.length,
-          mimeType: mimeTypeField(part.mimeType, fields),
-          source: `forwarded from message ${messageId}`,
-        });
-      } catch {
-        // Said, never dropped quietly: the person approving should know the forward is missing a file.
-        warnings.push(`could not carry an attachment of message ${messageId}; it is not on the forward`);
-      }
+        return false;
+      })
+      .map((part) => ({ message, part })),
+  );
+  // Refused before a byte is fetched: the parts say their sizes, and base64 adds a third on the wire.
+  const declared = named.reduce((sum, { part }) => sum + part.size, 0);
+  if (Math.ceil((declared * 4) / 3) > MAX_MESSAGE_BYTES) {
+    throw new CommsError(
+      'BAD_DATA',
+      `the attachments come to ${Math.round(declared / 1_048_576)} MB, more than Gmail sends in one message`,
+      { hint: 'Forward with keepAttachments: false (CLI --no-attachments) and share the files another way.' },
+    );
+  }
+  for (const { message, part } of named) {
+    const messageId = message.id ?? '';
+    // The name is the sender's. Decoded once, so an RFC 2047 name is not encoded a second time on the wire, and it
+    // reaches the model only inside the envelope.
+    const filename = decodeHeaderWords(part.filename ?? '');
+    const fields = { ...envelope, id: messageId };
+    // A type goes on the wire, and into the preview, only as a bare non-multipart MIME type; anything else a sender
+    // declared is carried as opaque bytes.
+    const contentType = bareMimeType(part.mimeType) ?? 'application/octet-stream';
+    if (contentType !== part.mimeType.trim().toLowerCase()) retyped += 1;
+    let content: Buffer | undefined;
+    try {
+      content =
+        part.attachmentId && messageId
+          ? await transport.getAttachment(messageId, part.attachmentId)
+          : // A small file Gmail delivered inside the message itself: its bytes are already here.
+            inlineBytes(message.payload, part.partId);
+    } catch {
+      content = undefined;
     }
+    if (content === undefined) {
+      // Said, never dropped quietly: the person approving should know the forward is missing a file.
+      warnings.push(`could not carry an attachment of message ${messageId}; it is not on the forward`);
+      continue;
+    }
+    attachments.push({ filename, content, contentType });
+    described.push({
+      filename: filenameField(filename, fields),
+      size: content.length,
+      mimeType: mimeTypeField(contentType, fields),
+      source: `forwarded from message ${messageId}`,
+    });
   }
   if (unnamed > 0) {
     warnings.push(`${unnamed} unnamed part(s) the original embedded, such as inline images, were not forwarded`);
   }
+  if (retyped > 0) {
+    warnings.push(`${retyped} attachment(s) declared an unusual type and go as application/octet-stream`);
+  }
   return { attachments, described, warnings };
+}
+
+/** The bytes of a part Gmail delivered inline (`body.data`, no attachment id), found by the id `readParts` gave it. */
+function inlineBytes(payload: GmailPart | null | undefined, partId: string): Buffer | undefined {
+  const visit = (part: GmailPart, path: string): Buffer | undefined => {
+    if ((part.partId ?? path) === partId) {
+      const data = part.body?.data;
+      return data ? Buffer.from(data, 'base64url') : undefined;
+    }
+    for (const [index, child] of (part.parts ?? []).entries()) {
+      const found = visit(child, path ? `${path}.${index}` : String(index));
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return payload ? visit(payload, '0') : undefined;
 }
 
 /**
@@ -778,11 +864,21 @@ async function makeForward(context: GmailContext, alias: string, input: ForwardI
   const transport = await context.transport(alias);
 
   // Oldest first, the order a reader follows a conversation in. Drafts in it are not forwarded: they were never sent.
+  // Nor is what sits in the bin or in spam: a person forwarding a conversation rarely means those, and each is said.
+  const binned = (message: RawMessage) =>
+    (message.labelIds ?? []).some((label) => label === 'TRASH' || label === 'SPAM');
+  const threadMessages =
+    messageId !== undefined
+      ? []
+      : ((await transport.getThread(threadId as string)).messages ?? []).filter(
+          (message) => !(message.labelIds ?? []).includes('DRAFT'),
+        );
+  const leftOut = threadMessages.filter(binned).length;
   const messages =
     messageId !== undefined
       ? [await transport.getMessage(messageId)]
-      : ((await transport.getThread(threadId as string)).messages ?? [])
-          .filter((message) => !(message.labelIds ?? []).includes('DRAFT'))
+      : threadMessages
+          .filter((message) => !binned(message))
           .sort((a, b) => Number(a.internalDate ?? 0) - Number(b.internalDate ?? 0));
   if (messages.length === 0) {
     throw new CommsError('NOT_FOUND', `there is nothing to forward in conversation ${threadId}`, {
@@ -851,6 +947,7 @@ async function makeForward(context: GmailContext, alias: string, input: ForwardI
   // A new conversation: it goes to people who were never in this one.
   const created = await transport.createDraft(composed.raw);
   const warnings = [
+    ...(leftOut > 0 ? [`${leftOut} message(s) of the conversation in the bin or spam were left out`] : []),
     ...carried.warnings,
     ...added.warnings,
     ...sizeWarnings,
@@ -883,6 +980,7 @@ async function makeForward(context: GmailContext, alias: string, input: ForwardI
       subject,
       body: composed.text,
       // The names as they will go out, defused for the preview: the person sees each file, and a name cannot speak.
+      // The type is the one the wire carries, already held to a bare MIME type.
       attachments: attachments.map((attachment) => ({
         filename: neutralise(attachment.filename).text,
         size: attachment.content.byteLength,
@@ -1088,8 +1186,12 @@ async function updateOneDraft(
   // Attachments are carried over by their bytes, because a draft rebuilt from scratch has no other way to keep
   // them. Passing `attach` replaces the set; passing nothing keeps it.
   const carried = input.attach
-    ? { attachments: [], described: [], warnings: [] }
-    : await carriedAttachments(transport, existing.message?.id ?? '', existingParts);
+    ? { attachments: [], described: [], shown: [], warnings: [] }
+    : await carriedAttachments(transport, existing.message?.id ?? '', existingParts, {
+        boundary: newBoundary(),
+        inbox: alias,
+        id: existing.message?.id ?? undefined,
+      });
   const {
     attachments: added,
     described: describedAdded,
@@ -1148,11 +1250,14 @@ async function updateOneDraft(
       recipients: { from: label.from, to: previewable(to), cc: previewable(cc), bcc: previewable(bcc) },
       subject,
       body: composed.text,
-      attachments: described.map((attachment) => ({
-        filename: attachment.filename,
-        size: attachment.size,
-        mimeType: attachment.mimeType,
-      })),
+      attachments: [
+        ...carried.shown,
+        ...describedAdded.map((attachment) => ({
+          filename: attachment.filename,
+          size: attachment.size,
+          mimeType: attachment.mimeType,
+        })),
+      ],
       context: { inbox: alias, draftId: saved.draftId, note: 'nothing has been sent' },
       warnings,
     }),
@@ -1188,12 +1293,12 @@ async function readOneDraft(context: GmailContext, alias: string, draftId: strin
   const from = fromHeader === undefined ? resolved.inbox.email : shownFrom(fromHeader);
   const identity = identityOfFrom(fromHeader);
   const body = parts.plain.map((part) => part.text ?? '').join('\n');
-  const attachments = parts.attachments.map((part) => ({
-    filename: part.filename ?? '(unnamed)',
-    size: part.size,
-    mimeType: part.mimeType,
-    source: 'in the draft',
-  }));
+  // A forward's files carry a sender's names: enveloped in the result, defused in the preview.
+  const { described: attachments, shown } = draftAttachments(parts, {
+    boundary: newBoundary(),
+    inbox: alias,
+    id: message?.id ?? undefined,
+  });
   const warnings = warningsFor({ to, cc, bcc, ownDomains: resolved.inbox.internalDomains });
   // What the approval records say of it: it was just read from Drafts, so it is not looked up again.
   const unsent = (
@@ -1215,7 +1320,7 @@ async function readOneDraft(context: GmailContext, alias: string, draftId: strin
       recipients: { from, to, cc, bcc },
       subject,
       body,
-      attachments,
+      attachments: shown,
       context: { inbox: alias, draftId, note: 'nothing has been sent' },
       warnings,
     }),

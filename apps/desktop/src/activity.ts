@@ -334,6 +334,7 @@ const OPERATIONS: Readonly<Record<string, string>> = {
   'gmail.export': 'Exported',
   'gmail.draft.create': 'Drafted',
   'gmail.draft.reply': 'Drafted a reply',
+  'gmail.draft.forward': 'Drafted a forward',
   'gmail.draft.list': 'Listed drafts',
   'gmail.draft.get': 'Read the draft',
   'gmail.draft.update': 'Updated the draft',

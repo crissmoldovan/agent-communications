@@ -102,6 +102,7 @@ to archive it.
    — or a Gmail search passed as `query` (CLI: `--query`), which selects every message it matches.
    A `query` is held to `limit` (CLI: `--limit`; default 100, at most 500) and a search matching
    more is refused whole, never cut to its first page; ids, threads and a query may be combined.
+   A query never reaches the bin or spam: `in:trash`, `in:spam` and `in:anywhere` in it are refused.
    The tools refuse an empty selection rather than inventing one.
    **Complete when:** you hold `messageIds`, `threadIds`, a `query`, or several, and you know which
    query produced them and what it reported as `returned`, `estimatedTotal` and `hasMore`.
@@ -148,9 +149,10 @@ to archive it.
    **Complete when:** the user has agreed to this number and this operation, not to a general
    direction.
 
-5. **Apply exactly what was dry-run.** The same ids, the same flags, without `dryRun`. Do not widen
-   the selection between the plan and the change, and do not re-run the search to "refresh" it: a
-   query run a minute later matches different mail.
+5. **Apply exactly what was dry-run.** The same ids, the same flags, without `dryRun`. When a query
+   chose them, the dry run's `selection.messageIds` holds every one: pass those as `messageIds`
+   rather than the query again. Do not widen the selection between the plan and the change, and do
+   not re-run the search to "refresh" it: a query run a minute later matches different mail.
    **Complete when:** the call returned `dryRun: false` and a message count that matches the plan.
 
 6. **Offer the undo.** The result's `undo` is a list, one entry per message, each restoring exactly
@@ -186,6 +188,7 @@ to archive it.
    | `USAGE` (no selection) | No `messageIds`, `threadIds` or `query` was given | Search first, then pass the ids |
    | `USAGE` (matches more than N) | The `query` matched more messages than `limit`; nothing was changed | Narrow the search, or raise `limit` (at most 500) after a dry run |
    | `USAGE` (a limit bounds a search) | `limit` was given without a `query` | Drop the limit, or add the search |
+   | `USAGE` (never reaches the bin or spam) | The query had `in:trash`, `in:spam` or `in:anywhere` | Take it out; to restore from the bin, use the bin with `undo` |
 
    **Complete when:** the user has the reason and the one thing that would resolve it, and no
    workaround was attempted.

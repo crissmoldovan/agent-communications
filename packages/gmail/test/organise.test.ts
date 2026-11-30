@@ -280,6 +280,13 @@ test('the bin takes a search too, and taking mail back out searches the bin', as
   assert.ok(google.accounts.get('sub-1')?.messages?.m3?.labelIds?.includes('TRASH'));
   const restored = await trash(context, 'work', { query: 'subject:"Message m3"', undo: true });
   assert.equal(restored.selection.query, 'in:trash (subject:"Message m3")');
+  // The bin is searched because the search says so to Gmail, not because of how Gmail reads `in:trash`.
+  const listed = google.requests.filter((request) => request.path === '/gmail/v1/users/me/messages');
+  assert.equal(listed.at(-1)?.params.includeSpamTrash, 'true');
+  assert.ok(
+    listed.slice(0, -1).every((request) => request.params.includeSpamTrash !== 'true'),
+    'only the bin asks',
+  );
   assert.deepEqual(restored.messages, ['m3']);
   assert.ok(!google.accounts.get('sub-1')?.messages?.m3?.labelIds?.includes('TRASH'));
 });
@@ -319,4 +326,66 @@ test('gmail_organise and `organise` select by search the same way', async () => 
   assert.match(run.stdout, /Would change 3 messages/);
   assert.match(run.stdout, /search: from:sam@partner\.test — 3 matched/);
   assert.match(run.stdout, /Nothing was changed\./);
+});
+
+// ---- review of 00e461c2 ---------------------------------------------------------------------------------------
+
+test('a search here never reaches the bin or spam: asking to is refused, and binned mail is not selected', async () => {
+  const { context, google } = await connected();
+  const usage = (error: unknown) => error instanceof CommsError && error.code === 'USAGE';
+  for (const query of ['in:trash', 'from:sam@partner.test in:spam', '(in:anywhere)', 'label:trash', 'IN:Trash']) {
+    await assert.rejects(modify(context, 'work', { query, archive: true, dryRun: true }), usage, query);
+    await assert.rejects(trash(context, 'work', { query, dryRun: true }), usage, query);
+    await assert.rejects(trash(context, 'work', { query, undo: true, dryRun: true }), usage, query);
+  }
+  // Leaving them out is fine.
+  await modify(context, 'work', { query: 'from:sam@partner.test -in:trash', archive: true, dryRun: true });
+
+  // A message already in the bin is not something a mailbox search selects.
+  await trash(context, 'work', { messageIds: ['m3'] });
+  const planned = await modify(context, 'work', { query: 'from:sam@partner.test', star: true, dryRun: true });
+  assert.deepEqual([...planned.selection.messageIds].sort(), ['m1', 'm2']);
+  assert.equal(changes(google), 0);
+});
+
+test('a dry run returns every selected id, to make the change with', async () => {
+  const { context } = await connected();
+  const planned = await modify(context, 'work', { query: 'from:sam@partner.test', archive: true, dryRun: true });
+  assert.deepEqual([...planned.selection.messageIds].sort(), ['m1', 'm2', 'm3']);
+  const binPlan = await trash(context, 'work', { query: 'from:sam@partner.test', dryRun: true });
+  assert.deepEqual([...binPlan.selection.messageIds].sort(), ['m1', 'm2', 'm3']);
+});
+
+test('a bin move over its limit is refused whole, and nothing moves', async () => {
+  const { context, google } = await connected();
+  await assert.rejects(
+    trash(context, 'work', { query: 'from:sam@partner.test', limit: 2 }),
+    (error: unknown) => error instanceof CommsError && error.code === 'USAGE' && /more than 2/.test(error.message),
+  );
+  assert.equal(google.requests.filter((request) => /\/(un)?trash$/.test(request.path)).length, 0);
+});
+
+test('matches that span pages are counted across them, against the cap', async () => {
+  const { context, google } = await connected();
+  google.pageLimit = 1;
+  const all = await modify(context, 'work', { query: 'from:sam@partner.test', limit: 3, archive: true, dryRun: true });
+  assert.equal(all.messages, 3, 'three pages of one');
+  await assert.rejects(
+    modify(context, 'work', { query: 'from:sam@partner.test', limit: 2, archive: true }),
+    (error: unknown) => error instanceof CommsError && /more than 2/.test(error.message),
+  );
+  assert.equal(changes(google), 0);
+});
+
+test('a bin move that fails part-way says which messages already moved', async () => {
+  const { context, google } = await connected();
+  google.failNext('/gmail/v1/users/me/messages/m2/trash', 1, 404, 'notFound');
+  await assert.rejects(
+    trash(context, 'work', { messageIds: ['m1', 'm2', 'm3'] }),
+    (error: unknown) =>
+      error instanceof CommsError &&
+      /1 of 3 message\(s\) were moved to the bin/.test(error.message) &&
+      JSON.stringify((error.details as { moved: string[] }).moved) === '["m1"]',
+  );
+  assert.ok(google.accounts.get('sub-1')?.messages?.m1?.labelIds?.includes('TRASH'));
 });

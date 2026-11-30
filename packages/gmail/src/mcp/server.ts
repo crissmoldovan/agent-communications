@@ -1552,7 +1552,9 @@ export async function createGmailMcpServer(options: GmailMcpOptions = {}): Promi
       .string()
       .min(1)
       .optional()
-      .describe('a Gmail search; every message it matches, never the bin or spam — refused whole if over `limit`'),
+      .describe(
+        'a Gmail search; every message it matches, refused whole if over `limit`. It never reaches the bin or spam: in:trash, in:spam and in:anywhere are refused (the bin with `undo` searches the bin itself)',
+      ),
     limit: mcpInteger()
       .optional()
       .describe(`the most messages \`query\` may select, 1–${SELECTION_MAX} (default ${SELECTION_DEFAULT})`),
@@ -1561,6 +1563,9 @@ export async function createGmailMcpServer(options: GmailMcpOptions = {}): Promi
     .object({
       query: z.string().nullable().describe('the search as sent to Gmail, when one selected messages'),
       matched: z.number().describe('how many messages the search matched'),
+      messageIds: z
+        .array(z.string())
+        .describe('every message the change touches; after a dry run, apply the change with these ids'),
       sample: z
         .array(
           z.object({
@@ -2631,7 +2636,7 @@ export async function createGmailMcpServer(options: GmailMcpOptions = {}): Promi
       {
         title: 'Label, archive, star, mark read',
         description:
-          'Change labels on messages or whole conversations: add or remove a label (by name or id), archive or unarchive, star, mark read or unread. Select by `messageIds`, `threadIds`, or a Gmail search in `query` — any of them together. A search selects at most `limit` messages (default 100, at most 500) and is refused whole if it matches more, never cut short. Every change is reversible and the result carries the exact change that puts it back. Pass `dryRun` first whenever the selection is a search: it reports how many messages would change and names the first of them by sender and subject, and touches nothing.',
+          'Change labels on messages or whole conversations: add or remove a label (by name or id), archive or unarchive, star, mark read or unread. Select by `messageIds`, `threadIds`, or a Gmail search in `query` — any of them together. A search selects at most `limit` messages (default 100, at most 500) and is refused whole if it matches more, never cut short. Every change is reversible and the result carries the exact change that puts it back. Pass `dryRun` first whenever the selection is a search: it reports how many messages would change, names the first of them by sender and subject, returns every selected id in `selection.messageIds`, and touches nothing. Then make the change with those ids, not the search again, so mail that arrived since is not swept in.',
         inputSchema: z.object({
           inbox: inboxArgument(Boolean(pinned)),
           ...selectionArguments,

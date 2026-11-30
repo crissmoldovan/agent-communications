@@ -62,12 +62,15 @@ wider one "to see", and on a very wide one expect `TRANSIENT` mid-plan rather th
 
 `gmail_trash` has its own dry run. It expands threads and runs a `query` the same way, under the same cap, and
 returns `messages` as the **list of ids** it would move, plus `action: "trash"` or `"untrash"` and the same
-`selection`. With `undo: true` a `query` is searched in the bin (`in:trash (…)`), since Gmail leaves binned mail
-out of every other search.
+`selection`. With `undo: true` a `query` is searched in the bin: the search asks Gmail for binned mail
+(`includeSpamTrash`) and narrows it to the bin (`in:trash (…)`), since Gmail leaves binned mail out of every other
+search. A query of yours that names the bin or spam itself is refused. The `selection.messageIds` of either dry run
+lists every message selected, not only the first 25.
 
 ## Applying what was dry-run
 
-The same ids, the same flags, without `dryRun`. Not a re-run of the query: mail arrives between the plan and
+The same ids, the same flags, without `dryRun` — for a query, the dry run's `selection.messageIds`. Not a re-run
+of the query: mail arrives between the plan and
 the change, and refreshing the selection quietly changes what the user agreed to. If the selection genuinely
 needs to be current, that is a new dry run and a new yes.
 
@@ -165,8 +168,9 @@ count it reports will be the size of the request, not the size of the repair.
 ```
 
 For a bin that failed partway, the same shape with one change: `gmail_trash` moves one message at a time, so
-the failure is per message, and the `messages` list in the result is what you asked for rather than a receipt.
-Check before retrying, and never retry blindly across a selection the user has not re-approved.
+the failure is per message. When some had already moved, the error says how many, and its `details.moved` and
+`details.notMoved` list them by id: `moved` is what to pass back with `undo` to put them back, `notMoved` what is
+left. Check before retrying, and never retry blindly across a selection the user has not re-approved.
 
 The codes worth recognising when this happens:
 

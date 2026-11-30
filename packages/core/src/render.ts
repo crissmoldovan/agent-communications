@@ -188,7 +188,9 @@ export function renderMessagePreview(preview: MessagePreview): string {
     lines.push(
       line(
         'Attach:',
-        `${truncateDisplay(attachment.filename, 80)} · ${Math.round(attachment.size / 1024)} KB · ${attachment.mimeType}`,
+        // The type is escaped like the name: it can be a sender's words too, and a line break in it would write a line
+        // of the preview's own.
+        `${truncateDisplay(attachment.filename, 80)} · ${Math.round(attachment.size / 1024)} KB · ${truncateDisplay(attachment.mimeType, 80)}`,
       ),
     );
   }

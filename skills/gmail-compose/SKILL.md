@@ -19,10 +19,10 @@ in `gmail-send`.
 
 Most of what goes wrong is quiet, and all of it is visible in the preview the tools hand back — if
 you show it. A reply-all that keeps the user's own address, so they answer themselves. A reply
-that goes to the `From` address when the sender asked for answers somewhere else. A forward whose original is
-quoted as text, so the words survive and the original's attachments do not — say which, rather than
-letting the user assume both. A
-body written in Markdown or HTML, which arrives as literal asterisks and angle brackets because
+that goes to the `From` address when the sender asked for answers somewhere else. A forward that
+carries the original's files, every one of them, to somebody who was never meant to have them —
+the preview lists each file, so read it out rather than letting the user assume only the words
+travel. A body written in Markdown or HTML, which arrives as literal asterisks and angle brackets because
 the HTML part is generated from your plain text and markup in that text is written out, not
 rendered.
 
@@ -161,8 +161,8 @@ is not a request to draft: offer, and stop.
    "<body>"`). A forward: `gmail_draft_forward` with `messageId` — or `threadId` for a whole
    conversation — `to`, and an optional `text` note (CLI: `agent-gmail draft forward <messageId>
    --inbox <name> --to <address...> --text "<note>"`, or `--thread <id>` in place of the message
-   id). `gmail_draft_reply` with `mode: "forward"` makes the same forward. Pass recipients as bare addresses: `sam@partner.test`, not
-   `Sam Lee <sam@partner.test>`. Both forms reach the same person, but the outside-the-organisation
+   id). `gmail_draft_reply` with `mode: "forward"` makes the same forward. Pass recipients as bare
+   addresses: `sam@partner.test`, not `Sam Lee <sam@partner.test>`. Both forms reach the same person, but the outside-the-organisation
    warning is read off the string you handed over, and a display name in front of an address is
    enough to make a colleague on the mailbox's own domain come back as an outside recipient. Attach
    local files with `attach` (CLI: `--attach <path...>`); each is checked against the jail, goes on

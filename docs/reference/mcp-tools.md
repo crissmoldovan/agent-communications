@@ -526,7 +526,7 @@ Throw a draft away. A draft has never been sent, so nothing leaves the mailbox e
 
 ### `gmail_organise`
 
-Change labels on messages or whole conversations: add or remove a label (by name or id), archive or unarchive, star, mark read or unread. Select by `messageIds`, `threadIds`, or a Gmail search in `query` — any of them together. A search selects at most `limit` messages (default 100, at most 500) and is refused whole if it matches more, never cut short. Every change is reversible and the result carries the exact change that puts it back. Pass `dryRun` first whenever the selection is a search: it reports how many messages would change and names the first of them by sender and subject, and touches nothing.
+Change labels on messages or whole conversations: add or remove a label (by name or id), archive or unarchive, star, mark read or unread. Select by `messageIds`, `threadIds`, or a Gmail search in `query` — any of them together. A search selects at most `limit` messages (default 100, at most 500) and is refused whole if it matches more, never cut short. Every change is reversible and the result carries the exact change that puts it back. Pass `dryRun` first whenever the selection is a search: it reports how many messages would change, names the first of them by sender and subject, returns every selected id in `selection.messageIds`, and touches nothing. Then make the change with those ids, not the search again, so mail that arrived since is not swept in.
 
 *writes*
 
@@ -535,7 +535,7 @@ Change labels on messages or whole conversations: add or remove a label (by name
 | `inbox` | string | **yes** | which mailbox, by the name it was connected under (there is no default) |
 | `messageIds` | string[] | no |  |
 | `threadIds` | string[] | no | every message in these conversations |
-| `query` | string | no | a Gmail search; every message it matches, never the bin or spam — refused whole if over `limit` |
+| `query` | string | no | a Gmail search; every message it matches, refused whole if over `limit`. It never reaches the bin or spam: in:trash, in:spam and in:anywhere are refused (the bin with `undo` searches the bin itself) |
 | `limit` | integer | no | the most messages `query` may select, 1–500 (default 100) |
 | `addLabels` | string[] | no | by name or id; system names work in any case |
 | `removeLabels` | string[] | no |  |
@@ -569,7 +569,7 @@ Move messages or conversations to the bin, or take them out again with `undo`. S
 | `inbox` | string | **yes** | which mailbox, by the name it was connected under (there is no default) |
 | `messageIds` | string[] | no |  |
 | `threadIds` | string[] | no | every message in these conversations |
-| `query` | string | no | a Gmail search; every message it matches, never the bin or spam — refused whole if over `limit` |
+| `query` | string | no | a Gmail search; every message it matches, refused whole if over `limit`. It never reaches the bin or spam: in:trash, in:spam and in:anywhere are refused (the bin with `undo` searches the bin itself) |
 | `limit` | integer | no | the most messages `query` may select, 1–500 (default 100) |
 | `undo` | boolean | no | take them out of the bin instead |
 | `dryRun` | boolean | no |  |
