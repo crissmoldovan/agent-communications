@@ -223,7 +223,7 @@ function matchesQuery(
       case 'subject':
         return headerValue('subject').toLowerCase().includes(value);
       case 'in':
-        return labels.includes(value);
+        return value === 'anywhere' || labels.includes(value);
       case 'label':
         return labels.includes(value);
       case 'after':
@@ -249,11 +249,15 @@ function matchesQuery(
     }
   };
 
-  // `{a b}` and `a OR b` are any-of; everything else is all-of.
-  const tokens = query.match(/\{[^}]*\}|"[^"]*"|\S+/g) ?? [];
+  // `{a b}` and `a OR b` are any-of; `(a b)` is a group, read as a query of its own; everything else is all-of.
+  const tokens = query.match(/\{[^}]*\}|\([^)]*\)|"[^"]*"|\S+/g) ?? [];
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index] ?? '';
     if (token.toUpperCase() === 'OR') continue;
+    if (token.startsWith('(') && token.endsWith(')')) {
+      if (!matchesQuery(message, token.slice(1, -1), now)) return false;
+      continue;
+    }
     if (token.startsWith('{')) {
       const any = token.slice(1, -1).split(/\s+/).filter(Boolean);
       if (!any.some(matchesTerm)) return false;
@@ -684,7 +688,14 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
         const all = Object.entries(account?.messages ?? {})
           .map(([messageId, value]) => ({ id: messageId, ...value }))
           .sort((a, b) => Number(b.internalDate ?? 0) - Number(a.internalDate ?? 0));
-        const matching = all.filter((value) => matchesQuery(value, params.q ?? '', now()));
+        // As Gmail: what is in the bin or spam comes back only when `includeSpamTrash` asks for it (users.messages.list,
+        // read 30 November 2026). A query alone does not bring it back here, so code that means the bin has to say so.
+        const binOrSpam = (value: { labelIds?: string[] }) =>
+          (value.labelIds ?? []).some((label) => label === 'TRASH' || label === 'SPAM');
+        const matching = all.filter(
+          (value) =>
+            (params.includeSpamTrash === 'true' || !binOrSpam(value)) && matchesQuery(value, params.q ?? '', now()),
+        );
         const rows = wantsThreads
           ? [...new Map(matching.map((value) => [value.threadId ?? value.id, value])).values()]
           : matching;

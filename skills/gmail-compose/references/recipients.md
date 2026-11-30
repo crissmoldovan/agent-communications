@@ -117,6 +117,12 @@ conversation its new readers cannot open; inheriting the recipients would send i
 came from, which is the accident that makes a private forward public. If `to` is missing and nothing
 else is supplied, the call fails with `REPLY_INVALID` and a hint saying a forward needs recipients.
 
+The same forward has a tool of its own, `gmail_draft_forward` (CLI: `agent-gmail draft forward`), and
+it takes `threadId` (CLI: `--thread`) to forward a whole conversation: every message, oldest first,
+each under its own `Forwarded message` block. The conversation's drafts, and anything of it in the bin
+or spam, are left out, and a warning says how many. Both tools carry the original's named attachments
+unless `keepAttachments` is false.
+
 ## The edges
 
 **Replying to yourself.** The user reads a message they sent, and asks for a reply to it. The sender
