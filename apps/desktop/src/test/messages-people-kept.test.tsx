@@ -264,7 +264,8 @@ describe('Messages, opened again', () => {
     async () => {
       const [first, ...rest] = messagesList.messages;
       // The event service's cursor: where the page ended, `<observedAt ms>:<eventId>`.
-      const cursor = '1792928402000:e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1';
+      // A minute ago: the screen pages back only inside its window, which ends today, so a fixed date ages out of it.
+      const cursor = `${Date.now() - 60_000}:e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1`;
       const { bridge, hold, release } = gatedBridge('0.32.0', {
         ...ANSWERS,
         eventsMessagesList: (call) =>

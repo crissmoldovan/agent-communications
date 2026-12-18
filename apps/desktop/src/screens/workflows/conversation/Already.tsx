@@ -59,7 +59,7 @@ export function AlreadyPeek({
   );
   return (
     <div data-slot="describe-peek" className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-240 flex-col gap-(--cue-space-4) px-(--cue-space-5) py-(--cue-space-6)">
+      <div className="flex w-full max-w-240 flex-col gap-(--cue-space-4) px-(--cue-space-5) py-(--cue-space-6)">
         <div className="flex flex-wrap items-center gap-(--cue-space-2)">
           <h2 className="m-0 font-semibold text-(length:--cue-text-title) text-fg">{COPY.heading}</h2>
           <InfoPopover term={COPY.heading} label={COPY.about} sentences={COPY.info(workflow.id)} />

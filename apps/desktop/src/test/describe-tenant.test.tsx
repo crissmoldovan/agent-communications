@@ -9,7 +9,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Call } from '../ipc.ts';
 import { ADOPT_ANSWERED_KEY, EVENTS_ADOPT_ANSWERED_KEY } from '../screens/tenant/AdoptSheet.tsx';
 import { WORKSPACE_COPY } from '../screens/tenant/WorkspacePage.tsx';
-import { START_COPY } from '../screens/workflows/conversation/copy.ts';
+import { ALREADY_COPY, START_COPY } from '../screens/workflows/conversation/copy.ts';
 import { forgetConversations } from '../screens/workflows/conversation/use-conversation.ts';
 import { DESCRIBE_COPY } from '../screens/workflows/Describe.tsx';
 import { NEW_WORKFLOW_COPY } from '../screens/workflows/NewWorkflow.tsx';
@@ -148,6 +148,9 @@ describe('Describe it in a workspace', () => {
     fireEvent.keyDown(drafts, { key: 'Escape' });
     expect(within(editor).queryByRole('group', { name: DESCRIBE_COPY.who })).toBeNull();
     fireEvent.click(within(editor).getByRole('button', { name: 'Start' }));
+    // Acme already has a workflow in these words (REMINDERS): Start shows it first, and Build a new one goes on.
+    await waitFor(() => expect(editor.querySelector('[data-slot="describe-peek"]')).not.toBeNull(), DESIGNER_SLOW);
+    fireEvent.click(within(editor).getByRole('button', { name: ALREADY_COPY.different }));
     const turn = await streams.turn(1);
     expect(turn.call).toMatchObject({ provider: 'claude-cli', tenant: 'acme' });
     const lookups = (turn.request as unknown as { lookups?: { accounts: string[] } }).lookups?.accounts ?? [];

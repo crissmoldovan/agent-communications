@@ -1279,11 +1279,12 @@ describe('what the event service says, shown', () => {
       return card;
     }
 
-    it('Linear: Open Linear › opens Linear’s page', DESIGNER_SLOW, async () => {
+    it('Linear: Open Linear › opens the workflow’s workspace at its Linear part', DESIGNER_SLOW, async () => {
       const card = await stoppedCard({ kind: 'linear', step: 'ask' });
       await within(card).findByText(STOPPED_COPY.why.linear?.('Acme') ?? '', {}, FIND);
       fireEvent.click(within(card).getByRole('button', { name: STOPPED_COPY.openLinear }));
-      expect(await screen.findByRole('heading', { level: 1, name: 'Linear' }, FIND)).toBeTruthy();
+      // Since 2026-11-26 the workflow's own workspace opens, with its Linear part chosen (not the all-workspaces page).
+      expect(await screen.findByRole('region', { name: 'Linear' }, FIND)).toBeTruthy();
     });
 
     it.each(['folder', 'project'])(

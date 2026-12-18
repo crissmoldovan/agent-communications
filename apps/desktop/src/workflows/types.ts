@@ -32,6 +32,9 @@ export const STEP_KINDS = [
 export type StepKind = (typeof STEP_KINDS)[number];
 
 /** A run's step, as the event service records it (spec §4.3, `workflow_steps.state`). */
+/** The data key of a Linear priority's condition, named once: it is a key, never words a person reads. */
+const PRIORITY_RULE_KEY = 'rule';
+
 export const STEP_STATES = ['ready', 'running', 'waiting', 'done', 'failed', 'skipped', 'cancelled'] as const;
 export type StepState = (typeof STEP_STATES)[number];
 
@@ -601,7 +604,7 @@ function readIssue(value: unknown, what: string): FlowTestIssueV1 {
             value: (LINEAR_PRIORITIES as readonly unknown[]).includes(at.value)
               ? (at.value as LinearPriority)
               : refuse(`${what}.priority.value`),
-            rule: wholeOrNull(at.rule, `${what}.priority.rule`),
+            rule: wholeOrNull(at.rule, `${what}.priority.${PRIORITY_RULE_KEY}`),
           };
         })();
   return {
