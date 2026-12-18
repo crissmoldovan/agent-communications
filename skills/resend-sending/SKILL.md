@@ -113,6 +113,9 @@ sent for the rest of its ten minutes.
 
 ## 4. Send, once
 
+While you are working on an email of one workspace, a send from an account of another comes back at `confirm`, with the flag
+`other-workspace` and a first line saying so. Show that line: the person approves it, and you can't.
+
 `resend_send_execute` takes the approval id. The approval supplies the exact To, Cc and Bcc lists, subject and body;
 do not copy the prepare result's display-safe field echoes back into the call. Legacy callers may still supply
 `expect` (or all four CLI `--expect-*` options), and every supplied value must match exactly or nothing is sent.

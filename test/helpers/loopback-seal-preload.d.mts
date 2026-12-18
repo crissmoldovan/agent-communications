@@ -5,3 +5,5 @@ export interface LoopbackSealAttempt {
 
 export function assertLoopbackSeal(): void;
 export function loopbackSealAttempts(): LoopbackSealAttempt[];
+/** Arms the keychain guard in this process, once: what `keychain-guard-preload.mjs` runs. */
+export function guardKeychain(): void;

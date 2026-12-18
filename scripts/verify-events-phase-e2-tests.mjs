@@ -1305,6 +1305,61 @@ function probeStartsAnotherProcess(code) {
   );
 }
 
+/** The app's Rust without its comments or its test module: strings, raw strings and characters kept whole. */
+function rustProductionCode(source) {
+  const tests = source.search(/^#\[cfg\(test\)\]\s*\n(?:pub(?:\([^)]*\))?\s+)?mod tests\b/m);
+  const production = tests === -1 ? source : source.slice(0, tests);
+  return production.replace(
+    /r(#*)"[\s\S]*?"\1|b?"(?:[^"\\]|\\.)*"|b?'(?:[^'\\\n]|\\.)'|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+    (token) => (token.startsWith('/') ? ' ' : token),
+  );
+}
+
+/**
+ * The commands the app's production Rust builds for Laya, as `<file>: <words>` (2026-11-07). A Laya command is a word
+ * list that starts with `judge` and goes on to `model`, or that names `laya`; a word that is not a literal reads `?`.
+ * The `desktop-two-laya-calls` rule reads the calls' names as well; this reads what they build, so a third Laya call
+ * under another name, `JudgeModelRemove` building `judge model remove`, is still found.
+ */
+export function desktopLayaCommands(root) {
+  const commands = [];
+  for (const file of filesBelow(root, 'apps/desktop/src-tauri/src')) {
+    if (!file.endsWith('.rs')) continue;
+    const code = rustProductionCode(readText(root, file));
+    let listed = 0;
+    for (const start of code.matchAll(/"judge"/g)) {
+      const words = ['judge'];
+      let rest = code.slice(start.index + start[0].length);
+      for (;;) {
+        const next =
+          /^\s*(?:\.\s*(?:to_string|to_owned|into)\(\s*\))?\s*,\s*("(?:[^"\\]|\\.)*"|[A-Za-z_][\w.:]*(?:\(\s*\))*)/.exec(
+            rest,
+          );
+        if (next === null) break;
+        words.push(next[1].startsWith('"') ? next[1].slice(1, -1) : '?');
+        rest = rest.slice(next[0].length);
+      }
+      if (words[1] === 'model' || words.includes('laya')) commands.push(`${file}: ${words.join(' ')}`);
+      listed += words.filter((word) => word === 'laya').length;
+    }
+    // A `laya` none of those lists holds is a Laya word put together some other way.
+    if ([...code.matchAll(/"laya"/g)].length !== listed) commands.push(`${file}: "laya" outside a judge command`);
+  }
+  return commands.sort();
+}
+
+/**
+ * The four Laya commands the app builds: status and disable from the window, enable at the terminal, and from 0.37.0
+ * (screens rework §8) enable from the window too, as `judge setup laya`, which the event service approves only for the
+ * app it attests — judge setup's path. `judge kind enable laya` from the window stays refused.
+ */
+const DESKTOP_LAYA_COMMANDS = [
+  'apps/desktop/src-tauri/src/allowlist.rs: judge kind disable laya',
+  'apps/desktop/src-tauri/src/allowlist.rs: judge model status',
+  'apps/desktop/src-tauri/src/allowlist.rs: judge setup laya',
+  'apps/desktop/src-tauri/src/terminal.rs: judge kind enable laya',
+];
+
 /**
  * E2 Task 12, Step 4: the static trust boundaries. The named exceptions stay exactly these and no others: the probe's
  * one loopback `fetch`, the worker runtime's one verified-tree import (both phase E's checker's rules), the
@@ -1506,7 +1561,8 @@ const STATIC_RULES = [
   {
     id: 'desktop-two-laya-calls',
     check(root) {
-      const ipc = readText(root, 'apps/desktop/src/ipc.ts');
+      // Its code, as every rule here reads a file: a comment that ends in `;` ends no union.
+      const ipc = codeOnly(readText(root, 'apps/desktop/src/ipc.ts'));
       const union = /export type Call =([\s\S]*?);\n/.exec(ipc)?.[1] ?? '';
       const kinds = [...union.matchAll(/kind: '(eventsJudge\w+)'/g)].map((match) => match[1]).sort();
       if (kinds.join(',') !== 'eventsJudgeKindDisable,eventsJudgeModelStatus')
@@ -1519,6 +1575,12 @@ const STATIC_RULES = [
         fail('the desktop allow-list holds exactly two Laya calls: status and disable');
       if (!/kind: 'eventsJudgeKindEnable'/.test(ipc.slice(ipc.indexOf(union) + union.length)))
         fail('the desktop app enables Laya only by opening the terminal');
+      // By what is built, too: the checks above read names, and a Laya call named outside `EventsJudge…` passed them.
+      const built = desktopLayaCommands(root);
+      if (built.join('\n') !== DESKTOP_LAYA_COMMANDS.join('\n'))
+        fail(
+          `the desktop app builds exactly four Laya commands: judge model status, judge kind disable laya and judge setup laya, and judge kind enable laya at the terminal; it builds ${built.join('; ')}`,
+        );
     },
   },
 ];

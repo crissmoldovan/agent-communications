@@ -19,6 +19,8 @@ agent-slack read C024BE7LR --workspace acme/slack --limit 50
 agent-slack thread C024BE7LR 1700000000.000100 --workspace acme/slack
 agent-slack search 'in:#engineering invoice' --workspace acme/slack
 agent-slack people --workspace acme/slack
+agent-slack people --workspace acme/slack --ids U0EXAMPLE1,U0EXAMPLE2
+agent-slack channels --workspace acme/slack --ids C0EXAMPLE1,D0EXAMPLE2
 agent-slack files --workspace acme/slack
 agent-slack files download --workspace acme/slack --message C024BE7LR 1700000000.000100
 ```
@@ -30,11 +32,11 @@ With the MCP server connected, the same reads are tools, each taking `workspace`
 
 | MCP tool | CLI |
 |---|---|
-| `slack_channels` | `agent-slack channels` |
+| `slack_channels` | `agent-slack channels` (`ids` is `--ids`: only those conversations, 1 to 50) |
 | `slack_read` | `agent-slack read <channel>` |
 | `slack_thread` | `agent-slack thread <channel> <ts>` |
 | `slack_search` | `agent-slack search <query>` |
-| `slack_people` | `agent-slack people` |
+| `slack_people` | `agent-slack people` (`ids` is `--ids`: only those people, 1 to 50) |
 | `slack_files` | `agent-slack files` |
 | `slack_file_download` | `agent-slack files download` |
 

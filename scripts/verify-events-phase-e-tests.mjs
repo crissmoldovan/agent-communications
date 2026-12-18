@@ -662,6 +662,9 @@ function layaBoundaryProbeFetchProblems(file, executableText) {
  * still `judge paths must not use computed module specifiers`. Every other rule still applies to the file.
  */
 const LAYA_WORKER_RUNTIME = 'packages/events-daemon/src/runtime/laya/worker-runtime.ts';
+const LINEAR_APPROVAL_LISTENER = 'packages/events-daemon/src/runtime/linear-oauth.ts';
+const LINEAR_APPROVAL_LISTENER_IMPORT =
+  /^import\s*\{\s*createServer\s*,\s*type\s+IncomingMessage\s*,\s*type\s+ServerResponse\s*\}\s*from\s*'node:http';?$/mu;
 const LAYA_VERIFIED_RUNTIME_IMPORT = 'await import(pathToFileURL(verifiedEntry).href)';
 
 /** Scan one production source file; exported so fixture-copy tests exercise the exact static rules. */
@@ -678,7 +681,12 @@ export function verifyPhaseEJudgeSource({ file, source: text }) {
     problems.push(`${file}: judge paths must not call http.request`);
   if (judgePath && /\bhttps\s*\.\s*request\s*\(/u.test(executableText))
     problems.push(`${file}: judge paths must not call https.request`);
-  if (judgePath && /(?:from\s*|import\s*\(\s*|require\s*\(\s*)['"](?:node:)?https?['"]/u.test(executableText))
+  // The Linear approval listener (Linear app connect, D4) is a loopback server, as sse-server.ts is: it may take
+  // createServer and its two types from node:http in exactly this one import, and no other node:http or node:https
+  // import. It makes no request: the exchange goes through the pinned transport, and every rule above still applies.
+  const importText =
+    file === LINEAR_APPROVAL_LISTENER ? executableText.replace(LINEAR_APPROVAL_LISTENER_IMPORT, '') : executableText;
+  if (judgePath && /(?:from\s*|import\s*\(\s*|require\s*\(\s*)['"](?:node:)?https?['"]/u.test(importText))
     problems.push(`${file}: judge paths must not import node:http or node:https`);
   const specifierText =
     file === LAYA_WORKER_RUNTIME ? executableText.replace(LAYA_VERIFIED_RUNTIME_IMPORT, '') : executableText;

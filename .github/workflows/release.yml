@@ -97,6 +97,13 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter '!@agentcomms/events-laya-runtime'
+      # A hosted runner is a throwaway VM, thrown away after this job: the one place tests that send real signals run
+      # (the owner's rule, 2026-11-27; packages/core/src/kill.ts, throwawayVm). Never on a machine a person uses.
+      - name: mark this hosted runner a throwaway VM
+        if: runner.os != 'Windows'
+        run: |
+          sudo touch /etc/agentcomms-throwaway-vm
+          echo "AGENTCOMMS_THROWAWAY_VM=1" >> "$GITHUB_ENV"
       - run: pnpm verify
 
   # **A located command runs on the oldest Node the packages claim.** A command printed for a TypeScript entry — a

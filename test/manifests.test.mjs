@@ -66,7 +66,7 @@ test('the launcher is executable, runnable by sh, and pins the released version'
 
   const source = await readFile(path, 'utf8');
   const root = JSON.parse(await readFile(join(ROOT, 'package.json'), 'utf8'));
-  assert.match(source, new RegExp(`VERSION="${root.version.replace(/\./g, '\\.')}"`));
+  assert.ok(source.includes(`VERSION="${root.version}"`), `the script pins VERSION="${root.version}"`);
   assert.match(source, /@agentcomms\/gmail-mcp@\$VERSION/, 'the pinned target uses the version it declares');
 
   // `sh -n` parses without running: a syntax error here is a server that never starts, on a machine that is not

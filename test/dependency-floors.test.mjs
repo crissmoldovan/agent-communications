@@ -21,18 +21,27 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const FLOORS = [
   {
     name: 'postal-mime',
-    floor: '4.0.8',
-    // Core reads every sender's address and encoded-word headers with it.
-    advisories: ['GHSA-f2hq-32vh-53cc: quadratic CPU decoding a header of many joinable RFC 2047 words'],
+    floor: '4.2.1',
+    // Core reads every sender's address and encoded-word headers with it; the send gate's recipient checks go through
+    // its address parser. 4.2.1 names itself a security release (its release notes, read 2026-11-27), with no advisory
+    // filed.
+    advisories: [
+      'GHSA-f2hq-32vh-53cc: quadratic CPU decoding a header of many joinable RFC 2047 words',
+      '4.2.1, a security release: boundary matching whose cost grew with nesting depth times size',
+      '4.2.1, a security release: a domain with whitespace or a comment beside a dot read differently',
+    ],
   },
   {
     name: 'nodemailer',
-    floor: '10.1.4',
+    floor: '10.4.1',
     // Gmail's bundle builds every outgoing message with it, recipients included.
     advisories: [
       'GHSA-8c8m-p3m8-cjg8: a nested comment ends early in addressparser',
       'GHSA-85x2-q946-cp5h: a ">" inside a quoted local part ends an angle-addr early',
       'GHSA-m943-m63m-w62w: a ";" inside a quoted string or comment ends an address group early',
+      // 10.4.1 names itself a security patch release (its release notes, read 2026-11-27), with no advisory filed.
+      '10.4.1, a security patch: the domain delivered to could differ from the one checked (UTS-46 mapping)',
+      '10.4.1, a security patch: whitespace or a comment beside a dot in a domain read differently',
     ],
   },
   {

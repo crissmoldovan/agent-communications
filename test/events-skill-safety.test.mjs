@@ -33,6 +33,10 @@ async function skillFixture() {
       }
     }
   }
+  // The verifier reads what a likely secret looks like from core's one list.
+  const secretPatterns = join('packages', 'core', 'src', 'secret-patterns.ts');
+  await mkdir(dirname(join(root, secretPatterns)), { recursive: true });
+  await cp(join(ROOT, secretPatterns), join(root, secretPatterns));
   return root;
 }
 

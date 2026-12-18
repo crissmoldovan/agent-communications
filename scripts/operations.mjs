@@ -181,8 +181,12 @@ export function parameterNames(fn) {
     .map((piece) => /^\s*(?:\.\.\.\s*)?([A-Za-z_$][\w$]*)/.exec(piece)?.[1] ?? null);
 }
 
-/** How deep into an argument its values are recorded: the parameter, and two keys into an object it is. */
+/**
+ * How deep into an argument its values are recorded: the parameter, and two keys into an object it is — or, in a list
+ * of records it holds, two keys into each one (`request.changes.0.show.word`).
+ */
 const RECORD_DEPTH = 3;
+const LISTED_RECORD_DEPTH = 5;
 
 /**
  * What an operation was called with, as `{ path: value }`: `wanted`, `request.channel`, `options.onlyMode`.
@@ -199,21 +203,23 @@ export function recordArguments(args, names) {
     typeof value === 'string' ||
     typeof value === 'boolean' ||
     (typeof value === 'number' && Number.isFinite(value));
-  const visit = (value, path, depth) => {
+  const visit = (value, path, depth, listed = false) => {
     if (leaf(value)) {
       recorded[path] = value;
       return;
     }
-    if (typeof value !== 'object' || value === null || depth >= RECORD_DEPTH) return;
+    if (typeof value !== 'object' || value === null || depth >= (listed ? LISTED_RECORD_DEPTH : RECORD_DEPTH)) return;
     if (Array.isArray(value)) {
       if (value.every(leaf)) recorded[path] = [...value];
+      // A list of records — a batch's changes — by each one's place: `request.changes.0.show.word`.
+      else for (const [index, each] of value.entries()) visit(each, `${path}.${index}`, depth + 1, true);
       return;
     }
     const prototype = Object.getPrototypeOf(value);
     if (prototype !== Object.prototype && prototype !== null) return;
     // Data properties only: a getter is code, and running it here could do work — or call a stand-in mid-drive.
     for (const [key, property] of Object.entries(Object.getOwnPropertyDescriptors(value))) {
-      if (property.enumerable && 'value' in property) visit(property.value, `${path}.${key}`, depth + 1);
+      if (property.enumerable && 'value' in property) visit(property.value, `${path}.${key}`, depth + 1, listed);
     }
   };
   args.forEach((value, index) => {

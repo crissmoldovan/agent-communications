@@ -37,6 +37,9 @@ Ask in one message, and wait:
    (the chats WhatsApp for Mac keeps, read-only).
 2. **Which accounts:** each mailbox address, each Slack workspace, each Resend team, the WhatsApp store.
    Names are `organisation/platform` — `acme/gmail`, `acme/slack`, `acme/resend`, `personal/whatsapp`.
+   The first word is the account's workspace: it stays in it, `comms_tenants_list` shows them and
+   `comms_tenant_show` one. `comms_tenant_add` makes an empty one; `comms_tenant_remove` takes one that
+   nothing belongs to, unless the person has named it or given it a job, which is theirs to take.
 3. **What each account may do.**
    - Gmail: `read` (Google itself refuses to send), `draft` (also writes drafts) or `organize` (also
      labels, archives, bins). `draft` and `organize` can both send once a person approves — only this
@@ -86,7 +89,10 @@ preview, yes, `approvalId`. The preview names the organisation, the file and its
 client and the client name it gets here — or the client of theirs it uses — and the Slack apps; the
 client secret is never shown. Pass `forOtherAddresses: true` only if they ask for the organisation's client to serve their
 other addresses too. It is added beside what they have; nothing of theirs is replaced, and
-`comms_orgs_list` lists every profile added on this machine.
+`comms_orgs_list` lists every profile added on this machine. It makes the workspace of its word. In the
+app, Add workspace does the same from a file they choose. `comms_org_check` says whether the file still
+matches; it applies nothing. A private copy, without the secret, keeps checks working if the file goes: an
+update then reads it and reports, and whatever differs asks first.
 
 Gmail picks the eligible client before consent. Name the mailbox in `gmail_setup` and
 `gmail_inbox_add`: an explicit `client` wins; otherwise `<organisation>/gmail` uses that profile's

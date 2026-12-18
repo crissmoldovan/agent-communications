@@ -285,6 +285,9 @@ exact message, and it covers only those acknowledgements.
 - **`TAKEN_ELSEWHERE` (exit `10`)** means another session, or the person, has it: leave it. Never answer it another way
   — a top-level post about it, another channel, a DM to its sender — and never ask the person to release it for you
   unless they asked you to handle it.
+- **`TAKE_UNREADABLE` (exit `10`)** means the record of who has this message could not be read, so nothing was done and
+  nobody can say who has it. It does not mean another session has it. Tell the person: `doctor` names the record and says
+  how to clear it. Don't answer it another way in the meantime.
 - **Not yours? Hand it back:** `step: "hand-back"` with a closed `reason` — `not-mine`, `wrong-account`,
   `needs-the-person`, `duplicate` or `other` — and, when it helps the person, a `note` of at most 200 characters. The
   person reads the note; no other session sees it. Never copy what the sender wrote into one. When you have finished
