@@ -13,10 +13,11 @@ import {
 } from '@agentcomms/core';
 import type { SlackDraft } from '../compose/drafts.ts';
 import { handoffsSentence } from '../handoffs.ts';
-import { chosenPortSentence, renderManifest } from '../manifest.ts';
+import { appManifestUrl, chosenPortSentence, renderManifest } from '../manifest.ts';
 import type { DeletedMessage, EditedMessage } from '../operations/amend.ts';
 import type { AppCreated, AppUpdated } from '../operations/app.ts';
 import type { AppUpdateNeeded, PolicyResult } from '../operations/changes.ts';
+import type { ConversationPeopleResult } from '../operations/conversation-people.ts';
 import type { DoctorResult } from '../operations/doctor.ts';
 import type { DeletedDraft, DraftView } from '../operations/drafts.ts';
 import type { FileDownloadQuestion, FileDownloadResult } from '../operations/files.ts';
@@ -35,6 +36,7 @@ import type {
 import type { PostedFiles, PostedMessage } from '../operations/send.ts';
 import type { StartedSignIn } from '../operations/signin.ts';
 import type { RemovedWorkspace, WorkspaceView } from '../operations/workspaces.ts';
+import type { YourThreadsResult } from '../operations/your-threads.ts';
 
 /**
  * Turning results into something to read at a terminal.
@@ -95,10 +97,12 @@ export function renderWorkspaces(workspaces: readonly WorkspaceView[], color: bo
 export function renderWorkspace(workspace: WorkspaceView, color: boolean): string {
   const rows: [string, string][] = [
     ['workspace', `${workspace.workspaceId}${workspace.workspaceName ? ` (${cell(workspace.workspaceName)})` : ''}`],
-    ['acting as', workspace.userId],
+    ['acting as', workspace.you ? `${cell(workspace.you)} (${workspace.userId})` : workspace.userId],
     ['access', workspace.mode],
     ['via', appRoute(workspace)],
     ['scopes', workspace.grantedScopes.join(', ')],
+    // Whether Slack gives this workspace's people with their emails (`users:read.email`): off until it signs in again.
+    ['emails', workspace.emails ? 'on' : 'off'],
     ['connected', workspace.createdAt],
   ];
   if (workspace.oauthClientId) {
@@ -136,9 +140,10 @@ export function renderConnected(
     ? `${cell(workspace.workspaceName)} (${workspace.workspaceId})`
     : workspace.workspaceId;
   return [
-    `${paint(color, 'green', '✓')} ${reauth ? 'Re-authorised' : 'Connected'} "${workspace.alias}" — ${what}, as ${workspace.userId}.`,
+    `${paint(color, 'green', '✓')} ${reauth ? 'Re-authorised' : 'Connected'} "${workspace.alias}" — ${what}, as ${workspace.you ? `${cell(workspace.you)} (${workspace.userId})` : workspace.userId}.`,
     '',
     renderWorkspace(workspace, color),
+    ...(workspace.emailsReason ? ['', noEmailsSentence(workspace, handoffs)] : []),
     ...(workspace.committedBeforeAbort ? ['', 'The sign-in was saved before the interrupt took effect.'] : []),
     '',
     paint(
@@ -152,6 +157,42 @@ export function renderConnected(
       ),
     ),
   ].join('\n');
+}
+
+/**
+ * Why a sign-in came back without people's emails, and what brings them (Discover people design §4). The sign-in is
+ * saved either way: the workspace reads and posts as before.
+ *
+ * - A person's own app: Slack grants only what the app declares, so its manifest is saved with the scope first — on that
+ *   app's own page, from `manifest --workspace`, or `app update` with a configuration token — then it signs in again.
+ *   Both build the manifest for that workspace's app as it is: PKCE on for an app that signs in with PKCE, and off for
+ *   one that signs in with its client secret, whose sign-in brings back the app's bot token only while PKCE stays off.
+ *   The sign-in again goes the same way it always does, with the client secret this machine keeps for that app.
+ * - An organisation's app: its administrator adds the scope once, for everyone; then it signs in again. Nothing to edit
+ *   here.
+ */
+function noEmailsSentence(workspace: WorkspaceView, handoffs: CliHandoffs): string {
+  const mode = workspace.mode === 'send' ? 'send' : 'read';
+  const again = handoffs.own(['workspace', 'reauth', workspace.alias]);
+  if (workspace.emailsReason === 'ORGANISATION_APP') {
+    return handoffsSentence(
+      [again],
+      ([reauth]) =>
+        `Slack gave no emails: the organisation's app does not ask for them yet. Its administrator adds users:read.email to it once, for everyone; then sign in again with ${reauth}.`,
+      "Slack gave no emails: the organisation's app does not ask for them yet. Its administrator adds users:read.email to it once, for everyone; then sign in again with slack_workspace_reauth from a chat.",
+    );
+  }
+  const page = workspace.appId ? appManifestUrl(workspace.appId) : 'https://api.slack.com/apps';
+  return handoffsSentence(
+    [
+      handoffs.own(['manifest', '--workspace', workspace.alias, '--mode', mode]),
+      handoffs.own(['app', 'update', workspace.alias, '--mode', mode]),
+      again,
+    ],
+    ([manifest, update, reauth]) =>
+      `Slack gave no emails: the app's manifest does not ask for users:read.email yet. Replace it at ${page} with ${manifest}, and save (or run ${update} with an app configuration token); then sign in again with ${reauth}.`,
+    `Slack gave no emails: the app's manifest does not ask for users:read.email yet. Replace it at ${page} with the manifest slack_manifest prints for this workspace, and save; then sign in again with slack_workspace_reauth from a chat.`,
+  );
 }
 
 /**
@@ -458,7 +499,8 @@ export function renderAppUpdateNeeded(result: AppUpdateNeeded, color: boolean, h
       handoffs,
     ),
     '',
-    renderManifest('send', manifest.redirectUrl).trimEnd(),
+    // As the operation built it: PKCE off for a workspace that signs in with its app's client secret (`appManifestFor`).
+    renderManifest('send', manifest.redirectUrl, { pkce: manifest.manifest.oauth_config.pkce_enabled }).trimEnd(),
     '',
     ...(result.terminalAlternative === null
       ? []
@@ -507,6 +549,7 @@ export function renderManifestHelp(
   portChosen = false,
 ): string {
   const { workspace, manifestUrl } = target ?? { workspace: null, manifestUrl: null };
+  const named = workspace === null ? [] : ['--workspace', workspace];
   /*
    * For a workspace already connected, the app to change is the one it signed in through — so the steps are to edit
    * that app, never to create one. A new app is a new installation, and the workspace would go on behaving exactly as
@@ -555,7 +598,8 @@ export function renderManifestHelp(
           color,
           'dim',
           handoffsSentence(
-            [handoffs.own(['manifest', '--mode', 'send', '--port', String(port)])],
+            // For a connected workspace, named: the manifest of its app as it is, PKCE and all (`appManifestFor`).
+            [handoffs.own(['manifest', ...named, '--mode', 'send', '--port', String(port)])],
             ([send]) =>
               `This app can read, search and draft, and Slack itself refuses it any post. For one that can post after your approval, print ${send} — and for a workspace already connected, update this same app with it first: a token can only be granted what its app offers.`,
             'This app can read, search and draft, and Slack itself refuses it any post. For one that can post after your approval, slack_manifest prints it for send — and for a workspace already connected, update this same app with it first: a token can only be granted what its app offers.',
@@ -566,7 +610,7 @@ export function renderManifestHelp(
           'dim',
           handoffsSentence(
             [
-              handoffs.own(['manifest', '--mode', 'read', '--port', String(port)]),
+              handoffs.own(['manifest', ...named, '--mode', 'read', '--port', String(port)]),
               handoffs.own([
                 'workspace',
                 'mode',
@@ -826,6 +870,61 @@ export function renderPeople(result: PeopleResult, color: boolean): string {
     );
   }
   if (!result.complete) lines.push('', paint(color, 'dim', 'More remain.'));
+  return lines.join('\n');
+}
+
+/** Discover people's batch of a workspace: who, in how many conversations, and when last; then how far it got. */
+export function renderConversationPeople(result: ConversationPeopleResult, color: boolean): string {
+  const unwrapped = (name: string | null): string =>
+    name === null
+      ? ''
+      : (/^<untrusted-content[^>\n]*>\n([\s\S]*)\n<\/untrusted-content[^>]*>$/.exec(name)?.[1] ?? name);
+  const lines = [paint(color, 'bold', `${'NAME'.padEnd(28)} ${'EMAIL'.padEnd(32)} CONVERSATIONS`)];
+  for (const person of result.people) {
+    const name = unwrapped(person.displayName) || unwrapped(person.realName) || person.userId;
+    lines.push(`${cell(name, 28).padEnd(28)} ${cell(person.email ?? '—', 32).padEnd(32)} ${person.conversations}`);
+  }
+  const left = result.leftOut;
+  lines.push(
+    '',
+    paint(
+      color,
+      'dim',
+      `${result.conversations} conversations read of ${result.of}; left out: ${left.bots} bots, ${left.deleted} deactivated, ${left.strangers} from elsewhere, ${left.bigChannels} big channels, ${left.quiet} quiet.`,
+    ),
+  );
+  if (!result.emails) lines.push(paint(color, 'dim', 'No emails: this workspace has not granted them. Sign in again.'));
+  if (result.cursor !== null) lines.push(paint(color, 'dim', `More: --cursor ${result.cursor}`));
+  return lines.join('\n');
+}
+
+/** Discover workflows' batch of a workspace: each message of yours with what it answered, then how far it got. */
+export function renderYourThreads(result: YourThreadsResult, color: boolean): string {
+  const unwrapped = (text: string | null): string =>
+    text === null
+      ? ''
+      : (/^<untrusted-content[^>\n]*>\n([\s\S]*)\n<\/untrusted-content[^>]*>$/.exec(text)?.[1] ?? text);
+  const lines = [paint(color, 'bold', `${'WHERE'.padEnd(24)} ${'ANSWERED'.padEnd(40)} YOURS`)];
+  for (const item of result.items) {
+    const where = unwrapped(item.conversation.name) || item.conversation.kind;
+    const answered =
+      item.answered === null
+        ? '—'
+        : `${unwrapped(item.answered.author.name) || item.answered.author.id}: ${unwrapped(item.answered.text)}`;
+    lines.push(
+      `${cell(where, 24).padEnd(24)} ${cell(answered, 40).padEnd(40)} ${cell(unwrapped(item.yours.text), 40)}`,
+    );
+  }
+  lines.push(
+    '',
+    paint(
+      color,
+      'dim',
+      `${result.items.length} of your messages in ${result.conversations} conversations; ${result.read} read of about ${result.total}.`,
+    ),
+  );
+  if (!result.complete) lines.push(paint(color, 'dim', 'Stopped at the most a span is read for.'));
+  if (result.cursor !== null) lines.push(paint(color, 'dim', `More: --cursor ${result.cursor}`));
   return lines.join('\n');
 }
 

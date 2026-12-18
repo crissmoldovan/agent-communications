@@ -27,9 +27,10 @@ import {
 } from '../auth/authorize.ts';
 import { BUNDLE_VERSION, serialiseBundle, type TokenBundle } from '../auth/bundle.ts';
 import type { SlackFlow } from '../auth/flow.ts';
-import type { InstallMode } from '../manifest.ts';
+import { EMAIL_SCOPE, type InstallMode } from '../manifest.ts';
 import { OUTWARD_SCOPES } from './mode.ts';
 import type { PendingRevocationResult } from './revocations.ts';
+import { signedInNameOf } from './you.ts';
 
 /**
  * Connecting, inspecting and disconnecting workspaces.
@@ -51,6 +52,8 @@ export type SlackAccount = AccountConfig & {
    * revised): every renewal of its tokens sends the secret, as Slack's rotation requires of a confidential client.
    */
   clientSecretRef?: string | undefined;
+  /** The signed-in person's Slack name, as Slack gave it at connect or at `doctor` (`you.ts`). Never a setting. */
+  you?: string | undefined;
 };
 
 /** The secret store reference of the app's client secret, for an account that signs in with it. */
@@ -64,6 +67,14 @@ export function botUserIdOf(account: AccountConfig): string | undefined {
   return slackBotUserIdOf(account);
 }
 
+/** Why a sign-in came back without people's emails, by the kind of app it went through (`WorkspaceView.emailsReason`). */
+export type EmailsReason = 'APP_NOT_UPDATED' | 'ORGANISATION_APP';
+
+/** Whether a grant gives people's emails: it holds `users:read.email`. */
+export function emailsGranted(scopes: readonly string[] | undefined): boolean {
+  return (scopes ?? []).includes(EMAIL_SCOPE);
+}
+
 export interface WorkspaceView {
   readonly alias: string;
   readonly accountId: string;
@@ -71,8 +82,26 @@ export interface WorkspaceView {
   /** Workspace-controlled, so enveloped before it is returned. */
   readonly workspaceName?: string | undefined;
   readonly userId: string;
+  /**
+   * The signed-in person's Slack name — display name, else real name, else username — read at connect and refreshed
+   * by `doctor` (account names design §3). Text they can edit, so neutralised as the workspace's name is. Absent when
+   * Slack would not say.
+   */
+  readonly you?: string | undefined;
   readonly mode: string;
   readonly grantedScopes: readonly string[];
+  /**
+   * Whether Slack gives this workspace's people with their emails: its recorded grant holds `users:read.email`
+   * (`EMAIL_SCOPE`). False for a workspace signed in before the manifest asked for it, until it signs in again — it
+   * reads and posts as before (Discover people design §4).
+   */
+  readonly emails: boolean;
+  /**
+   * Only on a sign-in's finish, and only when {@link emails} is false: why Slack granted none, by the account's kind.
+   * `APP_NOT_UPDATED` for a person's own app, whose manifest has to be saved with the scope first;
+   * `ORGANISATION_APP` for an organisation profile's app, which its administrator updates once for everyone.
+   */
+  readonly emailsReason?: EmailsReason | undefined;
   readonly oauthClientId?: string | undefined;
   readonly appId?: string | undefined;
   readonly organisation?: string | undefined;
@@ -103,14 +132,17 @@ export interface WorkspaceView {
  * already covers.
  */
 export function viewOf(alias: string, account: AccountConfig, profileLabel?: string): WorkspaceView {
+  const you = signedInNameOf(account);
   return {
     alias,
     accountId: account.id,
     workspaceId: account.workspace,
     ...(account.workspaceName ? { workspaceName: neutralise(account.workspaceName).text } : {}),
     userId: account.userId,
+    ...(you === undefined ? {} : { you: neutralise(you).text }),
     mode: account.mode ?? account.tier,
     grantedScopes: [...account.grantedScopes].sort(),
+    emails: emailsGranted(account.grantedScopes),
     ...(account.oauthClientId ? { oauthClientId: account.oauthClientId } : {}),
     ...(account.appId ? { appId: account.appId } : {}),
     ...(account.organisation ? { organisation: account.organisation } : {}),
@@ -187,6 +219,31 @@ export function checkAliasFree(config: Config, alias: string, handoffs: CliHando
     });
   }
   throw check.error;
+}
+
+/**
+ * The words, after the program, of the command that prints the send manifest a sign-in's app needs — for a refusal that
+ * tells the person to update that app.
+ *
+ * - A renewal names the workspace (`manifest --workspace <name>`), so the manifest is that app's as it is: its port, its
+ *   page, and PKCE off when it signs in with its client secret (`appManifestFor`).
+ * - A new workspace's app is named by the sign-in's port, with `--with-client-secret` when the sign-in used the app's
+ *   client secret: its app never turned PKCE on, and a manifest with it on would turn it on for good — Slack never turns
+ *   it off again — after which its sign-in could never bring back the app's bot token.
+ */
+export function sendManifestWords(
+  flow: Pick<SlackFlow, 'alias' | 'port' | 'expect' | 'clientSecretRef'>,
+  alias: string = flow.alias,
+): string[] {
+  if (flow.expect) return ['manifest', '--workspace', alias, '--mode', 'send', '--port', String(flow.port)];
+  return [
+    'manifest',
+    '--mode',
+    'send',
+    '--port',
+    String(flow.port),
+    ...(flow.clientSecretRef === undefined ? [] : ['--with-client-secret']),
+  ];
 }
 
 /**
@@ -289,12 +346,13 @@ export function validateExchange(options: {
           hint: existing
             ? `Nothing was saved, and "${alias}" is as it was. ${updateTheApp(alias, flow.port, handoffs)} Then sign in again.`
             : `Nothing was saved. ${handoffSentence(
-                handoffs.own(['manifest', '--mode', 'send', '--port', String(flow.port)]),
+                handoffs.own(sendManifestWords(flow)),
                 (command) =>
                   `Update the app first: paste ${command} on its App Manifest page at https://api.slack.com/apps, and save.`,
                 {
-                  instead:
-                    'Update the app first: paste the manifest slack_manifest prints for send on its App Manifest page at https://api.slack.com/apps, and save.',
+                  instead: `Update the app first: paste the manifest slack_manifest prints for send${
+                    flow.clientSecretRef === undefined ? '' : ', with pkce false'
+                  } on its App Manifest page at https://api.slack.com/apps, and save.`,
                 },
               )} Then connect it again.`,
           details: { missing },
@@ -306,7 +364,9 @@ export function validateExchange(options: {
     });
   }
   // A client-secret sign-in asked for the bot scopes: a send one must come back with the bot token (S1, revised).
-  if (flow.clientSecretRef !== undefined) requireBotForSend(token, mode, handoffs);
+  if (flow.clientSecretRef !== undefined) {
+    requireBotForSend(token, mode, handoffs, sendManifestWords(flow, existing?.alias));
+  }
 
   if (extra.length > 0) {
     /*
@@ -329,9 +389,19 @@ export function validateExchange(options: {
     }
     throw new CommsError('CONFIG', `Slack granted more than "${mode}" asks for: ${extra.join(', ')}`, {
       hint: `The app requests more than this mode allows. ${handoffSentence(
-        handoffs.own(['manifest', '--mode', mode]),
+        // A new app, as the one it replaces signed in: with its client secret, PKCE off.
+        handoffs.own([
+          'manifest',
+          '--mode',
+          mode,
+          ...(flow.clientSecretRef === undefined ? [] : ['--with-client-secret']),
+        ]),
         (command) => `Re-create it from ${command}.`,
-        { instead: `Re-create it from the manifest slack_manifest prints for ${mode}.` },
+        {
+          instead: `Re-create it from the manifest slack_manifest prints for ${mode}${
+            flow.clientSecretRef === undefined ? '' : ', with pkce false'
+          }.`,
+        },
       )}`,
     });
   }
@@ -563,14 +633,6 @@ export function clientSecretRefFor(appId: string): string {
   return `slack/client-secret/${appId}`;
 }
 
-/**
- * Where a first sign-in keeps the secret until Slack has said which app it is: by the Client ID it was started with,
- * which names the same app. Moved under the app's id once the sign-in is saved, and deleted when its flow ends.
- */
-export function pendingClientSecretRefFor(clientId: string): string {
-  return `slack/client-secret/pending/${clientId}`;
-}
-
 /** The bot token, as one value the refresh machinery can renew: the user token's shape (S1). */
 export function botBundleFrom(
   bot: ExchangedBot,
@@ -613,6 +675,8 @@ export function accountFrom(options: {
   provenance?: { organisation: string; profileApp: 'read' | 'send' } | undefined;
   /** Where the app's client secret is, for an account that signs in with it (S1, revised). */
   clientSecretRef?: string | undefined;
+  /** The signed-in person's Slack name, when Slack gave it (`readSignedInName`). */
+  you?: string | undefined;
 }): AccountConfig {
   const { token, mode, flow, accountId, now } = options;
   return {
@@ -633,6 +697,7 @@ export function accountFrom(options: {
     // The bot user the send app posts as (S1); its token is stored apart, under `botSecretRefFor`.
     ...(mode === 'send' && token.bot ? { botUserId: token.bot.userId } : {}),
     ...(options.clientSecretRef === undefined ? {} : { clientSecretRef: options.clientSecretRef }),
+    ...(options.you === undefined ? {} : { you: options.you }),
   } as SlackAccount;
 }
 

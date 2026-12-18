@@ -8,6 +8,7 @@ import {
   type ApprovalRecord,
   type PreparedStanding,
   resolveName,
+  SLACK_USER_ID,
   withActivity,
 } from '@agentcomms/core';
 import type { SlackDraftFile } from './compose/files.ts';
@@ -103,7 +104,11 @@ export async function recordSlack<T>(
 
 // ── Reads ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** Who posted a message, by the name Slack shows for them — or the app's — and their id when there is no name. */
+/**
+ * Who posted a message, by the name Slack shows for them — or the app's — and their id when there is no name. A person's
+ * user id is kept beside it when it is one (`SLACK_USER_ID`): an id, never words, by which Discover people names them as
+ * Search does (design 2026-11-20 §3).
+ */
 function posterOf(row: ReadRow): ActivitySender | undefined {
   const name =
     row.author?.displayName?.text ??
@@ -111,7 +116,10 @@ function posterOf(row: ReadRow): ActivitySender | undefined {
     row.message.attribution.appName?.text ??
     row.message.userId ??
     row.message.botId;
-  return name === undefined || name === '' ? undefined : { name };
+  const userId =
+    row.message.userId !== undefined && SLACK_USER_ID.test(row.message.userId) ? row.message.userId : undefined;
+  if (name === undefined || name === '') return userId === undefined ? undefined : { userId };
+  return { name, ...(userId === undefined ? {} : { userId }) };
 }
 
 /** One message read: its ts, who posted it and where — never what it says. */
@@ -166,6 +174,36 @@ export function describeSearch(result: SearchResult): ActivityDetail {
 /** The people listed, by their ids: a list of members is not anybody's message, so no name is kept. */
 export function describePeople(result: PeopleResult): ActivityDetail {
   return { count: result.people.length, items: result.people.map((person) => ({ id: person.id })) };
+}
+
+/**
+ * A batch of Discover people's Slack read (design 2026-11-20 §3): how many conversations it read and how many people
+ * it found, and nothing else — no item, no id, no name. Who a workspace's account talks with is the person's view, and a
+ * line any other read could show would hand it on.
+ */
+export function describeConversationPeople(result: {
+  readonly conversations: number;
+  readonly people: readonly unknown[];
+}): ActivityDetail {
+  return {
+    count: result.people.length,
+    counts: { conversations: result.conversations, people: result.people.length },
+  };
+}
+
+/**
+ * A batch of Discover workflows' Slack read (design 2026-11-22 §4, §8): how many of your messages it read and how many
+ * conversations they were in, and nothing else — no item, no id, no name, no word. What the person wrote, in bulk, is
+ * their view, and a line any other read could show would hand it on.
+ */
+export function describeYourThreads(result: {
+  readonly items: readonly unknown[];
+  readonly conversations: number;
+}): ActivityDetail {
+  return {
+    count: result.items.length,
+    counts: { messages: result.items.length, conversations: result.conversations },
+  };
 }
 
 export function describeFiles(result: FilesResult): ActivityDetail {

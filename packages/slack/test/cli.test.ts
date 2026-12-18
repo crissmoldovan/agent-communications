@@ -1133,7 +1133,7 @@ test('--finish takes no --approval: it is refused, and the sign-in is left to be
     '--port',
     String(port),
   ]);
-  const later = (await gatedChange(harness.core, updateLevelChange(harness.core, 'never'), {
+  const later = (await gatedChange(harness.core, updateLevelChange(harness.core, 'never', { env: harness.env }), {
     channel: 'slack',
     surface: 'cli',
   })) as {
@@ -1807,8 +1807,8 @@ test('the identify scope Slack adds to every user token is not reported as drift
     .json<Envelope<{ checks: { id: string; status: string; detail: string }[] }>>()
     .data?.checks.find((check) => check.id === 'scopes');
   assert.equal(scopes?.status, 'ok', scopes?.detail);
-  // And it says so, rather than calling the filtered eleven "exactly as Slack reports them" when Slack sent twelve.
-  assert.match(scopes?.detail ?? '', /the 11 scopes it asked for/);
+  // And it says so, rather than calling the filtered twelve "exactly as Slack reports them" when Slack sent thirteen.
+  assert.match(scopes?.detail ?? '', /the 12 scopes it asked for/);
   assert.match(scopes?.detail ?? '', /plus identify, which Slack adds to every user token/);
   assert.equal(result.code, EXIT_CODES.OK);
 });

@@ -229,7 +229,16 @@ export async function newHarness(options: FakeGoogleOptions = {}): Promise<Harne
 }
 
 /** Every `agentLabel` path a change to the label settings can loosen (design 2026-10-15-agent-label, L5). */
-const AGENT_LABEL_PATHS = ['agentLabel.word', 'agentLabel.name', 'agentLabel.rules', 'agentLabel.slackIcons'];
+const AGENT_LABEL_PATHS = [
+  'agentLabel.word',
+  'agentLabel.name',
+  'agentLabel.rules',
+  'agentLabel.slackIcons',
+  'agentLabel.icon',
+  'agentLabel.repeatName',
+  'agentLabel.show',
+  'agentLabel.accounts',
+];
 
 /**
  * Sets the person's label settings, `agentLabel`, with the consent a person's change to them carries.

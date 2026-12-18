@@ -1,6 +1,19 @@
 import { lookup } from 'node:dns/promises';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { askToStop, pidOf, signalProcess } from '@agentcomms/core';
+import { throwawayVm } from '../../../../test/helpers/throwaway-vm.mjs';
 import type { ListenerEntry } from '../../src/operations/signin.ts';
+
+/**
+ * Where this test process finds its listeners' stop files: one folder per test process, removed as it exits. A
+ * listener's preload (`exit-with-parent.ts`) writes, in a file named by its own pid, where the stop file the product's
+ * listener watches is; stopping one asks through it, as the product does, and sends no signal.
+ */
+const LISTENER_FOLDER = mkdtempSync(join(tmpdir(), 'agentcomms-slack-listeners-'));
+process.once('exit', () => rmSync(LISTENER_FOLDER, { recursive: true, force: true }));
 
 /**
  * The detached sign-in listener, as the tests start it: the CLI from source, with a guard preloaded that ends it
@@ -18,7 +31,7 @@ export const LISTENER_COMMAND: ListenerEntry = {
     '--experimental-strip-types',
     '--disable-warning=ExperimentalWarning',
     '--import',
-    new URL('./exit-with-parent.ts', import.meta.url).href,
+    `${new URL('./exit-with-parent.ts', import.meta.url).href}?listeners=${encodeURIComponent(LISTENER_FOLDER)}`,
     fileURLToPath(new URL('../../src/cli.ts', import.meta.url)),
   ],
 };
@@ -34,28 +47,41 @@ export function running(pid: number): boolean {
 }
 
 /**
+ * A listener a test started: its pid, when `LISTENER_COMMAND` started it, whose preload said where its stop file is; or
+ * its pid and its flow's stop file (`listenerStopFile`), for one started without the preload.
+ */
+export type StartedListener = number | { readonly pid: number; readonly stopFile: string };
+
+/** Where the listener `pid` said its stop file is, when it is one this test process started. */
+function stopFileOf(pid: number): string | null {
+  try {
+    return readFileSync(join(LISTENER_FOLDER, String(pid)), 'utf8') || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Stops listeners a test started, and returns only once they have actually gone.
  *
- * Waiting is the point: a SIGTERM that has been sent is not a listener that has stopped, and the next test must not
- * start while this one's still holds a port. SIGKILL after five seconds, for one that will not go.
+ * Waiting is the point: a stop asked for is not a listener that has stopped, and the next test must not start while
+ * this one's still holds a port. Each is asked through its flow's stop file, as the product asks it, never by a signal:
+ * the pids come from the flows' files, and on the owner's Mac a pid read from a file is never a signal's target (owner's
+ * rule, 2026-11-27). A process that holds such a pid and is not one of these listeners has no stop file here, and is
+ * left alone. Only on a throwaway VM is one still there after five seconds sent SIGKILL, through core's guarded kill.
  */
-export async function stopListeners(pids: readonly number[]): Promise<void> {
-  for (const pid of pids) {
-    try {
-      process.kill(pid, 'SIGTERM');
-    } catch {
-      // already gone, which is the normal case for a sign-in that was finished
-    }
-  }
+export async function stopListeners(started: readonly StartedListener[]): Promise<void> {
+  const asked = started.flatMap((one) => {
+    const pid = typeof one === 'number' ? one : one.pid;
+    const stopFile = typeof one === 'number' ? stopFileOf(pid) : one.stopFile;
+    return typeof pidOf(pid) === 'number' && stopFile !== null ? [{ pid, stopFile }] : [];
+  });
+  for (const { stopFile } of asked) await askToStop(stopFile);
+  const listeners = asked.map(({ pid }) => pid);
   const deadline = Date.now() + 5_000;
-  while (pids.some(running) && Date.now() < deadline) await new Promise((settle) => setTimeout(settle, 50));
-  for (const pid of pids.filter(running)) {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      // it went between the look and the kill
-    }
-  }
+  while (listeners.some(running) && Date.now() < deadline) await new Promise((settle) => setTimeout(settle, 50));
+  if (!throwawayVm()) return;
+  for (const pid of listeners.filter(running)) signalProcess(pid, 'SIGKILL');
 }
 
 /**

@@ -34,6 +34,11 @@ function base64url(text: string): string {
   return Buffer.from(text, 'utf8').toString('base64url');
 }
 
+/** An ISO time `days` days before now, at the same time of day. */
+function daysAgo(days: number): string {
+  return new Date(Date.now() - days * 86_400_000).toISOString();
+}
+
 /** A message from Sam with a body and one attachment, in thread `t1`. */
 function fromSam(id: string, at: string, subject: string): FakeMessage {
   return {
@@ -78,8 +83,9 @@ async function connected(options: { sendPolicy?: 'chat' | 'confirm' | 'never' } 
         sub: 'sub-1',
         email: 'jo@example.test',
         messages: {
-          m1: fromSam('m1', '2026-10-20T09:00:00Z', 'Invoice March'),
-          m2: fromSam('m2', '2026-10-21T09:00:00Z', 'Re: Invoice March'),
+          // Dated relative to today: follow-ups look back 30 days, so fixed dates stop matching a month later.
+          m1: fromSam('m1', daysAgo(2), 'Invoice March'),
+          m2: fromSam('m2', daysAgo(1), 'Re: Invoice March'),
         },
         attachments: { 'att-m1': BYTES, 'att-m2': BYTES },
         labels: [{ id: 'Label_1', name: 'Clients', type: 'user' }],

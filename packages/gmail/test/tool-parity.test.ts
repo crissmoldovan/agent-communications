@@ -21,6 +21,7 @@ import { createDraft, getDraft, updateDraft } from '../src/operations/drafts.ts'
 import { inboxPolicy, orphanedSecretsPath } from '../src/operations/inboxes.ts';
 import { modify } from '../src/operations/organise.ts';
 import { prepareSend } from '../src/operations/send.ts';
+import { stopRegisteredListeners } from './support/detached-listeners.ts';
 import { assertNoBareCommand, GMAIL_SOURCE_CLI, gmailInline } from './support/handoffs.ts';
 import {
   type Harness,
@@ -60,7 +61,7 @@ afterEach(async () => {
     const context = new GmailContext({ core: harness.core, env: harness.env });
     try {
       const flow = await context.flows.get(flowId);
-      if (flow.listenerPid) process.kill(flow.listenerPid, 'SIGTERM');
+      if (flow.listenerPid) await stopRegisteredListeners([{ pid: flow.listenerPid, flowId }]);
       await context.flows.discard(flowId);
     } catch {
       // Finished, or gone already: nothing left to stop.

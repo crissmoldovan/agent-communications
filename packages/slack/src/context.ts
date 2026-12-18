@@ -22,6 +22,7 @@ import { SLACK_ORIGIN } from './api/methods.ts';
 import { type FlowStore, openFlowStore } from './auth/flow.ts';
 import type { PersistPolicy } from './auth/refresh.ts';
 import { SLACK_CALLER } from './caller.ts';
+import { readSignedInName, type SignedInNameReader } from './operations/you.ts';
 
 /**
  * What every Slack operation needs, assembled once.
@@ -85,6 +86,13 @@ export interface SlackContextOptions {
    * a function, since the server learns it only once a client has connected. The command line has none.
    */
   clientInfo?: (() => ClientInfo | undefined) | undefined;
+  /**
+   * Reads the signed-in person's Slack name with their token (`users.info`, account names design §3), at connect and at
+   * `doctor`; `null` reads none. Left out, it is Slack's own, through the guard — unless the token exchange or the Web
+   * API's fetch was injected: a context with a stand-in Slack reads no name unless it is given this too, so nothing a
+   * test runs reaches Slack for it, and no test that counts what Slack is asked is asked one more thing.
+   */
+  signedInName?: SignedInNameReader | null | undefined;
 }
 
 /**
@@ -166,6 +174,8 @@ export class SlackContext {
   readonly standingPause: StandingPause;
   /** What the MCP client said it is, for the activity log; undefined at the command line. */
   readonly clientInfo: (() => ClientInfo | undefined) | undefined;
+  /** Reads the signed-in person's Slack name, or undefined when this context reads none (`signedInName` above). */
+  readonly signedInName: SignedInNameReader | undefined;
 
   constructor(options: SlackContextOptions = {}) {
     this.env = options.env ?? process.env;
@@ -183,14 +193,26 @@ export class SlackContext {
     this.platform = options.platform ?? process.platform;
     this.surface = options.surface ?? 'cli';
     this.cwd = options.cwd ?? process.cwd();
-    // Made now, so a core without this package's caller is refused where the context is made, not at a refusal.
-    this.flows = openFlowStore(this.core.paths.stateDir, this.now, this.handoffs);
+    // Made now, so a core without this package's caller is refused where the context is made, not at a refusal. A flow
+    // discarded takes with it the client secret a person typed for it, from the store this configuration chose.
+    this.flows = openFlowStore(this.core.paths.stateDir, this.now, this.handoffs, {
+      forget: async (ref) => {
+        await (await this.secrets()).delete(ref);
+      },
+    });
     this.exchange = options.exchange ?? postExchange;
     this.fetch = options.fetch;
     this.slackBaseUrl = options.slackBaseUrl;
     this.persist = options.persist;
     this.standingPause = options.standingPause ?? standingPause();
     this.clientInfo = options.clientInfo;
+    this.signedInName =
+      options.signedInName !== undefined
+        ? (options.signedInName ?? undefined)
+        : options.exchange === undefined && options.fetch === undefined
+          ? ({ token, userId, scopes, signal }) =>
+              readSignedInName({ token, signal, baseUrl: options.slackBaseUrl }, userId, scopes)
+          : undefined;
     // The platform's own notifier unless one is given, as `sendPacing` is core's unless a test injects one (S10).
     this.notify =
       options.notify === null

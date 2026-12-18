@@ -23,10 +23,22 @@ import type { TakenResult, TakeResult } from '../operations/take.ts';
 const show = (value: unknown): string => escapeForDisplay(value === null || value === undefined ? '—' : String(value));
 
 export function renderAccount(view: AccountView, color: boolean): string {
+  return accountLines(view, view.domains, color);
+}
+
+/** An account's lines, with the sending domains it keeps when there are some to say. */
+function accountLines(
+  view: Omit<AccountView, 'domains'>,
+  sending: readonly string[] | undefined,
+  color: boolean,
+): string {
   return [
     paint(color, 'bold', view.name),
     `  id          ${view.id}`,
     `  key         ${view.key === 'full_access' ? 'full access' : 'sending only'}${view.domainLock ? ` (declared: ${view.domainLock})` : ''}`,
+    ...(sending === undefined
+      ? []
+      : [`  sends from  ${sending.length > 0 ? sending.map(show).join(', ') : 'no verified domain yet'}`]),
     `  mode        ${view.mode}${view.canSend ? '' : ' — cannot send'}`,
     `  send policy ${view.sendPolicy}${view.sendPolicyFrom === 'default' ? ' (the machine default)' : ''}`,
     `  ${view.guarantee}`,
@@ -50,7 +62,7 @@ export function renderAdded(view: AddedAccount, color: boolean): string {
   const domains = view.domains.map((domain) => `  ${show(domain.name)}  ${show(domain.status)}`);
   return [
     paint(color, 'green', `Connected ${view.name}.`),
-    renderAccount(view, color),
+    accountLines(view, undefined, color),
     ...(domains.length > 0 ? ['Domains:', ...domains] : []),
   ].join('\n');
 }

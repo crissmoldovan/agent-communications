@@ -4,7 +4,7 @@ import type { CommsError } from '@agentcomms/core';
 import { buildAuthorizeUrl, readCallback, readExchange, redirectUrlFor, scopeMismatch } from '../src/auth/authorize.ts';
 import { sameState } from '../src/auth/pkce.ts';
 import { scopesForMode } from '../src/manifest.ts';
-import { assertNoBareCommand, slackHandoffs, slackInlineToFill, TEST_PATHS } from './support/handoffs.ts';
+import { assertNoBareCommand, slackHandoffs, slackInline, slackInlineToFill, TEST_PATHS } from './support/handoffs.ts';
 
 /** Slack's own commands, located from this checkout, for the refusals that name one. */
 const HANDOFFS = slackHandoffs();
@@ -250,6 +250,47 @@ test('a reply with no user token, or the wrong type, is refused', () => {
 test('a failure from Slack keeps its reason', () => {
   assert.throws(() => readExchange({ ok: false, error: 'invalid_code' }, HANDOFFS), /invalid_code/);
   assert.throws(() => readExchange(undefined, HANDOFFS), /no reason given/);
+});
+
+test('a refusal says what fits the way it signed in: the client secret typed again, or PKCE', () => {
+  const again = ['workspace', 'reauth', 'acme', '--mode', 'read', '--with-client-secret'];
+  for (const error of ['bad_client_secret', 'invalid_client']) {
+    assert.throws(
+      () => readExchange({ ok: false, error }, HANDOFFS, 'read', { auth: 'client-secret', again }),
+      (refusal: CommsError) => {
+        assert.equal(refusal.code, 'AUTH_REQUIRED');
+        assert.match(refusal.message, new RegExp(error));
+        assert.doesNotMatch(refusal.hint ?? '', /PKCE/i, error);
+        assert.match(refusal.hint ?? '', /client secret/, error);
+        assert.ok(refusal.hint?.includes(slackInline(TEST_PATHS, again)), `${error}: ${refusal.hint}`);
+        assertNoBareCommand(refusal.hint ?? '');
+        assert.deepEqual(refusal.details, { slackError: error });
+        return true;
+      },
+    );
+  }
+  // With no command to name, it still says how: the same sign-in again, the secret typed when asked.
+  assert.throws(
+    () => readExchange({ ok: false, error: 'bad_client_secret' }, HANDOFFS, 'read', { auth: 'client-secret' }),
+    (refusal: CommsError) => {
+      assert.doesNotMatch(refusal.hint ?? '', /PKCE/i);
+      assert.match(refusal.hint ?? '', /--with-client-secret/);
+      return true;
+    },
+  );
+  // A PKCE sign-in's hint is as it was, word for word, whether it says how it signed in or not.
+  const pkce =
+    'Check the app at https://api.slack.com/apps: its redirect URL must match the one this used exactly, ' +
+    'and it must be allowed to sign in without a client secret (PKCE).';
+  for (const options of [{}, { auth: 'pkce' as const }]) {
+    assert.throws(
+      () => readExchange({ ok: false, error: 'invalid_client' }, HANDOFFS, 'read', options),
+      (refusal: CommsError) => {
+        assert.equal(refusal.hint, pkce);
+        return true;
+      },
+    );
+  }
 });
 
 test('a reply that does not name the workspace is refused', () => {

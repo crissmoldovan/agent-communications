@@ -55,6 +55,12 @@ export interface ResendAccount extends AccountConfig {
   mode: Mode;
   /** For a `sending_access` key: the one domain the person said it is restricted to. Declared, not detected. */
   domainLock?: string | undefined;
+  /**
+   * For a `full_access` key: the team's verified sending domains, as Resend listed them when the account was added, or at
+   * its last `doctor` (account names design §3, A5). Detected, never a setting; absent for a sending-only key, which cannot
+   * list them, and for an account added before this was kept until its next `doctor`.
+   */
+  domains?: string[] | undefined;
 }
 
 export interface NamedAccount {
@@ -72,6 +78,29 @@ export function newResendAccountId(): string {
 }
 
 const DOMAIN = /^[a-z0-9.-]+\.[a-z]{2,}$/;
+
+/** The most sending domains an account keeps: a team with more is shown by its first ones and a count. */
+const DOMAINS_KEPT = 50;
+
+/**
+ * The verified sending domains among what Resend listed, as an account keeps them: verified, with sending not switched
+ * off, lowercase, each one a domain name, none twice, at most fifty. A name that is not a domain is left out, never kept
+ * as Resend wrote it.
+ */
+export function verifiedDomains(listed: readonly { name: string; status: string; sending?: unknown }[]): string[] {
+  const names = listed
+    .filter((domain) => domain.status === 'verified' && domain.sending !== 'disabled')
+    .map((domain) => domain.name.trim().toLowerCase())
+    .filter((name) => DOMAIN.test(name));
+  return [...new Set(names)].slice(0, DOMAINS_KEPT);
+}
+
+/** The sending domains an account keeps, when it keeps a list that can be read; undefined otherwise. */
+export function domainsOf(account: ResendAccount): string[] | undefined {
+  const kept = (account as { domains?: unknown }).domains;
+  if (!Array.isArray(kept) || !kept.every((name) => typeof name === 'string' && DOMAIN.test(name))) return undefined;
+  return [...kept];
+}
 
 /** What the key itself can do, as it was detected when the account was added: recorded in `grantedScopes`. */
 export function keyPermissionOf(account: Pick<AccountConfig, 'grantedScopes'>): KeyPermission {

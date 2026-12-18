@@ -45,6 +45,13 @@ const USERS: Record<string, Record<string, unknown>> = {
   U3: { id: 'U3', name: 'ana', profile: { display_name: 'Ana' } },
 };
 
+/** Someone `users.info` knows who is not in the workspace's list `people` reads. */
+const MIRA = { id: 'U0MIRA01', name: 'mira', profile: { display_name: 'Mira' } };
+
+/** A read of #design: Mira's message, and one an app posted (discover people design 2026-11-20 §3). */
+const MIRA_TS = '1700000007.000100';
+const APP_TS = '1700000008.000100';
+
 const FILE = {
   id: 'F0AAA1',
   name: 'plan.pdf',
@@ -71,6 +78,22 @@ function script(): Script {
         : { ok: true, channel: { id: 'C1', name: 'eng', num_members: 4, is_member: true } },
     'conversations.history': (params) => {
       if (params.get('channel') === 'C404') return { ok: false, error: 'channel_not_found' };
+      if (params.get('channel') === 'C2') {
+        return {
+          ok: true,
+          messages: [
+            { type: 'message', user: 'U0MIRA01', text: BODY, ts: MIRA_TS },
+            {
+              type: 'message',
+              subtype: 'bot_message',
+              bot_id: 'B0DEPLOY1',
+              username: 'Deploys',
+              text: BODY,
+              ts: APP_TS,
+            },
+          ],
+        };
+      }
       // The edit and the deletion read this account's message at its ts; a read gets David's.
       if (params.get('latest') === OWN_TS) {
         return { ok: true, messages: [{ type: 'message', user: 'U0001', text: OWN_WORDS, ts: OWN_TS }] };
@@ -92,7 +115,10 @@ function script(): Script {
         matches: [{ ts: THEIRS, user: 'U2', text: BODY, channel: { id: 'C1', name: 'eng' } }],
       },
     }),
-    'users.info': (params) => ({ ok: true, user: USERS[params.get('user') ?? ''] ?? { id: params.get('user') } }),
+    'users.info': (params) => ({
+      ok: true,
+      user: params.get('user') === MIRA.id ? MIRA : (USERS[params.get('user') ?? ''] ?? { id: params.get('user') }),
+    }),
     'users.list': () => ({ ok: true, members: Object.values(USERS) }),
     'files.list': () => ({ ok: true, files: [FILE], paging: { page: 1, pages: 1 } }),
     'files.info': () => ({ ok: true, file: FILE }),
@@ -357,6 +383,31 @@ test('every read records one line on each surface: message ids, the room by name
     assert.deepEqual(line.session.client, { name: 'activity-test-client', version: '9.8.7' });
     assert.equal(command.lines[0]?.session.client, undefined, 'a command line has no client');
   }
+});
+
+test('a read keeps a poster’s Slack user id beside their name when it is one: an id, never words', async (t) => {
+  const w = await world();
+  const call = await connect(w, t);
+  const command = await w.added(() => cli(w, ['--json', 'read', 'C2', '--workspace', 'acme']));
+  assert.equal(command.result.code, EXIT_CODES.OK, command.result.stdout);
+  const tool = await w.added(() => call('slack_read', { workspace: 'acme', channel: 'C2' }));
+  ok(tool.result, 'slack_read');
+  for (const [lines, surface] of [
+    [command.lines, 'cli'],
+    [tool.lines, 'mcp'],
+  ] as const) {
+    const byTs = new Map(items(one(lines, 'slack.read', 'read', 'ok', surface)).map((item) => [item.id, item.from]));
+    assert.deepEqual(byTs.get(MIRA_TS), { name: 'Mira', userId: 'U0MIRA01' });
+    assert.equal(byTs.get(APP_TS)?.userId, undefined, 'an app’s message names no user');
+  }
+  // Read back as Discover people reads the record: the id is there, the words are not.
+  const read = await w.harness.core.activity.peopleLines({
+    since: '2000-01-01T00:00:00.000Z',
+    until: '2100-01-01T00:00:00.000Z',
+  });
+  const mira = read.flatMap((line) => line.items ?? []).find((item) => item.id === MIRA_TS);
+  assert.deepEqual(mira?.from, { name: 'Mira', userId: 'U0MIRA01' });
+  assert.doesNotMatch(JSON.stringify(read), /launch code|design|"conversation"/u);
 });
 
 test('a read that fails is recorded as failed, with why; one of a workspace nobody connected records nothing', async (t) => {

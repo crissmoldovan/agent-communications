@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { listenerStopFile } from '../src/auth/flows.ts';
 import {
   LISTENER_REGISTRY_ENV,
   LISTENER_TEST_FILE_ENV,
@@ -22,20 +23,38 @@ test('the Gmail listener preload registers a spawned oauth-listen process while 
   process.env[LISTENER_TEST_FILE_ENV] = 'test/listener-registry.test.ts';
   process.env[LISTENER_TEST_NAME_ENV] = 'records listener provenance';
   const preload = new URL('./support/detached-listener-preload.ts', import.meta.url).href;
+  const stateDir = join(directory, 'state');
+  const flowId = 'fl_RegistryTestAAAAAAAAAA';
+  const stopFile = listenerStopFile(stateDir, flowId);
+  await mkdir(join(stateDir, 'flows'), { recursive: true });
+  /*
+   * A stand-in for the listener: it ends itself on its flow's stop file, through core's watch, as the product's does,
+   * and has nothing else to do. The registry records where that stop file is, and stopping asks through it.
+   */
+  const standIn = `
+    import { watchForStop } from '@agentcomms/core';
+    const watch = watchForStop({ stopFile: ${JSON.stringify(stopFile)} });
+    const up = setInterval(() => undefined, 1000);
+    await watch.asked;
+    clearInterval(up);
+  `;
   const child = spawn(
     process.execPath,
     [
       '--experimental-strip-types',
+      '--disable-warning=ExperimentalWarning',
       '--import',
       preload,
+      '--input-type=module',
       '--eval',
-      'setInterval(() => undefined, 1000)',
+      standIn,
       'oauth-listen',
-      'flow_registry_test',
+      flowId,
     ],
     {
       env: {
         ...process.env,
+        AGENT_COMMS_STATE_DIR: stateDir,
         [LISTENER_REGISTRY_ENV]: registry,
         [LISTENER_TEST_FILE_ENV]: 'test/listener-registry.test.ts',
         [LISTENER_TEST_NAME_ENV]: 'records listener provenance',
@@ -54,26 +73,17 @@ test('the Gmail listener preload registers a spawned oauth-listen process while 
       [
         {
           pid: child.pid,
-          flowId: 'flow_registry_test',
+          flowId,
           testFile: 'test/listener-registry.test.ts',
           testName: 'records listener provenance',
+          stopFile,
         },
       ],
-      'the preload must record the live listener PID and flow id',
+      'the preload must record the live listener PID, its flow id and its flow’s stop file',
     );
   } finally {
-    await stopRegisteredListeners(
-      child.pid === undefined
-        ? []
-        : [
-            {
-              pid: child.pid,
-              flowId: 'flow_registry_test',
-              testFile: 'test/listener-registry.test.ts',
-              testName: 'records listener provenance',
-            },
-          ],
-    );
+    // By PID and flow only, as the harness names one: the stop file is found in the registry.
+    await stopRegisteredListeners(child.pid === undefined ? [] : [{ pid: child.pid, flowId }]);
     await new Promise<void>((resolve) => {
       if (child.exitCode !== null || child.signalCode !== null) resolve();
       else child.once('exit', () => resolve());

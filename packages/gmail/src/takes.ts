@@ -1,6 +1,9 @@
 import {
+  type Config,
   gateTake,
   handoffSentence,
+  type OtherWorkspaceResult,
+  otherWorkspaceCheck,
   TAKE_ID_PATTERN,
   type TakeCaller,
   type TakeGatePass,
@@ -60,6 +63,23 @@ export async function requireGmailTake(
     caller: await takeCallerOf(context),
     act: { account: resolved.alias, shown: messageId, act, takeWith: takeWithOf(context, resolved.alias, messageId) },
     ...(approvalId === undefined ? {} : { approvalId }),
+  });
+}
+
+/**
+ * The preflight (design 2026-11-06-workspaces WS36): is this session, working on a message of one workspace, about to send
+ * from this mailbox in another? `answered` is the message this send answers, when it is known to answer one.
+ */
+export async function gmailOtherWorkspace(
+  context: GmailContext,
+  resolved: ResolvedInbox,
+  config: Config,
+  answered: string | undefined,
+): Promise<OtherWorkspaceResult> {
+  return otherWorkspaceCheck(context.core.takes, config, {
+    caller: await takeCallerOf(context),
+    sendAccountId: resolved.inbox.id,
+    answers: answered === undefined ? null : { channel: 'gmail', accountId: resolved.inbox.id, id: answered },
   });
 }
 

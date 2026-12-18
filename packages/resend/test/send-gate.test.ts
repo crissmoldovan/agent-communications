@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
-import { afterEach, test } from 'node:test';
+import { afterEach, type TestContext, test } from 'node:test';
 import { asV2, CommsError, newInboxId, stateOf, waitForApproval } from '@agentcomms/core';
 import { v1ChangeRecord, v1SendRecord, writeV1Record } from '../../core/test/fixtures/approval-v1-0.13.0.ts';
 import { APPROVAL_TAG } from '../src/api/guard.ts';
@@ -391,6 +393,110 @@ test('a Reply-To at an address read in mail raises the send too: every answer wo
   });
   await plainly('hello@acme.test');
 });
+/**
+ * Runs `swap` once, the moment `path` is opened or read by its name — after the folder check admitted it, before its
+ * bytes are taken. What a test does there is what something racing the read could do.
+ */
+function beforeOpening(t: TestContext, path: string, swap: () => void): void {
+  let done = false;
+  const once = (given: unknown): void => {
+    if (done || String(given) !== path) return;
+    done = true;
+    swap();
+  };
+  const open = fs.open;
+  const readFile = fs.readFile;
+  t.mock.method(fs, 'open', async (...args: Parameters<typeof open>) => {
+    once(args[0]);
+    return open(...args);
+  });
+  t.mock.method(fs, 'readFile', async (...args: Parameters<typeof readFile>) => {
+    once(args[0]);
+    return readFile(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+}
+
+/** Makes a link, or says it cannot here: Windows without the right to make one refuses. */
+function linked(make: () => void, undo: () => void): boolean {
+  try {
+    make();
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+    undo();
+    return false;
+  }
+}
+
+test('an attachment swapped for a link to a key after the folder check is refused at prepare, and nothing is sent', async (t) => {
+  /*
+   * The folder check judges the file's real path; the file was then looked at and read by that path again, so a link
+   * put in its place between the two was followed, and the key it led to was what the preview's size and hash
+   * described, under the file's name — and what a yes would send. Now it is opened without following a link, and
+   * must be the file that was judged.
+   */
+  harness = await newHarness();
+  await sendMode();
+  const file = join(harness.dir, 'plan.txt');
+  writeFileSync(file, 'the plan');
+  mkdirSync(join(harness.dir, '.ssh'));
+  const key = join(harness.dir, '.ssh', 'id_rsa');
+  writeFileSync(key, 'PRIVATE KEY');
+  let made = true;
+  beforeOpening(t, file, () => {
+    rmSync(file);
+    made = linked(
+      () => symlinkSync(key, file),
+      () => writeFileSync(file, 'the plan'),
+    );
+  });
+  const outcome = await prepareSend(harness.context(), 'acme/resend', message({ attachments: [file] })).then(
+    () => 'prepared',
+    (error: unknown) => error,
+  );
+  if (!made) return t.skip('links cannot be made here');
+  assert.ok(outcome instanceof CommsError, `it was ${String(outcome)}`);
+  assert.equal(outcome.code, 'BAD_DATA');
+  assert.match(outcome.message, /plan\.txt moved while it was being read/);
+  assert.equal(harness.fake.sends().length, 0);
+});
+
+test('a folder above an attachment swapped for a link after the folder check is refused at prepare', async (t) => {
+  // Not following a link guards only the file's own name: a folder above it swapped for a link to a folder holding a
+  // file of the same name leads somewhere else, and what is opened there is not the file that was judged.
+  harness = await newHarness();
+  await sendMode();
+  const docs = join(harness.dir, 'docs');
+  mkdirSync(docs);
+  const file = join(docs, 'plan.txt');
+  writeFileSync(file, 'the plan');
+  const keys = join(harness.dir, '.ssh');
+  mkdirSync(keys);
+  writeFileSync(join(keys, 'plan.txt'), 'PRIVATE KEY');
+  let made = true;
+  beforeOpening(t, file, () => {
+    renameSync(docs, `${docs}.was`);
+    made = linked(
+      () => symlinkSync(keys, docs, process.platform === 'win32' ? 'junction' : 'dir'),
+      () => renameSync(`${docs}.was`, docs),
+    );
+  });
+  const outcome = await prepareSend(harness.context(), 'acme/resend', message({ attachments: [file] })).then(
+    () => 'prepared',
+    (error: unknown) => error,
+  );
+  if (!made) return t.skip('links cannot be made here');
+  assert.ok(outcome instanceof CommsError, `it was ${String(outcome)}`);
+  assert.equal(outcome.code, 'BAD_DATA');
+  assert.match(outcome.message, /plan\.txt moved while it was being read/);
+  assert.equal(harness.fake.sends().length, 0);
+});
+
 test('an attachment changed after the preview voids the approval, and nothing is sent', async () => {
   harness = await newHarness();
   await sendMode();

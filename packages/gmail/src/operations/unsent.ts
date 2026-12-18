@@ -135,8 +135,8 @@ export async function unsentSection(context: GmailContext, options: UnsentSectio
       inbox: aliases.get(owner.inboxId) ?? owner.inboxId,
       id: owner.approvalId,
     };
-    return field === 'subject'
-      ? wrapField(text, 'subject', envelope)
+    return field === 'subject' || field === 'body'
+      ? wrapField(text, field, envelope)
       : field === 'filename'
         ? filenameField(text, envelope)
         : addressField(text, field, envelope);

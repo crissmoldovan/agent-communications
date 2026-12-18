@@ -101,6 +101,13 @@ agent-resend send prepare --account acme/resend --from "Acme <hello@acme.test>" 
   --subject "Hello" --text "Hi Sam"
 ```
 
+In the Agent Comms app on macOS (`account remove` and a looser `account policy`, from 0.37.0) the person approves the change in the app instead: the app
+prepares it as above, shows its preview, and on the person's press runs the same command with `--app-approval <id>`,
+which core's change flow checks as it checks its own commands' — the approval must be the one prepared for exactly this
+change, and the process must have been started by the app itself (codesign). Refused to an agent's shell, inside an
+MCP server's process, beside `--approval`, and where nothing attests the app (Windows and Linux), where the person
+approves at their terminal; no tool takes it.
+
 ## Accounts
 
 An account is one Resend API key for one team, named `organisation/resend`. It lives in the one agent-communications
@@ -112,6 +119,14 @@ Its mode is `read` or `send`. Moving it to `send`, loosening its send policy (`c
 change policy (`chat`, `confirm`), and removing it are **change approvals**: a preview, and nothing until a person
 agrees — in the conversation under the `chat` change policy, at their own terminal under `confirm`. Tightening
 applies at once.
+
+`account list` and `account show` (and their tools) say who an account is: `keyAccess` is `full` or `sending`, what the
+key can do, and for a full-access key `domains` lists the team's verified sending domains — those whose sending is not
+switched off — as they were when the account was added, or at its last online `doctor`. A sending-only key cannot list
+them, so it has none. An account added before this release fills them in on its next `agent-resend doctor`, from the
+list of domains doctor already reads to check the key: nothing more is asked of Resend, doctor reports what it did
+before, and domains that changed since are kept as they are now. A failure keeps what was kept, and `doctor --offline`
+asks and keeps nothing. `account add` still prints every domain the key could see, with its status.
 
 ## Commands and tools
 

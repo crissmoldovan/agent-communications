@@ -1554,7 +1554,7 @@ test('headless setup is exactly main-compatible without an active Gmail generati
         const flowId = file.slice(0, -'.json'.length);
         try {
           const flow = await context.flows.get(flowId);
-          if (flow.listenerPid) process.kill(flow.listenerPid, 'SIGTERM');
+          if (flow.listenerPid) await stopRegisteredListeners([{ pid: flow.listenerPid, flowId }]);
           await context.flows.discard(flowId);
         } catch {
           // It finished or disappeared before cleanup.

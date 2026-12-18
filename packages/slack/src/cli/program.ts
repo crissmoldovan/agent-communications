@@ -1,10 +1,15 @@
 import { readFile } from 'node:fs/promises';
 import {
+  APP_ANSWER_HELP,
+  APP_SHOW_HELP,
+  type AppOriginCheck,
   agentMarker,
   answerDownloadAtTerminal,
   approveChangeAtTerminal,
+  approveInAppCommand,
   approveRefusedHint,
   approveStandingAtTerminal,
+  asksInApp,
   CommsError,
   type CoreHandOff,
   canPrompt,
@@ -31,16 +36,19 @@ import {
   parseExpiry,
   pathOverridesFromCliOptions,
   personAtTerminal,
+  refusePersonOnly,
   refuseRetiredOut,
   refuseStandaloneOptions,
   refuseUnclaimedApproval,
   renderApprovalWait,
   renderConnectionPart,
+  renderInApp,
   renderPrune,
   resolvePaths,
   runCommand,
   runUpdateCheckChild,
   type Streams,
+  secretFromApp,
   serverInstallChange,
   serverPruneChange,
   terminalUpdateHooks,
@@ -54,6 +62,7 @@ import {
 import { Command, CommanderError, InvalidArgumentError, Option } from 'commander';
 import {
   describeChannels,
+  describeConversationPeople,
   describeDeletedDraft,
   describeDownload,
   describeFiles,
@@ -62,6 +71,7 @@ import {
   describePeople,
   describeSearch,
   describeThread,
+  describeYourThreads,
   recordSlack,
 } from '../activity.ts';
 import type { FetchLike } from '../api/guard.ts';
@@ -90,6 +100,11 @@ import {
   removeWorkspaceChange,
   signInStarted,
 } from '../operations/changes.ts';
+import {
+  CONVERSATION_PEOPLE_HINT,
+  CONVERSATION_PEOPLE_WHAT,
+  conversationPeople,
+} from '../operations/conversation-people.ts';
 import { runDoctor } from '../operations/doctor.ts';
 import { createDraft, deleteOwnDraft, listDrafts, showDraft, updateDraft } from '../operations/drafts.ts';
 import {
@@ -112,10 +127,12 @@ import {
   sendPost,
 } from '../operations/post.ts';
 import {
+  channelIds,
   filesPaging,
   listChannels,
   listFiles,
   listPeople,
+  peopleIds,
   readChannel,
   readThread,
   searchMessages,
@@ -126,6 +143,7 @@ import { finishSignIn, type ListenerEntry, runSignInListener, type StartedSignIn
 import { prepareStandingAdd } from '../operations/standing.ts';
 import { takeMessage, takenMessages } from '../operations/take.ts';
 import { checkAliasFree, listWorkspaces, requireWorkspace, showWorkspace } from '../operations/workspaces.ts';
+import { YOUR_THREADS_HINT, YOUR_THREADS_WHAT, yourThreads } from '../operations/your-threads.ts';
 import { standingNarrowedView, standingPending } from '../standing-views.ts';
 import { takenLookupFor } from '../taken-lookup.ts';
 import { VERSION } from '../version.ts';
@@ -142,6 +160,7 @@ import {
   renderChannels,
   renderClientSecretManifestHelp,
   renderConnected,
+  renderConversationPeople,
   renderCreatedDraft,
   renderDeletedDraft,
   renderDoctor,
@@ -165,6 +184,7 @@ import {
   renderUpdatedDraft,
   renderWorkspace,
   renderWorkspaces,
+  renderYourThreads,
 } from './render.ts';
 
 /**
@@ -213,6 +233,11 @@ export interface CliDeps extends SlackContextOptions {
    * starting it.
    */
   updateHandOff?: CoreHandOff | undefined;
+  /**
+   * Where an `--app-approval` came from (core's `desktopAppOrigin`): injected by tests only, which cannot be the signed
+   * app (screens rework §9).
+   */
+  appOrigin?: AppOriginCheck | undefined;
 }
 
 interface GlobalOptions {
@@ -630,6 +655,17 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
     );
 
   /**
+   * The desktop app's own approval (screens rework §9), on the commands the app makes as the person's act: the change
+   * the app prepared, approved there, and claimed here — on macOS only when the app itself started this, as core's
+   * `--app-approval` is. No tool takes it.
+   */
+  const appApprovalOption = (command: Command): Command =>
+    command.option(
+      '--app-approval <approvalId>',
+      'in the Agent Comms app: apply the change the person approved there (on macOS, only from the app itself)',
+    );
+
+  /**
    * Runs a change the way every changing command and tool does — core's `gatedChangeAtTerminal`.
    *
    * With `--approval` it claims that approval. Without one, a person at a terminal approves there and then (a yes, or
@@ -647,6 +683,9 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
     gatedChangeAtTerminal(context.core, change, {
       channel: 'slack',
       approvalId: flags.approval === undefined ? undefined : String(flags.approval),
+      // Only the commands `appApprovalOption` adds it to have it to pass; `rerun` never carries it.
+      appApproval: flags.appApproval === undefined ? undefined : String(flags.appApproval),
+      ...(deps.appOrigin === undefined ? {} : { appOrigin: deps.appOrigin }),
       env,
       output: output(),
       rerun,
@@ -660,20 +699,26 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
       return flags.port === undefined ? [] : ['--port', String(flags.port)];
     });
 
-  approvalOption(
-    signInOptions(workspace.command('add [alias]'))
-      .description(
-        'connect through the named organisation profile’s read app, or send app with --mode send; an own app uses --client-id and --port',
-      )
-      .option('--client-id <id>', 'use your own app’s Client ID; also requires --port')
-      .option(
-        '--with-client-secret',
-        "sign in with your own app's client secret rather than PKCE, typed at a hidden prompt: for an app that never enabled PKCE, so the send app's bot token comes too",
-      ),
+  appApprovalOption(
+    approvalOption(
+      signInOptions(workspace.command('add [alias]'))
+        .description(
+          'connect through the named organisation profile’s read app, or send app with --mode send; an own app uses --client-id and --port',
+        )
+        .option('--client-id <id>', 'use your own app’s Client ID; also requires --port')
+        .option(
+          '--with-client-secret',
+          "sign in with your own app's client secret rather than PKCE, typed at a hidden prompt: for an app that never enabled PKCE, so the send app's bot token comes too",
+        )
+        .option(
+          '--secret-stdin',
+          'with --with-client-secret, in the Agent Comms app on a Mac: the secret the person typed there, on stdin (only from the app itself)',
+        ),
+    ),
   ).action(
     act(async (context, options, alias: string | undefined, flags: Options) => {
       if (flags.finish) {
-        refuseUnclaimedApproval(flags.approval, FINISH_TAKES_NO_APPROVAL);
+        refuseUnclaimedApproval(flags.approval ?? flags.appApproval, FINISH_TAKES_NO_APPROVAL);
         const view = await finishSignIn(context, {
           flowId: String(flags.finish),
           only: 'add',
@@ -710,8 +755,11 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
         ...(flags.withClientSecret === true ? ['--with-client-secret'] : []),
       ];
       // Asked before anything starts, and only at a person's terminal (S1, revised).
+      if (flags.secretStdin === true && flags.withClientSecret !== true) {
+        throw new CommsError('USAGE', '--secret-stdin goes with --with-client-secret, and nothing else');
+      }
       const clientSecret =
-        flags.withClientSecret === true ? await readClientSecret(context, options.json, words) : undefined;
+        flags.withClientSecret === true ? await clientSecretOf(context, options.json, words, flags) : undefined;
       // The same operation as `slack_workspace_add`: in send mode, a change approved before the sign-in starts.
       const started = await changeAt(
         context,
@@ -770,16 +818,21 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
    * cannot take a scope back from a token, only removing the app's installation resets it, and that is in Slack's
    * settings — so this says exactly how, in the order that keeps the workspace's name.
    */
-  approvalOption(
-    workspace
-      .command('mode <alias> [mode]')
-      .description(
-        'report access or move a profile account between organisation apps; own-app accounts use the manifest/update or removal procedure',
-      )
-      .option('--port <port>', 'for your own app, the loopback port in its manifest; a profile uses its recorded port')
-      .option('--app-updated', 'for your own app with send: its manifest already asks for the send scopes', false)
-      .option('--start', 'print the sign-in link and return, instead of waiting', false)
-      .option('--no-browser', 'print the link instead of opening it'),
+  appApprovalOption(
+    approvalOption(
+      workspace
+        .command('mode <alias> [mode]')
+        .description(
+          'report access or move a profile account between organisation apps; own-app accounts use the manifest/update or removal procedure',
+        )
+        .option(
+          '--port <port>',
+          'for your own app, the loopback port in its manifest; a profile uses its recorded port',
+        )
+        .option('--app-updated', 'for your own app with send: its manifest already asks for the send scopes', false)
+        .option('--start', 'print the sign-in link and return, instead of waiting', false)
+        .option('--no-browser', 'print the link instead of opening it'),
+    ),
   ).action(
     act(async (context, options, alias: string, target: string | undefined, flags: Options) => {
       // The same operation as `slack_mode_set`: see `planModeSet` for what each direction does.
@@ -791,6 +844,13 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
         // Claimed by the widening; refused by the report, the steps and the app step, in `planModeSet` itself.
         approvalId: flags.approval,
       });
+      // The app's approval, likewise, is only ever the widening's: refused, never dropped, by every other answer.
+      if (planned.kind !== 'change') {
+        refuseUnclaimedApproval(flags.appApproval, {
+          message: 'only moving a workspace to send asks for an approval, so this takes no --app-approval',
+          hint: 'Run it again without --app-approval.',
+        });
+      }
       switch (planned.kind) {
         case 'report':
           writeResult(planned.report, output(), () => renderMode(planned.report, options.color), streams);
@@ -895,10 +955,12 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
       }),
     );
 
-  approvalOption(
-    workspace
-      .command('remove <alias>')
-      .description('disconnect a workspace from this machine, once a person approves it'),
+  appApprovalOption(
+    approvalOption(
+      workspace
+        .command('remove <alias>')
+        .description('disconnect a workspace from this machine, once a person approves it'),
+    ),
   ).action(
     act(async (context, _options, alias: string, flags: Options) => {
       // The same operation as `slack_workspace_remove`: approved, because a deleted token cannot be taken back.
@@ -911,29 +973,35 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
     }),
   );
 
-  approvalOption(
-    signInOptions(
-      workspace.command('reauth <alias>'),
-      /*
-       * No default, and the help says what an absent `--mode` means: the workspace's own mode, not `read`.
-       *
-       * It used to share `add`'s option, default `read` and all, so `--help` (and the reference page generated from
-       * it) promised a downgrade the command has never made — it asked Commander where the value came from instead.
-       */
-      new Option('--mode <mode>', 'how much access to ask Slack for; its own mode when left out').choices([
-        'read',
-        'send',
-      ]),
-    )
-      .description('sign in again: renew the grant, or change how much access it has')
-      .option(
-        '--with-client-secret',
-        "sign in with the app's client secret rather than PKCE, typed at a hidden prompt: for an app that never enabled PKCE, so the send app's bot token comes too",
-      ),
+  appApprovalOption(
+    approvalOption(
+      signInOptions(
+        workspace.command('reauth <alias>'),
+        /*
+         * No default, and the help says what an absent `--mode` means: the workspace's own mode, not `read`.
+         *
+         * It used to share `add`'s option, default `read` and all, so `--help` (and the reference page generated from
+         * it) promised a downgrade the command has never made — it asked Commander where the value came from instead.
+         */
+        new Option('--mode <mode>', 'how much access to ask Slack for; its own mode when left out').choices([
+          'read',
+          'send',
+        ]),
+      )
+        .description('sign in again: renew the grant, or change how much access it has')
+        .option(
+          '--with-client-secret',
+          "sign in with the app's client secret rather than PKCE, typed at a hidden prompt: for an app that never enabled PKCE, so the send app's bot token comes too",
+        )
+        .option(
+          '--secret-stdin',
+          'with --with-client-secret, in the Agent Comms app on a Mac: the secret the person typed there, on stdin (only from the app itself)',
+        ),
+    ),
   ).action(
     act(async (context, options, alias: string, flags: Options) => {
       if (flags.finish) {
-        refuseUnclaimedApproval(flags.approval, FINISH_TAKES_NO_APPROVAL);
+        refuseUnclaimedApproval(flags.approval ?? flags.appApproval, FINISH_TAKES_NO_APPROVAL);
         const view = await finishSignIn(context, {
           flowId: String(flags.finish),
           only: 'reauth',
@@ -960,8 +1028,11 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
         ...(flags.withClientSecret === true ? ['--with-client-secret'] : []),
       ];
       // Asked before anything starts, and only at a person's terminal (S1, revised).
+      if (flags.secretStdin === true && flags.withClientSecret !== true) {
+        throw new CommsError('USAGE', '--secret-stdin goes with --with-client-secret, and nothing else');
+      }
       const clientSecret =
-        flags.withClientSecret === true ? await readClientSecret(context, options.json, words) : undefined;
+        flags.withClientSecret === true ? await clientSecretOf(context, options.json, words, flags) : undefined;
       // The same operation as `slack_workspace_reauth`: a widening is approved before its sign-in starts.
       const started = await changeAt(
         context,
@@ -989,18 +1060,20 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
    * With neither option it reports. Tightening applies at once; loosening — a send policy towards `chat`, a change
    * policy from `confirm` to `chat` — is a change approval, decided by the change policy in force before it.
    */
-  approvalOption(
-    workspace
-      .command('policy <alias>')
-      .description('how its posts and its changes are approved: report them, or set --send and --change')
-      .option('--send <policy>', 'how a post or reaction is approved: chat, confirm or never')
-      .option('--change <policy>', 'how a change that loosens or removes it is approved: chat or confirm'),
+  appApprovalOption(
+    approvalOption(
+      workspace
+        .command('policy <alias>')
+        .description('how its posts and its changes are approved: report them, or set --send and --change')
+        .option('--send <policy>', 'how a post or reaction is approved: chat, confirm or never')
+        .option('--change <policy>', 'how a change that loosens or removes it is approved: chat or confirm'),
+    ),
   ).action(
     act(async (context, options, alias: string, flags: Options) => {
       // The same operation as `slack_workspace_policy`, checks and all.
       const wanted = policyWanted({ send: flags.send, change: flags.change });
       const reporting = wanted.send === undefined && wanted.change === undefined;
-      if (reporting) refuseUnclaimedApproval(flags.approval, policyApprovalRefusal('cli'));
+      if (reporting) refuseUnclaimedApproval(flags.approval ?? flags.appApproval, policyApprovalRefusal('cli'));
       const result = reporting
         ? policyReport(await context.config(), alias, context.handoffs)
         : await changeAt(context, policyChange(context, alias, wanted), flags, [
@@ -1056,6 +1129,34 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
    * and refused to an agent or anything without a terminal before it asks — as `approve` and `workspace bot` refuse.
    * No option or variable takes the secret itself: a command line lands in shell history.
    */
+  /**
+   * The client secret: typed at a hidden prompt, or (0.37.0, DA18) typed in the Agent Comms app on a Mac and handed on
+   * stdin with `--secret-stdin`, read only in a process the app started — core checks that before anything is read.
+   */
+  const clientSecretOf = async (
+    context: SlackContext,
+    json: boolean,
+    words: string[],
+    flags: Options,
+  ): Promise<string> => {
+    if (flags.secretStdin !== true) return readClientSecret(context, json, words);
+    return secretFromApp(
+      context.core,
+      {
+        env,
+        platform,
+        channel: 'slack',
+        operation: 'slack.client-secret.app',
+        hint: handoffSentence(
+          context.handoffs.own(words),
+          (command) => `Run ${command} at your own terminal: it asks for the secret without showing it.`,
+        ),
+        ...(deps.appOrigin === undefined ? {} : { appOrigin: deps.appOrigin }),
+      },
+      streams.stdin ?? process.stdin,
+    );
+  };
+
   const readClientSecret = async (context: SlackContext, json: boolean, words: string[]): Promise<string> => {
     const again = context.handoffs.own(words);
     const marker = agentMarker(env);
@@ -1106,21 +1207,34 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
     ).choices(['agent', 'me']);
 
   workspaceOption(program.command('channels'))
-    .description('the channels and conversations this account can see')
+    .description('the channels and conversations this account can see, or only the ones named by --ids')
     .option('--all', 'include channels this account is not a member of', false)
     .option('--limit <n>', 'how many to return', '100')
+    .option(
+      '--ids <ids>',
+      'only these conversations, by Slack conversation id: a comma list of 1 to 50; --all and --limit are then not read',
+    )
     .action(
       act(async (context, options, flags: Options) => {
         // The number first, as the tool's schema checks it before its handler runs; then the call is recorded from the
         // opening of the workspace on, as `slack_channels` records it. `read`, `thread` and `people` do the same.
         const limit = limitOf(flags);
+        // Checked before the workspace is opened, as `slack_channels` checks them: see `channelIds`.
+        const ids = channelIds({
+          ids: flags.ids === undefined ? undefined : String(flags.ids).split(','),
+          surface: context.surface,
+        });
         const result = await recordSlack(
           context,
           String(flags.workspace),
           'slack.channels',
           'read',
           async () =>
-            listChannels((await session(context, String(flags.workspace))).call, { all: flags.all === true, limit }),
+            listChannels((await session(context, String(flags.workspace))).call, {
+              all: flags.all === true,
+              limit,
+              ids,
+            }),
           describeChannels,
         );
         writeResult(
@@ -1379,20 +1493,114 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
     );
 
   workspaceOption(program.command('people'))
-    .description('the members of this workspace')
+    .description('the members of this workspace, or only the people named by --ids')
     .option('--limit <n>', 'how many', '200')
+    .option('--ids <ids>', 'only these people, by Slack user id: a comma list of 1 to 50; --limit is then not read')
     .action(
       act(async (context, options, flags: Options) => {
         const limit = limitOf(flags);
+        // Checked before the workspace is opened, as `slack_people` checks them: see `peopleIds`.
+        const ids = peopleIds({
+          ids: flags.ids === undefined ? undefined : String(flags.ids).split(','),
+          surface: context.surface,
+        });
         const result = await recordSlack(
           context,
           String(flags.workspace),
           'slack.people',
           'read',
-          async () => listPeople((await session(context, String(flags.workspace))).call, { limit }),
+          async () => listPeople((await session(context, String(flags.workspace))).call, { limit, ids }),
           describePeople,
         );
         writeResult(result, output(), () => renderPeople(result, options.color), streams);
+      }),
+    );
+
+  /*
+   * Discover people (design 2026-11-20 §3, §4, §9): the people in the conversations you're in that had a message in the
+   * span, a batch at a time, with their addresses where the workspace granted them. The person's alone: refused here,
+   * before the workspace is opened, inside an MCP server's process and under an agent's marker — and again by the
+   * operation — and no tool runs it.
+   */
+  workspaceOption(program.command('conversation-people'))
+    .description('who you talk with: the people in your conversations that had a message lately (a person only)')
+    .option('--since <when>', '7d, 30d, 90d or an ISO time', '30d')
+    .option('--cursor <cursor>', 'continue from the last answer')
+    .option('--limit <n>', 'conversations this call: 1 to 50 (default 20)')
+    .action(
+      act(async (context, options, flags: Options) => {
+        refusePersonOnly(env, CONVERSATION_PEOPLE_WHAT, CONVERSATION_PEOPLE_HINT);
+        const workspace = String(flags.workspace);
+        const result = await recordSlack(
+          context,
+          workspace,
+          'slack.conversation.people',
+          'read',
+          async () => {
+            const opened = await session(context, workspace);
+            const { account } = requireWorkspace(await context.config(), workspace, context.handoffs);
+            return conversationPeople(
+              opened.call,
+              {
+                workspace: opened.name,
+                since: String(flags.since),
+                ...(flags.cursor === undefined ? {} : { cursor: String(flags.cursor) }),
+                ...(flags.limit === undefined ? {} : { limit: flags.limit as number }),
+              },
+              {
+                env,
+                surface: context.surface,
+                account: { teamId: opened.teamId, userId: account.userId, scopes: account.grantedScopes },
+              },
+            );
+          },
+          describeConversationPeople,
+        );
+        writeResult(result, output(), () => renderConversationPeople(result, options.color), streams);
+      }),
+    );
+
+  /*
+   * Discover workflows (design 2026-11-22 §4, §8, §9): the messages you wrote in the span, each with what it answered, a
+   * batch at a time. The person's alone: refused here, before the workspace is opened, inside an MCP server's process
+   * and under an agent's marker — and again by the operation — and no tool runs it.
+   */
+  workspaceOption(program.command('your-threads'))
+    .description('what you wrote: your messages lately, each with what it answered (a person only)')
+    .option('--since <when>', '7d, 30d, 90d or an ISO time', '30d')
+    .option('--cursor <cursor>', 'continue from the last answer')
+    .option('--limit <n>', 'your messages this call: 1 to 100 (default 100)')
+    .action(
+      act(async (context, options, flags: Options) => {
+        refusePersonOnly(env, YOUR_THREADS_WHAT, YOUR_THREADS_HINT);
+        const workspace = String(flags.workspace);
+        const result = await recordSlack(
+          context,
+          workspace,
+          'slack.your.threads',
+          'read',
+          async () => {
+            const opened = await session(context, workspace);
+            const { account } = requireWorkspace(await context.config(), workspace, context.handoffs);
+            return yourThreads(
+              opened.call,
+              {
+                workspace: opened.name,
+                since: String(flags.since),
+                ...(flags.cursor === undefined ? {} : { cursor: String(flags.cursor) }),
+                ...(flags.limit === undefined ? {} : { limit: flags.limit as number }),
+              },
+              {
+                env,
+                surface: context.surface,
+                account: { teamId: opened.teamId, userId: account.userId, scopes: account.grantedScopes },
+                pacing: context.sendPacing,
+              },
+            );
+          },
+          describeYourThreads,
+        );
+        writeResult(result, output(), () => renderYourThreads(result, options.color), streams);
       }),
     );
 
@@ -1972,8 +2180,36 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
     .description(
       'approve a post, a reaction, an edit, a deletion, a change or a standing approval at this terminal: read it, then type the code back — or answer where a download is saved',
     )
+    .option('--app-show', APP_SHOW_HELP)
+    .option('--app-answer <digest>', APP_ANSWER_HELP)
     .action(
-      act(async (context, globalOptions, approvalId: string) => {
+      act(async (context, globalOptions, approvalId: string, flags: Options) => {
+        /*
+         * In the Agent Comms app on a Mac (0.37.0, DA18): the post, reaction, edit or deletion read back as the terminal
+         * reads it and shown with its code, then the code the person typed there, each only in a process the app
+         * started — core checks that first. A change, a download's question or a standing approval is core's own.
+         */
+        if (asksInApp(flags)) {
+          const read = { fetch: deps.read, baseUrl: deps.slackBaseUrl };
+          const shown = await approveInAppCommand(
+            context.core,
+            approvalId,
+            { show: flags.appShow === true, answer: typeof flags.appAnswer === 'string' ? flags.appAnswer : undefined },
+            {
+              env,
+              platform,
+              channel: 'slack',
+              ...(deps.appOrigin === undefined ? {} : { appOrigin: deps.appOrigin }),
+              send: {
+                begin: (id) => beginApproval(context, id, read),
+                finish: (id, code) => finishApproval(context, id, code, read, 'app'),
+              },
+            },
+            streams.stdin ?? process.stdin,
+          );
+          writeResult(shown, output(), renderInApp, streams);
+          return;
+        }
         /*
          * The one command an agent may not run for the user, checked before the id is even looked up, so an agent is
          * told to hand this to a person whatever it passed.

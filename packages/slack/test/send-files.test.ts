@@ -261,9 +261,12 @@ test('a grant without files:write cannot prepare a file post, and is told the co
     error.hint?.includes(`Sign in again to grant it: ${slackInline(context.core.paths, reauth, context.platform)}.`),
     error.hint,
   );
-  // And the app's own manifest, for an app that does not offer the scope: located too, never a bare name.
+  // And the app's own manifest, for an app that does not offer the scope: this workspace's, named, so it keeps that
+  // app's port and its PKCE setting; located too, never a bare name.
   assert.ok(
-    error.hint?.includes(slackInline(context.core.paths, ['manifest', '--mode', 'send'], context.platform)),
+    error.hint?.includes(
+      slackInline(context.core.paths, ['manifest', '--workspace', 'acme', '--mode', 'send'], context.platform),
+    ),
     error.hint,
   );
   assertNoBareCommand(error.hint ?? '');

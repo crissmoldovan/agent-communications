@@ -151,7 +151,8 @@ An account is a record in agentcomms' own `config.json`, beside Gmail's mailboxe
 store by a stable id (`group.net.whatsapp.WhatsApp.shared` for WhatsApp for Mac), and holds no secret: its secret
 reference is `whatsapp:none:<id>`, which names nothing, and `agentcomms secrets migrate` moves nothing for it. Because
 it is core's record, a renamed account's old name is answered with its new one, and `comms_server_install` checks a
-pin against it.
+pin against it. `add` and `status` say which WhatsApp it reads, from that id: `app` is `mac` for WhatsApp for Mac and
+`business` for WhatsApp Business, and is left out for a store anywhere else, whose app nothing here can tell.
 
 Each account can carry two lists, by chat id or phone number. A number on a list needs its country code, written with
 `+` or `00` (`+1 555 555 0102`, `00 1 555 555 0102`): without one, `(555) 555-0102` could be a number in any country,

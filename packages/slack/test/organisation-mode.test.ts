@@ -469,6 +469,31 @@ for (const field of ['client', 'app', 'person', 'workspace', 'discriminator'] as
   });
 }
 
+test('a profile joining the word in use leaves an own-app account’s sign-in on its own app', async () => {
+  const f = await fixture();
+  await f.h.updateConfig((c) => {
+    const account = present(c.accounts[alias]);
+    // Connected through an app of the person's own, before the profile was added: no provenance.
+    delete account.organisation;
+    delete account.profileApp;
+    account.oauthClientId = '5555.6666';
+  });
+  const port = await freePort();
+  const change = reauthWorkspace(f.context, { alias, detached: false, port });
+  const outcome = await gatedChange(f.h.core, change, { channel: 'slack', surface: 'cli' });
+  assert.equal(outcome.status, 'applied');
+  if (outcome.status !== 'applied') return;
+  try {
+    const flow = await f.context.flows.get(outcome.result.flowId);
+    assert.equal(flow.clientId, '5555.6666', 'its own app, not the profile’s');
+    assert.equal(flow.profile, undefined);
+    assert.equal(flow.transition, undefined);
+  } finally {
+    await outcome.result.listener?.close();
+    await f.context.flows.discard(outcome.result.flowId);
+  }
+});
+
 test('same-role profile replacement reauth selects current client/app and later profile port', async () => {
   const f = await fixture();
   const port = await freePort();

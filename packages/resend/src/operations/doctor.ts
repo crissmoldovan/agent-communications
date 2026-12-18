@@ -1,5 +1,6 @@
 import {
   CommsError,
+  findById,
   type Handoff,
   isCommand,
   type Remedy,
@@ -7,10 +8,10 @@ import {
   secretsStoreOf,
   toCommsError,
 } from '@agentcomms/core';
-import { keyPermissionOf, type NamedAccount } from '../accounts.ts';
+import { domainsOf, keyPermissionOf, type NamedAccount, type ResendAccount, withAccount } from '../accounts.ts';
 import { resendRequest } from '../api/client.ts';
 import type { ResendContext } from '../context.ts';
-import { guaranteeOf } from './accounts.ts';
+import { guaranteeOf, type ListedDomain, sendingDomainsIn } from './accounts.ts';
 
 /**
  * What works, what does not, and — stated plainly on every run — who enforces what.
@@ -18,6 +19,9 @@ import { guaranteeOf } from './accounts.ts';
  * Resend has no read-only key. So the doctor says, first and whatever else it finds, that read mode is this package's
  * own promise rather than the key's: a person deciding how much to trust an agent with a full-access key should not
  * have to find that out from the source.
+ *
+ * Online, the domains it lists for a full-access key are kept again as who the account is (`keepSendingDomains`), so an
+ * account added before 0.37 fills them in without being added again.
  */
 
 export const READ_ONLY_STATEMENT =
@@ -98,11 +102,7 @@ async function checkAccount(context: ResendContext, named: NamedAccount, offline
   );
   if (!offline && key && !blocked) {
     try {
-      const page = await resendRequest<{ data?: { status?: unknown }[] }>(
-        await context.transport(named),
-        'GET',
-        '/domains',
-      );
+      const page = await resendRequest<{ data?: ListedDomain[] }>(await context.transport(named), 'GET', '/domains');
       const domains = page.data ?? [];
       const verified = domains.filter((domain) => domain.status === 'verified').length;
       if (keyPermissionOf(named.account) === 'sending_access') {
@@ -114,6 +114,7 @@ async function checkAccount(context: ResendContext, named: NamedAccount, offline
         });
       } else {
         checks.push({ name: 'key works', ok: true, detail: `${domains.length} domain(s), ${verified} verified` });
+        await keepSendingDomains(context, named, sendingDomainsIn(domains));
       }
     } catch (error) {
       const comms = toCommsError(error);
@@ -145,6 +146,34 @@ async function checkAccount(context: ResendContext, named: NamedAccount, offline
     guarantee: guaranteeOf(named.account),
     checks,
   };
+}
+
+/**
+ * Who the account is, kept again from the list this check has just read (account names design §1, A5): an account added
+ * before its sending domains were kept fills them in on its next doctor, and one whose domains changed since keeps them as
+ * they are now, exactly as `account add` keeps them. Nothing more is asked of Resend, and nothing in the report changes.
+ * Written by the account's id, only while it is still that account, with that key, recorded as full access: a sending-only
+ * key keeps none. A write that fails changes nothing and says nothing; the check stands as it was.
+ */
+async function keepSendingDomains(context: ResendContext, named: NamedAccount, domains: string[]): Promise<void> {
+  const kept = domainsOf(named.account);
+  if (kept !== undefined && kept.length === domains.length && kept.every((name, at) => name === domains[at])) return;
+  const { id, secretRef } = named.account;
+  await context.core.config
+    .update((current) => {
+      const held = findById(current, 'account', id);
+      const account = held?.account as ResendAccount | undefined;
+      if (
+        held === null ||
+        account === undefined ||
+        account.platform !== 'resend' ||
+        account.secretRef !== secretRef ||
+        keyPermissionOf(account) !== 'full_access'
+      )
+        return current;
+      return withAccount(current, held.alias, { ...account, domains });
+    })
+    .catch(() => undefined);
 }
 
 export async function runDoctor(

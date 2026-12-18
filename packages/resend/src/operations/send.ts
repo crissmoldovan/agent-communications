@@ -1,8 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import {
   type ActDecision,
+  type AppApprover,
   type ApprovalObject,
   type ApprovalRecord,
+  accountLabelLook,
   actNotAllowed,
   agentLabelOf,
   allowedAct,
@@ -13,7 +15,6 @@ import {
   CommsError,
   type Config,
   canonicalAddress,
-  DEFAULT_AGENT_LABEL_WORD,
   type Expectation,
   ensureSendEpochConfig,
   fenceOrStop,
@@ -21,14 +22,18 @@ import {
   handoffSentenceToFill,
   integrityRefusal,
   isBehaviourAct,
+  isPreparedBy,
   type LegacyDrainReport,
   labelPhrase,
   type MessageIdentity,
   type MessagePreview,
   newBoundary,
+  OTHER_WORKSPACE_FLAG,
   ownerOf,
   type PublicApprovalView,
+  preparedSessionOf,
   publicApproval,
+  refuseCrossingAtClaim,
   renderMessagePreview,
   resolveIdentity,
   type SendPolicy,
@@ -37,6 +42,7 @@ import {
   sha256Hex,
   stateOf,
   stricterPolicy,
+  type TakeCaller,
   truncateDisplay,
   UNLABELLED_PREVIEW_LINE,
   type UsedSaid,
@@ -66,7 +72,7 @@ import { type PreparedMessage, PreparedStore, SendRecords, type SendSummary } fr
 import type { ResendContext } from '../context.ts';
 import { VERSION } from '../version.ts';
 import { type CurrentOutcome, outcomeOf, outcomeUnavailable } from './last-event.ts';
-import { replyTake } from './take.ts';
+import { replyTake, resendOtherWorkspace } from './take.ts';
 
 /**
  * The send gate: prepare → preview → approval → execute, once.
@@ -446,6 +452,8 @@ function previewOf(options: {
   taken?: string | null | undefined;
   /** A security fix is out (design 2026-10-16, U7): the line the preview opens with, asked once. Display only. */
   security?: string | null | undefined;
+  /** The preflight (workspaces WS36): this session is working on another workspace's message. Said before all else. */
+  otherWorkspace?: string | null | undefined;
 }): string {
   const { message } = options.built;
   const reach = uniqueRecipients(message);
@@ -501,12 +509,14 @@ function previewOf(options: {
     warnings,
     policy: describePolicy(options.effective, options.approvalId, options.flags, options.handoffs),
   };
-  // First, a security fix this machine does not install on its own, when there is one to ask about (U7); then who it
-  // appears to come from, read from the From the approval binds: the terminal's approval says what the prepare said
-  // (L3); then what the behaviour rules allow where it lands (B4).
+  // First, a send from another workspace than this session is working on (WS36): it is why this needs a yes. Then a
+  // security fix this machine does not install on its own, when there is one to ask about (U7); then who it appears to
+  // come from, read from the From the approval binds: the terminal's approval says what the prepare said (L3); then what
+  // the behaviour rules allow where it lands (B4).
+  const otherWorkspace = options.otherWorkspace ? `${options.otherWorkspace}\n` : '';
   const security = options.security ? `${options.security}\n` : '';
   const taken = options.taken ? `\n${options.taken}` : '';
-  return `${security}${identityLine(identityOfFrom(message.from))}\n${options.allowedHere}${taken}\n${renderMessagePreview(preview)}`;
+  return `${otherWorkspace}${security}${identityLine(identityOfFrom(message.from))}\n${options.allowedHere}${taken}\n${renderMessagePreview(preview)}`;
 }
 
 /** L3: the first line of a preview — the label recipients will see, or that there is none. */
@@ -530,7 +540,9 @@ export const RESEND_LABEL_LIMIT = 100;
 /**
  * R1: who the email appears to come from, and its From. For `agent`, L1's phrase from the caller's From name, or the
  * core's `agentLabel.name` when the caller gave a bare address, refused when there is neither or it does not fit; for
- * `me`, the From as the caller gave it.
+ * `me`, the From as the caller gave it. Led by the label's icon when one is set (L7), which counts toward the limit.
+ * Each part shows where the account's switches say so (L9): with the name off, the phrase is the icon and the word
+ * alone, and needs no name; an account whose label shows neither the word nor an icon sends as `me`.
  */
 function labelled(
   config: object,
@@ -548,12 +560,15 @@ function labelled(
   const decision = resolveIdentity(settings, {
     account,
     accountId,
+    platform: 'resend',
     kind: 'send',
     requested,
     mail: { recipients: uniqueRecipients(built.message) },
   });
   if (decision.identity === 'me') return { message: built.message, identity: 'me' };
-  const name = built.fromName !== '' ? built.fromName : settings.name;
+  const look = accountLabelLook(settings, { id: accountId, platform: 'resend' });
+  // The account's own name (L9) leads over the From name the caller gave, as the person chose it for this account.
+  const name = !look.show.name ? null : (look.name ?? (built.fromName !== '' ? built.fromName : settings.name));
   if (name === undefined) {
     throw new CommsError('USAGE', 'this email is to be labelled as sent by your agent, and there is no name to label', {
       hint: 'Give From a name, `Name <you@example.com>`, or set one with `label name`.',
@@ -561,7 +576,7 @@ function labelled(
   }
   let phrase: string;
   try {
-    phrase = labelPhrase(name, settings.word ?? DEFAULT_AGENT_LABEL_WORD, RESEND_LABEL_LIMIT);
+    phrase = labelPhrase(name, look.word, RESEND_LABEL_LIMIT, { icon: look.icon });
   } catch (error) {
     if (!(error instanceof CommsError) || error.hint !== undefined) throw error;
     throw new CommsError(error.code, error.message, {
@@ -642,6 +657,10 @@ async function prepareOneSend(context: ResendContext, name: string, input: Prepa
   const { message: outbound, identity } = labelled(config, named.name, named.account.id, composed, requested);
   const built: BuiltMessage = { ...composed, message: outbound };
   const study = await studyRecipients(context, named, built.message, config.defaults.riskEscalation);
+  // The preflight (workspaces WS36): a session working on another workspace's message raises this to the person, by the
+  // path every flag does. When they match, nothing here changes by a byte.
+  const crossing = await resendOtherWorkspace(context, config, named, built.message.inReplyTo, caller);
+  if (crossing.crossing) study.flags.unshift(OTHER_WORKSPACE_FLAG);
   const requiredPolicy: SendPolicy = study.flags.length > 0 ? 'confirm' : 'chat';
   const effective = stricterPolicy(livePolicy, requiredPolicy);
   const digest = digestOf(built.message, check);
@@ -660,6 +679,10 @@ async function prepareOneSend(context: ResendContext, name: string, input: Prepa
     requiredPolicy,
     riskFlags: study.flags,
     expect: expectationOf(built.message),
+    ...(crossing.line === null ? {} : { otherWorkspaceLine: crossing.line }),
+    // What it says, as the preview shows it: core keeps the start of it beside the line, and only there (WS36).
+    body: built.message.text,
+    ...preparedSessionOf(caller),
   });
   const prepared: PreparedMessage = {
     preparedId,
@@ -714,6 +737,7 @@ async function prepareOneSend(context: ResendContext, name: string, input: Prepa
       allowedHere: allowedHere(allowed, named),
       taken: taken?.line ?? null,
       security,
+      otherWorkspace: crossing.line,
     }),
     policy: livePolicy,
     effectivePolicy: effective,
@@ -978,6 +1002,29 @@ async function sendApproved(
   });
 }
 
+/**
+ * The preflight at the claim (design 2026-11-06-workspaces WS36). A send prepared with the line has been shown it, and
+ * goes on as it stands. One prepared without it, by a session now working on another workspace's message, was never shown
+ * it, so it is refused and voided: "prepare it again", so the preview is always what the person saw. What can't be read, or
+ * can't be told, refuses and leaves the approval as it was (`refuseCrossingAtClaim`, security review F8).
+ */
+async function refuseNewCrossing(
+  context: ResendContext,
+  config: Config,
+  named: NamedAccount,
+  record: ApprovalRecord,
+  inReplyTo: string | null | undefined,
+  caller: TakeCaller,
+): Promise<void> {
+  if (record.riskFlags.includes(OTHER_WORKSPACE_FLAG)) return;
+  await refuseCrossingAtClaim(context.core.approvals, {
+    approvalId: record.approvalId,
+    crossing: await resendOtherWorkspace(context, config, named, inReplyTo, caller),
+    expect: { kind: 'send' },
+    preparedByCaller: isPreparedBy(record, caller),
+  });
+}
+
 /** {@link executeSend}, once the approval is classified: from the message's reload to the one request that sends. */
 async function claimAndSend(
   context: ResendContext,
@@ -998,6 +1045,8 @@ async function claimAndSend(
   // released, handed back or taken by another since the prepare stops the send here, the approval unspent.
   const caller = await context.taker();
   await replyTake(context, config, named, prepared.message.inReplyTo, 'resend.send.execute', { caller });
+  // The preflight, asked again (workspaces WS36): a crossing that appeared since the prepare is one nobody was shown.
+  await refuseNewCrossing(context, config, named, known, prepared.message.inReplyTo, caller);
   // Everything that can refuse without sending does so before the approval is spent: the key, and a stop Resend asked for.
   const permit = closedPermit();
   const transport = await context.transport(named, permit);
@@ -1379,7 +1428,7 @@ async function statusOf(context: ResendContext, name: string, approvalId: string
   const approval = seen
     ? publicApproval(seen.stored, seen.outcome, {
         wrap: (text, field) =>
-          field === 'subject' || field === 'filename'
+          field === 'subject' || field === 'filename' || field === 'body'
             ? wrapField(text, field, envelope)
             : addressField(text, field, envelope),
       })
@@ -1626,6 +1675,8 @@ export async function beginSendApproval(context: ResendContext, approvalId: stri
       handoffs: context.handoffs,
       // As the rules stand now: what they allow where this send lands.
       allowedHere: allowedHere(allowed, named),
+      // From the record: the person is no session, and what they read is what the prepare found (WS36).
+      otherWorkspace: record.otherWorkspaceLine,
     }),
     challenge,
   };
@@ -1635,6 +1686,8 @@ export async function finishSendApproval(
   context: ResendContext,
   approvalId: string,
   answer: string,
+  // In the desktop app on a Mac, in a process it started (0.37.0, DA18; core's `app-approve.ts` checks that first).
+  inApp?: { readonly approvedBy: AppApprover } | undefined,
 ): Promise<ApprovalRecord> {
   // First, as every approval does: version 3, and an earlier release's records retired.
   await ensureSendEpochConfig(context.core, { now: context.now });
@@ -1644,7 +1697,7 @@ export async function finishSendApproval(
   });
   const approved = await context.core.approvals.approve(
     approvalId,
-    'terminal',
+    inApp === undefined ? 'terminal' : 'app',
     { draftMessageId: digest, contentDigest: digest },
     answer,
     'send',
@@ -1656,9 +1709,10 @@ export async function finishSendApproval(
     alias: named.name,
     operation: 'resend.send.approve',
     outcome: 'ok',
-    surface: context.surface,
+    surface: inApp === undefined ? context.surface : 'app',
     approvalId,
-    reason: 'approved at a terminal',
+    reason: inApp === undefined ? 'approved at a terminal' : 'approved in the desktop app',
+    ...(inApp === undefined ? {} : { approvedBy: inApp.approvedBy }),
   });
   return approved;
 }

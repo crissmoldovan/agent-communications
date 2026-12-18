@@ -293,6 +293,63 @@ test('with no --mode and no --port, the workspace’s own mode and recorded port
   assert.deepEqual(result.json<{ next: string[] }>().data?.next, [], 'same mode, same port: nothing left to do');
 });
 
+test('app update keeps PKCE off for a workspace that signs in with its app’s client secret, and on for the others', async () => {
+  /*
+   * Slack never turns PKCE off again once an app has turned it on, and with it on the app's `localhost` sign-in may not
+   * ask for bot scopes. So the manifest sent for a workspace that signs in with its client secret is the PKCE-off one,
+   * bot scopes and all, or its next sign-in would come back without the bot token its posts as the app need.
+   */
+  const harness = await newHarness();
+  await harness.addWorkspace({ alias: 'acme', mode: 'send', appId: 'A0SECRET1', redirectPort: 50777 });
+  await harness.core.config.update((config) => {
+    const account = config.accounts.acme;
+    assert.ok(account);
+    return {
+      ...config,
+      accounts: {
+        ...config.accounts,
+        acme: { ...account, clientSecretRef: 'slack/client-secret/A0SECRET1', botUserId: 'U0BOT0001' },
+      },
+    };
+  });
+  await harness.addWorkspace({
+    alias: 'zed',
+    workspaceId: 'T0002',
+    mode: 'send',
+    appId: 'A0PKCE01',
+    redirectPort: 50778,
+  });
+
+  for (const [alias, port, pkce] of [
+    ['acme', 50777, false],
+    ['zed', 50778, true],
+  ] as const) {
+    const fake = await slack();
+    const result = await cli(harness, ['--json', 'app', 'update', alias], {
+      fake,
+      env: { SLACK_APP_CONFIG_TOKEN: TOKEN },
+    });
+    assert.equal(result.code, EXIT_CODES.OK, result.stdout + result.stderr);
+    assert.deepEqual(
+      fake.requests.map((request) => request.method),
+      ['apps.manifest.validate', 'apps.manifest.update'],
+    );
+    const expected = buildManifest('send', `http://localhost:${port}/slack/callback`, { pkce });
+    for (const request of fake.requests) {
+      const sent = JSON.parse(request.params.get('manifest') ?? 'null');
+      assert.deepEqual(sent, expected, alias);
+      assert.equal(sent.oauth_config.pkce_enabled, pkce, `${alias}: PKCE sent ${sent.oauth_config.pkce_enabled}`);
+      assert.deepEqual(sent.oauth_config.scopes.bot, [
+        'chat:write',
+        'chat:write.customize',
+        'chat:write.public',
+        'reactions:write',
+      ]);
+    }
+    await assertNoToken(harness, result);
+  }
+});
+
 test('a manifest Slack refuses changes nothing: no update is sent, and Slack’s reasons are shown', async () => {
   const harness = await newHarness();
   await harness.addWorkspace({ alias: 'acme', mode: 'read', redirectPort: 51234 });

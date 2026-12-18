@@ -1,12 +1,13 @@
 import {
   AGENT_LABEL_WORDS,
   type AgentLabelSettings,
+  accountLabelLook,
   agentLabelOf,
   CommsError,
   collapseWhitespace,
-  DEFAULT_AGENT_LABEL_WORD,
   decodeHeaderWords,
   type IdentityDecision,
+  isLabelIcon,
   labelPhrase,
   type MessageIdentity,
   parseAddressList,
@@ -79,26 +80,42 @@ function withLabelHint(error: unknown): unknown {
  * L1's phrase for this From address: the send-as display name Gmail holds for it, else the core's `agentLabel.name`,
  * else a refusal that says how to set one. A send-as name the label cannot use — too long with the word, or holding a
  * character L2 forbids — gives way to the core's name when there is one, and is refused when there is not.
+ *
+ * Led by the label's icon when one is set (L7), which counts toward the limit. Each part shows where the mailbox's
+ * switches say so (L9) — with its name off, the phrase is the icon and the word alone, and needs no name; a label keeps
+ * the word or the icon, and one with neither is never made here (`resolveIdentity` sends it as the person).
  */
 export function labelPhraseFor(options: {
   readonly address: string;
   readonly sendAs: readonly SendAsAddress[];
   readonly settings: AgentLabelSettings;
+  /** The mailbox's stable id, which its switches are kept by (L9). */
+  readonly accountId: string;
 }): string {
-  const word = options.settings.word ?? DEFAULT_AGENT_LABEL_WORD;
+  const look = accountLabelLook(options.settings, { id: options.accountId, platform: 'gmail' });
+  const word = look.word;
+  if (!look.show.name) return labelPhrase(null, word, MAIL_LABEL_LIMIT, { icon: look.icon });
+  // The mailbox's own name (L9) leads over the send-as name, as the person chose it for this mailbox.
+  if (look.name !== undefined) {
+    try {
+      return labelPhrase(look.name, word, MAIL_LABEL_LIMIT, { icon: look.icon });
+    } catch (error) {
+      throw withLabelHint(error);
+    }
+  }
   const own = options.sendAs
     .find((entry) => entry.sendAsEmail.toLowerCase() === options.address.toLowerCase())
     ?.displayName?.trim();
   if (own) {
     try {
-      return labelPhrase(own, word, MAIL_LABEL_LIMIT);
+      return labelPhrase(own, word, MAIL_LABEL_LIMIT, { icon: look.icon });
     } catch (error) {
       if (options.settings.name === undefined) throw withLabelHint(error);
     }
   }
   if (options.settings.name !== undefined) {
     try {
-      return labelPhrase(options.settings.name, word, MAIL_LABEL_LIMIT);
+      return labelPhrase(options.settings.name, word, MAIL_LABEL_LIMIT, { icon: look.icon });
     } catch (error) {
       throw withLabelHint(error);
     }
@@ -130,6 +147,7 @@ export function mailDecision(options: {
   return resolveIdentity(options.settings, {
     account: options.account,
     accountId: options.accountId,
+    platform: 'gmail',
     kind: options.kind,
     requested: options.requested,
     mail: { recipients: options.recipients },
@@ -143,6 +161,7 @@ export function mailFrom(
     readonly address: string;
     readonly sendAs: readonly SendAsAddress[];
     readonly settings: AgentLabelSettings;
+    readonly accountId: string;
   },
 ): MailIdentity {
   if (decision.identity === 'me') return { identity: 'me', decision, from: options.address };
@@ -209,9 +228,15 @@ export function rewriteFromField(raw: Buffer, from: string): Buffer {
   return Buffer.from(`${text.slice(0, start)}${field}${text.slice(end)}`, 'latin1');
 }
 
-/** Whether a From name carries a label: it ends with ` (<word>)` for one of L2's words. */
+/**
+ * Whether a From name carries a label: it ends with ` (<word>)` for one of L2's words — or, with the word off (L9), it is
+ * led by one emoji, alone or before a name: `🤖`, `🤖 Jo Example`. A name of the person's own that begins so reads as
+ * labelled too: sent as them, its From is written as the bare address, and the preview says it was rewritten.
+ */
 export function labelledName(name: string): boolean {
-  return AGENT_LABEL_WORDS.some((word) => name.endsWith(` (${word})`));
+  if (AGENT_LABEL_WORDS.some((word) => name.endsWith(` (${word})`) || name === `(${word})`)) return true;
+  const space = name.indexOf(' ');
+  return isLabelIcon(space < 0 ? name : name.slice(0, space));
 }
 
 /**

@@ -20,9 +20,15 @@ import {
   type Handoff,
   handoffSentence,
   handoffSentenceToFill,
+  isPreparedBy,
   LEASE_LOST_BEFORE_SEND,
   messageDigest,
+  OTHER_WORKSPACE_FLAG,
+  type OtherWorkspaceResult,
   type OutcomeAction,
+  preparedSessionOf,
+  type RevokeDisposition,
+  refuseCrossingAtClaim,
   type SendClaim,
   type SendOutcome,
   type SendPacing,
@@ -79,7 +85,14 @@ import {
 } from './label.ts';
 import { isMessageTs } from './message.ts';
 import { type Channel, channelOf, type NameBook } from './people.ts';
-import { postTakeTarget, requireSlackTake, type SlackTakeGate } from './take-gate.ts';
+import {
+  postOtherWorkspace,
+  postTakeTarget,
+  requireSlackTake,
+  type SlackTakeGate,
+  slackOtherWorkspace,
+  type TakeTarget,
+} from './take-gate.ts';
 
 /**
  * The gate between a draft and a channel.
@@ -641,11 +654,12 @@ export function requireFileSending(
   }
   if (!(deps.grantedScopes ?? []).includes('files:write')) {
     const reauth = handoffs.own(['workspace', 'reauth', alias, '--mode', 'send']);
+    // The workspace named, so the manifest is its app's: its port, and PKCE off if it signs in with its client secret.
     const manifest = handoffSentence(
-      handoffs.own(['manifest', '--mode', 'send']),
+      handoffs.own(['manifest', '--workspace', alias, '--mode', 'send']),
       (command) => `If the app itself does not offer files:write, update it with ${command} first.`,
       {
-        instead: 'If the app itself does not offer files:write, update it first: slack_manifest prints what it needs.',
+        instead: `If the app itself does not offer files:write, update it first: slack_manifest with workspace "${alias}" prints what it needs.`,
       },
     );
     throw new CommsError('SCOPE_MISSING', `"${alias}" was not granted files:write, which sending a file needs`, {
@@ -750,11 +764,18 @@ export async function preparePost(
    * in its thread, or at the top of a DM — needs this session's take of it when the account asks for one, and is
    * refused on a message another session has whether or not it does. Before any approval is made.
    */
-  const target = await postTakeTarget(deps, { channel: payload.channel, threadTs: payload.thread_ts });
+  const post = { channel: payload.channel, threadTs: payload.thread_ts };
+  const target = await postTakeTarget(deps, post);
   const held = await requireSlackTake(deps, target, 'slack.post.prepare');
+  // The preflight (workspaces WS36): a session working on another workspace's message raises this to the person.
+  const crossing = await postOtherWorkspace(deps, post, target);
 
   // What the message asked for rides in the flags, so the send and the approval screen decide as this did.
-  const riskFlags = [...risksOf(payload, preview.notifies, files.length), ...requestFlags(requested)];
+  const riskFlags = [
+    ...(crossing.crossing ? [OTHER_WORKSPACE_FLAG] : []),
+    ...risksOf(payload, preview.notifies, files.length),
+    ...requestFlags(requested),
+  ];
   /*
    * A broadcast raises the ceremony by itself.
    *
@@ -768,7 +789,9 @@ export async function preparePost(
    */
   const broadcast = preview.notifies.channel || preview.notifies.here;
   const requiredPolicy: SendPolicy =
-    broadcast || preview.notifies.estimated >= 50 || preview.notifies.unknown !== undefined ? 'confirm' : 'chat';
+    crossing.crossing || broadcast || preview.notifies.estimated >= 50 || preview.notifies.unknown !== undefined
+      ? 'confirm'
+      : 'chat';
 
   const record = await deps.approvals.create({
     channel: 'slack',
@@ -782,6 +805,10 @@ export async function preparePost(
     requiredPolicy,
     riskFlags,
     expect: expectationFor(payload, preview.notifies),
+    ...(crossing.line === null ? {} : { otherWorkspaceLine: crossing.line }),
+    // What it says, as the preview shows it: core keeps the start of it beside the line, and only there (WS36).
+    body: preview.body,
+    ...preparedSessionOf((await deps.take?.caller()) ?? null),
   });
 
   // The take pinned while this approval waits, so it does not lapse under it (T3). Best-effort: the claim asks again.
@@ -808,6 +835,7 @@ export async function preparePost(
       ...(security === null ? {} : { security }),
       ...preview,
       ...(held?.line ? { taken: held.line } : {}),
+      ...(crossing.line === null ? {} : { otherWorkspace: crossing.line }),
       context: { ...preview.context, approvalId: record.approvalId },
       policy: describePolicy(stricterPolicy(deps.policy, requiredPolicy)),
     },
@@ -856,6 +884,12 @@ export interface PostDeps extends PrepareDeps {
       expect?: ApprovalExpectation,
       options?: { action?: OutcomeAction | undefined },
     ): Promise<{ stored: StoredApproval; outcome: ApprovalOutcome }>;
+    /** Voids what has been approved, or is waiting: a crossing that appeared since the prepare (workspaces WS36). */
+    revoke(
+      approvalId: string,
+      reason: string,
+      options: { disposition: RevokeDisposition; expect?: ApprovalExpectation | undefined },
+    ): Promise<StoredApproval>;
   };
   /**
    * The call's cancellation: the MCP request's signal, which the SDK aborts when the client cancels the call. The
@@ -906,6 +940,35 @@ export function requireClaimRoute(
   throw new CommsError('UNEXPECTED', 'nothing was sent: an acknowledgement was handed an approval it did not mint', {
     hint: 'This is a bug — please report it.',
     details: { approvalId, reason: 'not-this-standing-child' },
+  });
+}
+
+/**
+ * The preflight at the claim (design 2026-11-06-workspaces WS36). An act prepared with the line has been shown it, and goes
+ * on as it stands. One prepared without it, by a session now working on another workspace's message, was never shown it,
+ * so it is refused and voided: "prepare it again", so the preview is always what the person saw. A standing child has no
+ * prepare to go back to, and is told to ask the person. What can't be read, or can't be told, refuses and leaves the approval
+ * as it was (`refuseCrossingAtClaim`, security review F8).
+ */
+async function refuseNewCrossing(
+  deps: PostDeps,
+  approvalId: string,
+  record: ApprovalRecord | null,
+  crossing: () => Promise<OtherWorkspaceResult>,
+): Promise<void> {
+  if (record === null || record.riskFlags.includes(OTHER_WORKSPACE_FLAG)) return;
+  const found = await crossing();
+  if (!found.crossing) return;
+  await refuseCrossingAtClaim(deps.approvals, {
+    approvalId,
+    crossing: found,
+    expect: { kind: 'send', owner: deps.accountId },
+    // A standing child is minted by this very call, so nobody else can be claiming it.
+    preparedByCaller: deps.standingUse !== undefined || isPreparedBy(record, (await deps.take?.caller()) ?? null),
+    ask:
+      deps.standingUse === undefined
+        ? undefined
+        : 'Stop, and ask the person instead. A standing approval does not cover this.',
   });
 }
 
@@ -1126,11 +1189,18 @@ export async function claimOrHandOver(
    * Slack asked nothing more. Edits and deletions answer no message, and pass none.
    */
   take?: (() => Promise<unknown>) | undefined,
+  /**
+   * The preflight (workspaces WS36), asked again here for the message this act answers: edits and deletions answer none,
+   * and take the default.
+   */
+  crossing: () => Promise<OtherWorkspaceResult> = () => slackOtherWorkspace(deps, null),
 ): Promise<{ claimToken: string; claimed: ApprovalObject }> {
   // A standing child only on `ack`'s path, and nothing else there (S9): every act comes through here to be claimed.
-  requireClaimRoute(deps, approvalId, await recordForClaim(deps, approvalId));
+  const look = await recordForClaim(deps, approvalId);
+  requireClaimRoute(deps, approvalId, look);
   await requireAllowed(deps, check);
   await take?.();
+  await refuseNewCrossing(deps, approvalId, look, crossing);
   let claim: SendClaim;
   try {
     claim = await deps.approvals.claimForSend(approvalId, live, {
@@ -1143,9 +1213,16 @@ export async function claimOrHandOver(
     if (!(error instanceof CommsError) || error.code !== 'APPROVAL_PENDING') throw error;
     // Another call's send under way is not waiting for a person: no approve command for it.
     if (error.details?.state === 'sending') throw error;
+    // A reaction made in one step has shown nobody its preview yet: what waits for the person says why (workspaces WS36).
+    const why = look?.otherWorkspaceLine;
+    const hint = [why, error.hint].filter((part) => part !== undefined).join(' ');
     throw new CommsError(error.code, error.message, {
-      ...(error.hint === undefined ? {} : { hint: error.hint }),
-      details: { ...error.details, command: approveCommand(approvalId, deps.handoffs) },
+      ...(hint === '' ? {} : { hint }),
+      details: {
+        ...error.details,
+        command: approveCommand(approvalId, deps.handoffs),
+        ...(why === undefined ? {} : { otherWorkspace: why }),
+      },
     });
   }
   /*
@@ -1263,6 +1340,8 @@ async function postClassified(
 
   // Cancelled while the room was looked up: the claim is next, and is not made. The store asks again as it claims.
   if (deps.signal?.aborted) throw cancelledPost(NOT_USED);
+  const post = { channel: payload.channel, threadTs: payload.thread_ts };
+  let answers: TakeTarget | null = null;
   const { claimToken, claimed } = await claimOrHandOver(
     deps,
     approvalId,
@@ -1278,12 +1357,11 @@ async function postClassified(
     waitingHint('post', deps.surface, approvalId, deps.handoffs),
     undefined,
     // The message it answers, read again now, and this session's take of it asked again (§6).
-    async () =>
-      requireSlackTake(
-        deps,
-        await postTakeTarget(deps, { channel: payload.channel, threadTs: payload.thread_ts }),
-        deps.standingUse === undefined ? 'slack.post.send' : 'slack.ack',
-      ),
+    async () => {
+      answers = await postTakeTarget(deps, post);
+      return requireSlackTake(deps, answers, deps.standingUse === undefined ? 'slack.post.send' : 'slack.ack');
+    },
+    () => postOtherWorkspace(deps, post, answers),
   );
   // Claimed: from here until its outcome is recorded, the claim's lease is renewed while Slack's work is outstanding.
   return withSendingLease(deps.approvals, approvalId, claimToken, async () => {
@@ -2066,6 +2144,8 @@ export interface PreparedReaction {
   readonly allowedHere: string;
   /** "Taken by this session at 11:02." — when this session holds the message (design 2026-10-26-taking-messages §6). */
   readonly taken?: string | undefined;
+  /** The preflight's line (workspaces WS36): this session is working on another workspace's message. */
+  readonly otherWorkspace?: string | undefined;
   /** Where its approval stands (design 2026-10-05 §D8): pending, and whether a yes in the chat makes it. */
   readonly approval: ApprovalObject;
 }
@@ -2318,6 +2398,9 @@ export async function prepareReaction(
   // Taking messages (§6): a reaction answers the message it is on — this session's take of it, before any approval.
   const target = { channel: options.channel, ts: options.ts };
   const held = await requireSlackTake(deps, target, 'slack.react');
+  // The preflight (workspaces WS36): a reaction reaches someone too, and it answers the message it is on.
+  const crossing = await slackOtherWorkspace(deps, target);
+  const requiredPolicy: SendPolicy = crossing.crossing ? 'confirm' : 'chat';
   const label = await reactionLabel(deps, options, requested, room);
   const digest = reactionDigest(deps, options, label, check);
   const record = await deps.approvals.create({
@@ -2337,14 +2420,17 @@ export async function prepareReaction(
      * message, so the workspace's own policy decides: `chat` is a yes in the conversation, `confirm` is the same
      * typed approval a message needs.
      */
-    requiredPolicy: 'chat',
+    requiredPolicy,
     riskFlags: [
+      ...(crossing.crossing ? [OTHER_WORKSPACE_FLAG] : []),
       ...(options.remove ? ['removes-reaction'] : []),
       ...reactionFlags(label),
       ...requestFlags(requested),
       ...reactionPlaceFlags(check),
     ],
     expect: reactionExpectation(options),
+    ...(crossing.line === null ? {} : { otherWorkspaceLine: crossing.line }),
+    ...preparedSessionOf((await deps.take?.caller()) ?? null),
   });
   // The take pinned while this approval waits (T3). Best-effort: the claim asks again.
   if (held?.held === true)
@@ -2355,11 +2441,12 @@ export async function prepareReaction(
     ts: options.ts,
     name: options.name,
     remove: options.remove === true,
-    requiredPolicy: 'chat',
+    requiredPolicy,
     expect: record.expect,
     ...(label === undefined ? {} : { label: labelView(label, reactionLine(label)) }),
     allowedHere: here.line,
     ...(held?.line ? { taken: held.line } : {}),
+    ...(crossing.line === null ? {} : { otherWorkspace: crossing.line }),
     approval: await deps.approvals.approvalOf(record),
   };
 }
@@ -2558,6 +2645,7 @@ export async function reactPrepared(
         { channel: options.channel, ts: options.ts },
         deps.standingUse === undefined ? 'slack.react.send' : 'slack.ack',
       ),
+    () => slackOtherWorkspace(deps, { channel: options.channel, ts: options.ts }),
   );
   // Claimed: the lease is renewed while Slack's answer is outstanding.
   const done = await withSendingLease(deps.approvals, approvalId, claim.claimToken, async () => {

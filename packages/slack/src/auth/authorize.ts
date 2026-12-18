@@ -8,7 +8,7 @@ import {
 } from '@agentcomms/core';
 import { SLACK_ORIGIN } from '../api/methods.ts';
 import type { InstallMode } from '../manifest.ts';
-import { BOT_SCOPES, botScopesForMode, scopesForMode } from '../manifest.ts';
+import { BOT_SCOPES, botScopesForMode, OPTIONAL_SCOPES, scopesForMode } from '../manifest.ts';
 import { newPkcePair, newState, type PkcePair } from './pkce.ts';
 
 /**
@@ -262,7 +262,22 @@ export function readExchange(
    * For a client-secret sign-in: what to say when Slack refuses its `localhost` redirect — paste the bot token once
    * instead, after a PKCE sign-in.
    */
-  options: { refusedRedirect?: string | undefined } = {},
+  options: {
+    refusedRedirect?: string | undefined;
+    /**
+     * The words, after the program, of the command that prints the send manifest this sign-in's app needs, for a refusal
+     * of its bot token to name (`sendManifestWords`): the workspace's own on a renewal, PKCE off for a client-secret
+     * sign-in. Left out, `manifest --mode send`.
+     */
+    manifest?: readonly string[] | undefined;
+    /** How the sign-in proved itself, so a refusal speaks of that: `pkce` when left out. */
+    auth?: SignInAuth | undefined;
+    /**
+     * For a client-secret sign-in: the words, after the program, of the command that signs in again with the secret
+     * typed afresh, for a refusal to name. Left out, the refusal says to start the sign-in again with the flag.
+     */
+    again?: readonly string[] | undefined;
+  } = {},
 ): ExchangedToken {
   const response = body as OAuthResponse;
   if (response?.ok !== true) {
@@ -282,14 +297,15 @@ export function readExchange(
      * rather than the attempt. Two things about it can be wrong in ways that produce a refusal and no useful
      * message — the redirect URL, which Slack matches exactly, and whether the app is allowed to sign in without
      * a client secret at all. Retrying fixes neither, and somebody retrying is somebody not looking at the app.
+     *
+     * A sign-in with the app's client secret is the exception: its app never allows PKCE, and the likeliest cause is
+     * the secret itself — mistyped, or regenerated on the app's page since — so its hint says so, and how to type it.
      */
     throw new CommsError(
       'AUTH_REQUIRED',
       `Slack refused the sign-in: ${displaySlackFailureText(slackError) || 'no reason given'}`,
       {
-        hint:
-          'Check the app at https://api.slack.com/apps: its redirect URL must match the one this used exactly, ' +
-          'and it must be allowed to sign in without a client secret (PKCE).',
+        hint: refusedHint(handoffs, options.auth ?? 'pkce', options.again),
         details: {
           ...(slackError ? { slackError } : {}),
           ...(slackDescription ? { slackDescription } : {}),
@@ -323,7 +339,7 @@ export function readExchange(
       hint: 'Re-create the app from the manifest this prints; it requests user scopes only.',
     });
   }
-  const bot = mode === 'send' && response.access_token ? readBot(response, handoffs) : undefined;
+  const bot = mode === 'send' && response.access_token ? readBot(response, handoffs, options.manifest) : undefined;
 
   const tokenType = user.token_type;
   if (tokenType && tokenType !== 'user') {
@@ -382,10 +398,42 @@ export function readExchange(
   };
 }
 
-/** "…update the app from the send manifest, then sign in again." — the manifest located, or slack_manifest from a chat. */
-function updateFromManifest(handoffs: CliHandoffs): string {
+/**
+ * What to check when Slack refuses the exchange, by the way the sign-in proved itself: a PKCE sign-in's app must allow
+ * one without a client secret; a client-secret sign-in's secret must be the one its app has now, typed again (S1,
+ * revised) — at a person's own terminal, the only place it is asked for.
+ */
+function refusedHint(handoffs: CliHandoffs, auth: SignInAuth, again?: readonly string[]): string {
+  if (auth !== 'client-secret') {
+    return (
+      'Check the app at https://api.slack.com/apps: its redirect URL must match the one this used exactly, ' +
+      'and it must be allowed to sign in without a client secret (PKCE).'
+    );
+  }
+  const check =
+    'Nothing was saved. Check the app at https://api.slack.com/apps: its client secret must be the one on its Basic ' +
+    'Information page, and its redirect URL must match the one this used exactly.';
+  const retype = 'start the sign-in again with --with-client-secret, and type the secret when asked';
+  if (again === undefined) return `${check} Then ${retype}.`;
+  return `${check} ${handoffSentence(
+    handoffs.own([...again]),
+    (command) => `Then run ${command} at your own terminal, and type the secret when asked.`,
+    { instead: `Then, at your own terminal, ${retype}.` },
+  )}`;
+}
+
+/**
+ * "…update the app from the send manifest, then sign in again." — the manifest located, or slack_manifest from a chat.
+ * `manifest` is the command's words (`sendManifestWords`): a bot token comes only to a sign-in with the app's client
+ * secret, whose app has PKCE off and must keep it off, so a bare `manifest --mode send` — a new app's, PKCE on — is only
+ * the fallback for a caller that names none.
+ */
+function updateFromManifest(
+  handoffs: CliHandoffs,
+  manifest: readonly string[] = ['manifest', '--mode', 'send'],
+): string {
   return handoffSentence(
-    handoffs.own(['manifest', '--mode', 'send']),
+    handoffs.own([...manifest]),
     (command) =>
       `Update the app at https://api.slack.com/apps from the send manifest ${command} prints, so it has the bot user with exactly these scopes, then sign in again.`,
     {
@@ -399,10 +447,10 @@ function updateFromManifest(handoffs: CliHandoffs): string {
  * The send app's bot token, or a refusal (S1): a bot token, for a named bot user, rotating, and with exactly the four
  * posting scopes — more could read, fewer could not name its posts. Nothing of the token goes into a refusal.
  */
-function readBot(response: OAuthResponse, handoffs: CliHandoffs): ExchangedBot {
+function readBot(response: OAuthResponse, handoffs: CliHandoffs, manifest?: readonly string[]): ExchangedBot {
   const refuse = (why: string): never => {
     throw new CommsError('AUTH_REQUIRED', `Slack issued a bot token this app cannot use: ${why}`, {
-      hint: updateFromManifest(handoffs),
+      hint: updateFromManifest(handoffs, manifest),
     });
   };
   if (response.token_type !== 'bot') refuse(`its type is ${safeSlackFailureText(response.token_type) || 'not given'}`);
@@ -431,10 +479,16 @@ function readBot(response: OAuthResponse, handoffs: CliHandoffs): ExchangedBot {
  * sign-in of an app whose manifest has no bot user. The PKCE sign-in asks for none, so it never comes here. Checked
  * after the user scopes, so an app never moved to send is told that first.
  */
-export function requireBotForSend(token: ExchangedToken, mode: InstallMode, handoffs: CliHandoffs): void {
+export function requireBotForSend(
+  token: ExchangedToken,
+  mode: InstallMode,
+  handoffs: CliHandoffs,
+  /** The command that prints this app's send manifest, PKCE off (`sendManifestWords`). */
+  manifest?: readonly string[],
+): void {
   if (mode !== 'send' || token.bot !== undefined) return;
   throw new CommsError('AUTH_REQUIRED', 'Slack issued no bot token, so this app cannot post as itself', {
-    hint: updateFromManifest(handoffs),
+    hint: updateFromManifest(handoffs, manifest),
   });
 }
 
@@ -444,10 +498,15 @@ export function requireBotForSend(token: ExchangedToken, mode: InstallMode, hand
  * Exact, in both directions. Missing scopes mean the install is broken; **extra** ones mean the label is a lie —
  * a token copied from an app that once had `chat:write` would otherwise be stored as `read` and reported as
  * unable to post, which is the one thing D1 promises.
+ *
+ * Except the optional ones (`OPTIONAL_SCOPES`), left out of both sides: a grant without `users:read.email` is a
+ * workspace that signed in before the manifest asked for it, or through an app not yet updated, and it reads and posts
+ * exactly as before. `doctor` reports it on its own line, and a sign-in says whether it came.
  */
 export function scopeMismatch(mode: InstallMode, granted: readonly string[]): { missing: string[]; extra: string[] } {
-  const wanted = new Set(scopesForMode(mode));
-  const has = new Set(granted);
+  const optional = new Set(OPTIONAL_SCOPES);
+  const wanted = new Set(scopesForMode(mode).filter((scope) => !optional.has(scope)));
+  const has = new Set(granted.filter((scope) => !optional.has(scope)));
   return {
     missing: [...wanted].filter((scope) => !has.has(scope)).sort(),
     extra: [...has].filter((scope) => !wanted.has(scope)).sort(),

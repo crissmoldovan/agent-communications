@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import {
   type AccountConfig,
+  askToStop,
   type CliHandoffs,
   CommsError,
   type Config,
@@ -21,13 +22,23 @@ import {
   type ProfileSlackTarget,
   readWholeNumber,
   type SecretStore,
+  type StopWatch,
   secretsStoreOf,
+  watchForStop,
   withCredentialsLock,
   wrapUntrusted,
 } from '@agentcomms/core';
 import { buildAuthorizeUrl, displaySlackFailureText, readExchange, safeSlackFailureText } from '../auth/authorize.ts';
 import { parseBundle, serialiseBundle } from '../auth/bundle.ts';
-import { FLOW_TTL_MS, newFlowId, type SlackFlow } from '../auth/flow.ts';
+import {
+  FLOW_TTL_MS,
+  flowRecordFile,
+  listenerStopFile,
+  newFlowId,
+  pendingClientSecretRefFor,
+  type SlackFlow,
+  stagedClientSecretRefOf,
+} from '../auth/flow.ts';
 import { startLoopback } from '../auth/listener.ts';
 import { sameState } from '../auth/pkce.ts';
 import type { SlackContext } from '../context.ts';
@@ -40,16 +51,17 @@ import {
   bundleFrom,
   checkAliasFree,
   clientSecretRefFor,
-  pendingClientSecretRefFor,
   profileTargetFor,
   renewedSecretRefFor,
   requireWorkspace,
   type SlackAccount,
   secretRefFor,
+  sendManifestWords,
   validateExchange,
   viewOf,
   type WorkspaceView,
 } from './workspaces.ts';
+import { SIGNED_IN_NAME_TIMEOUT_MS } from './you.ts';
 
 /**
  * How long a detached sign-in waits for its listener to say it is ready. Thirty seconds, not ten: starting a process on
@@ -93,8 +105,9 @@ export interface StartOptions {
   readonly listenerTimeoutMs?: number | undefined;
   /**
    * The app's client secret, as a person typed it at a hidden prompt: sign in with it rather than PKCE (design
-   * 2026-10-15 S1, revised). Kept in the secret store before the flow is saved — by the app's id on a reauth that
-   * knows it, by the Client ID until Slack says otherwise — and the flow holds only where it is.
+   * 2026-10-15 S1, revised). Kept in the secret store before the flow is saved, in a slot of this sign-in's own until
+   * Slack has accepted it (`pendingClientSecretRefFor`) — on a renewal too, so a mistyped one never replaces the secret
+   * the workspace signs in with — and the flow holds only where it is.
    */
   readonly clientSecret?: string | undefined;
   /** Where an account that already signs in with its app's client secret keeps it: a reauth that typed none reuses it. */
@@ -165,13 +178,16 @@ export async function startSignIn(context: SlackContext, options: StartOptions):
       hint: 'Leave --with-client-secret out: the organisation’s administrator holds the app’s secret, not its members.',
     });
   }
-  // Kept before anything else exists, so a flow never names a secret that is not there.
+  const flowId = newFlowId();
+  /*
+   * Kept before anything else exists, so a flow never names a secret that is not there.
+   *
+   * A secret just typed waits in a slot of this sign-in's own, a renewal's as much as a first sign-in's, and is the app's
+   * only once Slack has accepted it (`completeSignIn`). Written over the app's at once, as a renewal's once was, a
+   * mistyped one replaced the secret that worked before Slack had seen it, and every later renewal failed with it.
+   */
   const clientSecretRef =
-    options.clientSecret === undefined
-      ? options.clientSecretRef
-      : options.expect?.appId !== undefined
-        ? clientSecretRefFor(options.expect.appId)
-        : pendingClientSecretRefFor(options.clientId);
+    options.clientSecret === undefined ? options.clientSecretRef : pendingClientSecretRefFor(options.clientId, flowId);
   if (options.clientSecret !== undefined && clientSecretRef !== undefined) {
     if (options.clientSecret.trim() === '')
       throw new CommsError('USAGE', 'no client secret was typed, so nothing started');
@@ -188,7 +204,7 @@ export async function startSignIn(context: SlackContext, options: StartOptions):
   });
   const startedAt = context.now();
   const flow: SlackFlow = {
-    flowId: newFlowId(),
+    flowId,
     mode: options.mode,
     alias: options.alias,
     ...(options.expect ? { expect: options.expect } : {}),
@@ -348,13 +364,37 @@ async function startInProcess(
  * The detached half: holds the port open while a person reads a consent screen, then exits.
  *
  * It is started by `startSignIn` and is not meant to be run by hand, so the command that runs it is hidden.
+ *
+ * It ends itself, and is never sent a signal (the owner's decision, 2026-11-28): once the browser has come back; at the
+ * flow's end, ten minutes after it began; or when asked, through its flow's stop file, or by its flow being discarded.
+ * A finish, a refusal and a discard ask, and the port is free within a look or two of that.
  */
 export async function runSignInListener(
   context: SlackContext,
   flowId: string,
   options: { timeoutMs?: number } = {},
 ): Promise<void> {
+  // Read first, as it always was: an id that names no flow is refused as one not waiting, before anything is watched.
   const flow = await context.flows.get(flowId);
+  // Watched before the port is taken: a stop asked for while this is still starting is not missed.
+  const stop = watchForStop({
+    stopFile: listenerStopFile(context.core.paths.stateDir, flowId),
+    record: flowRecordFile(context.core.paths.stateDir, flowId),
+  });
+  try {
+    await listenUntilDone(context, flow, options, stop);
+  } finally {
+    stop.close();
+  }
+}
+
+async function listenUntilDone(
+  context: SlackContext,
+  flow: SlackFlow,
+  options: { timeoutMs?: number },
+  stop: StopWatch,
+): Promise<void> {
+  const { flowId } = flow;
   const loopback = await startLoopback({
     state: flow.state,
     port: testLoopbackPort(context) ?? flow.port,
@@ -365,6 +405,7 @@ export async function runSignInListener(
       : undefined,
   });
   try {
+    if (stop.stopped()) return;
     await context.flows.patch(flowId, {
       listenerPid: process.pid,
       ...(loopback.redirectUrl === flow.redirectUrl ? {} : { redirectUrl: loopback.redirectUrl }),
@@ -374,7 +415,9 @@ export async function runSignInListener(
     process.send?.({ type: 'ready', port: loopback.port });
     process.disconnect?.();
 
-    const outcome = await loopback.result;
+    const outcome = await Promise.race([loopback.result, stop.asked.then(() => ({ kind: 'stopped' }) as const)]);
+    // Asked to stop: whoever asked is finishing the flow, or has discarded it, so it is left to them.
+    if (outcome.kind === 'stopped') return;
     if (outcome.kind === 'code') {
       await context.flows.recordOutcome(flowId, { code: outcome.code });
     } else if (outcome.kind === 'denied') {
@@ -767,8 +810,8 @@ export async function finishSignIn(context: SlackContext, options: FinishOptions
       code = codeFromUrl(options.url, flow);
     } catch (error) {
       if (!flow.profile || !(error instanceof CommsError) || error.code !== 'AUTH_REQUIRED') throw error;
+      await askListenerToStop(context, flow.flowId);
       await context.flows.discard(flow.flowId);
-      stopListener(flow, context.now());
       throw await profileFailure(
         context,
         flow,
@@ -813,8 +856,8 @@ async function waitForOutcome(
       try {
         profileTargetFor(flow, await context.config(), context.handoffs);
       } catch (error) {
+        await askListenerToStop(context, flow.flowId);
         await context.flows.discard(flow.flowId);
-        stopListener(flow, context.now());
         throw error;
       }
     }
@@ -1078,22 +1121,13 @@ async function listenerFailure(
 }
 
 /**
- * The detached listener has done its job and nothing else will read from it, so stop it holding the port.
- *
- * The pid is only trusted while the flow that recorded it is still inside its own ten-minute window. If the
- * listener died early and the operating system reused its number, signalling it would kill an unrelated process
- * of the user's — and the listener times out on its own regardless, which is the real backstop. Copied from the
- * Gmail package, which reasoned this through first.
+ * The detached listener has done its job and nothing else will read from it, so it is asked to stop holding the port:
+ * through its flow's stop file, which it watches, and it ends itself within a look or two. Never a signal (the owner's
+ * decision, 2026-11-28): the pid the flow file holds may be another process's by now. One already gone reads nothing,
+ * and the discard that follows takes the file. Asked before the discard, so the file never outlives its flow.
  */
-function stopListener(flow: SlackFlow, now: Date): void {
-  if (!flow.listenerPid || flow.listenerPid === process.pid) return;
-  const expiresAt = Date.parse(flow.expiresAt);
-  if (!Number.isFinite(expiresAt) || now.getTime() >= expiresAt) return;
-  try {
-    process.kill(flow.listenerPid, 'SIGTERM');
-  } catch {
-    // Already gone, or owned by another user: nothing to do.
-  }
+async function askListenerToStop(context: SlackContext, flowId: string): Promise<void> {
+  await askToStop(listenerStopFile(context.core.paths.stateDir, flowId));
 }
 
 /**
@@ -1249,12 +1283,14 @@ export async function completeSignIn(
     if (flow.profile) profileTargetFor(flow, await context.config(), context.handoffs);
     let token: ReturnType<typeof readExchange>;
     try {
-      token = readExchange(
-        exchanged,
-        context.handoffs,
-        flow.mode,
-        clientSecret === undefined ? {} : { refusedRedirect: pasteInstead(context, flow) },
-      );
+      token = readExchange(exchanged, context.handoffs, flow.mode, {
+        // A refusal says what fits the way this signed in: the secret typed again, or the app's PKCE setting.
+        ...(clientSecret === undefined
+          ? { auth: 'pkce' as const }
+          : { auth: 'client-secret' as const, again: secretAgain(flow), refusedRedirect: pasteInstead(context, flow) }),
+        // A refusal of the bot token names this app's own send manifest: PKCE off for a client-secret sign-in.
+        manifest: sendManifestWords(flow),
+      });
     } catch (error) {
       if (flow.profile && error instanceof CommsError && error.details) {
         throw await profileFailure(
@@ -1308,15 +1344,45 @@ export async function completeSignIn(
     const accountId = existing ? existing.account.id : newAccountId();
     const secretRef = existing ? renewedSecretRefFor(accountId) : secretRefFor(accountId);
     const secrets = await context.secrets();
-    // The app's client secret, kept by the app's id once Slack has said which app this is (S1, revised).
+    /*
+     * The app's client secret, kept by the app's id once Slack has said which app this is (S1, revised) — or, on a
+     * renewal, by the one the account records, which the exchange was just checked against. A secret typed for this
+     * sign-in moves there below, now that Slack has accepted it; until now the app's slot held what it held before.
+     */
+    const appId = token.appId !== undefined && /^A[A-Z0-9]{2,20}$/.test(token.appId) ? token.appId : flow.expect?.appId;
     const keptSecretRef =
       flow.clientSecretRef === undefined
         ? undefined
-        : token.appId !== undefined && /^A[A-Z0-9]{2,20}$/.test(token.appId)
-          ? clientSecretRefFor(token.appId)
+        : appId !== undefined
+          ? clientSecretRefFor(appId)
           : flow.clientSecretRef;
+    // With no app to keep it by, the account would name this sign-in's own slot, which goes with its flow.
+    if (keptSecretRef !== undefined && keptSecretRef === stagedClientSecretRefOf(flow)) {
+      throw new CommsError(
+        'AUTH_REQUIRED',
+        "Slack did not say which app signed in, so its client secret can't be kept",
+        {
+          hint: 'Nothing was saved. Start the sign-in again.',
+        },
+      );
+    }
     // A refresh token of an app that never enabled PKCE does not expire after 30 days.
     const refreshExpires = flow.clientSecretRef === undefined;
+    /*
+     * Who signed in, by their Slack name (account names design §3), asked once with the token just issued, before the one
+     * write that saves it. Slack not saying is no name, never a failed sign-in; on a renewal the name kept stays.
+     */
+    const you = await context
+      .signedInName?.({
+        token: token.accessToken,
+        userId: token.userId,
+        scopes: token.scopes,
+        signal:
+          completionSignal === undefined
+            ? AbortSignal.timeout(SIGNED_IN_NAME_TIMEOUT_MS)
+            : AbortSignal.any([completionSignal, AbortSignal.timeout(SIGNED_IN_NAME_TIMEOUT_MS)]),
+      })
+      .catch(() => undefined);
     const account = accountFrom({
       token,
       mode: flow.mode,
@@ -1328,6 +1394,7 @@ export async function completeSignIn(
         ? { provenance: { organisation: flow.profile.organisation, profileApp: flow.profile.role } }
         : {}),
       ...(keptSecretRef === undefined ? {} : { clientSecretRef: keptSecretRef }),
+      you,
     });
     let written: AccountConfig = account;
     let writtenAlias = flow.alias;
@@ -1356,7 +1423,8 @@ export async function completeSignIn(
       const stage = async () => {
         completionSignal?.throwIfAborted();
         await secrets.set(secretRef, serialiseBundle(bundleFrom(token, at, { refreshExpires })));
-        // The secret under the app's id before anything names it there.
+        // The secret Slack has just accepted, under the app's id before anything names it there: a first sign-in's, or
+        // one a renewal typed again, which replaces the app's only now.
         if (clientSecret !== undefined && keptSecretRef !== undefined && keptSecretRef !== flow.clientSecretRef) {
           await secrets.set(keptSecretRef, clientSecret);
         }
@@ -1622,7 +1690,7 @@ export async function completeSignIn(
         });
       }
       return withApp({
-        ...viewOf(writtenAlias, written, flow.profile?.label),
+        ...finishedViewOf(writtenAlias, written, flow.profile?.label),
         ...(savedBeforeInterrupt() ? { committedBeforeAbort: true as const } : {}),
         cleanup,
       });
@@ -1631,16 +1699,30 @@ export async function completeSignIn(
       await secrets.delete(previousRef).catch(() => undefined);
     }
 
-    const view = withApp(viewOf(writtenAlias, written, flow.profile?.label));
+    const view = withApp(finishedViewOf(writtenAlias, written, flow.profile?.label));
     return savedBeforeInterrupt() ? { ...view, committedBeforeAbort: true } : view;
   } finally {
     // Only the owner may stop the listener or discard the flow; a cancelled or losing finisher does neither.
-    stopListener(flow, context.now());
+    await askListenerToStop(context, flowId);
     // The result was built before this deletion; an interrupt here leaves the saved sign-in and its result accurate.
     await context.flows.discard(flowId);
-    // A first sign-in's secret, kept by the Client ID until Slack named the app: moved by now, or not needed.
+    // A secret typed for this sign-in, kept apart until Slack accepted it: moved by now, or not needed. The discard just
+    // above takes it too; this is for a record it could not read.
     await discardPendingSecret(context, flow);
   }
+}
+
+/**
+ * What a finished sign-in returns: the workspace as `workspace show` gives it, and — when Slack granted no
+ * `users:read.email` — why, by the account's kind (Discover people design §4). Not a refusal: the sign-in is saved and
+ * the workspace reads and posts as before; only people's emails are missing. A person's own app asks for the scope
+ * once its manifest is saved with it (`APP_NOT_UPDATED`); an organisation profile's app once its administrator has
+ * updated it, for everyone (`ORGANISATION_APP`).
+ */
+function finishedViewOf(alias: string, account: AccountConfig, profileLabel: string | undefined): WorkspaceView {
+  const view = viewOf(alias, account, profileLabel);
+  if (view.emails) return view;
+  return { ...view, emailsReason: account.organisation ? 'ORGANISATION_APP' : 'APP_NOT_UPDATED' };
 }
 
 /**
@@ -1660,10 +1742,34 @@ async function clientSecretOf(context: SlackContext, flow: SlackFlow): Promise<s
   return secret;
 }
 
-/** Deletes a first sign-in's secret kept by its Client ID, once its flow is over. One kept by the app's id stays. */
+/**
+ * Deletes the secret a person typed for this sign-in, kept in its own slot, once its flow is over — also when the flow
+ * was never saved, which the flow store's own discard cannot see. One kept by the app's id stays.
+ */
 async function discardPendingSecret(context: SlackContext, flow: SlackFlow): Promise<void> {
-  if (flow.clientSecretRef === undefined || flow.clientSecretRef !== pendingClientSecretRefFor(flow.clientId)) return;
-  await (await context.secrets()).delete(flow.clientSecretRef).catch(() => undefined);
+  const staged = stagedClientSecretRefOf(flow);
+  if (staged === undefined) return;
+  await (await context.secrets()).delete(staged).catch(() => undefined);
+}
+
+/**
+ * The words, after the program, of the command that signs in again with the app's client secret typed afresh: the
+ * workspace's own renewal, or the connection this sign-in started — for a refusal of the secret to name (`readExchange`).
+ */
+function secretAgain(flow: SlackFlow): string[] {
+  if (flow.expect) return ['workspace', 'reauth', flow.alias, '--mode', flow.mode, '--with-client-secret'];
+  return [
+    'workspace',
+    'add',
+    flow.alias,
+    '--mode',
+    flow.mode,
+    '--client-id',
+    flow.clientId,
+    '--port',
+    String(flow.port),
+    '--with-client-secret',
+  ];
 }
 
 /**

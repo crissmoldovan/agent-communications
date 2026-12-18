@@ -1,7 +1,12 @@
 import {
+  APP_ANSWER_HELP,
+  APP_SHOW_HELP,
+  type AppOriginCheck,
   agentMarker,
   approveChangeAtTerminal,
+  approveInAppCommand,
   approveRefusedHint,
+  asksInApp,
   CommsError,
   type CoreHandOff,
   canPrompt,
@@ -29,6 +34,7 @@ import {
   refuseUnclaimedApproval,
   renderApprovalWait,
   renderConnectionPart,
+  renderInApp,
   renderInstall,
   renderPrune,
   resolvePaths,
@@ -36,6 +42,7 @@ import {
   runUpdateCheckChild,
   type Streams,
   type SupportedClient,
+  secretFromApp,
   serverInstallChange,
   serverPruneChange,
   terminalUpdateHooks,
@@ -86,7 +93,7 @@ import {
 } from '../operations/send.ts';
 import { takeMessage, takenMessages } from '../operations/take.ts';
 import { VERSION } from '../version.ts';
-import { askFor, readApiKey } from './prompt.ts';
+import { askFor, KEY_SHAPE, readApiKey } from './prompt.ts';
 import {
   renderAccount,
   renderAccounts,
@@ -126,6 +133,11 @@ export interface CliDeps extends ResendContextOptions {
    * starting it.
    */
   updateHandOff?: CoreHandOff | undefined;
+  /**
+   * Where an `--app-approval` came from (core's `desktopAppOrigin`): injected by tests only, which cannot be the signed
+   * app (screens rework §9).
+   */
+  appOrigin?: AppOriginCheck | undefined;
 }
 
 type Options = Record<string, unknown>;
@@ -292,6 +304,9 @@ Exit codes: 0 ok · 1 unexpected · 10 a send or a change was refused or needs a
     gatedChangeAtTerminal(context.core, change, {
       channel: 'resend',
       approvalId: flags.approval === undefined ? undefined : String(flags.approval),
+      // Only the commands `appApprovalOption` adds it to have it to pass; `rerun` never carries it.
+      appApproval: flags.appApproval === undefined ? undefined : String(flags.appApproval),
+      ...(deps.appOrigin === undefined ? {} : { appOrigin: deps.appOrigin }),
       env,
       output: output(),
       rerun,
@@ -303,6 +318,42 @@ Exit codes: 0 ok · 1 unexpected · 10 a send or a change was refused or needs a
       '--approval <approvalId>',
       'apply a change a person approved: said yes to in chat, or approved with the approve command it gave',
     );
+
+  /**
+   * The desktop app's own approval (screens rework §9), on the commands the app makes as the person's act: the change
+   * the app prepared, approved there, and claimed here — on macOS only when the app itself started this, as core's
+   * `--app-approval` is. No tool takes it.
+   */
+  /** A Resend key the person typed in the app, on stdin; refused anywhere but the app itself, before it is read. */
+  const keyFromApp = async (context: ResendContext, rerun: readonly string[]): Promise<string> => {
+    const key = await secretFromApp(
+      context.core,
+      {
+        env,
+        platform: context.platform,
+        channel: 'resend',
+        operation: 'resend.key.app',
+        hint: handoffSentence(
+          context.handoffs.own(rerun),
+          (command) => `Run ${command} at your own terminal: it asks for the key without showing it.`,
+        ),
+        ...(deps.appOrigin === undefined ? {} : { appOrigin: deps.appOrigin }),
+      },
+      streams.stdin ?? process.stdin,
+    );
+    if (!KEY_SHAPE.test(key)) {
+      throw new CommsError('BAD_DATA', 'that does not look like a Resend API key (they start with re_)', {
+        hint: 'Nothing was stored. Copy the key again from the Resend dashboard.',
+      });
+    }
+    return key;
+  };
+
+  const appApprovalOption = (command: Command): Command =>
+    command.option(
+      '--app-approval <approvalId>',
+      'in the Agent Comms app: apply the change the person approved there (on macOS, only from the app itself)',
+    );
   const accountOption = (command: Command): Command =>
     command.requiredOption('--account <name>', 'which account, as `organisation/resend`');
 
@@ -310,23 +361,29 @@ Exit codes: 0 ok · 1 unexpected · 10 a send or a change was refused or needs a
 
   const account = program.command('account').description('connect, inspect, re-police and remove Resend accounts');
 
-  approvalOption(
-    account
-      .command('add <name>')
-      .description(
-        'connect a Resend API key, typed by a person at this terminal (or RESEND_API_KEY); never from a chat',
-      )
-      .addOption(
-        new Option('--mode <mode>', 'read (the default for a full-access key) or send').choices(['read', 'send']),
-      )
-      .addOption(
-        new Option('--send <policy>', 'how its sends are approved; the machine default if left out').choices([
-          'chat',
-          'confirm',
-          'never',
-        ]),
-      )
-      .option('--domain <domain>', 'for a sending-only key restricted to one domain: that domain'),
+  appApprovalOption(
+    approvalOption(
+      account
+        .command('add <name>')
+        .description(
+          'connect a Resend API key, typed by a person at this terminal (or RESEND_API_KEY); never from a chat',
+        )
+        .option(
+          '--key-stdin',
+          'in the Agent Comms app on a Mac: the key the person typed there, on stdin (only from the app itself)',
+        )
+        .addOption(
+          new Option('--mode <mode>', 'read (the default for a full-access key) or send').choices(['read', 'send']),
+        )
+        .addOption(
+          new Option('--send <policy>', 'how its sends are approved; the machine default if left out').choices([
+            'chat',
+            'confirm',
+            'never',
+          ]),
+        )
+        .option('--domain <domain>', 'for a sending-only key restricted to one domain: that domain'),
+    ),
   ).action(
     act(async (context, options, name: string, flags: Options) => {
       const mode = modeOf(flags.mode);
@@ -340,7 +397,15 @@ Exit codes: 0 ok · 1 unexpected · 10 a send or a change was refused or needs a
       ];
       // The name first: a name that cannot be taken is refused before anybody types a key for it.
       checkNewName(await context.config(), name, context.handoffs);
-      const key = await readApiKey(env, streams, { json: options.json, command: context.handoffs.own(rerun) });
+      /*
+       * In the Agent Comms app on a Mac (0.37.0, DA18): the key the person typed there, on stdin, read only in a process the
+       * app started — core checks that first, and reads nothing otherwise. Adding the account is still the change it
+       * always was: prepared, then approved in the app with `--app-approval`, the key handed again for that run.
+       */
+      const key =
+        flags.keyStdin === true
+          ? await keyFromApp(context, rerun)
+          : await readApiKey(env, streams, { json: options.json, command: context.handoffs.own(rerun) });
       // Through the machine's one throttle, like every other request: the key is on some team's budget already.
       const inspection = await inspectKey(context, key);
       const added = await changeAt(
@@ -383,8 +448,10 @@ Exit codes: 0 ok · 1 unexpected · 10 a send or a change was refused or needs a
       }),
     );
 
-  approvalOption(
-    account.command('remove <name>').description('forget an account and delete its key, once a person approves it'),
+  appApprovalOption(
+    approvalOption(
+      account.command('remove <name>').description('forget an account and delete its key, once a person approves it'),
+    ),
   ).action(
     act(async (context, _options, name: string, flags: Options) => {
       const removed = await changeAt(context, removeAccountChange(context, name), flags, ['account', 'remove', name]);
@@ -392,20 +459,22 @@ Exit codes: 0 ok · 1 unexpected · 10 a send or a change was refused or needs a
     }),
   );
 
-  approvalOption(
-    account
-      .command('policy <name>')
-      .description(
-        'report how its sends and changes are approved, or set --send, --mode and --change; loosening is approved by a person',
-      )
-      .option('--send <policy>', 'chat, confirm or never')
-      .option('--mode <mode>', 'read or send')
-      .option('--change <policy>', 'how a loosening of this account is approved: chat or confirm'),
+  appApprovalOption(
+    approvalOption(
+      account
+        .command('policy <name>')
+        .description(
+          'report how its sends and changes are approved, or set --send, --mode and --change; loosening is approved by a person',
+        )
+        .option('--send <policy>', 'chat, confirm or never')
+        .option('--mode <mode>', 'read or send')
+        .option('--change <policy>', 'how a loosening of this account is approved: chat or confirm'),
+    ),
   ).action(
     act(async (context, _options, name: string, flags: Options) => {
       const wanted = policyWanted({ send: flags.send, mode: flags.mode, change: flags.change });
       const reporting = wanted.send === undefined && wanted.mode === undefined && wanted.change === undefined;
-      if (reporting) refuseUnclaimedApproval(flags.approval, policyApprovalRefusal('cli'));
+      if (reporting) refuseUnclaimedApproval(flags.approval ?? flags.appApproval, policyApprovalRefusal('cli'));
       const result = reporting
         ? await policyReport(context, name)
         : await changeAt(context, policyChange(context, name, wanted), flags, [
@@ -709,8 +778,35 @@ Exit codes: 0 ok · 1 unexpected · 10 a send or a change was refused or needs a
   program
     .command('approve <approvalId>')
     .description('approve a send or a change at this terminal: read it, then type the code back')
+    .option('--app-show', APP_SHOW_HELP)
+    .option('--app-answer <digest>', APP_ANSWER_HELP)
     .action(
-      act(async (context, options, approvalId: string) => {
+      act(async (context, options, approvalId: string, flags: Options) => {
+        /*
+         * In the Agent Comms app on a Mac (0.37.0, DA18): the email read back as the terminal reads it and shown with its
+         * code, then the code the person typed there, each only in a process the app started — core checks that first.
+         * A change is core's own, as at the terminal.
+         */
+        if (asksInApp(flags)) {
+          const shown = await approveInAppCommand(
+            context.core,
+            approvalId,
+            { show: flags.appShow === true, answer: typeof flags.appAnswer === 'string' ? flags.appAnswer : undefined },
+            {
+              env,
+              platform: context.platform,
+              channel: 'resend',
+              ...(deps.appOrigin === undefined ? {} : { appOrigin: deps.appOrigin }),
+              send: {
+                begin: (id) => beginSendApproval(context, id),
+                finish: (id, code, approvedBy) => finishSendApproval(context, id, code, { approvedBy }),
+              },
+            },
+            streams.stdin ?? process.stdin,
+          );
+          writeResult(shown, output(), renderInApp, streams);
+          return;
+        }
         // Checked before the id is looked up, so an agent is told to hand this to a person whatever it passed. A
         // speed bump against the ordinary case, not a boundary: `script -q /dev/null` gives any command a terminal.
         const marker = agentMarker(env);

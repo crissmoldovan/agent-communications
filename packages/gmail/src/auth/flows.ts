@@ -50,7 +50,11 @@ export interface OAuthFlow {
         }
       | undefined;
   };
-  /** Set when a detached listener is waiting for the browser redirect. */
+  /**
+   * Set when a detached listener is waiting for the browser redirect: its process, for a look at whether it is still
+   * there. Never a signal's target (the owner's decision, 2026-11-28): the listener is asked to end through its flow's
+   * stop file ({@link listenerStopFile}), and a number read from this file may be another process's by then.
+   */
   listenerPid?: number | undefined;
   /**
    * The MCP client `setup --mcp-client` was asked to register the server with, when `setup` handed this sign-in off.
@@ -93,6 +97,34 @@ export type FlowOutcome = { code: string } | { error: string; description?: stri
 
 export const FLOW_ID_PATTERN: RegExp = /^fl_[A-Za-z0-9]{22}$/;
 export const FLOW_TTL_MS: number = 10 * 60_000;
+
+/** Where a sign-in's flow files are, in `stateDir`. */
+function flowsDirectory(stateDir: string): string {
+  return join(stateDir, 'flows');
+}
+
+/** A flow's file: `<flowId><suffix>` in the flows folder, the id checked first, since it arrives from a command line. */
+function flowFile(stateDir: string, flowId: string, suffix: string): string {
+  if (!FLOW_ID_PATTERN.test(flowId)) {
+    throw new CommsError('USAGE', `${flowId} is not a flow id`, {
+      hint: 'Flow ids look like fl_ followed by 22 letters and digits, and are printed by `inbox add --start`.',
+    });
+  }
+  return join(flowsDirectory(stateDir), `${flowId}${suffix}`);
+}
+
+/**
+ * The file that asks a flow's detached listener to end (`askToStop`, from `@agentcomms/core`): beside its record. The
+ * listener watches it, and its record, and ends itself when the one appears or the other goes. Nothing signals it.
+ */
+export function listenerStopFile(stateDir: string, flowId: string): string {
+  return flowFile(stateDir, flowId, '.stop');
+}
+
+/** A flow's record, whose going also ends its listener. */
+export function flowRecordFile(stateDir: string, flowId: string): string {
+  return flowFile(stateDir, flowId, '.json');
+}
 
 const BASE62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -139,6 +171,7 @@ function startAgain(
 /** Flow files, each usable exactly once. The claim is an `O_EXCL` marker, so two `--finish` calls cannot both win. */
 export class FlowStore {
   readonly directory: string;
+  readonly #stateDir: string;
   readonly #now: () => Date;
   /** Who is asking, so a refusal names the next step as that surface takes it. */
   readonly #surface: 'cli' | 'mcp';
@@ -146,7 +179,8 @@ export class FlowStore {
   readonly #handoffs: () => CliHandoffs;
 
   constructor(stateDir: string, now: () => Date, surface: 'cli' | 'mcp', handoffs: () => CliHandoffs) {
-    this.directory = join(stateDir, 'flows');
+    this.directory = flowsDirectory(stateDir);
+    this.#stateDir = stateDir;
     this.#now = now;
     this.#surface = surface;
     this.#handoffs = handoffs;
@@ -154,12 +188,7 @@ export class FlowStore {
 
   #path(flowId: string, suffix = '.json'): string {
     // Validated before it names a file: a flow id arrives from an agent's command line.
-    if (!FLOW_ID_PATTERN.test(flowId)) {
-      throw new CommsError('USAGE', `${flowId} is not a flow id`, {
-        hint: 'Flow ids look like fl_ followed by 22 letters and digits, and are printed by `inbox add --start`.',
-      });
-    }
-    return join(this.directory, `${flowId}${suffix}`);
+    return flowFile(this.#stateDir, flowId, suffix);
   }
 
   async create(flow: Omit<OAuthFlow, 'flowId' | 'createdAt' | 'expiresAt'>): Promise<OAuthFlow> {
@@ -194,7 +223,8 @@ export class FlowStore {
     }
     const now = this.#now().getTime();
     for (const name of names) {
-      const flowId = name.replace(/\.(outcome\.)?json$/, '');
+      // A stop file too: one asked for as its flow ended goes with it here, if the flow's own discard missed it.
+      const flowId = name.replace(/\.(?:(?:outcome\.)?json|stop)$/, '');
       if (!FLOW_ID_PATTERN.test(flowId)) continue;
       try {
         const record = JSON.parse(await readFile(this.#path(flowId), 'utf8')) as OAuthFlow;
@@ -290,11 +320,12 @@ export class FlowStore {
   }
 
   /**
-   * Removes every trace of a flow: the record with its verifier, the outcome, the claim marker and the detached
-   * listener's log. Every one of them, or the state directory accumulates a file per sign-in that nothing reads.
+   * Removes every trace of a flow: the record with its verifier, the outcome, the claim marker, the detached
+   * listener's log and its stop file. Every one of them, or the state directory accumulates a file per sign-in that
+   * nothing reads. The record goes first, and its going ends a listener still waiting.
    */
   async discard(flowId: string): Promise<void> {
-    for (const suffix of ['.json', '.outcome.json', '.claim', '.log']) {
+    for (const suffix of ['.json', '.outcome.json', '.claim', '.log', '.stop']) {
       await rm(this.#path(flowId, suffix), { force: true });
     }
   }

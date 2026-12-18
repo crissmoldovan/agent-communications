@@ -1,4 +1,5 @@
 import { handoffSentenceToFill, isCommsError, toCommsError } from '@agentcomms/core';
+import { appOf, type WhatsAppApp } from '../config.ts';
 import type { WhatsAppContext } from '../context.ts';
 import { WhatsAppIndex } from '../index-db.ts';
 import { probeStore } from '../source/snapshot.ts';
@@ -20,6 +21,8 @@ export interface AccountStatus {
   account: string;
   id: string;
   store: { path: string; default: boolean };
+  /** Which WhatsApp it reads, from its record (account names design §3); absent for a store anywhere else. */
+  app?: WhatsAppApp;
   /**
    * How many chats are on the person's allow and deny lists — counts only: which chats are hidden is not something
    * status tells an agent.
@@ -118,10 +121,12 @@ async function statusOf(context: WhatsAppContext, named: string, check: boolean)
   } catch (error) {
     if (!isCommsError(error) || error.details?.reason !== 'NOT_SYNCED') throw error;
   }
+  const app = appOf(account);
   return {
     account: name,
     id: account.id,
     store: { path: store.path, default: store.isDefault },
+    ...(app === undefined ? {} : { app }),
     chatLists: { allow: lists.allow.length, deny: lists.deny.length },
     access,
     index,

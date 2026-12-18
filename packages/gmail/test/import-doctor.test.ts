@@ -309,6 +309,9 @@ test('doctor reports what is missing with the command that fixes it, and finds u
   const token = byId(broken.checks, 'inbox-token');
   assert.equal(token?.status, 'fail');
   assert.match(token?.fix ?? '', /reauth work/);
+  // The same fix as the app's own call, a sign-in again it runs itself (screens rework §9).
+  assert.deepEqual(token?.actions, [{ kind: 'signInStart', channel: 'gmail', account: 'work', again: true }]);
+  assert.equal(byId(healthy.checks, 'inbox-token')?.actions, undefined, 'nothing to do, nothing offered');
   assert.equal(broken.healthy, false);
 
   // And another Gmail server on the machine is a failure, because it would be an ungated way to send.

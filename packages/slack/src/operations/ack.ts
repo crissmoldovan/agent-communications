@@ -50,7 +50,7 @@ import {
 } from './send.ts';
 import type { SessionDeps } from './session.ts';
 import { onlyStaticBlocks } from './static-blocks.ts';
-import { requireSlackTake } from './take-gate.ts';
+import { requireSlackTake, slackOtherWorkspace } from './take-gate.ts';
 import { requireWorkspace } from './workspaces.ts';
 
 /**
@@ -591,6 +591,13 @@ async function ackOnce(
      * is read or counted. Asked again at the claim.
      */
     await requireSlackTake(gate, { channel, ts }, 'slack.ack');
+    /*
+     * The preflight (workspaces WS36): a standing approval does not cover an act from another workspace than this session
+     * is working on, which takes the person's own yes. Before the mint, so no count is spent, and the agent stops and
+     * asks. What cannot be read stops it too.
+     */
+    const crossing = await slackOtherWorkspace(gate, { channel, ts });
+    if (crossing.crossing) throw standingRefused('other-workspace', `${crossing.line} ${askInstead(context)}`);
     const { record, inForce, content } = await standingInForce(context, gate, request, digest);
     const act = content.kind;
     const refuse = (reason: StandingRefusal) => standingRefused(reason, askInstead(context));

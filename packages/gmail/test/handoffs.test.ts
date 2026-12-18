@@ -205,7 +205,9 @@ test('on Windows the located command is this Node and Gmail’s checked entry, n
    * What Windows itself puts on PATH — `Agent-Gmail.CMD` in npm's global folder, say — is a name a person could paste,
    * and not one this prints: the command is this Node and Gmail's checked entry, whatever case such a name is in.
    */
-  const paths = resolvePaths({ env: { HOME: tempDir('agent-gmail-7d-home-') }, platform: 'win32' });
+  // A home of its own under both names: on Windows the home is USERPROFILE, so HOME alone left the account's own.
+  const home = tempDir('agent-gmail-7d-home-');
+  const paths = resolvePaths({ env: { HOME: home, USERPROFILE: home }, platform: 'win32' });
   const located = gmailHandoffs(paths, 'win32').own(['inbox', 'reauth', 'work']);
   assert.ok(isCommand(located));
   assert.equal(located.words[0], process.execPath);

@@ -166,7 +166,7 @@ test('a workspace or an app to repair is named with this installation’s own co
     assert.equal(app.code, EXIT_CODES.CONFIG, app.stdout);
     assert.equal(
       app.error().hint,
-      `Re-authorising records it: ${slackInline(paths, ['workspace', 'reauth', 'acme'], platform)}. Or paste ${slackInline(paths, ['manifest', '--mode', 'send', '--port', '51234'], platform)} on the app's page at https://api.slack.com/apps.`,
+      `Re-authorising records it: ${slackInline(paths, ['workspace', 'reauth', 'acme'], platform)}. Or paste ${slackInline(paths, ['manifest', '--workspace', 'acme', '--mode', 'send', '--port', '51234'], platform)} on the app's page at https://api.slack.com/apps.`,
     );
     assertNoBareCommand(app.stdout, `${platform}: the app repair`);
     assert.doesNotMatch(app.stdout, /fake-config-token/, 'the token was printed');

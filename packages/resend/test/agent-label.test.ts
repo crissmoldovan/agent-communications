@@ -158,3 +158,122 @@ test("a rule that recorded this account's id applies, and one that recorded anot
   await setAgentLabel(harness, { rules: [{ account: 'acme/resend', accountId: 'acc_ZZZZZZZZZZZZZZZZ', as: 'me' }] });
   assert.equal((await prepareSend(context, 'acme/resend', email())).identity, 'agent');
 });
+
+// ── The label's icon (L7, L8; the owner's decision, 2026-11-16) ────────────────────────────────────────────────────
+
+test('the icon leads the From name, shown in the preview, bound, and sent as shown (L7)', async () => {
+  await ready();
+  const context = harness.context('mcp');
+  await setAgentLabel(harness, { name: 'Jo Example', icon: '👩🏽‍💻' });
+  const prepared = await prepareSend(context, 'acme/resend', email());
+  // The preview makes every joiner visible, as it does every hidden character: the person approves the exact bytes.
+  assert.match(firstLine(prepared.preview), /^Sent as 👩🏽<U\+200D>💻 Acme \(agent\)/);
+  assert.match(prepared.preview, /^From: +"👩🏽<U\+200D>💻 Acme \(agent\)" <hello@acme\.test>$/m);
+  await executeSend(context, 'acme/resend', { approvalId: prepared.approvalId });
+  assert.equal(sentFrom(), '"👩🏽‍💻 Acme (agent)" <hello@acme.test>', 'the joined emoji went whole');
+});
+
+test('the icon counts toward the 100 characters, and a name that no longer fits is refused, not cut (L7)', async () => {
+  await ready();
+  const context = harness.context('mcp');
+  await setAgentLabel(harness, { name: 'Jo Example', icon: '🤖' });
+  const name = 'A'.repeat(92);
+  await assert.rejects(
+    prepareSend(context, 'acme/resend', email({ from: `${name} <hello@acme.test>` })),
+    (error: unknown) => {
+      assert.ok(error instanceof CommsError);
+      assert.equal(error.code, 'USAGE');
+      assert.match(error.message, /100 characters/);
+      return true;
+    },
+  );
+  assert.equal(harness.fake.sends().length, 0);
+});
+
+test('an icon changed after the preview changes nothing approved: what goes is the From the person saw (L7)', async () => {
+  await ready();
+  const context = harness.context('mcp');
+  await setAgentLabel(harness, { name: 'Jo Example', icon: '🤖' });
+  const prepared = await prepareSend(context, 'acme/resend', email());
+  await setAgentLabel(harness, { name: 'Jo Example', icon: '👻' });
+  await executeSend(context, 'acme/resend', { approvalId: prepared.approvalId });
+  assert.equal(sentFrom(), '"🤖 Acme (agent)" <hello@acme.test>', 'the From was made again after the approval');
+});
+
+test('mail keeps the name whatever the name-once switch says (L8)', async () => {
+  await ready();
+  const context = harness.context('mcp');
+  const id = Object.values((await harness.core.config.load()).accounts)[0]?.id ?? '';
+  await setAgentLabel(harness, { name: 'Jo Example', icon: '🤖', repeatName: { [id]: false } });
+  const prepared = await prepareSend(context, 'acme/resend', email());
+  assert.match(prepared.preview, /^From: +"🤖 Acme \(agent\)" <hello@acme\.test>$/m);
+});
+
+// ── What the label shows (L9) ──────────────────────────────────────────────────────────────────────────────────────
+
+/** An account's switches as `label show … --account` writes them (L9): each part `{ on }`. */
+const switched = (parts: Record<string, boolean>) =>
+  Object.fromEntries(Object.entries(parts).map(([part, on]) => [part, { on }]));
+
+test('the account’s switches shape its From name, shown in the preview, bound, and sent as shown (L9, R1)', async () => {
+  await ready();
+  const context = harness.context('mcp');
+  const id = Object.values((await harness.core.config.load()).accounts)[0]?.id ?? '';
+  const cases: [Record<string, boolean>, string, string][] = [
+    [{ word: false }, '"🤖 Acme" <hello@acme.test>', 'Sent as 🤖 Acme'],
+    [{ name: false }, '"🤖 (agent)" <hello@acme.test>', 'Sent as 🤖 (agent)'],
+    [{ name: false, word: false }, '"🤖" <hello@acme.test>', 'Sent as 🤖'],
+    [{ icon: false }, '"Acme (agent)" <hello@acme.test>', 'Sent as Acme (agent)'],
+  ];
+  for (const [parts, from, line] of cases) {
+    await setAgentLabel(harness, { icon: '🤖', accounts: { [id]: switched(parts) } });
+    const prepared = await prepareSend(context, 'acme/resend', email());
+    assert.equal(prepared.identity, 'agent', JSON.stringify(parts));
+    assert.ok(firstLine(prepared.preview).startsWith(`${line}:`), firstLine(prepared.preview));
+    const shown = prepared.preview.split('\n').find((row) => row.startsWith('From:'));
+    assert.equal(shown?.replace(/^From: +/, ''), from, JSON.stringify(parts));
+  }
+  const prepared = await prepareSend(context, 'acme/resend', email());
+  await executeSend(context, 'acme/resend', { approvalId: prepared.approvalId });
+  assert.equal(sentFrom(), '"Acme (agent)" <hello@acme.test>');
+});
+
+test('the name off needs no name: a bare address with no label name is labelled with the word alone (L9)', async () => {
+  await ready();
+  const context = harness.context('mcp');
+  await setAgentLabel(harness, { show: { name: false } });
+  const prepared = await prepareSend(context, 'acme/resend', email({ from: 'hello@acme.test' }));
+  assert.match(prepared.preview, /^From: +"\(agent\)" <hello@acme\.test>$/m);
+  assert.match(firstLine(prepared.preview), /^Sent as \(agent\)/);
+});
+
+test('neither the word nor an icon: the account sends From as the caller gave it, unlabelled; `as: "agent"` is refused (L9)', async () => {
+  await ready();
+  const context = harness.context('mcp');
+  await setAgentLabel(harness, { icon: '🤖', show: { word: false, icon: false } });
+  const prepared = await prepareSend(context, 'acme/resend', email());
+  assert.equal(prepared.identity, 'me');
+  assert.equal(firstLine(prepared.preview), UNLABELLED_PREVIEW_LINE);
+  assert.match(prepared.preview, /^From: +Acme <hello@acme\.test>$/m);
+  await assert.rejects(prepareSend(context, 'acme/resend', { ...email(), as: 'agent' }), (error: unknown) => {
+    assert.ok(error instanceof CommsError);
+    assert.equal(error.code, 'USAGE');
+    assert.equal((error.details as { reason?: string } | undefined)?.reason, 'label-switched-off');
+    return true;
+  });
+  assert.equal(harness.fake.sends().length, 0);
+});
+
+test('the account’s own name, word and icon make its From name, its name over the caller’s (L9, R1)', async () => {
+  await ready();
+  const context = harness.context('mcp');
+  const id = Object.values((await harness.core.config.load()).accounts)[0]?.id ?? '';
+  await setAgentLabel(harness, {
+    icon: '🤖',
+    accounts: { [id]: { name: { value: 'Acme Ops' }, word: { value: 'bot' }, icon: { value: '👻' } } },
+  });
+  const prepared = await prepareSend(context, 'acme/resend', email());
+  assert.match(prepared.preview, /^From: +"👻 Acme Ops \(bot\)" <hello@acme\.test>$/m);
+  await executeSend(context, 'acme/resend', { approvalId: prepared.approvalId });
+  assert.equal(sentFrom(), '"👻 Acme Ops (bot)" <hello@acme.test>');
+});

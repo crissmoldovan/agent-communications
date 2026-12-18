@@ -72,14 +72,19 @@ export interface SlackFlow {
   readonly consent?: LooseningConsent | undefined;
   /**
    * Where the app's client secret is, for a client-secret sign-in (design 2026-10-15 S1, revised): a reference into the
-   * secret store, never the secret. Absent for a PKCE sign-in, which proves itself with `verifier` instead.
+   * secret store, never the secret. Absent for a PKCE sign-in, which proves itself with `verifier` instead. A secret
+   * typed for this sign-in is in a slot of its own (`pendingClientSecretRefFor`); one a renewal reuses, in the app's.
    */
   readonly clientSecretRef?: string | undefined;
   readonly verifier: string;
   readonly state: string;
   readonly redirectUrl: string;
   readonly port: number;
-  /** The detached listener holding that port open, once it has said it is ready. */
+  /**
+   * The detached listener holding that port open, once it has said it is ready: its process, for a look at whether it
+   * is still there. Never a signal's target (the owner's decision, 2026-11-28): the listener is asked to end through its
+   * flow's stop file ({@link listenerStopFile}), and a number read from this file may be another process's by then.
+   */
   readonly listenerPid?: number | undefined;
   readonly createdAt: string;
   readonly expiresAt: string;
@@ -95,6 +100,31 @@ export interface SlackFlow {
 export type FlowOutcome =
   | { readonly code: string; readonly at?: string | undefined }
   | { readonly error: string; readonly description?: string | undefined; readonly at?: string | undefined };
+
+/**
+ * Where a sign-in keeps the client secret a person typed for it, until Slack has accepted it: by the Client ID it was
+ * started with and the sign-in's own id. Moved under the app's id once the sign-in is saved, and deleted with the flow
+ * however it ends — so a mistyped secret, on a first sign-in or a renewal, never stands where a working one is kept.
+ *
+ * Its own slot per sign-in, not one per Client ID: a sign-in that ends unfinished takes its secret with it, and one
+ * started again for the same app before the first was over must keep its own.
+ */
+export function pendingClientSecretRefFor(clientId: string, flowId: string): string {
+  return `slack/client-secret/pending/${clientId}/${flowId}`;
+}
+
+/**
+ * The client secret this flow was given to keep until Slack accepted it, and nothing else names — or undefined. A flow
+ * started before 0.37 kept it by the Client ID alone, and is recognised by that.
+ */
+export function stagedClientSecretRefOf(flow: SlackFlow): string | undefined {
+  const ref = flow.clientSecretRef;
+  if (ref === undefined) return undefined;
+  return ref === pendingClientSecretRefFor(flow.clientId, flow.flowId) ||
+    ref === `slack/client-secret/pending/${flow.clientId}`
+    ? ref
+    : undefined;
+}
 
 const BASE62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -126,6 +156,19 @@ function flowPath(stateDir: string, flowId: string, suffix = '.json'): string {
     });
   }
   return join(flowDir(stateDir), `${flowId}${suffix}`);
+}
+
+/**
+ * The file that asks a flow's detached listener to end (`askToStop`, from `@agentcomms/core`): beside its record. The
+ * listener watches it, and its record, and ends itself when the one appears or the other goes. Nothing signals it.
+ */
+export function listenerStopFile(stateDir: string, flowId: string): string {
+  return flowPath(stateDir, flowId, '.stop');
+}
+
+/** A flow's record, whose going also ends its listener. */
+export function flowRecordFile(stateDir: string, flowId: string): string {
+  return flowPath(stateDir, flowId);
 }
 
 /**
@@ -183,9 +226,15 @@ export interface FlowStore {
 
 /**
  * The sign-ins waiting in `stateDir`. `handoffs` make the command a refusal names — a sign-in started again — located
- * from the installation printing it (`SlackContext.handoffs`), or say why there is none here.
+ * from the installation printing it (`SlackContext.handoffs`), or say why there is none here. `forget` deletes a secret
+ * a discarded flow was keeping (`stagedClientSecretRefOf`): the secret store is the context's, not this file's.
  */
-export function openFlowStore(stateDir: string, now: () => Date, handoffs: CliHandoffs): FlowStore {
+export function openFlowStore(
+  stateDir: string,
+  now: () => Date,
+  handoffs: CliHandoffs,
+  options: { forget?: ((ref: string) => Promise<void>) | undefined } = {},
+): FlowStore {
   // The workspace's name is the person's to give again: the agent fills it in.
   const startAgain = (before: string): string =>
     handoffSentenceToFill(handoffs.own(['workspace', 'add']), ['<name>'], (command) => `${before} ${command}.`, {
@@ -328,16 +377,36 @@ export function openFlowStore(stateDir: string, now: () => Date, handoffs: CliHa
 
     async discard(flowId) {
       /*
-       * Every trace, and **the record before the marker**.
+       * The client secret a person typed for this sign-in, read before the record goes: only the record names it.
+       *
+       * Every way a sign-in ends unfinished comes here — refused, cancelled in Slack or at the terminal, timed out, or
+       * swept once expired — and a typed secret left behind would sit in the secret store with nothing to remove it.
+       * Only a secret the flow kept in a slot of its own; the app's, which a renewal reuses, is not the flow's to take.
+       */
+      let staged: string | undefined;
+      if (options.forget) {
+        try {
+          const record = JSON.parse(await readFile(flowPath(stateDir, flowId), 'utf8')) as SlackFlow;
+          // By the id it is discarded by: a record whose contents disagree with its name names no secret of its own.
+          staged = record.flowId === flowId ? stagedClientSecretRefOf(record) : undefined;
+        } catch {
+          // No record, or not readable: nothing here says which secret, so none is deleted.
+        }
+      }
+      /*
+       * Every trace, and **the record before the marker**. The listener's stop file too, last: the record's going has
+       * already asked a listener still waiting to end.
        *
        * The order is load-bearing, not tidy. `claim` acquires the marker and then reads the record; if the marker
        * went first, a caller arriving between the two removals would acquire it, still find the record, and
        * exchange a code that has already been spent. Record first means the record's absence is what a late
        * caller finds.
        */
-      for (const suffix of ['.json', '.outcome.json', '.claim', '.log']) {
+      for (const suffix of ['.json', '.outcome.json', '.claim', '.log', '.stop']) {
         await rm(flowPath(stateDir, flowId, suffix), { force: true });
       }
+      // Last, once nothing can claim the flow and go looking for it.
+      if (staged !== undefined) await options.forget?.(staged).catch(() => undefined);
     },
 
     async pending() {

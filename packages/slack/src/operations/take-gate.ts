@@ -3,6 +3,8 @@ import {
   type Config,
   gateTake,
   handoffSentence,
+  type OtherWorkspaceResult,
+  otherWorkspaceCheck,
   type TakeCaller,
   type TakeGatePass,
   type TakeStore,
@@ -97,6 +99,45 @@ export async function requireSlackTake(
     act: { account: deps.workspaceName, shown: id, act, takeWith: deps.take.takeWith(target.channel, target.ts) },
     ...(approvalId === undefined ? {} : { approvalId }),
   });
+}
+
+/**
+ * The preflight (design 2026-11-06-workspaces WS36): is this session, working on a message of one workspace, about to act
+ * from this account in another? `answers` is the message the act answers, when it answers one. A gate built without take
+ * deps asks nothing, as it asks no take.
+ */
+export async function slackOtherWorkspace(
+  deps: TakeGateDeps,
+  answers: TakeTarget | null,
+): Promise<OtherWorkspaceResult> {
+  if (deps.take === undefined) return { crossing: false, line: null, why: null };
+  return otherWorkspaceCheck(deps.take.store, await deps.currentConfig(), {
+    caller: await deps.take.caller(),
+    sendAccountId: deps.accountId,
+    answers:
+      answers === null ? null : { channel: 'slack', accountId: deps.accountId, id: `${answers.channel}/${answers.ts}` },
+  });
+}
+
+/**
+ * The preflight for a post, whose answer `postTakeTarget` reads only where a take could stand in its way. A message handed
+ * to this session and never taken leaves no record in the account, so Slack is asked what the post answers only when that
+ * is all that stands between it and a crossing: an account where nobody takes anything reads nothing more. An answer that
+ * cannot be read leaves the crossing as it is, which only asks more of the person.
+ */
+export async function postOtherWorkspace(
+  deps: TakeGateDeps & {
+    readonly call: SlackCall;
+    readonly postingAs: string;
+    readonly appPosts?: AppPostRecord | undefined;
+  },
+  post: { readonly channel: string; readonly threadTs?: string | undefined },
+  known: TakeTarget | null,
+): Promise<OtherWorkspaceResult> {
+  const first = await slackOtherWorkspace(deps, known);
+  if (!first.crossing || known !== null) return first;
+  const answers = await postAnswers(deps, post).catch(() => null);
+  return answers === null ? first : slackOtherWorkspace(deps, answers);
 }
 
 /** At most this many pages of a thread are read for its newest message, as `ack` reads one. */
@@ -232,6 +273,14 @@ export async function postTakeTarget(
 ): Promise<TakeTarget | null> {
   if (deps.take === undefined) return null;
   if (!(await takesCanMatter(deps))) return null;
+  return postAnswers(deps, post);
+}
+
+/** What `postTakeTarget` reads from Slack, once it is known to matter. */
+async function postAnswers(
+  deps: { readonly call: SlackCall; readonly postingAs: string; readonly appPosts?: AppPostRecord | undefined },
+  post: { readonly channel: string; readonly threadTs?: string | undefined },
+): Promise<TakeTarget | null> {
   if (post.threadTs !== undefined) {
     const thread = await threadMessages(deps.call, post.channel, post.threadTs);
     if (thread !== 'none') return newestFromSomeoneElse(deps, post.channel, thread);

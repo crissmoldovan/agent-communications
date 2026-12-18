@@ -19,6 +19,7 @@ import {
 } from '../manifest.ts';
 import { narrowingSteps } from './mode.ts';
 import type { AuditSink } from './send.ts';
+import { clientSecretRefOf } from './workspaces.ts';
 
 /**
  * Changing the Slack app itself, so connecting or widening a workspace can skip the api.slack.com page.
@@ -352,16 +353,21 @@ export async function updateApp(input: AppUpdateInput): Promise<AppUpdated> {
       hint: handoffsSentence(
         [
           handoffs.own(['workspace', 'reauth', alias]),
-          handoffs.own(['manifest', '--mode', mode, '--port', String(port)]),
+          // The workspace named, so the manifest keeps its app's PKCE setting (`appManifestFor`).
+          handoffs.own(['manifest', '--workspace', alias, '--mode', mode, '--port', String(port)]),
         ],
         ([reauth, manifest]) =>
           `Re-authorising records it: ${reauth}. Or paste ${manifest} on the app's page at https://api.slack.com/apps.`,
-        `Re-authorising records it: slack_workspace_reauth from a chat. Or paste the ${mode} manifest slack_manifest prints on the app's page at https://api.slack.com/apps.`,
+        `Re-authorising records it: slack_workspace_reauth from a chat. Or paste the ${mode} manifest slack_manifest prints with workspace "${alias}" on the app's page at https://api.slack.com/apps.`,
       ),
     });
   }
   const workspaceMode = parseMode(account.mode ?? account.tier, `"${alias}"`);
-  const manifest = buildManifest(mode, redirectUrlFor(port));
+  /*
+   * PKCE off for an app the workspace signs in to with its client secret, as `manifest --workspace` builds it: Slack
+   * never turns PKCE off again once it is on, and with it on that app's sign-in could not bring back its bot token.
+   */
+  const manifest = buildManifest(mode, redirectUrlFor(port), { pkce: clientSecretRefOf(account) === undefined });
   const token = await input.askToken();
   checkConfigurationToken(token);
   const record = async (outcome: 'ok' | 'refused' | 'failed', reason?: string) =>

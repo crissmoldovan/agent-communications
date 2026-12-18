@@ -10,7 +10,9 @@ import {
   fenceOrStop,
   type Handoff,
   handoffSentence,
+  OTHER_WORKSPACE_FLAG,
   type PreviewNotifies,
+  preparedSessionOf,
   renderFencedBody,
   type SendPolicy,
   sha256Hex,
@@ -85,6 +87,7 @@ import {
   throttledRequest,
   waitingHint,
 } from './send.ts';
+import { slackOtherWorkspace } from './take-gate.ts';
 
 /**
  * Editing and deleting a message this account posted (design 2026-10-06).
@@ -671,7 +674,10 @@ export async function prepareMessageEdit(
   );
   if (!decision.allowed) throw await actRefusal(deps, decision, check);
   const where = { channel: message.channel, ts };
+  // The preflight (workspaces WS36): an edit answers no message, and reaches whoever is in the room.
+  const crossing = await slackOtherWorkspace(deps, null);
   const riskFlags = [
+    ...(crossing.crossing ? [OTHER_WORKSPACE_FLAG] : []),
     EDITS_MESSAGE,
     ...(files !== null && files.add.length > 0 ? [CONTAINS_FILES] : []),
     ...(files !== null && files.remove.length > 0 ? [REMOVES_FILES] : []),
@@ -682,7 +688,9 @@ export async function prepareMessageEdit(
   // What raises a post raises its edit (§E6): a broadcast, a large room, or a reach nobody could count.
   const broadcast = preview.notifies.channel || preview.notifies.here;
   const requiredPolicy: SendPolicy =
-    broadcast || preview.notifies.estimated >= 50 || preview.notifies.unknown !== undefined ? 'confirm' : 'chat';
+    crossing.crossing || broadcast || preview.notifies.estimated >= 50 || preview.notifies.unknown !== undefined
+      ? 'confirm'
+      : 'chat';
 
   const record = await deps.approvals.create({
     channel: 'slack',
@@ -696,6 +704,10 @@ export async function prepareMessageEdit(
     requiredPolicy,
     riskFlags,
     expect: editExpectation(where, preview.notifies, files?.remove.map((file) => file.id) ?? []),
+    ...(crossing.line === null ? {} : { otherWorkspaceLine: crossing.line }),
+    // What it will say, as the preview shows it: core keeps the start of it beside the line, and only there (WS36).
+    body: preview.body,
+    ...preparedSessionOf((await deps.take?.caller()) ?? null),
   });
   await auditOf(deps, {
     operation: 'slack.edit.prepare',
@@ -710,6 +722,7 @@ export async function prepareMessageEdit(
     ts,
     preview: {
       ...preview,
+      ...(crossing.line === null ? {} : { otherWorkspace: crossing.line }),
       context: { ...preview.context, approvalId: record.approvalId },
       policy: describeActPolicy(stricterPolicy(deps.policy, requiredPolicy), 'edit'),
     },
@@ -1266,6 +1279,8 @@ export interface DeletionPreview {
   readonly context: { readonly workspace: string; readonly approvalId?: string | undefined; readonly note: string };
   /** What the rules allow where the message is (design 2026-10-19-agent-behaviour-rules, B4): `Allowed here: …`. */
   readonly allowedHere?: string | undefined;
+  /** The preflight's line (workspaces WS36): this session is working on another workspace's message. Said first. */
+  readonly otherWorkspace?: string | undefined;
   readonly policy?: string | undefined;
 }
 
@@ -1388,6 +1403,7 @@ export async function viewDeletion(
 export function renderDeletionPreview(preview: DeletionPreview): string {
   const line = (label: string, value: string) => `${label.padEnd(10)}${value}`;
   const lines = [
+    ...(preview.otherWorkspace === undefined ? [] : [escapeForDisplay(preview.otherWorkspace)]),
     [
       'DELETE PREVIEW',
       `workspace ${preview.context.workspace}`,
@@ -1450,7 +1466,11 @@ export async function prepareDeletion(
   requireChatWrite(deps, 'delete');
   const { preview, digest, message, check, decision } = await viewDeletion(deps, where, book);
   if (!decision.allowed) throw await actRefusal(deps, decision, check);
+  // The preflight (workspaces WS36): a deletion answers no message, and raises nothing else.
+  const crossing = await slackOtherWorkspace(deps, null);
+  const requiredPolicy: SendPolicy = crossing.crossing ? 'confirm' : 'chat';
   const riskFlags = [
+    ...(crossing.crossing ? [OTHER_WORKSPACE_FLAG] : []),
     DELETES_MESSAGE,
     ...(message.replyCount > 0 ? [HAS_REPLIES] : []),
     ...(message.files.length > 0 ? [HAS_FILES] : []),
@@ -1465,9 +1485,11 @@ export async function prepareDeletion(
     contentDigest: digest,
     sendEpoch: deps.sendEpoch,
     policy: deps.policy,
-    requiredPolicy: 'chat',
+    requiredPolicy,
     riskFlags,
     expect: deletionExpectation(where),
+    ...(crossing.line === null ? {} : { otherWorkspaceLine: crossing.line }),
+    ...preparedSessionOf((await deps.take?.caller()) ?? null),
   });
   await auditOf(deps, {
     operation: 'slack.delete.prepare',
@@ -1481,12 +1503,13 @@ export async function prepareDeletion(
     ts: where.ts,
     preview: {
       ...preview,
+      ...(crossing.line === null ? {} : { otherWorkspace: crossing.line }),
       context: { ...preview.context, approvalId: record.approvalId },
-      policy: describeActPolicy(deps.policy, 'delete'),
+      policy: describeActPolicy(stricterPolicy(deps.policy, requiredPolicy), 'delete'),
     },
     expect: record.expect,
     policy: deps.policy,
-    requiredPolicy: 'chat',
+    requiredPolicy,
     riskFlags,
     expiresAt: record.expiresAt,
     approval: await deps.approvals.approvalOf(record),

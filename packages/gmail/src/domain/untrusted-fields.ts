@@ -115,8 +115,8 @@ export function gmailApprovalView(
   return {
     approval: publicApproval(stored, outcome, {
       wrap: (text, field) =>
-        field === 'subject'
-          ? wrapField(text, 'subject', envelope)
+        field === 'subject' || field === 'body'
+          ? wrapField(text, field, envelope)
           : field === 'filename'
             ? filenameField(text, envelope)
             : addressField(text, field, envelope),

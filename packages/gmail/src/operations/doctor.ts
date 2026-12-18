@@ -4,6 +4,7 @@ import {
   type CliHandoffs,
   type CommsError,
   type Config,
+  type DoctorAction,
   expandHome,
   externalCommand,
   findById,
@@ -25,6 +26,7 @@ import {
   registrationVersion,
   remedy,
   secretsStoreOf,
+  signInAgainAction,
   UNSENT_ROWS,
   UNSENT_WORDS,
   type UnsentReport,
@@ -86,6 +88,11 @@ export interface Check {
    * program's — each located, or why there is none here — and the words around them (`remedy`).
    */
   fix?: Remedy | undefined;
+  /**
+   * The desktop app's calls that carry `fix` out (core's `DoctorAction`, screens rework §9): signing the mailbox in
+   * again, where that is the fix. Absent where the fix is words only.
+   */
+  actions?: readonly DoctorAction[] | undefined;
   inbox?: string | undefined;
 }
 
@@ -327,6 +334,7 @@ async function inboxChecks(context: GmailContext, alias: string): Promise<Check[
     status: missing.length === 0 ? 'ok' : 'warn',
     detail: missing.length === 0 ? `${[...granted].join(', ')}` : `missing: ${missing.join(', ')}`,
     fix: missing.length === 0 ? undefined : remedy(context.handoffs.own(['inbox', 'reauth', alias])),
+    ...(missing.length === 0 ? {} : { actions: [signInAgainAction('gmail', alias)] }),
     inbox: alias,
   });
 
@@ -370,6 +378,8 @@ async function inboxChecks(context: GmailContext, alias: string): Promise<Check[
       status: 'fail',
       detail: failure.message,
       fix: remedy(failure.hint ?? context.handoffs.own(['inbox', 'reauth', alias])),
+      // Signing in again, where the grant is what is gone; a network or a store that would not answer is not fixed so.
+      ...(failure.code === 'AUTH_REQUIRED' ? { actions: [signInAgainAction('gmail', alias)] } : {}),
       inbox: alias,
     });
   }
@@ -385,6 +395,7 @@ async function inboxChecks(context: GmailContext, alias: string): Promise<Check[
         status: matches ? 'ok' : 'warn',
         detail: matches ? profile.emailAddress : `recorded as ${inbox.email}, but Google says ${profile.emailAddress}`,
         fix: matches ? undefined : remedy(context.handoffs.own(['inbox', 'reauth', alias])),
+        ...(matches ? {} : { actions: [signInAgainAction('gmail', alias)] }),
         inbox: alias,
       });
     } catch (error) {

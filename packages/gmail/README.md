@@ -212,6 +212,13 @@ under the `confirm` change policy, the code shown by the approve command the res
 terminal, it prints the same preview with an approval id and exits `10`; once you have said yes, the same command with
 `--approval <id>` makes the change. Tightening a policy never asks.
 
+In the Agent Comms app on macOS (`inbox remove`, a looser `inbox policy` and an `inbox reauth` that asks for more, from 0.37.0) the person approves the change in the app instead: the app
+prepares it as above, shows its preview, and on the person's press runs the same command with `--app-approval <id>`,
+which core's change flow checks as it checks its own commands' — the approval must be the one prepared for exactly this
+change, and the process must have been started by the app itself (codesign). Refused to an agent's shell, inside an
+MCP server's process, beside `--approval`, and where nothing attests the app (Windows and Linux), where the person
+approves at their terminal; no tool takes it.
+
 The MCP server offers each of these as a tool that asks the same way, and an approval prepared on one surface can be
 claimed on the other: it is one change. Registering and pruning are the core server's `comms_server_install` and
 `comms_server_prune` with `channel: "gmail"`, and the same holds between them and `mcp install` and `mcp prune`.

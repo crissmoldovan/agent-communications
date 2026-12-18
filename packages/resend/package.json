@@ -33,7 +33,7 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --experimental-strip-types --test --test-timeout=600000 \"test/**/*.test.ts\""
+    "test": "node --import ../../test/helpers/loopback-seal-preload.mjs --experimental-strip-types --test --test-timeout=600000 \"test/**/*.test.ts\""
   },
   "dependencies": {
     "@agentcomms/core": "workspace:*"

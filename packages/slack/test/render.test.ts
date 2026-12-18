@@ -87,6 +87,7 @@ function view(over: Partial<WorkspaceView> = {}): WorkspaceView {
     userId: 'U0001',
     mode: 'read',
     grantedScopes: ['channels:history', 'users:read'],
+    emails: false,
     createdAt: '2026-09-22T12:00:00.000Z',
     ...over,
   };

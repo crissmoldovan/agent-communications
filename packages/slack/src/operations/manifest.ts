@@ -22,7 +22,7 @@ import {
   type ManifestMode,
   type SlackManifest,
 } from '../manifest.ts';
-import { requireWorkspace } from './workspaces.ts';
+import { clientSecretRefOf, requireWorkspace } from './workspaces.ts';
 
 /**
  * The Slack app to create or update, for `agent-slack manifest` and `slack_manifest` alike.
@@ -309,7 +309,23 @@ export async function appManifestFor(
   // Never guessed: without the recorded id there is no telling which of the person's apps this workspace uses.
   const appId = found?.account.appId ?? null;
   const manifestUrl = appId === null ? null : appManifestUrl(appId);
-  const pkce = options.pkce !== false;
+  /*
+   * A connected workspace that signs in with its app's client secret keeps PKCE off, whatever was asked.
+   *
+   * Its app is one that never turned PKCE on — that is how its `localhost` redirect may ask Slack for the send app's bot
+   * scopes, and so bring back the bot token posting as the app needs. Slack's PKCE page: enabling PKCE "is a one-way
+   * operation" that "cannot be disabled without contacting Slack support". So a PKCE manifest pasted on that app — the
+   * Slack emails sheet's Open its page copies this one — would end every later sign-in of it at the missing bot token
+   * (`requireBotForSend`). An explicit `pkce: true` for such a workspace is refused rather than ignored: it asks for the
+   * one change to its app that cannot be taken back.
+   */
+  const signsInWithSecret = found !== undefined && clientSecretRefOf(found.account) !== undefined;
+  if (signsInWithSecret && options.pkce === true) {
+    throw new CommsError('USAGE', `"${found.alias}" signs in with its app's client secret, so its app keeps PKCE off`, {
+      hint: 'Leave out pkce: its manifest comes with PKCE off. Slack never turns PKCE off again once an app has turned it on, and with it on the app could not bring back its bot token.',
+    });
+  }
+  const pkce = signsInWithSecret ? false : options.pkce !== false;
   const workspace = found?.alias ?? null;
   return {
     mode,
@@ -329,9 +345,13 @@ export async function appManifestFor(
           ? [
               'It has to be a new app: this manifest has PKCE off, and that cannot be undone on an existing app — once an app has turned PKCE on, Slack never turns it off.',
             ]
-          : [
-              'This manifest has PKCE off: it fits only an app that never turned PKCE on, since Slack never turns it off once it is on.',
-            ]),
+          : signsInWithSecret
+            ? [
+                `This manifest has PKCE off, as "${workspace}"'s app does: it signs in with its client secret, which is how its sign-in brings back the app's bot token. Keep it off — Slack never turns PKCE off again once it is on.`,
+              ]
+            : [
+                'This manifest has PKCE off: it fits only an app that never turned PKCE on, since Slack never turns it off once it is on.',
+              ]),
       ...(portFrom === 'chosen' ? [chosenPortSentence(port)] : []),
     ],
   };

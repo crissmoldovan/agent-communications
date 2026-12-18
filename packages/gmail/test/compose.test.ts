@@ -18,7 +18,7 @@ test('the HTML part is generated from the text, and carries nothing the author d
 
   // Anything that looks like markup in the text is text, not markup.
   const escaped = textToHtml('Use <b>bold</b> & "quotes" <script>alert(1)</script>');
-  assert.doesNotMatch(escaped, /<b>|<script>/);
+  assert.doesNotMatch(escaped, /<\/?(?:b|script)\b/i);
   assert.match(escaped, /&lt;b&gt;bold&lt;\/b&gt; &amp; &quot;quotes&quot;/);
 });
 
@@ -159,5 +159,29 @@ test('a display name that could break a header is quoted', () => {
   assert.equal(
     formatAddress({ name: 'Jo "The Plan" Example', address: 'jo@example.test' }),
     '"Jo \\"The Plan\\" Example" <jo@example.test>',
+  );
+});
+
+test('a message with a long run of spaces inside it is composed in time, quote and signature after it', async () => {
+  /*
+   * The text before a quote and before a signature lost its trailing white space to `/\s+$/`, which tried a run of
+   * spaces from each of its characters to the end and failed at the first thing after it: 40,000 took about eight
+   * seconds on a loaded Mac, twice over with both a quote and a signature. `trimEnd` removes the same characters in
+   * one pass; the bound is generous so a busy machine does not fail it.
+   */
+  const started = performance.now();
+  const message = await composeMessage({
+    from: 'jo@example.test',
+    to: ['sam@partner.test'],
+    subject: 'Re: Hello',
+    text: `Hello${' '.repeat(40_000)}there.  \n\n`,
+    quoted: { attribution: 'On Monday, Sam wrote:', text: 'Does Tuesday work?' },
+    signature: { text: '— Jo', html: '<div>— Jo</div>' },
+  });
+  const took = performance.now() - started;
+  assert.ok(took < 2_000, `took ${Math.round(took)} ms`);
+  assert.ok(
+    message.text.endsWith('there.\n\nOn Monday, Sam wrote:\n\n> Does Tuesday work?\n\n— Jo'),
+    message.text.slice(-80),
   );
 });
