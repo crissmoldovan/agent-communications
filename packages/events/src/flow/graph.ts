@@ -26,7 +26,7 @@ const WAIT_OUTCOMES: Readonly<Record<'turnEnd' | 'sessionIdle' | 'time', readonl
 
 /**
  * The outcomes this step can have: its kind's, narrowed by its own fields — a wait by what it waits for, and a find
- * with `only: 'idle'` to `idle` and `none`. A split has none.
+ * with `only: 'idle'` to `idle` and `none` — or, for a team step, widened by its candidates' words. A split has none.
  */
 export function outcomesOf(step: FlowStep): readonly string[] {
   if (step.kind === 'split') return [];
@@ -35,6 +35,12 @@ export function outcomesOf(step: FlowStep): readonly string[] {
     return (waitsFor !== undefined && WAIT_OUTCOMES[waitsFor]) || STEP_OUTCOMES.wait;
   }
   if (step.kind === 'find-session' && step.only === 'idle') return ['idle', 'none'];
+  // A team step's outcomes are its candidates' own words, then its kind's two (design 2026-11-22-describe-linear §6.1).
+  if (step.kind === 'team')
+    return [
+      ...(Array.isArray(step.candidates) ? step.candidates : []).map((each) => each.outcome),
+      ...STEP_OUTCOMES.team,
+    ];
   return STEP_OUTCOMES[step.kind] ?? [];
 }
 

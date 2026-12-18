@@ -21,12 +21,14 @@ export const RESERVED_STEP_IDS: readonly ['run', 'trigger', 'end', 'otherwise'] 
   'otherwise',
 ] as const);
 
-/** Every kind of step 0.36 runs. */
+/** Every kind of step 0.36 runs, and the two 0.37 adds: Which team? and Find the thread's issue (design 2026-11-22). */
 export const STEP_KINDS: readonly [
   'condition',
   'judge',
   'route',
+  'team',
   'find-session',
+  'find-issue',
   'start-session',
   'worktree',
   'deliver',
@@ -38,7 +40,9 @@ export const STEP_KINDS: readonly [
   'condition',
   'judge',
   'route',
+  'team',
   'find-session',
+  'find-issue',
   'start-session',
   'worktree',
   'deliver',
@@ -52,14 +56,16 @@ export type StepKind = (typeof STEP_KINDS)[number];
 
 /**
  * Each kind's closed outcomes, in the order the printer and the designer list their arrows. A split has none: it
- * starts every branch. A wait's are every `for`'s together: a turn's end (`completed`, `failed`, `stopped`, or the
+ * starts every branch. A team step's are its candidates' own words, then these two: `outcomesOf` gives them all. A wait's are every `for`'s together: a turn's end (`completed`, `failed`, `stopped`, or the
  * word its session reported), a free session (`free`), a time (`elapsed`), and `timed-out` for each.
  */
 export const STEP_OUTCOMES: Readonly<Record<Exclude<StepKind, 'split'>, readonly string[]>> = Object.freeze({
   condition: Object.freeze(['yes', 'no']),
   judge: Object.freeze(['yes', 'no', 'unsure']),
   route: Object.freeze(['chosen', 'none', 'unsure']),
+  team: Object.freeze(['none', 'unsure']),
   'find-session': Object.freeze(['idle', 'busy', 'none', 'watched']),
+  'find-issue': Object.freeze(['found', 'none']),
   'start-session': Object.freeze(['started', 'refused']),
   worktree: Object.freeze(['made', 'refused']),
   deliver: Object.freeze(['done', 'left-in-queue', 'failed']),
@@ -107,6 +113,37 @@ export interface RouteCandidate {
 }
 
 /**
+ * A Linear team a Which team? step may choose (design 2026-11-22-describe-linear §6.1), bound into the approved
+ * document by value. Its `outcome` is its arrow's word; `about` is the person's own words, the only thing its judge is
+ * asked about. No Linear name is kept: a team's name is Linear's admins' words, and reaches no judge.
+ */
+export interface TeamCandidate {
+  readonly outcome: string;
+  readonly connection: { readonly id: string; readonly organization: string };
+  readonly team: { readonly id: string; readonly key: string };
+  readonly about: string;
+}
+
+/** Where Find the thread's issue looks (§6.2): one Linear connection, by id and its Linear workspace's, and one team. */
+export interface LinearTeamPlace {
+  readonly connection: { readonly id: string; readonly organization: string };
+  readonly team: { readonly id: string; readonly key: string };
+}
+
+/** A Which team? step's candidates, at least and at most. */
+export const TEAM_CANDIDATES_MIN = 2;
+export const TEAM_CANDIDATES_MAX = 8;
+/** A team's outcome word: an arrow's own pattern (`rule-text` `ARROW`), at most 32 characters. */
+export const TEAM_OUTCOME: RegExp = /^[a-z][a-z0-9-]{0,31}$/u;
+/** Words no team's outcome may be: the step's own two, and the arrows' `otherwise` and `end`. */
+/** `then` too: `then →` is the text's otherwise, so a team named `then` could not be written (merge, 2026-11-22). */
+export const TEAM_RESERVED_OUTCOMES: readonly string[] = Object.freeze(['none', 'unsure', 'otherwise', 'end', 'then']);
+/** The most a team's `about` may be, in characters. */
+export const TEAM_ABOUT_MAX = 200;
+/** How far back Find the thread's issue looks, at most and when not said, in days. */
+export const FIND_ISSUE_WITHIN_DAYS_MAX = 90;
+
+/**
  * Where a session is found or started: in the project a route step chose, in a worktree a worktree step made, in a
  * folder, in the window bound to a lane, or — for `find-session` only, with Claude — the session that took an earlier
  * message in this message's conversation (W36).
@@ -143,6 +180,19 @@ export type FlowStep = StepCommon &
         readonly judge?: AgenticConditionV1;
         readonly inputs: readonly string[];
         readonly next: Arrows<'chosen' | 'none' | 'unsure'>;
+      }
+    | {
+        readonly kind: 'team';
+        readonly candidates: readonly TeamCandidate[];
+        readonly judge: AgenticConditionV1;
+        readonly inputs: readonly string[];
+        readonly next: Arrows<string>;
+      }
+    | {
+        readonly kind: 'find-issue';
+        readonly in: LinearTeamPlace;
+        readonly withinDays: number;
+        readonly next: Arrows<'found' | 'none'>;
       }
     | {
         readonly kind: 'find-session';

@@ -7,7 +7,14 @@
  * — whether or not it writes other arrows; the last step written, and a step that writes `then stop`, go nowhere
  * else. `then → <step|end>` and `otherwise → <step|end>` are the same arrow, and `->` may be typed for `→`.
  */
-import { FLOW_BOUNDS, FLOW_LIMIT_DEFAULTS, STEP_OUTCOMES } from '../flow/types.ts';
+import {
+  FIND_ISSUE_WITHIN_DAYS_MAX,
+  FLOW_BOUNDS,
+  FLOW_LIMIT_DEFAULTS,
+  STEP_OUTCOMES,
+  TEAM_OUTCOME,
+  TEAM_RESERVED_OUTCOMES,
+} from '../flow/types.ts';
 import { canonicalJson, type JsonValue } from '../json.ts';
 import { setOwn } from '../own-property.ts';
 import { Cursor, RuleTextFailure, subLine, type TextLine } from './lines.ts';
@@ -24,11 +31,12 @@ import {
 
 type Record_ = Record<string, JsonValue>;
 type Readers = Readonly<Record<string, readonly [phrase: string, read: () => void]>>;
-type BlockReaders = readonly (readonly [
+type BlockReader = readonly [
   words: readonly string[],
   read: (cursor: Cursor, child: TextLine) => void,
   takesLines?: 'takes lines',
-])[];
+];
+type BlockReaders = readonly BlockReader[];
 
 /**
  * The clauses a workflow's step adds to the line of the target it delivers to: `to <steps>` after a session, `on
@@ -48,6 +56,8 @@ export interface FlowParseHelpers {
   readonly ask: (cursor: Cursor, line: TextLine) => JsonValue;
   readonly askBody: (line: TextLine, agentic: Record_, judge: Record_, what: string) => void;
   readonly target: (line: TextLine, step: StepClauses) => JsonValue;
+  /** `connection <id>, in Linear workspace <id>`, read into `into.connection` (workspaces design WS26). */
+  readonly connection: (into: Record_) => BlockReader;
 }
 
 /** What the flow section says: the flow, and the targets its steps wrote in full, in the order written. */
@@ -274,6 +284,8 @@ const STARTS: readonly (readonly [words: readonly string[], kind: string])[] = [
   [['if'], 'condition'],
   [['ask'], 'judge'],
   [['choose', 'a', 'project'], 'route'],
+  [['choose', 'a', 'Linear', 'team'], 'team'],
+  [['find', 'the', 'issue'], 'find-issue'],
   [['find'], 'find-session'],
   [['start', 'a', 'session'], 'start-session'],
   [['make', 'a', 'worktree'], 'worktree'],
@@ -295,7 +307,9 @@ const KIND_WORDS: Readonly<Record<string, string>> = {
   condition: 'an if step',
   judge: 'an ask step',
   route: 'a route',
+  team: 'a team step',
   'find-session': 'a find',
+  'find-issue': 'a find of the issue',
   'start-session': 'a start',
   worktree: 'a worktree step',
   deliver: 'a deliver step',
@@ -361,7 +375,11 @@ function stepLine(cursor: Cursor, line: TextLine, helpers: FlowParseHelpers): Wr
         next.otherwise = to;
         continue;
       }
-      const outcomes = STEP_OUTCOMES[kind as keyof typeof STEP_OUTCOMES] ?? [];
+      // A team step's outcomes are its teams' own words, then its kind's (design 2026-11-22-describe-linear §6.1).
+      const outcomes =
+        kind === 'team'
+          ? [...(step.candidates as Record_[]).map((each) => each.outcome as string), ...STEP_OUTCOMES.team]
+          : (STEP_OUTCOMES[kind as keyof typeof STEP_OUTCOMES] ?? []);
       if (!outcomes.includes(outcome)) {
         const close = suggestion(outcome, outcomes);
         inner.fail(
@@ -434,6 +452,38 @@ function readKind(
       return { step: { kind, ask: helpers.ask(cursor, line) } };
     case 'route':
       return { step: route(cursor, line, helpers) };
+    case 'team':
+      return { step: team(cursor, line, helpers) };
+    case 'find-issue': {
+      cursor.take('find', 'the', 'issue');
+      cursor.expect(['made', 'for', 'this', 'conversation'], '"made for this conversation" after "find the issue"');
+      cursor.expect(['in', 'team'], '"in team <key>"');
+      const team: Record_ = { key: cursor.name('the team key') };
+      const where: Record_ = {};
+      const step: Record_ = { kind, in: where, withinDays: FIND_ISSUE_WITHIN_DAYS_MAX };
+      helpers.clauses(cursor, 'a find of the issue', {
+        in: [
+          'in the last <n> days',
+          () => {
+            cursor.expect(['in', 'the', 'last'], '"in the last <n> days"');
+            step.withinDays = cursor.integer('how many days back it looks');
+            if (!(cursor.take('days') || cursor.take('day')))
+              cursor.fail(`expected "days" after the number; found ${cursor.describeNext()}`);
+          },
+        ],
+      });
+      helpers.block(line, 'a find of the issue', [
+        helpers.connection(where),
+        [
+          ['team', 'id'],
+          (inner) => {
+            team.id = inner.name('the team id');
+          },
+        ],
+      ]);
+      where.team = team;
+      return { step };
+    }
     case 'find-session': {
       cursor.take('find');
       const step: Record_ = { kind };
@@ -594,6 +644,54 @@ function sessionClauses(cursor: Cursor, step: Record_, helpers: FlowParseHelpers
   });
 }
 
+/** `looking at <field>, <field>` (or `looking at nothing`): a route's or a team step's `inputs`, said once. */
+function lookingAt(
+  inner: Cursor,
+  child: TextLine,
+  lineAt: number,
+  step: Record_,
+  helpers: FlowParseHelpers,
+  what: string,
+): void {
+  helpers.noChildren(child, 'looking at');
+  if (Object.hasOwn(step, 'inputs')) inner.fail(`${what} says what it looks at once`, lineAt);
+  if (inner.take('nothing')) step.inputs = [];
+  else {
+    const inputs = [helpers.field(inner, 'a field it looks at')];
+    while (inner.comma()) inputs.push(helpers.field(inner, 'a field it looks at'));
+    step.inputs = inputs;
+  }
+  inner.expectEnd('the fields');
+}
+
+/** `asking`, with the lines of the judge a route or a team step chooses by under it: that judge's whole condition. */
+function asking(
+  inner: Cursor,
+  child: TextLine,
+  lineAt: number,
+  said: { readonly judge: Record_ | undefined; readonly agentic: Record_ | undefined },
+  helpers: FlowParseHelpers,
+  what: string,
+): Record_ {
+  inner.expectEnd('asking');
+  if (said.agentic !== undefined) inner.fail(`${what} gives its judge once`, lineAt);
+  if (said.judge === undefined)
+    inner.fail(`asking describes the judge ${what} chooses by; name it on the line: by <judge> version <n>`, lineAt);
+  if (child.children.length === 0) fail(child, "asking needs the judge's lines indented under it");
+  const agentic: Record_ = { judge: said.judge as Record_ };
+  helpers.askBody(child, agentic, said.judge as Record_, 'asking');
+  return agentic;
+}
+
+/** `by <judge> version <n>[ via <provider>]`: the judge's id, version and provider, as a route's judge line reads them. */
+function judgeLine(cursor: Cursor): Record_ {
+  const judge: Record_ = { judgeId: cursor.name('the judge') };
+  cursor.expect(['version'], '"version <n>" after the judge');
+  judge.version = cursor.integer("the judge's version");
+  if (cursor.take('via')) judge.provider = cursor.name('the provider');
+  return judge;
+}
+
 /**
  * Which project? (§6.1): `choose a project among <name> and <name>, by hints then by <judge> version <n>`, with the
  * fields it looks at, each project's id and folders, and the judge's lines under `asking`.
@@ -614,10 +712,7 @@ function route(cursor: Cursor, line: TextLine, helpers: FlowParseHelpers): Recor
         cursor.take('by');
         const ways: string[] = [];
         const readJudge = () => {
-          judge = { judgeId: cursor.name('the judge') };
-          cursor.expect(['version'], '"version <n>" after the judge');
-          judge.version = cursor.integer("the judge's version");
-          if (cursor.take('via')) judge.provider = cursor.name('the provider');
+          judge = judgeLine(cursor);
           ways.push('judge');
         };
         const saved = cursor.save();
@@ -637,17 +732,8 @@ function route(cursor: Cursor, line: TextLine, helpers: FlowParseHelpers): Recor
   for (const child of line.children) {
     const inner = new Cursor(child);
     const lineAt = inner.mark();
-    if (inner.take('looking', 'at')) {
-      helpers.noChildren(child, 'looking at');
-      if (Object.hasOwn(step, 'inputs')) inner.fail('a route says what it looks at once', lineAt);
-      if (inner.take('nothing')) step.inputs = [];
-      else {
-        const inputs = [helpers.field(inner, 'a field it looks at')];
-        while (inner.comma()) inputs.push(helpers.field(inner, 'a field it looks at'));
-        step.inputs = inputs;
-      }
-      inner.expectEnd('the fields');
-    } else if (inner.take('project')) {
+    if (inner.take('looking', 'at')) lookingAt(inner, child, lineAt, step, helpers, 'a route');
+    else if (inner.take('project')) {
       helpers.noChildren(child, 'a project');
       const nameAt = inner.mark();
       const name = inner.name("the project's name");
@@ -679,18 +765,8 @@ function route(cursor: Cursor, line: TextLine, helpers: FlowParseHelpers): Recor
         ],
       });
       details.set(name, candidate);
-    } else if (inner.take('asking')) {
-      inner.expectEnd('asking');
-      if (agentic !== undefined) inner.fail('a route gives its judge once', lineAt);
-      if (judge === undefined)
-        inner.fail(
-          'asking describes the judge a route chooses by; name it on the line: by <judge> version <n>',
-          lineAt,
-        );
-      if (child.children.length === 0) fail(child, "asking needs the judge's lines indented under it");
-      agentic = { judge: judge as Record_ };
-      helpers.askBody(child, agentic, judge as Record_, 'asking');
-    } else
+    } else if (inner.take('asking')) agentic = asking(inner, child, lineAt, { judge, agentic }, helpers, 'a route');
+    else
       inner.fail(
         `a route's lines are looking at, project and asking, then its label, events and arrows; found ${inner.describeNext()}`,
         lineAt,
@@ -699,6 +775,87 @@ function route(cursor: Cursor, line: TextLine, helpers: FlowParseHelpers): Recor
   step.candidates = named.map(
     (name) => details.get(name) ?? { projectId: name, name, folders: [], worktreeRoot: null },
   );
+  if (judge !== undefined) step.judge = agentic ?? { judge };
+  return step;
+}
+
+const ORDINALS = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th'];
+
+/**
+ * Which team? (design 2026-11-22-describe-linear §6.1): `choose a Linear team among <key> and <key>, by <judge>
+ * version <n>[ via <provider>]`, with the fields it looks at, one line for each team the line names, in its order —
+ * `team <key> as <outcome>, id <team id>, "<what the team is for>"`, its connection indented under it — and the judge's
+ * lines under `asking`. Two teams may share a key, from two connections; each has its own outcome.
+ */
+function team(cursor: Cursor, line: TextLine, helpers: FlowParseHelpers): Record_ {
+  cursor.take('choose', 'a', 'Linear', 'team');
+  cursor.expect(['among'], '"among <team key> and <team key>"');
+  const keys = helpers.names(cursor, "a team's key");
+  const step: Record_ = { kind: 'team' };
+  let judge: Record_ | undefined;
+  helpers.clauses(cursor, 'a team step', {
+    by: [
+      'by <judge> version <n>',
+      () => {
+        cursor.take('by');
+        judge = judgeLine(cursor);
+      },
+    ],
+  });
+  const candidates: Record_[] = [];
+  const outcomes = new Set<string>();
+  let agentic: Record_ | undefined;
+  for (const child of line.children) {
+    const inner = new Cursor(child);
+    const lineAt = inner.mark();
+    if (inner.take('looking', 'at')) lookingAt(inner, child, lineAt, step, helpers, 'a team step');
+    else if (inner.take('team')) {
+      const key = inner.name("the team's key");
+      const expected = keys[candidates.length];
+      if (expected === undefined)
+        inner.fail(`a team step's line names ${keys.length} teams, and more team lines follow it`, lineAt);
+      if (key !== expected)
+        inner.fail(
+          `a team step's team lines follow its line's keys: the ${ORDINALS[candidates.length] ?? `${candidates.length + 1}th`} is ${expected}, found ${key}`,
+          lineAt,
+        );
+      inner.expect(['as'], `"as <outcome>" after the team's key`);
+      const outcomeAt = inner.mark();
+      const outcome = inner.name("the team's outcome");
+      if (!TEAM_OUTCOME.test(outcome))
+        inner.fail(
+          `a team's outcome is a lowercase letter, then up to 31 lowercase letters, digits and -; found ${JSON.stringify(outcome)}`,
+          outcomeAt,
+        );
+      if (TEAM_RESERVED_OUTCOMES.includes(outcome))
+        inner.fail(`${outcome} is not a team's outcome: it is the step's own`, outcomeAt);
+      if (outcomes.has(outcome)) inner.fail(`a team step names the outcome ${outcome} once`, outcomeAt);
+      outcomes.add(outcome);
+      inner.expect([',', 'id'], `", id <team id>" after the team's outcome`);
+      const id = inner.name("the team's id");
+      inner.expect([','], `", "<what the team is for>"" after the team's id`);
+      const about = inner.string('what the team is for');
+      inner.expectEnd("the team's line");
+      const candidate: Record_ = { outcome };
+      helpers.block(child, 'a team', [helpers.connection(candidate)]);
+      candidate.team = { id, key };
+      candidate.about = about;
+      candidates.push(candidate);
+    } else if (inner.take('asking')) agentic = asking(inner, child, lineAt, { judge, agentic }, helpers, 'a team step');
+    else
+      inner.fail(
+        `a team step's lines are looking at, team and asking, then its label, events and arrows; found ${inner.describeNext()}`,
+        lineAt,
+      );
+  }
+  if (candidates.length !== keys.length)
+    fail(
+      line,
+      `a team step's line names ${keys.length} teams, and ${candidates.length} team ${
+        candidates.length === 1 ? 'line follows' : 'lines follow'
+      } it`,
+    );
+  step.candidates = candidates;
   if (judge !== undefined) step.judge = agentic ?? { judge };
   return step;
 }
@@ -735,7 +892,7 @@ function deliver(
             'on <create step>',
             () => {
               inner.take('on');
-              step.to = { issue: inner.name('the step that made the issue') };
+              step.to = { issue: inner.name('the step that made or found the issue') };
             },
           ],
         };

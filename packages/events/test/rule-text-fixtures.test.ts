@@ -90,7 +90,8 @@ const FIXTURES: readonly Fixture[] = [
 /**
  * The fixtures whose text needs the escape form, and the lines that carry it. Each is a document the event service
  * would refuse or has not finished: a partial one built for one step, an authoring condition without its explicit
- * `caseSensitive`, no targets, or a queue rule whose retention has no `queueMs`. A canonical rule never needs one.
+ * `caseSensitive`, no targets, or a queue rule whose retention has no `queueMs`. A canonical rule never needs one, unless
+ * it lists its targets in another order than its flow's steps deliver to them.
  */
 const ESCAPED: Readonly<Record<string, readonly string[]>> = {
   // The app's 0.32 rule-show fixture carries its judge in the legacy `judges` list, which the event service refuses.
@@ -108,8 +109,14 @@ const ESCAPED: Readonly<Record<string, readonly string[]>> = {
   'packages/events-daemon/test/event-taint-platform.test.ts': ['raw /event absent', 'raw /source absent'],
   // An authoring condition: contains without caseSensitive.
   'packages/events-daemon/test/judge-documents.test.ts': ['match raw'],
+  // A Linear issue's priority rules as authored, contains without caseSensitive: its deliveries can't write it in
+  // full, so they name their targets and `raw /targets` gives them.
+  'packages/events-daemon/test/flow-test-linear-issue.test.ts': ['raw /targets ='],
+  // Which team? with its arrows swapped, ACME's to CLI's issue, which the event service refuses.
+  'packages/events-daemon/test/workflow-team-step.test.ts': ['raw /targets ='],
   // Retention with only the fields the store reads.
   'packages/events-daemon/test/lane-store.test.ts': ['raw /retention ='],
+  'packages/events-daemon/test/messages-list.test.ts': ['raw /retention ='],
   'packages/events-daemon/test/queue-store.test.ts': ['raw /retention ='],
   // A queue rule whose retention has no queueMs.
   'packages/events-daemon/test/queue-domain.test.ts': ['raw /retention ='],
@@ -118,12 +125,27 @@ const ESCAPED: Readonly<Record<string, readonly string[]>> = {
   // Authoring session targets (0.33.0 §3.5) whose defaults the event service writes out, or refuses: and a rule that
   // can queue without its queueMs.
   'packages/events-daemon/test/session-owner.test.ts': ['raw item'],
+  'packages/events-daemon/test/session-review.test.ts': ['raw item'],
+  'packages/events-daemon/test/claude-stream-off.test.ts': ['raw item'],
   'packages/events-daemon/test/session-target-domain.test.ts': ['raw /retention =', 'raw item'],
   // Partial rules written straight into the store.
   // Analyse's rules (0.33.0 §3.3): a source and event per test, a short retention, and session and Linear targets in
-  // the shapes Analyse reads, some of which the event service refuses (a bare-string title, a model-written one).
-  'packages/events-daemon/test/rule-analyse-domain.test.ts': ['raw /event =', 'raw /source =', 'raw item'],
-  'packages/events-daemon/test/rule-analyse.test.ts': ['raw /retention =', 'raw /targets =', 'raw item'],
+  // the shapes Analyse reads, some of which the event service refuses (a bare-string title, a model-written one); and
+  // a draft whose arrows the graph can't follow, its start a number.
+  'packages/events-daemon/test/rule-analyse-domain.test.ts': [
+    'raw /event =',
+    'raw /flow =',
+    'raw /source =',
+    'raw item',
+  ],
+  'packages/events-daemon/test/rule-analyse.test.ts': [
+    'raw /event =',
+    'raw /retention =',
+    'raw /source =',
+    'raw /targets =',
+    'raw item',
+  ],
+  'packages/events-daemon/test/rule-analyse-subscription.test.ts': ['raw /retention =', 'raw item'],
   'packages/events-daemon/test/sse-persistence-auth.test.ts': [
     'raw /condition absent',
     'raw /event absent',
@@ -139,15 +161,20 @@ const ESCAPED: Readonly<Record<string, readonly string[]>> = {
     'raw /source absent',
   ],
   // `condition: {}` in the control contract's request vectors.
-  'packages/events-daemon/test/fixtures/b3-control-contract-v1/desktop-operation-requests.json#/12/request/args/document':
-    ['match raw'],
   'packages/events-daemon/test/fixtures/b3-control-contract-v1/desktop-operation-requests.json#/13/request/args/document':
+    ['match raw'],
+  'packages/events-daemon/test/fixtures/b3-control-contract-v1/desktop-operation-requests.json#/14/request/args/document':
     ['match raw'],
   'packages/events-daemon/test/fixtures/b3-control-contract-v1/error-vectors.json#/1/request/args/document': [
     'match raw',
   ],
   'packages/events-daemon/test/fixtures/b3-control-contract-v1/operation-requests.json#/0/request/args/document': [
     'match raw',
+  ],
+  // A canonical rule, odd in its order: the seeded try of Which team? lists acme-2's issue first, not in the order its
+  // steps deliver to them, and only `raw /targets` keeps that order.
+  'packages/events-daemon/test/fixtures/b3-control-contract-v1/seeded-results.json#/75/request/args/document': [
+    'raw /targets =',
   ],
 };
 

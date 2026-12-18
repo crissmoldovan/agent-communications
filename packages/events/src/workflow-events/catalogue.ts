@@ -33,7 +33,9 @@ export type WorkflowEventSchema =
   | 'step.condition'
   | 'step.judge'
   | 'step.route'
+  | 'step.team'
   | 'step.find-session'
+  | 'step.find-issue'
   | 'step.start-session'
   | 'step.worktree'
   | 'step.deliver.session'
@@ -72,6 +74,13 @@ export const WORKFLOW_EVENT_CATALOGUE_V1: Readonly<
   'step.condition': entry(['started', 'succeeded', 'skipped'], ['matched', 'not-matched'], []),
   'step.judge': entry(ALL_SIX, ['yes', 'no', 'unsure'], ['score']),
   'step.route': entry(ALL_SIX, ['matched', 'none', 'unsure'], ['project', 'projectName', 'reason', 'score']),
+  // Which team? and Find the thread's issue (design 2026-11-22-describe-linear §6): a team's key, never a Linear name.
+  'step.team': entry(ALL_SIX, ['matched', 'none', 'unsure'], ['teamKey', 'reason', 'score']),
+  'step.find-issue': entry(
+    ['started', 'succeeded', 'failed', 'skipped', 'retrying'],
+    ['found', 'not-found'],
+    ['issue', 'teamKey'],
+  ),
   'step.find-session': entry(
     ['started', 'succeeded', 'failed', 'skipped', 'retrying'],
     ['found', 'busy', 'not-found', 'watched'],
@@ -174,6 +183,7 @@ const OUTCOME_WORDS: Readonly<Partial<Record<WorkflowEventSchema, Readonly<Recor
   'step.judge': { yes: 'yes', no: 'no', unsure: 'unsure' },
   'step.route': { chosen: 'matched', none: 'none', unsure: 'unsure' },
   'step.find-session': { idle: 'found', busy: 'busy', none: 'not-found', watched: 'watched' },
+  'step.find-issue': { found: 'found', none: 'not-found' },
   'step.start-session': { started: 'session-started', refused: 'refused' },
   'step.worktree': { made: 'made', refused: 'refused' },
   'step.deliver.session': { done: 'given', 'left-in-queue': 'left-in-queue' },
@@ -210,6 +220,8 @@ export function eventForOutcome(
   detail?: { changed?: readonly string[]; stateType?: string },
 ): string | null {
   if (schema === 'step.deliver.linear-change') return outcome === 'done' ? linearChangeWord(detail) : null;
+  // A team step's outcomes are its candidates' words: every one of them is `matched`, as route's `chosen` is.
+  if (schema === 'step.team') return outcome === 'none' || outcome === 'unsure' ? outcome : 'matched';
   const words = OUTCOME_WORDS[schema];
   if (words === undefined || !Object.hasOwn(words, outcome)) return null;
   return words[outcome] ?? null;

@@ -398,6 +398,14 @@ function sessionTarget(random: Random, identity: JsonObject): JsonObject {
   };
 }
 
+/** A Linear target's connection (workspaces design WS26): both ids, as any names at all. */
+function connection(random: Random): JsonObject {
+  return {
+    id: random.pick(['lnc_acmeACMEacmeACME', name(random)]),
+    organization: random.pick(['8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21', name(random)]),
+  };
+}
+
 /**
  * A Linear issue target (0.33.0 design §3.4): a team by key, id or both, labels all with ids or all by name alone, an
  * assignee, and title and description templates whose text is anything at all.
@@ -418,6 +426,7 @@ function linear(random: Random, identity: { targetId: string; version: number })
     ...identity,
     kind: 'linear',
     ...(shape === 3 ? {} : { team }),
+    ...(random.chance(0.5) ? { connection: connection(random) } : {}),
     ...(random.chance(0.9) ? { title: template() } : {}),
     ...(random.chance(0.9) ? { description: template() } : {}),
     labels,
@@ -624,6 +633,7 @@ function linearChange(random: Random, index: number): JsonObject {
     version: random.int(0, 9),
     kind: 'linear-change',
   };
+  if (random.chance(0.5)) found.connection = connection(random);
   if (random.chance(0.8)) {
     const team: Record<string, JsonValue> = {};
     const shape = random.int(0, 2);

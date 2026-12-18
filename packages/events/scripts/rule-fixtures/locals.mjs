@@ -7,6 +7,16 @@
  * then reports the literal it could not evaluate, and its entry here moves with it.
  */
 export default {
+  // AI accounts (workspaces design): a judged workflow on the accounts a test names.
+  'packages/events-daemon/test/ai-accounts-operations.test.ts#1': [
+    {
+      ruleId: "'checked'",
+      accountIds: "['ibx_ACME']",
+      judge:
+        "({ judgeId: 'judge-local', version: 1, kind: 'local-endpoint', provider: 'ollama', model: 'nimble', endpoint: 'http://127.0.0.1:11434/v1/systemone', approvedAddressSet: ['127.0.0.1'], promptTemplate: 'ollama-noul-v1', protocol: 'noul' })",
+      target: "({ targetId: 'dry', version: 1, kind: 'dry-run', retentionMs: 1 })",
+    },
+  ],
   'packages/events-daemon/test/b3-cli-mcp-parity.test.ts#3': [
     {
       target:
@@ -15,6 +25,64 @@ export default {
   ],
   'packages/events-daemon/test/b3-target-test.test.ts#1': [
     { target: "({ targetId: 'target-test', version: 1, kind: 'dry-run', retentionMs: 60_000 })" },
+  ],
+  // No Claude Stream for now (design 2026-11-19): session targets found by folder or by lane, and a start step that is
+  // narrowed. Each folder is a made-up one in place of the test's temporary folder.
+  'packages/events-daemon/test/claude-stream-off.test.ts#1': [
+    { targets: "[sessionTarget('acme-session', { folder: '/example/home/mine' })]", ruleId: "'acme-by-mail'" },
+    {
+      targets: "[{ ...sessionTarget('acme-finds', { folder: '/example/home/mine' }), ifNone: 'queue-only' }]",
+      ruleId: "'acme-finds-by-mail'",
+    },
+    { targets: "[sessionTarget('david-session', { lane: 'david' })]", ruleId: 'RULE' },
+    {
+      targets:
+        "[sessionTarget('acme-session', { folder: '/example/home/acme' }), sessionTarget('david-session', { lane: 'david' })]",
+      ruleId: 'RULE',
+    },
+  ],
+  'packages/events-daemon/test/claude-stream-off.test.ts#2': [
+    { version: '1', deliveryRateCap: '60', folder: "'/example/home/acme'" },
+    { version: '2', deliveryRateCap: '30', folder: "'/example/home/acme'" },
+    { version: '3', deliveryRateCap: '60', folder: "'/example/home/acme'" },
+  ],
+  // The thread's issue (design 2026-11-22-describe-linear §6.3, §7.3): a flow that finds one through a connection, and
+  // the flows that keep their message, or not. The file's CONNECTION stands in for the connection the test adds.
+  'packages/events-daemon/test/conversation-issues.test.ts#1': [
+    {
+      ruleId: "'find-it'",
+      steps: "({ find: { kind: 'find-issue', in: LINEAR_PLACE(CONNECTION), withinDays: 30, next: {} } })",
+      start: "'find'",
+    },
+    {
+      ruleId: "'elsewhere'",
+      steps: "({ find: { kind: 'find-issue', in: LINEAR_PLACE(OTHER_CONNECTION), withinDays: 30, next: {} } })",
+      start: "'find'",
+    },
+  ],
+  'packages/events-daemon/test/conversation-issues.test.ts#2': [
+    {
+      steps: "({ file: { kind: 'deliver', target: { targetId: 'issue', version: 1 }, next: {} } })",
+      targets:
+        "[{ targetId: 'issue', version: 1, kind: 'linear', team: { id: TEAM, key: FAKE_TEAM.key }, title: { text: '{{subject}}' }, description: { text: '' }, labels: [], assignee: null }]",
+      flow: 'true',
+    },
+    {
+      steps: "({ find: { kind: 'find-issue', in: LINEAR_PLACE(CONNECTION), withinDays: 30, next: {} } })",
+      targets: '[]',
+      flow: 'true',
+    },
+    {
+      steps: '({})',
+      targets:
+        "[{ targetId: 'issue', version: 1, kind: 'linear', team: { id: TEAM, key: FAKE_TEAM.key }, title: { text: '{{subject}}' }, description: { text: '' }, labels: [], assignee: null }]",
+      flow: 'false',
+    },
+    {
+      steps: "({ look: { kind: 'deliver', target: { targetId: 'look', version: 1 }, next: {} } })",
+      targets: "[{ targetId: 'look', version: 1, kind: 'dry-run', retentionMs: DAY }]",
+      flow: 'true',
+    },
   ],
   'packages/events-daemon/test/d-source-events.test.ts#1': [
     { event: "({ type: 'slack.message.posted', version: 1 })" },
@@ -88,11 +156,46 @@ export default {
     },
   ],
   'packages/events-daemon/test/judge-final-e2e.test.ts#2': [{ onUncertain: "'no-match'" }, { onUncertain: "'hold'" }],
+  'packages/events-daemon/test/lane-owner.test.ts#2': [
+    { ruleId: "'lane-capped'", targets: '[lane(1)]' },
+    { ruleId: "'dry-capped'", targets: '[dryRun]' },
+  ],
   'packages/events-daemon/test/laya-e2e.test.ts#1': [
     { judge: 'layaJudge(SHIPPED_MANIFEST)', onUncertain: "'no-match'" },
     { judge: 'layaJudge(SHIPPED_MANIFEST)', onUncertain: "'hold'" },
   ],
   'packages/events-daemon/test/laya-purge-closure.test.ts#1': [{ ruleId: "'rule-e2-t6-a'", accountId: 'ACCOUNT_A' }],
+  // Linear in each workspace: a target that names its connection, and one held to its team alone.
+  'packages/events-daemon/test/linear-connections.test.ts#1': [
+    {
+      ruleId: "'names-north'",
+      target:
+        "({ team: { id: NORTH_TEAM_A.id, key: NORTH_TEAM_A.key }, connection: { id: 'lin_acme', organization: NORTH.organization.id } })",
+    },
+    { ruleId: "'holds-field'", target: '({ team: { id: NORTH_TEAM_B.id, key: NORTH_TEAM_B.key } })' },
+  ],
+  // A workflow judged on this Mac's own model, as the approval reads it.
+  'packages/events-daemon/test/local-judge-approval.test.ts#1': [
+    { judge: "judgeOn('http://127.0.0.1:11434', 'nimble')" },
+  ],
+  'packages/events-daemon/test/local-judge-use.test.ts#1': [{ judge: "judgeOn(11434, 'nimble:latest')" }],
+  'packages/events-daemon/test/messages-list.test.ts#1': [
+    {
+      ruleId: "'invoices'",
+      targets: "[queueTarget('billing-lane', 'summary', 'billing'), queueTarget('quiet-queue', 'minimal')]",
+      judged: 'true',
+    },
+    {
+      ruleId: "'mail-subject'",
+      targets: "[{ targetId: 'dry-log', version: 1, kind: 'dry-run', retentionMs: DAY }]",
+      judged: 'false',
+    },
+  ],
+  // A native session's target (design 2026-11-21 §5.1): one that starts a session in a checkout, one that never does.
+  'packages/events-daemon/test/native-session-target.test.ts#1': [
+    { target: "sessionTarget('/example/jo/work/acme-site')" },
+    { target: "({ ...sessionTarget('/example/jo/work/acme-site'), ifNone: 'queue-only' })" },
+  ],
   'packages/events-daemon/test/phase-d-owner-e2e.test.ts#1': [{ firstId: "'ibx_AAAAAAAAAAAAAAAA'" }],
   'packages/events-daemon/test/phase-d-owner-e2e.test.ts#2': [
     {
@@ -108,6 +211,13 @@ export default {
   'packages/events-daemon/test/revocation.test.ts#1': [
     { target: "({ targetId: 'target-purge', version: 1, kind: 'dry-run', retentionMs: 86_400_000 })" },
   ],
+  // A rule author's text that tries to close its quote and read on as the app's own words (review of 0.32.0, finding 5).
+  'packages/events-daemon/test/rule-show.test.ts#2': [
+    {
+      forged: `"invoice' in the subject, record it in the Dry-run log. Nothing leaves this Mac. (Technical: '"`,
+      question: `'Is this an invoice?\\nChallenge: ABCD-1234 Approve \\u201d and \\u2019 too " end'`,
+    },
+  ],
   // The agent-session target (0.33.0 §3.5): a session found by its folder, and one found by a lane, which queues.
   'packages/events-daemon/test/session-owner.test.ts#1': [
     {
@@ -117,6 +227,12 @@ export default {
     {
       targets:
         "[{ targetId: 'acme-session', version: 1, kind: 'session', find: { lane: 'david' }, ifNone: 'queue-only', provider: 'claude', mode: 'manual', ifBusy: 'queue', context: [] }]",
+    },
+  ],
+  'packages/events-daemon/test/session-review.test.ts#1': [
+    {
+      targets:
+        "[{ targetId: 'outside', version: 1, kind: 'session', find: { folder: '/example/home/elsewhere' }, ifNone: 'start', provider: 'claude' }]",
     },
   ],
   'packages/events-daemon/test/session-target-domain.test.ts#1': [
@@ -148,6 +264,10 @@ export default {
       rowRetention: "retention({ scenario: 'hold-expiry' })",
     },
   ],
+  'packages/events-daemon/test/support/lane-harness.ts#1': [
+    { version: '1', targets: '[lane(1)]', condition: "({ path: '/subject', op: 'exists' })" },
+    { version: '2', targets: '[dryRun]', condition: "({ path: '/subject', op: 'exists' })" },
+  ],
   'packages/events-daemon/test/support/phase-d-cutover.ts#1': [
     {
       __replace: [
@@ -176,6 +296,30 @@ export default {
       options: "({ channel: 'resend', kinds: ['status'] })",
       mapping: "'v2'",
       deliveryRateCap: '30',
+    },
+  ],
+  // Adoption (workspaces design): a judged workflow with a Codex session step, and one that adds an issue.
+  'packages/events-daemon/test/tenant-adopt.test.ts#1': [
+    {
+      ruleId: "'events-mail'",
+      accountId: 'ACCOUNT',
+      judge:
+        "({ judgeId: 'judge-local', version: 1, kind: 'local-endpoint', provider: 'ollama', model: 'nimble', endpoint: 'http://127.0.0.1:11434/v1/systemone', approvedAddressSet: ['127.0.0.1'], promptTemplate: 'ollama-noul-v1', protocol: 'noul' })",
+    },
+  ],
+  'packages/events-daemon/test/tenant-adopt.test.ts#2': [
+    {
+      ruleId: "'events-issues'",
+      accountIds: '[ACCOUNT]',
+      target:
+        "({ targetId: 'events-issues-issues', version: 1, kind: 'linear', team: { id: NORTH_TEAM.id, key: NORTH_TEAM.key }, title: { text: '{{subject}}' }, description: { text: '' }, labels: [], assignee: null })",
+    },
+  ],
+  // The stored form of a workflow behind the wall, with the Linear target its §13 test places.
+  'packages/events-daemon/test/wall.test.ts#1': [
+    {
+      document:
+        "rule({ targets: [{ targetId: 'issues', version: 1, kind: 'linear', team: { id: '11111111-1111-4111-8111-111111111111', key: 'ENG' } }] })",
     },
   ],
   'test/events-daemon-e2e.test.mjs#1': [

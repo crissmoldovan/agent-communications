@@ -256,15 +256,23 @@ export const FLOW_LIMIT_WORDS: readonly (readonly [
   ['eventsPerHour', ['event', 'an', 'hour'], ['events', 'an', 'hour']],
 ];
 
+/**
+ * A Linear issue's priority by its word, in Linear's numbers (design 2026-11-22-describe-linear §8.1): `none` is 0,
+ * `urgent` 1, `high` 2, `medium` 3 and `low` 4.
+ */
+export const LINEAR_PRIORITY_WORDS: readonly string[] = Object.freeze(['none', 'urgent', 'high', 'medium', 'low']);
+
 /** The phrase each kind of step starts with, for a message that names the closest one to a typo. */
 export const STEP_PHRASES: readonly string[] = [
   'find a session',
   'find an idle session',
   'find the session that took this conversation',
+  'find the issue made for this conversation',
   'start a session',
   'if',
   'ask',
   'choose a project',
+  'choose a Linear team',
   'make a worktree',
   'wait for',
   'tell me',

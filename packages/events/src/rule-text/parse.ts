@@ -11,9 +11,11 @@ import {
   DEFAULT_RETENTION,
   DURATION_UNITS,
   EVENT_PHRASES,
+  formatField,
   hasQueue,
   isFieldText,
   isRecord,
+  LINEAR_PRIORITY_WORDS,
   pointerTokens,
   REQUIRED_SECTIONS,
   RETENTION_LINES,
@@ -23,6 +25,12 @@ import {
 } from './vocabulary.ts';
 
 type Record_ = Record<string, JsonValue>;
+/** One kind of line a block reads: its first words, how it reads the rest, and whether it has lines of its own. */
+type BlockReader = readonly [
+  words: readonly string[],
+  read: (cursor: Cursor, child: TextLine) => void,
+  takesLines?: 'takes lines',
+];
 
 /** The top-level keywords, and the document fields each one's section sets. */
 const STATEMENTS: ReadonlyMap<string, readonly string[]> = new Map([
@@ -370,8 +378,13 @@ export function field(cursor: Cursor, what: string): string {
   );
 }
 
-/** Reads `, matching case` if it comes, then the end of the line. */
-function caseSensitivity(cursor: Cursor): boolean {
+/**
+ * Reads `, matching case` if it comes, then the end of the line; `inline`, the condition is part of a line that goes
+ * on after it (a priority rule's, design 2026-11-22-describe-linear §8.1), and a comma not followed by `matching case`
+ * is left for that line.
+ */
+function caseSensitivity(cursor: Cursor, inline = false): boolean {
+  if (inline) return cursor.take(',', 'matching', 'case');
   const sensitive = cursor.comma();
   if (sensitive) cursor.expect(['matching', 'case'], '"matching case" after the comma');
   cursor.expectEnd('the condition');
@@ -385,9 +398,23 @@ function textValue(cursor: Cursor, what: string): string {
   return value as string;
 }
 
-/** One condition from the rest of `line`; `any` and `all` take their members from the lines indented under it. */
-function condition(cursor: Cursor, line: TextLine): JsonValue {
-  if (cursor.take('not')) return { not: condition(cursor, line) };
+/** Whether a JSON scalar comes next: quoted text, a number, true, false or null. */
+function scalarNext(cursor: Cursor): boolean {
+  return cursor.isString() || /^(?:true|false|null|-?[0-9])/u.test(cursor.peekWord() ?? '');
+}
+
+/**
+ * One condition from the rest of `line`; `any` and `all` take their members from the lines indented under it. An
+ * `inline` condition is one on a line that goes on after it — a priority rule's — so it is one line (no `any`, `all`
+ * or `raw`) and leaves what follows it to that line.
+ */
+function condition(cursor: Cursor, line: TextLine, inline = false): JsonValue {
+  const end = (what: string) => {
+    if (!inline) cursor.expectEnd(what);
+  };
+  if (cursor.take('not')) return { not: condition(cursor, line, inline) };
+  if (inline && (cursor.isNext('raw') || cursor.isNext('any') || cursor.isNext('all')))
+    cursor.fail(`a condition on this line is one field's: ${cursor.describeNext()} needs a line of its own`);
   if (cursor.takeRaw()) {
     const value = cursor.json('the raw condition');
     cursor.expectEnd('the raw condition');
@@ -400,21 +427,30 @@ function condition(cursor: Cursor, line: TextLine): JsonValue {
     if (line.children.length === 0) fail(line, `${group} needs its conditions on the lines indented under it`);
     return { [group]: line.children.map((child) => condition(new Cursor(child), child)) };
   }
-  noChildren(line, 'a condition other than any and all');
+  if (!inline) noChildren(line, 'a condition other than any and all');
   const path = field(cursor, 'the field');
   if (cursor.take('exists')) {
-    cursor.expectEnd('exists');
+    end('exists');
     return { path, op: 'exists' };
   }
   if (cursor.take('is')) {
     if (cursor.take('not')) {
       const value = cursor.value('the value');
-      return { path, op: 'notEquals', value, caseSensitive: caseSensitivity(cursor) };
+      return { path, op: 'notEquals', value, caseSensitive: caseSensitivity(cursor, inline) };
     }
     if (cursor.take('one', 'of')) {
       const values = [cursor.value('a value')];
-      while (cursor.comma()) values.push(cursor.value('a value'));
-      cursor.expectEnd('the values');
+      for (;;) {
+        const saved = cursor.save();
+        if (!cursor.comma()) break;
+        // On a line that goes on, a comma before anything but a value is that line's.
+        if (inline && !scalarNext(cursor)) {
+          cursor.restore(saved);
+          break;
+        }
+        values.push(cursor.value('a value'));
+      }
+      end('the values');
       return { path, op: 'in', values };
     }
     for (const [words, op] of [
@@ -428,15 +464,15 @@ function condition(cursor: Cursor, line: TextLine): JsonValue {
       const value = cursor.value('the bound');
       if (typeof value !== 'number' && typeof value !== 'string')
         cursor.fail('the bound is a number, or quoted text such as a time', at);
-      cursor.expectEnd('the bound');
+      end('the bound');
       return { path, op, value };
     }
     const value = cursor.value('the value');
-    return { path, op: 'equals', value, caseSensitive: caseSensitivity(cursor) };
+    return { path, op: 'equals', value, caseSensitive: caseSensitivity(cursor, inline) };
   }
   if (cursor.take('contains') || cursor.take('mentions')) {
     const value = cursor.value('the value');
-    return { path, op: 'contains', value, caseSensitive: caseSensitivity(cursor) };
+    return { path, op: 'contains', value, caseSensitive: caseSensitivity(cursor, inline) };
   }
   for (const [words, op] of [
     [['starts', 'with'], 'startsWith'],
@@ -444,12 +480,12 @@ function condition(cursor: Cursor, line: TextLine): JsonValue {
   ] as const) {
     if (!cursor.take(...words)) continue;
     const value = textValue(cursor, 'the text');
-    return { path, op, value, caseSensitive: caseSensitivity(cursor) };
+    return { path, op, value, caseSensitive: caseSensitivity(cursor, inline) };
   }
   if (cursor.take('has', 'domain')) {
     const value = textValue(cursor, 'the domain');
     const includeSubdomains = cursor.take('or', 'a', 'subdomain');
-    cursor.expectEnd('the domain');
+    end('the domain');
     return { path, op: 'domainIs', value, includeSubdomains };
   }
   return cursor.fail(
@@ -534,6 +570,7 @@ const FLOW_HELPERS: FlowParseHelpers = {
   ask,
   askBody,
   target,
+  connection: connectionLine,
 };
 
 /** The `flow` section (workflows design §4.4): its steps, which also give the workflow's targets. */
@@ -652,9 +689,125 @@ function target(line: TextLine, step?: StepClauses): JsonValue {
 }
 
 /**
+ * The line that says which Linear connection a target goes through (workspaces design WS26): `connection <id>, in
+ * Linear workspace <id>`. Both are required, as a target's connection has both; whether they exist is the event
+ * service's to say.
+ */
+function connectionLine(target: Record_): readonly [readonly string[], (cursor: Cursor) => void] {
+  return [
+    ['connection'],
+    (inner) => {
+      const id = inner.name('the connection id');
+      inner.expect([',', 'in', 'Linear', 'workspace'], '", in Linear workspace <id>" after the connection id');
+      target.connection = { id, organization: inner.name("the Linear workspace's id") };
+    },
+  ];
+}
+
+/**
+ * `assigned to me`, `assigned to nobody`, `assigned to user <id>`, or `assigned to "<name>", id <id>`: the person by the
+ * name they approved, beside the id Linear knows them by (design 2026-11-22-describe-linear §8.1). The name is for the
+ * approval and the screen; nothing is sent to Linear by it.
+ */
+function assignedTo(cursor: Cursor, target: Record_): void {
+  cursor.expect(['assigned', 'to'], '"assigned to <who>"');
+  if (cursor.take('me')) target.assignee = 'me';
+  else if (cursor.take('nobody')) target.assignee = null;
+  else if (cursor.take('user')) target.assignee = { id: cursor.name('the user id') };
+  else if (cursor.isString()) {
+    const name = cursor.string("the person's name");
+    cursor.expect([',', 'id'], '", id <user id>" after the name');
+    target.assignee = { id: cursor.name('the user id'), name };
+  } else
+    cursor.fail(
+      `expected me, nobody, user <id> or "<name>", id <id> after "assigned to"; found ${cursor.describeNext()}`,
+    );
+}
+
+/** A priority's word: `none`, `urgent`, `high`, `medium` or `low`, as Linear's number (§8.1). */
+function priorityWord(cursor: Cursor): number {
+  const at = cursor.mark();
+  const word = cursor.word();
+  const value = word === undefined ? -1 : LINEAR_PRIORITY_WORDS.indexOf(word);
+  if (value < 0)
+    cursor.fail(
+      `a priority is ${series(LINEAR_PRIORITY_WORDS, 'or')}; found ${word === undefined ? cursor.describeNext() : JSON.stringify(word)}`,
+      at,
+    );
+  return value;
+}
+
+/** Every field a condition reads: its own, or the one under its `not`. */
+function conditionPaths(condition: JsonValue): string[] {
+  if (!isRecord(condition)) return [];
+  if (Object.hasOwn(condition, 'not')) return conditionPaths(condition.not as JsonValue);
+  return typeof condition.path === 'string' ? [condition.path] : [];
+}
+
+/**
+ * `priority <word>`, or `priority <word> if <condition>[, <word> if <condition>…], otherwise <word>` (§8.1): rules
+ * checked in order, each a one-line condition on a field the workflow keeps (`fields.<name>`), read when the issue is
+ * prepared, and the word for when none holds.
+ */
+function priority(cursor: Cursor, line: TextLine): Record_ {
+  const rule = (value: number): Record_ => {
+    const at = cursor.mark();
+    const when = condition(cursor, line, true);
+    const outside = conditionPaths(when).find((path) => !path.startsWith('/fields/'));
+    if (outside !== undefined)
+      cursor.fail(
+        `a priority rule reads a field the workflow keeps, as fields.<name>; found ${formatField(outside)}`,
+        at,
+      );
+    return { when, value };
+  };
+  const first = priorityWord(cursor);
+  if (!cursor.take('if')) return { rules: [], otherwise: first };
+  const rules = [rule(first)];
+  for (;;) {
+    if (!cursor.comma()) {
+      if (cursor.atEnd())
+        cursor.fail('a priority with rules says what it is otherwise, at the end: otherwise <priority>');
+      cursor.fail(`unexpected ${cursor.describeNext()} after the condition`);
+    }
+    if (cursor.take('otherwise')) return { rules, otherwise: priorityWord(cursor) };
+    const value = priorityWord(cursor);
+    cursor.expect(['if'], '"if <condition>" after the priority, or "otherwise <priority>"');
+    rules.push(rule(value));
+  }
+}
+
+/**
+ * The lines that say a Linear state by name, with the kind of state after it, and its id below (§8.1, §4.2): on a
+ * change, the state it moves the issue to; on an issue, the state it starts in.
+ */
+function stateLines(state: () => Record_, kinds: string): BlockReader[] {
+  return [
+    [
+      ['state', 'id'],
+      (inner) => {
+        state().id = inner.name("the state's id");
+      },
+    ],
+    [
+      ['state'],
+      (inner) => {
+        state().name = inner.name('the state');
+        if (inner.comma()) {
+          if (!inner.take('an')) inner.expect(['a'], '", a <kind> state" after the state');
+          state().type = inner.name(`the kind of state: ${kinds}`);
+          inner.expect(['state'], '"state" after the kind of state');
+        }
+      },
+    ],
+  ];
+}
+
+/**
  * A Linear issue target (0.33.0 design §3.4): its line says the team, the labels and who it is assigned to; its
- * indented lines give the ids Linear knows them by and the title and description. The prototype's short line, with no
- * id or version (`linear issue in team CUE, …`), parses too, and the event service refuses what it leaves out.
+ * indented lines give the connection, the ids Linear knows them by, the project, the state it starts in, its priority
+ * and due date (design 2026-11-22-describe-linear §8.1), and the title and description. The prototype's short line,
+ * with no id or version (`linear issue in team CUE, …`), parses too, and the event service refuses what it leaves out.
  */
 function linearIssue(cursor: Cursor, line: TextLine): JsonValue {
   const short = cursor.isNext('in', 'team');
@@ -679,16 +832,7 @@ function linearIssue(cursor: Cursor, line: TextLine): JsonValue {
     ...(short ? {} : { in: ['in team <key>', inTeam] as const }),
     label: ['label <name>', labels('label')],
     labels: ['labels <name> and <name>', labels('labels')],
-    assigned: [
-      'assigned to me, nobody or user <id>',
-      () => {
-        cursor.expect(['assigned', 'to'], '"assigned to <who>"');
-        if (cursor.take('me')) target.assignee = 'me';
-        else if (cursor.take('nobody')) target.assignee = null;
-        else if (cursor.take('user')) target.assignee = { id: cursor.name('the user id') };
-        else cursor.fail(`expected me, nobody or user <id> after "assigned to"; found ${cursor.describeNext()}`);
-      },
-    ],
+    assigned: ['assigned to me, nobody, user <id> or "<name>", id <id>', () => assignedTo(cursor, target)],
   });
   let labelIds: { readonly ids: string[]; readonly line: TextLine } | undefined;
   const ids = (child: TextLine, inner: Cursor) => {
@@ -703,7 +847,12 @@ function linearIssue(cursor: Cursor, line: TextLine): JsonValue {
       );
     target[part] = { text: inner.string(`the ${part}`) };
   };
+  const state = (): Record_ => {
+    if (!isRecord(target.state)) target.state = {};
+    return target.state as Record_;
+  };
   block(line, 'a Linear issue', [
+    connectionLine(target),
     [
       ['team', 'id'],
       (inner) => {
@@ -712,6 +861,36 @@ function linearIssue(cursor: Cursor, line: TextLine): JsonValue {
     ],
     [['label', 'id'], (inner, child) => ids(child, inner)],
     [['label', 'ids'], (inner, child) => ids(child, inner)],
+    [
+      ['project'],
+      (inner) => {
+        const project: Record_ = { name: inner.name("the project's name") };
+        if (inner.comma()) {
+          inner.expect(['id'], '"id <project id>" after the comma');
+          project.id = inner.name("the project's id");
+        }
+        target.project = project;
+      },
+    ],
+    ...stateLines(state, 'triage, backlog, unstarted, started, completed or canceled'),
+    [
+      ['priority'],
+      (inner, child) => {
+        target.priority = priority(inner, child);
+      },
+    ],
+    [
+      ['due'],
+      (inner) => {
+        const afterDays = inner.integer('how many days after it is made');
+        if (!(inner.take('days') || inner.take('day')))
+          inner.fail(`expected "days after it's made" after the number; found ${inner.describeNext()}`);
+        inner.expect(['after', 'it'], `"after it's made"`);
+        if (!inner.symbol("'s")) inner.fail(`expected "after it's made"; found ${inner.describeNext()}`);
+        inner.expect(['made'], `"made" after "it's"`);
+        target.due = { afterDays };
+      },
+    ],
     [['title'], template('title')],
     [['description'], template('description')],
   ]);
@@ -722,6 +901,8 @@ function linearIssue(cursor: Cursor, line: TextLine): JsonValue {
     if (given.ids.length !== labelNames.length)
       fail(given.line, `the issue's line names ${labelNames.length} labels, and this line ${given.ids.length} ids`);
   }
+  if (isRecord(target.state) && !Object.hasOwn(target.state, 'name'))
+    fail(line, 'a Linear issue names the state it starts in: state <name>, with its id below it');
   target.labels = (labelNames ?? []).map((name, index) => {
     const id = labelIds?.ids[index];
     return id === undefined ? { name } : { id, name };
@@ -731,10 +912,11 @@ function linearIssue(cursor: Cursor, line: TextLine): JsonValue {
 }
 
 /**
- * A Linear change target (workflows design §4.2, §6.7), valid only on a workflow's step: it comments on, moves, labels
- * or assigns the issue a create step made. Its line names the team by key and who it assigns the issue to; its
- * indented lines give the team's id, the comment, the state by name (and the kind of state) with its id, and the labels
- * it adds and removes, by name with their ids, as a Linear issue's are.
+ * A Linear change target (workflows design §4.2, §6.7), valid only on a workflow's step: it comments on, moves, labels,
+ * assigns or sets the priority of the issue a create step made, or a find found (design 2026-11-22-describe-linear
+ * §8.2). Its line names the team by key and who it assigns the issue to; its indented lines give the connection, the
+ * team's id, the comment, the state by name (and the kind of state) with its id, the priority, and the labels it adds
+ * and removes, by name with their ids, as a Linear issue's are.
  */
 function linearChange(
   cursor: Cursor,
@@ -755,16 +937,7 @@ function linearChange(
         team().key = cursor.name('the team key');
       },
     ],
-    assigned: [
-      'assigned to me, nobody or user <id>',
-      () => {
-        cursor.expect(['assigned', 'to'], '"assigned to <who>"');
-        if (cursor.take('me')) target.assignee = 'me';
-        else if (cursor.take('nobody')) target.assignee = null;
-        else if (cursor.take('user')) target.assignee = { id: cursor.name('the user id') };
-        else cursor.fail(`expected me, nobody or user <id> after "assigned to"; found ${cursor.describeNext()}`);
-      },
-    ],
+    assigned: ['assigned to me, nobody, user <id> or "<name>", id <id>', () => assignedTo(cursor, target)],
   });
   const state = (): Record_ => {
     if (!isRecord(target.state)) target.state = {};
@@ -788,6 +961,7 @@ function linearChange(
     labels[side].ids = { ids: names(inner, 'a label id'), line: child };
   };
   block(line, 'a Linear change', [
+    connectionLine(target),
     [
       ['team', 'id'],
       (inner) => {
@@ -800,21 +974,11 @@ function linearChange(
         target.comment = { text: inner.string('the comment') };
       },
     ],
+    ...stateLines(state, 'started, completed or canceled'),
     [
-      ['state', 'id'],
+      ['priority'],
       (inner) => {
-        state().id = inner.name("the state's id");
-      },
-    ],
-    [
-      ['state'],
-      (inner) => {
-        state().name = inner.name('the state');
-        if (inner.comma()) {
-          inner.expect(['a'], '", a <kind> state" after the state');
-          state().type = inner.name('the kind of state: started, completed or canceled');
-          inner.expect(['state'], '"state" after the kind of state');
-        }
+        target.priority = priorityWord(inner);
       },
     ],
     [['add', 'label', 'id'], labelIds('add')],
@@ -986,15 +1150,7 @@ function assemble(state: State, errors: RuleTextError[], end: number): JsonObjec
 }
 
 /** The lines indented under a section, each read once by the reader its first words choose. */
-function block(
-  line: TextLine,
-  what: string,
-  readers: readonly (readonly [
-    words: readonly string[],
-    read: (cursor: Cursor, child: TextLine) => void,
-    takesLines?: 'takes lines',
-  ])[],
-): void {
+function block(line: TextLine, what: string, readers: readonly BlockReader[]): void {
   const said = new Map<string, number>();
   for (const child of line.children) {
     const cursor = new Cursor(child);

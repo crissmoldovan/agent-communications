@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { checkFlow, type JsonObject, parseRuleText, printRuleText } from '../src/index.ts';
+import { checkFlow, type JsonObject, parseRuleText, printRuleText, ruleTextRawSites } from '../src/index.ts';
 import { PACKAGE_ROOT } from './support/realm.ts';
 
 /**
@@ -53,15 +54,355 @@ test('the owner example parses to its JSON and prints back to its text, byte for
   assert.equal(checkFlow(doc.flow, kindsOf(doc as never)).ok, true);
 });
 
-for (const name of ['split', 'chained', 'raise-fields', 'straight-with-events', 'thread'])
+for (const name of ['split', 'chained', 'raise-fields', 'straight-with-events', 'thread', 'linear-teams'])
   test(`the ${name} flow parses to its JSON, prints back to its text, and checkFlow accepts it`, () => {
     const doc = parsed(read(`${name}.txt`));
     assert.deepStrictEqual(doc, readJson(`${name}.json`));
     assert.equal(printRuleText(readJson(`${name}.json`)), read(`${name}.txt`));
+    assert.deepEqual(ruleTextRawSites(read(`${name}.txt`)), [], 'the words say all of it: no raw');
     const checked = checkFlow(doc.flow, kindsOf(doc as never));
     assert.ok(checked.ok, JSON.stringify(checked));
     assert.deepStrictEqual(checked.flow, doc.flow, 'the fixture is the canonical flow');
   });
+
+test('a workflow without the Linear words of 0.37 prints as it did, byte for byte', () => {
+  // The owner example's text as 0.36 printed it (sha-256 of the bytes): no new line or word reaches an old document.
+  const printed = printRuleText(readJson('owner-example.json'));
+  assert.equal(
+    createHash('sha256').update(printed).digest('hex'),
+    '08cb2418ec4e2bd0942366dd465a74c86f6fcf6b4da7b324c2d2a447db678753',
+  );
+  assert.doesNotMatch(printed, /\n {4}(?:priority|due) /u);
+});
+
+/** The Linear teams fixture's ids, for the lines below. */
+const ACME = {
+  connection: { id: 'lnc_acmeACMEacmeACME', organization: '8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21' },
+  team: { id: '0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11', key: 'ACME' },
+};
+const CLI = {
+  connection: { id: 'lnc_clientCLIclientC', organization: '9a25f56a-dfeb-4b1f-8e3e-4c2d0eaf8b32' },
+  team: { id: '1c7b7f1f-9b9f-4d66-8e8d-7b2d1f9c9d22', key: 'CLI' },
+};
+const connectionWords = (place: typeof ACME) =>
+  `connection ${place.connection.id}, in Linear workspace ${place.connection.organization}`;
+const SAM = '4d3c2b1a-0f9e-4d8c-8b7a-6a5f4e3d2c1b';
+
+/** A Which team? step's lines, its teams as `[key, outcome, place]`, with no judge's lines of its own. */
+const teamStep = (teams: readonly (readonly [key: string, outcome: string, place: typeof ACME])[], ...rest: string[]) =>
+  workflow(
+    'flow',
+    `  step pick: choose a Linear team among ${teams.map(([key]) => key).join(' and ')}, by jev version 2 via typesafe`,
+    '    looking at text',
+    ...teams.flatMap(([key, outcome, place]) => [
+      `    team ${key} as ${outcome}, id ${place.team.id}, "For ${key}"`,
+      `      ${connectionWords(place)}`,
+    ]),
+    ...rest,
+    '  step tell: tell me "x"',
+  );
+
+test('choose a Linear team among …: each team its outcome, id, about words and connection; arrows by outcome (§6.1)', () => {
+  const text = teamStep(
+    [
+      ['ACME', 'acme', ACME],
+      ['ACME', 'acme-2', { ...CLI, team: { ...CLI.team, key: 'ACME' } }],
+    ],
+    '    acme → tell',
+    '    acme-2 → end',
+    '    unsure → tell',
+  );
+  const doc = parsed(text);
+  assert.deepStrictEqual(doc.flow.steps.pick, {
+    kind: 'team',
+    candidates: [
+      { outcome: 'acme', ...ACME, about: 'For ACME' },
+      { outcome: 'acme-2', connection: CLI.connection, team: { id: CLI.team.id, key: 'ACME' }, about: 'For ACME' },
+    ],
+    judge: { judge: { judgeId: 'jev', version: 2, provider: 'typesafe' } },
+    inputs: ['/text'],
+    next: { acme: 'tell', 'acme-2': 'end', unsure: 'tell', otherwise: 'tell' },
+  });
+  assert.equal(printRuleText(doc), text, 'two teams with one key in two connections stay two outcomes');
+  // `looking at nothing`, no judge yet, and a team whose connection is not said yet: the event service refuses those.
+  const bare = workflow(
+    'flow',
+    '  step pick: choose a Linear team among ACME and CLI',
+    '    looking at nothing',
+    `    team ACME as acme, id ${ACME.team.id}, "Bugs, \\"all of them\\""`,
+    `    team CLI as cli, id ${CLI.team.id}, "Requests"`,
+    `      ${connectionWords(CLI)}`,
+  );
+  const steps = parsed(bare).flow.steps;
+  assert.deepStrictEqual(steps.pick, {
+    kind: 'team',
+    candidates: [
+      { outcome: 'acme', team: ACME.team, about: 'Bugs, "all of them"' },
+      { outcome: 'cli', ...CLI, about: 'Requests' },
+    ],
+    inputs: [],
+    next: {},
+  });
+  assert.equal(printRuleText(parsed(bare)), bare);
+});
+
+test('find the issue made for this conversation in team …: its connection and team id, 90 days when not said (§6.2)', () => {
+  const lines = (head: string) =>
+    workflow(
+      'flow',
+      `  step find: ${head}`,
+      `    ${connectionWords(ACME)}`,
+      `    team id ${ACME.team.id}`,
+      '    found → close',
+      '  step close: linear change client-done, version 1, in team ACME, on find',
+      '    comment "Fixed, they say"',
+    );
+  const doc = parsed(lines('find the issue made for this conversation in team ACME'));
+  assert.deepStrictEqual(doc.flow.steps.find, {
+    kind: 'find-issue',
+    in: ACME,
+    withinDays: 90,
+    next: { found: 'close', otherwise: 'close' },
+  });
+  assert.deepStrictEqual(doc.flow.steps.close?.to, { issue: 'find' });
+  assert.equal(printRuleText(doc), lines('find the issue made for this conversation in team ACME'));
+  const one = lines('find the issue made for this conversation in team ACME, in the last 1 day');
+  assert.equal(parsed(one).flow.steps.find?.withinDays, 1);
+  assert.equal(printRuleText(parsed(one)), one);
+  const thirty = lines('find the issue made for this conversation in team ACME, in the last 30 days');
+  assert.equal(parsed(thirty).flow.steps.find?.withinDays, 30);
+  assert.equal(printRuleText(parsed(thirty)), thirty);
+});
+
+/** One Linear issue step with the lines given under it, and its target as parsed. */
+function issueWith(line: string, ...below: string[]): { text: string; target: Record<string, unknown> } {
+  const text = workflow(
+    'flow',
+    `  step issue: linear issue client-acme, version 1, in team ACME${line}`,
+    `    team id ${ACME.team.id}`,
+    ...below,
+    '    title "{{text}}"',
+  );
+  const doc = parsed(text) as Doc & { targets: Record<string, unknown>[] };
+  assert.equal(printRuleText(doc), text, `prints back:\n${text}`);
+  return { text, target: doc.targets[0] as Record<string, unknown> };
+}
+
+test("a Linear issue's project, state, priority, due and named assignee (§8.1)", () => {
+  const { target } = issueWith(
+    `, assigned to "Sam", id ${SAM}`,
+    '    project Website, id 5d2c7e1a-3b4f-4c5d-9e6f-7a8b9c0d1e2f',
+    '    state Todo, an unstarted state',
+    '    state id 7e3a9b4c-5d6e-4f7a-9b8c-9c0d1e2f3a4b',
+    '    priority high',
+    "    due 2 days after it's made",
+  );
+  assert.deepStrictEqual(target.project, { id: '5d2c7e1a-3b4f-4c5d-9e6f-7a8b9c0d1e2f', name: 'Website' });
+  assert.deepStrictEqual(target.state, { id: '7e3a9b4c-5d6e-4f7a-9b8c-9c0d1e2f3a4b', name: 'Todo', type: 'unstarted' });
+  assert.deepStrictEqual(target.priority, { rules: [], otherwise: 2 }, 'no rules: otherwise only');
+  assert.deepStrictEqual(target.due, { afterDays: 2 });
+  assert.deepStrictEqual(target.assignee, { id: SAM, name: 'Sam' });
+  assert.deepStrictEqual(issueWith('', "    due 1 day after it's made").target.due, { afterDays: 1 });
+  assert.deepStrictEqual(issueWith('', '    state Triage, a triage state').target.state, {
+    name: 'Triage',
+    type: 'triage',
+  });
+  // Each priority word is its number in Linear: none 0, urgent 1, high 2, medium 3, low 4.
+  for (const [word, value] of [
+    ['none', 0],
+    ['urgent', 1],
+    ['high', 2],
+    ['medium', 3],
+    ['low', 4],
+  ] as const)
+    assert.deepStrictEqual(issueWith('', `    priority ${word}`).target.priority, { rules: [], otherwise: value });
+  // Today's forms still read, and print as they did.
+  assert.deepStrictEqual(issueWith(`, assigned to user ${SAM}`).target.assignee, { id: SAM });
+  assert.equal(issueWith(', assigned to me').target.assignee, 'me');
+});
+
+test('a priority rule is a condition on a kept field, checked in order; the first that holds sets it (§8.1)', () => {
+  const rule = (when: Record<string, unknown>, value: number) => ({ when, value });
+  const contains = (value: string, caseSensitive = false) => ({
+    path: '/fields/text',
+    op: 'contains',
+    value,
+    caseSensitive,
+  });
+  assert.deepStrictEqual(
+    issueWith('', '    priority urgent if fields.text contains "urgent", otherwise medium').target.priority,
+    { rules: [rule(contains('urgent'), 1)], otherwise: 3 },
+  );
+  assert.deepStrictEqual(
+    issueWith(
+      '',
+      '    priority urgent if fields.text contains "down", matching case, high if not fields.kind is one of "a", "b", low if fields.count is more than 3, none if fields.tag exists, otherwise medium',
+    ).target.priority,
+    {
+      rules: [
+        rule(contains('down', true), 1),
+        rule({ not: { path: '/fields/kind', op: 'in', values: ['a', 'b'] } }, 2),
+        rule({ path: '/fields/count', op: 'gt', value: 3 }, 4),
+        rule({ path: '/fields/tag', op: 'exists' }, 0),
+      ],
+      otherwise: 3,
+    },
+  );
+});
+
+test("a Linear change's priority and named assignee (§8.2)", () => {
+  const text = workflow(
+    'flow',
+    '  step issue: linear issue client-acme, version 1, in team ACME',
+    '    title "{{text}}"',
+    `  step note: linear change client-done, version 1, in team ACME, assigned to "Jo \\"JJ\\"", id ${SAM}, on issue`,
+    '    comment "Done"',
+    '    priority urgent',
+  );
+  const doc = parsed(text) as Doc & { targets: Record<string, unknown>[] };
+  assert.equal(doc.targets[1]?.priority, 1);
+  assert.deepStrictEqual(doc.targets[1]?.assignee, { id: SAM, name: 'Jo "JJ"' });
+  assert.equal(printRuleText(doc), text);
+});
+
+test('refused: a team outcome twice, outside the arrows’ pattern, reserved, or not the line’s key; a rule off fields', () => {
+  const at = (text: string) => errors(text).map(({ line, message }) => ({ line, message }));
+  assert.deepEqual(
+    at(
+      teamStep([
+        ['ACME', 'acme', ACME],
+        ['CLI', 'acme', CLI],
+      ]),
+    ),
+    [{ line: 11, message: 'a team step names the outcome acme once' }],
+  );
+  for (const outcome of ['Acme', '9ops', 'a_b', 'x'.repeat(33)])
+    assert.deepEqual(
+      at(
+        teamStep([
+          ['ACME', outcome, ACME],
+          ['CLI', 'cli', CLI],
+        ]),
+      ),
+      [
+        {
+          line: 9,
+          message: `a team's outcome is a lowercase letter, then up to 31 lowercase letters, digits and -; found ${JSON.stringify(outcome)}`,
+        },
+      ],
+      outcome,
+    );
+  for (const outcome of ['none', 'unsure', 'otherwise', 'end'])
+    assert.deepEqual(
+      at(
+        teamStep([
+          ['ACME', outcome, ACME],
+          ['CLI', 'cli', CLI],
+        ]),
+      ),
+      [{ line: 9, message: `${outcome} is not a team's outcome: it is the step's own` }],
+      outcome,
+    );
+  // The teams' lines follow the step's line, one for each key, in its order.
+  assert.deepEqual(
+    at(
+      workflow(
+        'flow',
+        '  step pick: choose a Linear team among ACME and CLI',
+        `    team CLI as cli, id ${CLI.team.id}, "Requests"`,
+        `    team ACME as acme, id ${ACME.team.id}, "Bugs"`,
+      ),
+    ),
+    [{ line: 8, message: "a team step's team lines follow its line's keys: the 1st is ACME, found CLI" }],
+  );
+  assert.deepEqual(
+    at(
+      workflow(
+        'flow',
+        '  step pick: choose a Linear team among ACME and CLI',
+        `    team ACME as acme, id ${ACME.team.id}, "Bugs"`,
+      ),
+    ),
+    [{ line: 7, message: "a team step's line names 2 teams, and 1 team line follows it" }],
+  );
+  // An arrow names a team's outcome, or none, unsure and otherwise.
+  assert.match(
+    at(
+      teamStep(
+        [
+          ['ACME', 'acme', ACME],
+          ['CLI', 'cli', CLI],
+        ],
+        '    acm → tell',
+      ),
+    ).at(0)?.message ?? '',
+    /^acm is not an outcome of a team step: it has acme, cli, none and unsure, and otherwise; did you mean "acme"\?$/u,
+  );
+  // A priority rule reads the fields the workflow keeps, never the message itself.
+  assert.deepEqual(
+    at(
+      workflow(
+        'flow',
+        '  step issue: linear issue client-acme, version 1, in team ACME',
+        '    priority urgent if text contains "urgent", otherwise medium',
+      ),
+    ),
+    [
+      {
+        line: 8,
+        message: 'a priority rule reads a field the workflow keeps, as fields.<name>; found text',
+      },
+    ],
+  );
+  assert.match(
+    at(
+      workflow(
+        'flow',
+        '  step issue: linear issue client-acme, version 1, in team ACME',
+        '    priority urgent if fields.text contains "urgent"',
+      ),
+    ).at(0)?.message ?? '',
+    /a priority with rules says what it is otherwise, at the end: otherwise <priority>/u,
+  );
+  assert.match(
+    at(workflow('flow', '  step issue: linear issue client-acme, version 1, in team ACME', '    priority 1')).at(0)
+      ?.message ?? '',
+    /a priority is none, urgent, high, medium or low; found "1"/u,
+  );
+});
+
+test('a team step or target the words cannot say is raw in its place, and comes back whole', () => {
+  const doc = readJson('linear-teams.json') as unknown as Doc & { targets: JsonObject[] };
+  // An outcome `then` has no arrow the words can write (`then →` is otherwise): the step is raw.
+  const pick = doc.flow.steps.pick as JsonObject & { candidates: JsonObject[]; next: JsonObject };
+  const thenOutcome = {
+    ...doc,
+    flow: {
+      ...doc.flow,
+      steps: {
+        ...doc.flow.steps,
+        pick: {
+          ...pick,
+          candidates: [{ ...pick.candidates[0], outcome: 'then' }, pick.candidates[1]],
+          next: Object.fromEntries([
+            ['then', 'issue-acme'],
+            ['cli', 'issue-cli'],
+            ['otherwise', 'tell'],
+          ]),
+        },
+      },
+    },
+  } as unknown as JsonObject;
+  const text = printRuleText(thenOutcome);
+  assert.match(text, /\n {2}step pick: raw \{/u);
+  assert.deepStrictEqual(parsed(text), thenOutcome);
+  // A rule on a field outside `fields`, which the event service refuses, still comes back whole, as a raw target.
+  const [, acme] = doc.targets as [JsonObject, JsonObject & { priority: { rules: JsonObject[] } }];
+  const off = { ...acme, priority: { ...acme.priority, rules: [{ value: 1, when: { path: '/text', op: 'exists' } }] } };
+  const offText = printRuleText({ ...doc, targets: [doc.targets[0], off, doc.targets[2]] } as unknown as JsonObject);
+  assert.match(offText, /\n {2}step issue-acme: deliver client-acme, version 1\n/u);
+  assert.deepStrictEqual(parsed(offText).targets, [doc.targets[0], off, doc.targets[2]]);
+});
 
 test('a straight line needs no arrows, and -> reads as →', () => {
   const text = workflow(
@@ -374,6 +715,51 @@ test('a target the words cannot say on its step names every target by id, and ra
   );
   assert.match(mixed, /step issue: deliver client-issues, version 1\n {4}emits created\n/);
   assert.match(errors(mixed).at(0)?.message ?? '', /names its target by id, while other steps write theirs in full/);
+});
+
+test('a Linear issue and the change on it say their connection in words, on their steps (WS26)', () => {
+  const connection = { id: 'lnc_acmeACMEacmeACME', organization: '8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21' };
+  const words = `connection ${connection.id}, in Linear workspace ${connection.organization}`;
+  const team = { id: '0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11', key: 'ACME' };
+  const owner = readJson('owner-example.json') as unknown as Doc & { targets: JsonObject[] };
+  const targets = owner.targets.map((target) => (target.kind === 'linear' ? { ...target, connection } : target));
+  const issue = { ...owner, targets } as unknown as JsonObject;
+  const text = printRuleText(issue);
+  assert.match(
+    text,
+    new RegExp(
+      `\\n {2}step issue: linear issue client-issues, version 1, in team ACME, assigned to me\\n {4}${words}\\n`,
+      'u',
+    ),
+  );
+  assert.deepEqual(ruleTextRawSites(text), []);
+  assert.deepStrictEqual(parsed(text), issue);
+  assert.equal(printRuleText(parsed(text) as unknown as JsonObject), text);
+  // A change names the connection of the issue it changes, as its line under the step.
+  const lines = [
+    ...HEAD,
+    'flow',
+    '  step issue: linear issue client-issues, version 1, in team ACME',
+    `    ${words}`,
+    `    team id ${team.id}`,
+    '    title "{{text}}"',
+    '  step note: linear change client-done, version 1, in team ACME, on issue',
+    `    ${words}`,
+    `    team id ${team.id}`,
+    '    comment "Done"',
+  ].join('\n');
+  const doc = parsed(lines) as Doc & { targets: JsonObject[] };
+  assert.deepStrictEqual(
+    doc.targets.map((target) => target.connection),
+    [connection, connection],
+  );
+  const again = printRuleText(doc as unknown as JsonObject);
+  assert.deepEqual(ruleTextRawSites(again), []);
+  assert.match(
+    again,
+    new RegExp(`\\n {2}step note: linear change client-done, version 1, in team ACME, on issue\\n {4}${words}\\n`, 'u'),
+  );
+  assert.deepStrictEqual(parsed(again), doc);
 });
 
 test('a step the words cannot say is raw JSON in its place, and a flow they cannot say at all is raw /flow', () => {

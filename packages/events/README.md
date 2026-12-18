@@ -168,7 +168,8 @@ dropped. The parser checks the text only: the event service still checks the wor
 and the canonical JSON is still what is approved. The grammar is in
 [src/rule-text/GRAMMAR.md](src/rule-text/GRAMMAR.md); from 0.36.0 the printer starts a document with `workflow`, and
 the parser still reads the older `rule`. From 0.33.0 a target may be a Linear issue: `linear issue billing-issues,
-version 1, in team CUE, label Billing, assigned to me`, with its ids, title and description on the lines below.
+version 1, in team CUE, label Billing, assigned to me`, with the Linear connection it goes through, its ids, title and
+description on the lines below.
 
 ```ts
 import { parseRuleText, printRuleText } from '@agentcomms/events';
