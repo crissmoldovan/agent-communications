@@ -1,9 +1,14 @@
 import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
-import { registerHooks, syncBuiltinESMExports } from 'node:module';
+import * as nodeModule from 'node:module';
 import net from 'node:net';
 import tls from 'node:tls';
+
+// `registerHooks` arrived in Node 22.15. A named import of it fails to link on an older Node before anything here runs,
+// so the old-Node legs (22.12.0), whose children refuse below the service's floor, read it as an optional property.
+const { syncBuiltinESMExports } = nodeModule;
+const registerHooks = typeof nodeModule.registerHooks === 'function' ? nodeModule.registerHooks : null;
 
 const MARKER = Symbol.for('agentcomms.events.loopback-seal.preloaded.v1');
 const attempts = [];
@@ -238,6 +243,9 @@ const KEYCHAIN_ARMED = Symbol.for('agentcomms.test.keychain-guard.armed.v1');
 export function guardKeychain() {
   if (globalThis[KEYCHAIN_ARMED] === true) return;
   Object.defineProperty(globalThis, KEYCHAIN_ARMED, { value: true });
+  // Below Node 22.15 nothing can stand in for the keyring module; those runs are the old-Node legs, which reach no
+  // keychain.
+  if (registerHooks === null) return;
   registerHooks({
     resolve(specifier, context, nextResolve) {
       // Resolved first: a machine without the module keeps the same refusal production gives it.
