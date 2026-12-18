@@ -11,6 +11,7 @@ import {
   DESKTOP_TEST_REQUIREMENT,
   desktopAppOrigin,
   type ExecFn,
+  ORIGIN_CHECK_MS,
   TEST_PROFILE_MARKER,
 } from '../src/desktop-origin.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -77,6 +78,44 @@ test('the release app is attested by its running code: the pid verifies against 
   assert.equal(DESKTOP_TEST_REQUIREMENT, `=identifier "${DESKTOP_TEST_IDENTIFIER}"`);
   // Programs by their full paths, never through a shell.
   for (const [file] of ran) assert.match(file ?? '', /^\/(?:bin|usr\/bin)\//);
+});
+
+test('a codesign that ran out of time is refused as check-timed-out, not as a stranger, and asks nothing more', async () => {
+  // 2026-11-02: on a Mac short of memory codesign took 20 to 27 seconds, and the person's own Describe it, cut off at
+  // 10, was refused as not the app. The limit is a minute now; one that still runs out is neither yes nor no.
+  assert.equal(ORIGIN_CHECK_MS, 60_000);
+  const ran: string[][] = [];
+  const slow: ExecFn = async (file, args) => {
+    ran.push([file, ...args]);
+    if (file === '/bin/ps') return `${RELEASE_APP}\n`;
+    // What Node's execFile rejects with when it stopped a program at its timeout.
+    throw Object.assign(new Error('Command failed: /usr/bin/codesign'), { killed: true, signal: 'SIGTERM' });
+  };
+  assert.deepEqual(
+    await desktopAppOrigin({ ...DARWIN, exec: slow, configDir: REAL_CONFIG, defaultConfigDir: REAL_CONFIG }),
+    { ok: false, reason: 'check-timed-out' },
+  );
+  assert.equal(ran.filter(([file]) => file === '/usr/bin/codesign').length, 1, 'the test build is not asked after');
+  // The release said no, and the test build's check is the one that ran out of time: still not a stranger.
+  const slowSecond: ExecFn = async (file, args) => {
+    if (file === '/usr/bin/codesign' && args[3] === DESKTOP_TEST_REQUIREMENT)
+      throw Object.assign(new Error('Command failed: /usr/bin/codesign'), { killed: true, signal: 'SIGTERM' });
+    return machine({ parent: RELEASE_APP, satisfies: [] }).exec(file, args);
+  };
+  assert.deepEqual(
+    await desktopAppOrigin({ ...DARWIN, exec: slowSecond, configDir: REAL_CONFIG, defaultConfigDir: REAL_CONFIG }),
+    { ok: false, reason: 'check-timed-out' },
+  );
+  // Only Node's own time limit says `killed`: a codesign something else killed is a no, as before.
+  const killedElsewhere: ExecFn = async (file, args) => {
+    if (file === '/usr/bin/codesign')
+      throw Object.assign(new Error('Command failed: /usr/bin/codesign'), { killed: false, signal: 'SIGKILL' });
+    return machine({ parent: RELEASE_APP }).exec(file, args);
+  };
+  assert.deepEqual(
+    await desktopAppOrigin({ ...DARWIN, exec: killedElsewhere, configDir: REAL_CONFIG, defaultConfigDir: REAL_CONFIG }),
+    { ok: false, reason: 'not-agent-comms', parent: RELEASE_APP },
+  );
 });
 
 test('a parent that only calls itself the app is refused: argv[0] is the name a process gives itself', async () => {

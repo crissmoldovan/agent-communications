@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { access, constants, open, readdir, readFile, rm, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   type ActivitySettings,
@@ -81,7 +81,15 @@ export interface ActivityAccount {
 export interface ActivitySender {
   readonly name?: string | undefined;
   readonly address?: string | undefined;
+  /**
+   * A Slack author's user id (discover people design 2026-11-20 §3): an id, never words — kept only when it is one
+   * (`SLACK_USER_ID`), so Discover people can name the person by their handle rather than by a name anyone can take.
+   */
+  readonly userId?: string | undefined;
 }
+
+/** A Slack user id, as a line keeps a sender's: `U` or `W`, then 2 to 31 capitals and digits. */
+export const SLACK_USER_ID: RegExp = /^[UW][A-Z0-9]{2,31}$/;
 
 /**
  * One thing a call touched: a message, a thread, a file. Its id, and for a message its subject and sender, for a
@@ -133,6 +141,12 @@ export interface ActivitySession {
    * and its name at the time, as account aliases are kept. Absent for a call through no gateway.
    */
   readonly connection?: ActivityConnection | undefined;
+  /**
+   * Codex's own id of the conversation the call came from: `CODEX_THREAD_ID`, which Codex sets in the environment of
+   * what its agent runs (screens rework design 2026-11-16 §10). Only so the person's Active work can find that session's
+   * transcript; absent when the process was not given one, and never anything else of Codex's (§13).
+   */
+  readonly codexThread?: string | undefined;
 }
 
 /** A connection, as a line names it: by id, and by the name it had when the line was written. */
@@ -227,6 +241,14 @@ const BOUNDS = {
 const MAX_RECIPIENTS = 50;
 const MAX_COUNTS = 10;
 const SESSION_KEY = /^[0-9a-f]{16}$/;
+/** Codex's id of a conversation, as `CODEX_THREAD_ID` carries it: a UUID, kept lower-case. */
+const CODEX_THREAD = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Codex's id of the conversation this process runs for, from its environment, when it is one. */
+export function codexThreadOf(env: NodeJS.ProcessEnv): string | undefined {
+  const raw = env.CODEX_THREAD_ID?.trim().toLowerCase();
+  return raw !== undefined && CODEX_THREAD.test(raw) ? raw : undefined;
+}
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const DAY_FILE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -263,6 +285,7 @@ function itemOf(raw: unknown): ActivityItem | null {
       : {
           ...(typeof sender.name === 'string' ? { name: cut(sender.name, BOUNDS.name) } : {}),
           ...(typeof sender.address === 'string' ? { address: cut(sender.address, BOUNDS.address) } : {}),
+          ...(typeof sender.userId === 'string' && SLACK_USER_ID.test(sender.userId) ? { userId: sender.userId } : {}),
         };
   const size = whole(item.size);
   return {
@@ -304,6 +327,8 @@ function sessionOf(raw: unknown): ActivitySession {
     ? session.ancestors.slice(0, 3).flatMap((name) => (typeof name === 'string' ? [cut(name, BOUNDS.word) ?? ''] : []))
     : undefined;
   const connection = connectionOf(session.connection);
+  const codexThread =
+    typeof session.codexThread === 'string' && CODEX_THREAD.test(session.codexThread) ? session.codexThread : undefined;
   return {
     // A key that is not one is no session's: this line stands alone rather than in someone else's.
     key: key ?? randomKey(),
@@ -316,6 +341,7 @@ function sessionOf(raw: unknown): ActivitySession {
     grouped: key !== null && session.grouped === true,
     surface,
     ...(connection === undefined ? {} : { connection }),
+    ...(codexThread === undefined ? {} : { codexThread }),
   };
 }
 
@@ -493,6 +519,154 @@ function readLine(text: string): ActivityLine | null {
   if (typeof session?.key !== 'string' || !SESSION_KEY.test(session.key)) return null;
   // Rebuilt as it was written: a hand edit to the file adds nothing a line does not have.
   return activityLineOf(line as unknown as ActivityLineInput);
+}
+
+/**
+ * A line as `activity folders` reads it (Discover projects, design 2026-11-18 §2), or null for one `readLine` would not
+ * read: the session's key, folder, client, surface and whether it is grouped; the account's id and alias; the channel,
+ * operation, kind and outcome; each item's id, and for a Slack read the conversation each is in; and a Slack line's
+ * conversation id. Each is copied out by name and bounded as any line is; nothing else is — never a subject, a sender,
+ * a query, a recipient, a file's name, a reason or any other text.
+ */
+function folderLineOf(text: string): ActivityLine | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const line = own<Record<string, unknown>>(raw);
+  if (line === undefined || typeof line.at !== 'string' || !ISO_TIME.test(line.at)) return null;
+  const session = own<Record<string, unknown>>(line.session);
+  if (typeof session?.key !== 'string' || !SESSION_KEY.test(session.key)) return null;
+  const account = own<Record<string, unknown>>(line.account);
+  const client = own<Record<string, unknown>>(session.client);
+  const slackRead = line.channel === 'slack' && line.kind === 'read';
+  const items = Array.isArray(line.items)
+    ? line.items.slice(0, MAX_ACTIVITY_ITEMS).map((each) => {
+        const item = own<Record<string, unknown>>(each);
+        return { id: item?.id, ...(slackRead ? { conversation: item?.conversation } : {}) };
+      })
+    : undefined;
+  return activityLineOf({
+    at: line.at,
+    channel: line.channel,
+    account: { id: account?.id, alias: account?.alias },
+    operation: line.operation,
+    kind: line.kind,
+    outcome: line.outcome,
+    session: {
+      key: session.key,
+      folder: session.folder,
+      ...(client === undefined ? {} : { client: { name: client.name } }),
+      surface: session.surface,
+      grouped: session.grouped,
+    },
+    ms: 0,
+    ...(items === undefined ? {} : { items }),
+    ...(line.channel === 'slack' ? { channelId: line.channelId } : {}),
+  } as unknown as ActivityLineInput);
+}
+
+/**
+ * A line as `activity people` reads it (Discover people, design 2026-11-20 §3), or null for one `readLine` would not
+ * read: the session's key, surface and whether it is grouped; the account's id; the channel, operation, kind and
+ * outcome; each item's id and its sender's name, address and Slack user id; and a write's recipients, as addresses.
+ * Each is copied out by name and bounded as any line is; nothing else is — never a subject, a query, a conversation, a
+ * folder, a file's name, a reason or any other text.
+ */
+function peopleLineOf(text: string): ActivityLine | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const line = own<Record<string, unknown>>(raw);
+  if (line === undefined || typeof line.at !== 'string' || !ISO_TIME.test(line.at)) return null;
+  const session = own<Record<string, unknown>>(line.session);
+  if (typeof session?.key !== 'string' || !SESSION_KEY.test(session.key)) return null;
+  const account = own<Record<string, unknown>>(line.account);
+  const items = Array.isArray(line.items)
+    ? line.items.slice(0, MAX_ACTIVITY_ITEMS).map((each) => {
+        const item = own<Record<string, unknown>>(each);
+        const sender = own<Record<string, unknown>>(item?.from);
+        return {
+          id: item?.id,
+          ...(sender === undefined
+            ? {}
+            : { from: { name: sender.name, address: sender.address, userId: sender.userId } }),
+        };
+      })
+    : undefined;
+  return activityLineOf({
+    at: line.at,
+    channel: line.channel,
+    account: { id: account?.id, alias: '' },
+    operation: line.operation,
+    kind: line.kind,
+    outcome: line.outcome,
+    session: { key: session.key, folder: null, surface: session.surface, grouped: session.grouped },
+    ms: 0,
+    ...(items === undefined ? {} : { items }),
+    ...(Array.isArray(line.recipients) ? { recipients: line.recipients } : {}),
+  } as unknown as ActivityLineInput);
+}
+
+/**
+ * A line as `activity writes` reads it (Discover workflows, design 2026-11-22 §4; plan R3), or null for one `readLine`
+ * would not read: the session's key, folder, surface and whether it is grouped; the account's id; the channel,
+ * operation, kind and outcome; each item's id, its sender's name, address and Slack user id, and for a Slack line the
+ * conversation it is in; a write's recipients; and the ids that tie a line to another — its approval, draft, thread,
+ * Slack conversation and parent, what an acknowledgement did, and the message a reply answers. Each is copied out by
+ * name and bounded as any line is; nothing else is — never a subject, a query, a file's name or size, a reason, a
+ * delivery's rule or any other text.
+ */
+function writeLineOf(text: string): ActivityLine | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const line = own<Record<string, unknown>>(raw);
+  if (line === undefined || typeof line.at !== 'string' || !ISO_TIME.test(line.at)) return null;
+  const session = own<Record<string, unknown>>(line.session);
+  if (typeof session?.key !== 'string' || !SESSION_KEY.test(session.key)) return null;
+  const account = own<Record<string, unknown>>(line.account);
+  const slack = line.channel === 'slack';
+  const items = Array.isArray(line.items)
+    ? line.items.slice(0, MAX_ACTIVITY_ITEMS).map((each) => {
+        const item = own<Record<string, unknown>>(each);
+        const sender = own<Record<string, unknown>>(item?.from);
+        return {
+          id: item?.id,
+          ...(sender === undefined
+            ? {}
+            : { from: { name: sender.name, address: sender.address, userId: sender.userId } }),
+          ...(slack ? { conversation: item?.conversation } : {}),
+        };
+      })
+    : undefined;
+  return activityLineOf({
+    at: line.at,
+    channel: line.channel,
+    account: { id: account?.id, alias: '' },
+    operation: line.operation,
+    kind: line.kind,
+    outcome: line.outcome,
+    session: { key: session.key, folder: session.folder, surface: session.surface, grouped: session.grouped },
+    ms: 0,
+    ...(items === undefined ? {} : { items }),
+    ...(Array.isArray(line.recipients) ? { recipients: line.recipients } : {}),
+    approvalId: line.approvalId,
+    replyTo: line.replyTo,
+    draftId: line.draftId,
+    threadId: line.threadId,
+    channelId: line.channelId,
+    ...(line.thread === null || typeof line.thread === 'string' ? { thread: line.thread } : {}),
+    act: line.act,
+  } as unknown as ActivityLineInput);
 }
 
 // ── Sessions, summarised ───────────────────────────────────────────────────────────────────────────────────────
@@ -1041,6 +1215,38 @@ export class ActivityLog {
   }
 
   /**
+   * Codex's conversation id the session `key` recorded (screens rework §10), from its newest line that names one, and
+   * when that line was written. Only the days the session was seen are read: a past day's index says whether it was, and
+   * a day without it is not read; none past the retention (security review of phase 8, LOW-3). Null when none names one.
+   */
+  async codexThreadOf(key: string): Promise<{ readonly thread: string; readonly at: string } | null> {
+    if (!SESSION_KEY.test(key)) return null;
+    const today = isoDay(this.#now().getTime());
+    const cutoff = this.#cutoff((await this.#maintained()).retentionDays);
+    const seen: string[] = [];
+    for (const day of await this.days()) {
+      if (day < cutoff) continue;
+      if (day < today && !(await this.#dayAggregates(day)).some((aggregate) => aggregate.key === key)) continue;
+      seen.push(day);
+    }
+    // A session key is hex, and a quote inside any string a line holds is written `\"`: this finds only the key.
+    const needle = `"key":"${key}"`;
+    for (const day of seen.reverse()) {
+      const text = await this.#text(day);
+      if (text === null) continue;
+      const raws = text.split('\n');
+      for (let index = raws.length - 1; index >= 0; index -= 1) {
+        const raw = raws[index] as string;
+        if (!raw.includes(needle) || !raw.includes('"codexThread"')) continue;
+        const line = readLine(raw);
+        if (line !== null && line.session.key === key && line.session.codexThread !== undefined)
+          return { thread: line.session.codexThread, at: line.at };
+      }
+    }
+    return null;
+  }
+
+  /**
    * One session's lines, newest first, that match every filter given; and its summary over the time asked. Only
    * lines whose session key is exactly `key` are ever read into the answer, and none of a day past the retention.
    */
@@ -1111,6 +1317,95 @@ export class ActivityLog {
     }
     // Two processes append to one file out of order: by time, and lines of one time in the order they were met.
     return found.sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? -1 : 1));
+  }
+
+  /**
+   * Every line at or after `since` and before `until`, oldest first, as `activity folders` reads it (Discover projects,
+   * design 2026-11-18 §2): only the fields `folderLineOf` copies out of each, so no subject, sender, query, recipient,
+   * file name or reason is ever kept, whatever the line holds. One read-only pass: unlike every other read here it
+   * neither prunes a day nor writes a day's index. None of a day past the retention is read.
+   */
+  async folderLines(options: { readonly since: string; readonly until: string }): Promise<ActivityLine[]> {
+    const cutoff = this.#cutoff((await this.#settingsNow()).retentionDays);
+    const { since, until } = options;
+    const found: ActivityLine[] = [];
+    for (const day of await this.days()) {
+      if (day < cutoff || `${day}T23:59:59.999Z` < since || `${day}T00:00:00.000Z` >= until) continue;
+      const text = await this.#text(day);
+      if (text === null) continue;
+      for (const raw of text.split('\n')) {
+        if (!raw) continue;
+        const line = folderLineOf(raw);
+        if (line === null || line.at < since || line.at >= until) continue;
+        found.push(line);
+      }
+    }
+    return found.sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? -1 : 1));
+  }
+
+  /**
+   * Every line at or after `since` and before `until`, oldest first, as `activity people` reads it (Discover people,
+   * design 2026-11-20 §3): only the fields `peopleLineOf` copies out of each — who sent each message read, and whom a
+   * write went to — so no subject, query, conversation, folder, file name or reason is ever kept, whatever the line
+   * holds. Read-only, as `folderLines` is: no day is pruned or indexed, and none past the retention is read.
+   */
+  async peopleLines(options: { readonly since: string; readonly until: string }): Promise<ActivityLine[]> {
+    const cutoff = this.#cutoff((await this.#settingsNow()).retentionDays);
+    const { since, until } = options;
+    const found: ActivityLine[] = [];
+    for (const day of await this.days()) {
+      if (day < cutoff || `${day}T23:59:59.999Z` < since || `${day}T00:00:00.000Z` >= until) continue;
+      const text = await this.#text(day);
+      if (text === null) continue;
+      for (const raw of text.split('\n')) {
+        if (!raw) continue;
+        const line = peopleLineOf(raw);
+        if (line === null || line.at < since || line.at >= until) continue;
+        found.push(line);
+      }
+    }
+    return found.sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? -1 : 1));
+  }
+
+  /**
+   * Every line at or after `since` and before `until`, oldest first, as `activity writes` reads it (Discover workflows,
+   * design 2026-11-22 §4): only the fields `writeLineOf` copies out of each — what a session wrote and read, where, and
+   * the ids that tie one line to another — so no subject, query, file name or reason is ever kept, whatever the line
+   * holds. Read-only, as `peopleLines` is: no day is pruned or indexed, and none past the retention is read.
+   */
+  async writeLines(options: { readonly since: string; readonly until: string }): Promise<ActivityLine[]> {
+    const cutoff = this.#cutoff((await this.#settingsNow()).retentionDays);
+    const { since, until } = options;
+    const found: ActivityLine[] = [];
+    for (const day of await this.days()) {
+      if (day < cutoff || `${day}T23:59:59.999Z` < since || `${day}T00:00:00.000Z` >= until) continue;
+      const text = await this.#text(day);
+      if (text === null) continue;
+      for (const raw of text.split('\n')) {
+        if (!raw) continue;
+        const line = writeLineOf(raw);
+        if (line === null || line.at < since || line.at >= until) continue;
+        found.push(line);
+      }
+    }
+    return found.sort((a, b) => (a.at === b.at ? 0 : a.at < b.at ? -1 : 1));
+  }
+
+  /**
+   * How many calls came through the MCP connection `connection` today — since midnight in this process's time zone,
+   * the person's — as the lines recorded say (single-server design D11): what `connection show` says beside when it was
+   * last used. Only lines that name the connection are read whole, and nothing is kept. Null while recording is off,
+   * when a count would say less than happened; zero for an id no connection could have.
+   */
+  async callsToday(connection: string): Promise<number | null> {
+    if ((await this.#maintained()).record !== 'on') return null;
+    if (!CONNECTION_ID_PATTERN.test(connection)) return 0;
+    const now = this.#now();
+    const since = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+    // A connection id is letters and digits, and a quote inside any string a line holds is written `\"`: this finds
+    // only the id itself.
+    const lines = await this.linesSince({ since, mention: [`"${connection}"`] });
+    return lines.filter((line) => line.session.connection?.id === connection).length;
   }
 
   /**
@@ -1357,6 +1652,8 @@ export interface SessionIdentityOptions {
   waitMs?: number | undefined;
   home?: string | undefined;
   now?: (() => number) | undefined;
+  /** The environment Codex's `CODEX_THREAD_ID` is read from: the process's own when left out. */
+  env?: NodeJS.ProcessEnv | undefined;
 }
 
 function randomKey(): string {
@@ -1596,6 +1893,56 @@ export function sharedFolder(folder: string, home: string, platform: NodeJS.Plat
   return POSIX_SYSTEM_TREES.some((tree) => at === tree || at.startsWith(`${tree}/`));
 }
 
+/** Trees that hold only throwaway folders, each with everything under it — macOS's per-user ones included. */
+const POSIX_TEMPORARY_TREES = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders'];
+
+/** What `temporaryFolder` compares against; each is this machine's own when left out. A test gives its own. */
+export interface TemporaryFolderOptions {
+  readonly platform?: NodeJS.Platform | undefined;
+  /** The system's temporary folder: `os.tmpdir()`. */
+  readonly tmpdir?: string | undefined;
+  /** The home folder: a temporary folder set to it, or above it, would make every project a temporary one, and is not. */
+  readonly home?: string | undefined;
+  /** A folder's real path, or null when it is not there: `realpathSync.native`. */
+  readonly realpath?: ((path: string) => string | null) | undefined;
+}
+
+function realPathOrNull(path: string): string | null {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a folder is a temporary tree or anything in one (Discover projects, design 2026-11-18 §2): `/tmp`,
+ * `/private/tmp`, `/var/folders`, `/private/var/folders` and the system's temporary folder (`os.tmpdir()`), on Windows
+ * that one alone. `sharedFolder` covers `/tmp` itself but not what is in it; no project is made in a folder that is
+ * thrown away. Compared by real path where the folder is still there — a link into a temporary tree is in it — and by
+ * its text otherwise; the system's temporary folder by both its text and its real path.
+ */
+export function temporaryFolder(folder: string, options: TemporaryFolderOptions = {}): boolean {
+  const platform = options.platform ?? process.platform;
+  const real = options.realpath ?? realPathOrNull;
+  const system = options.tmpdir ?? tmpdir();
+  const home = options.home ?? homedir();
+  const windows = platform === 'win32';
+  const separator = windows ? '\\' : '/';
+  const plain = windows
+    ? (path: string) => path.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
+    : (path: string) => (path.length > 1 ? path.replace(/\/+$/, '') : path) || '/';
+  const inside = (path: string, tree: string) => path === tree || path.startsWith(`${tree}${separator}`);
+  const homeAt = plain(home);
+  // The system's temporary folder counts only when it is a folder of its own: never a drive, `/`, the home or above it.
+  const own = (tree: string) =>
+    tree !== '' && tree !== '/' && !/^[a-z]:$/.test(tree) && !(homeAt !== '' && inside(homeAt, tree));
+  const systems = [system, real(system)].flatMap((path) => (path === null || path === '' ? [] : [plain(path)]));
+  const trees = [...(windows ? [] : POSIX_TEMPORARY_TREES), ...systems.filter(own)];
+  const at = plain(real(folder) ?? folder);
+  return trees.some((tree) => inside(at, tree));
+}
+
 /**
  * Which session this process's calls belong to (S2): its id, its parent's id, start and name, its folder and the
  * session key. Never throws.
@@ -1633,6 +1980,9 @@ export async function sessionIdentity(
     options.now !== undefined;
   const cache = options.cache ?? (seams ? null : PROCESS_CACHE);
   const client = clientOf(clientInfo);
+  // Codex's id of the conversation, when Codex gave this process one (§10): what finds its transcript for the person.
+  const codexThread = codexThreadOf(options.env ?? process.env);
+  const codex = codexThread === undefined ? {} : { codexThread };
   try {
     if (surface === 'cli' && cache !== null) {
       const directory = (options.log as { directory?: string } | undefined)?.directory ?? '';
@@ -1642,10 +1992,10 @@ export async function sessionIdentity(
         held = identityOf(surface, options, cache);
         identities.set(directory, held);
       }
-      return { ...(await held), ...(client === undefined ? {} : { client }) };
+      return { ...(await held), ...(client === undefined ? {} : { client }), ...codex };
     }
     const session = await identityOf(surface, options, cache);
-    return { ...session, ...(client === undefined ? {} : { client }) };
+    return { ...session, ...(client === undefined ? {} : { client }), ...codex };
   } catch {
     return {
       key: cache?.ownKey ?? randomKey(),
@@ -1655,6 +2005,7 @@ export async function sessionIdentity(
       folder: null,
       grouped: false,
       surface,
+      ...codex,
     };
   }
 }
@@ -1795,6 +2146,7 @@ const REFUSED_CODES: ReadonlySet<string> = new Set([
   'STANDING_LIMIT',
   'TAKE_REQUIRED',
   'TAKEN_ELSEWHERE',
+  'TAKE_UNREADABLE',
   'RATE_CAPPED',
   'LOOSENING_REFUSED',
   'USAGE',

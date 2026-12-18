@@ -131,6 +131,9 @@ const AGENT_MARKERS = [
   'CURSOR_AGENT',
   'GEMINI_CLI',
   'AGENT_COMMS_AGENT',
+  // Codex sets it in the environment of every command its agent runs (screens rework §10; the security review of phase 8,
+  // LOW-5): a shell where it is set is Codex's.
+  'CODEX_THREAD_ID',
 ];
 
 export function agentMarker(env: NodeJS.ProcessEnv): string | null {
@@ -147,6 +150,7 @@ const MARKED_BY: Readonly<Record<(typeof AGENT_MARKERS)[number], string>> = Obje
   CURSOR_AGENT: 'Cursor',
   GEMINI_CLI: 'Gemini CLI',
   AGENT_COMMS_AGENT: 'an agent’s session',
+  CODEX_THREAD_ID: 'Codex',
 });
 
 /**

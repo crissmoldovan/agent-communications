@@ -20,6 +20,12 @@
  *   item waits for the window and for fifteen minutes after the window was handed it (`handOffer`) — and one its window
  *   is never handed lapses by itself, at the account's reminder window (`offerWait`), or after an hour (security review
  *   of 0.35.0, M5). A delivery's offer never takes a message from anyone, and the event service never writes `taken`.
+ * - **Hand-offs (workspaces WS36):** a workflow handed a message to a session, and that counts as the session working on
+ *   it until the work is done: a record of its own in `<state>/takes/handoffs/<accountId>/`, which refuses nobody and
+ *   which only `workingOn` reads. Each session handed the message has an entry of its own, which ends with that session's
+ *   done or hand-back, when the last open item of the message in its lane is done or dismissed, and after 24 hours at the
+ *   most, because a session target's delivery has no item to mark. An offer could not simply last that long: it is
+ *   exclusive.
  * - **What an agent learns (T7, T8):** closed words — `you`, `another session`, `the person`, `done`, and the closed
  *   hand-back reasons. Never another session's folder, client, key or session id, and never a hand-back's note, which an
  *   agent wrote and may have copied a sender's words into: notes are the person's, shown enveloped.
@@ -116,6 +122,8 @@ export const TAKE_OFFER_MS: number = 15 * 60 * 1000;
  * known (`TakeStoreOptions.offerWait`): an hour, as a take's lease. A window that never wakes holds the message no longer.
  */
 export const TAKE_OFFER_WAIT_MS: number = 60 * 60 * 1000;
+/** WS36: a hand-off counts as a session working on a message for this long at the most: 24 hours. */
+export const TAKE_HANDOFF_MS: number = 24 * 60 * 60 * 1000;
 /** §4: a record is deleted this many days after it last changed. */
 export const TAKE_RETENTION_DAYS = 30;
 /** §4: the newest lines of a record's history kept. */
@@ -146,6 +154,10 @@ const MAX_WORD = 100;
 const MAX_VERSION = 64;
 const MAX_ANCESTORS = 3;
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Where hand-offs are kept, under `<state>/takes/`: no account's id, so nothing that lists the records looks in it. */
+const HANDOFFS_FOLDER = 'handoffs';
+/** How many sessions one message's hand-off record names: the newest, however many workflows hand it on. */
+const MAX_HANDED_WINDOWS = 8;
 /** How long a look at whether a holder's parent is still running may take. */
 const PROBE_MS = 1000;
 
@@ -512,6 +524,102 @@ export function takeRecordOf(raw: unknown): TakeRecord | null {
   };
 }
 
+/**
+ * What a hand-off is about (WS36): one event's message, by its account and an id with no sender's word in it. It need not
+ * be a message a session can take: a hand-off is for any event that names an account and reaches a session or a lane.
+ */
+export interface HandOffSubject {
+  /** The event's channel: `gmail`, `slack`, `resend`, `whatsapp`, or whatever a later one says. */
+  readonly channel: string;
+  readonly accountId: string;
+  /** The provider's id of the message when the event's key names one; otherwise an id made from that key. */
+  readonly id: string;
+  readonly thread?: string | null | undefined;
+}
+
+/**
+ * One session handed a message. `to` names it, once that is known. A session a workflow just started has no id of its own
+ * until its provider reports one, so its entry names the relay session it runs as, and is said to be unidentified until
+ * then: written all the same, before it is told, and read by the send's check, so a restart loses nothing.
+ */
+interface HandOffEntry {
+  readonly to: TakeWindow;
+  readonly at: string;
+  /** The relay session this went to, when it went to one: how its id is learned, and learned again if it changes. */
+  readonly relaySession?: string | undefined;
+  readonly provider?: string | undefined;
+}
+
+/** One message's hand-offs: the message, and each window it was handed to, with when. Ids and closed words only. */
+interface HandOffRecord {
+  readonly v: 1;
+  readonly message: HandOffSubject;
+  readonly handed: readonly HandOffEntry[];
+}
+
+/** A relay session's id, as the relay gives one: no sender's word can ride in it. */
+const RELAY_SESSION = /^[A-Za-z0-9_-]{1,128}$/;
+const RELAY_PROVIDER = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** One entry as a record keeps it, field by field, or null when it is not one. */
+function handOffEntryOf(raw: unknown): HandOffEntry | null {
+  const entry = own(raw);
+  const at = timeOf(entry?.at);
+  if (entry === undefined || at === undefined) return null;
+  const relaySession =
+    typeof entry.relaySession === 'string' && RELAY_SESSION.test(entry.relaySession) ? entry.relaySession : undefined;
+  const provider =
+    typeof entry.provider === 'string' && RELAY_PROVIDER.test(entry.provider) ? entry.provider : undefined;
+  const named = windowOf(entry.to);
+  // Only an entry that says which relay session it went to may name nobody yet.
+  const to =
+    named ??
+    (relaySession === undefined
+      ? null
+      : { sessionId: null, key: null, parent: null, folder: folderOf(own(entry.to)?.folder), client: null });
+  if (to === null) return null;
+  return {
+    to,
+    at,
+    ...(relaySession === undefined ? {} : { relaySession }),
+    ...(provider === undefined ? {} : { provider }),
+  };
+}
+
+const HANDOFF_CHANNEL = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** A hand-off's subject as a record keeps it, field by field, or null when it is not one. */
+function subjectOf(raw: unknown): HandOffSubject | null {
+  const subject = own(raw);
+  if (subject === undefined || typeof subject.channel !== 'string' || !HANDOFF_CHANNEL.test(subject.channel)) {
+    return null;
+  }
+  const id = idOf(subject.id);
+  if (id === undefined || typeof subject.accountId !== 'string' || !ACCOUNT_ID.test(subject.accountId)) return null;
+  const thread = subject.thread === null || subject.thread === undefined ? null : (idOf(subject.thread) ?? null);
+  return { channel: subject.channel, accountId: subject.accountId, id, thread };
+}
+
+/** Whether this is an account a hand-off can name, by its id: an event with none hands nothing to anyone's account. */
+export function isHandOffAccount(value: unknown): value is string {
+  return typeof value === 'string' && ACCOUNT_ID.test(value);
+}
+
+/** A hand-off as this release keeps it, rebuilt field by field, or null when it is not one. */
+function handOffRecordOf(raw: unknown): HandOffRecord | null {
+  const record = own(raw);
+  if (record === undefined || record.v !== 1 || !Array.isArray(record.handed)) return null;
+  const message = subjectOf(record.message);
+  if (message === null) return null;
+  const handed: HandOffEntry[] = [];
+  for (const raw of record.handed) {
+    const entry = handOffEntryOf(raw);
+    if (entry === null) return null;
+    handed.push(entry);
+  }
+  return { v: 1, message, handed };
+}
+
 // ── Who is who ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 export function isPerson(held: TakeHolder | TakePerson | null | undefined): held is TakePerson {
@@ -800,6 +908,21 @@ export function takenElsewhere(reason: TakenElsewhereReason, until?: string | nu
   });
 }
 
+/**
+ * `TAKE_UNREADABLE`: the record of who has this message could not be read, or locked. It stays refused, since nobody can say
+ * who has it, and it says so: not that another session has it, which nothing here knows.
+ */
+export function takeUnreadable(): CommsError {
+  return new CommsError(
+    'TAKE_UNREADABLE',
+    'the record of who has this message could not be read, so nothing was done',
+    {
+      hint: 'The doctor names the record and says how to clear it. Until then the person can act on the message themselves.',
+      details: { reason: 'UNREADABLE' },
+    },
+  );
+}
+
 /** Why `caller` may not act on `record`, or null when nothing someone else holds stands in the way. */
 function elsewhere(record: TakeRecord, caller: TakeCaller): CommsError | null {
   switch (record.state) {
@@ -938,6 +1061,91 @@ export interface TakeOutcome {
   readonly changed: boolean;
 }
 
+/** A hand-off a caller may be the session of, by its account and message (WS36). */
+export interface WorkingOnSomewhere {
+  readonly accountId: string;
+  readonly id: string;
+}
+
+/** Whose hand-off this is (WS36): a session by its Claude Code session id, its agent window's key, or both. */
+export interface HandOffSession {
+  readonly sessionId: string | null;
+  readonly key: string | null;
+}
+
+/** Whether a hand-off's window is this session's, by either id: a session's id can change while its window's key stays. */
+function isHandedTo(to: HandOffSession, session: HandOffSession): boolean {
+  return (to.sessionId !== null && to.sessionId === session.sessionId) || (to.key !== null && to.key === session.key);
+}
+
+/** A caller's ids as a hand-off matches them: its key only when that key is an agent window's, not a process's own. */
+function sessionIds(session: TakeHolder): HandOffSession {
+  return { sessionId: session.sessionId, key: session.grouped ? session.key : null };
+}
+
+/**
+ * Whether a take is this session's by the window it was taken in, though its id has moved on, as after `/clear` or a
+ * resume: `workingOn` may match wider than the gate does, since all a wider match can add is a preflight.
+ */
+function heldByWindow(holder: TakeHolder | TakePerson | null, session: TakeHolder): boolean {
+  return holder !== null && !isPerson(holder) && holder.grouped && session.grouped && holder.key === session.key;
+}
+
+/**
+ * Who prepares a send, as its approval keeps it (security review F10): a session's ids, matched as a hand-off matches them.
+ * Nothing for the person, nor for a caller with neither id, which nothing could later tell from any other.
+ */
+export function preparedSessionOf(caller: TakeCaller): { preparedSessionId?: string; preparedSessionKey?: string } {
+  const session = sessionOf(caller);
+  if (session === null) return {};
+  const { sessionId, key } = sessionIds(session);
+  return {
+    ...(sessionId === null ? {} : { preparedSessionId: sessionId }),
+    ...(key === null ? {} : { preparedSessionKey: key }),
+  };
+}
+
+/**
+ * Whether `caller` is provably the session that prepared this send, as `sameSession` tells a holder: when both have a
+ * session id, that decides, and two different ids never match, whatever their keys. Otherwise the same window's key.
+ * Narrower than `workingOn` on purpose: a wider match there only adds a preflight, and here it would let a session void
+ * another's approval. A session whose id moved on, as after `/clear`, is refused without voiding, and prepares it again.
+ * An approval that names no session was prepared by nobody this could be.
+ */
+export function isPreparedBy(
+  record: { readonly preparedSessionId?: string | undefined; readonly preparedSessionKey?: string | undefined },
+  caller: TakeCaller,
+): boolean {
+  const session = sessionOf(caller);
+  if (session === null) return false;
+  const { sessionId, key } = sessionIds(session);
+  if (record.preparedSessionId !== undefined && sessionId !== null) return record.preparedSessionId === sessionId;
+  return record.preparedSessionKey !== undefined && record.preparedSessionKey === key;
+}
+
+/** Whether nothing rules out that this entry, which does not match it, is this session's: see `handOffsItMayBe`. */
+function mayBeHandedTo(entry: HandOffEntry, session: TakeHolder): boolean {
+  const { sessionId, key } = entry.to;
+  if (sessionId === null && key === null) return session.sessionId === null || entry.provider !== 'codex';
+  if (session.grouped && key !== null) return false;
+  return session.sessionId === null;
+}
+
+/** Whether two entries are one session's: the same relay session, or the same ids. A later one takes the other's place. */
+function sameHandedSession(left: HandOffEntry, right: HandOffEntry): boolean {
+  if (left.relaySession !== undefined || right.relaySession !== undefined) {
+    return left.relaySession === right.relaySession;
+  }
+  return left.to.sessionId === right.to.sessionId && left.to.key === right.to.key;
+}
+
+/** A message a session is working on (WS36): its account, the provider's id of it, and how it came to this session. */
+export interface WorkingOn {
+  readonly accountId: string;
+  readonly id: string;
+  readonly how: 'taken' | 'offered' | 'handed';
+}
+
 /** What a gated act found: the preview's line when the caller holds the message, and whether it does. */
 export interface TakeGatePass {
   readonly held: boolean;
@@ -1002,6 +1210,8 @@ export class TakeStore {
   readonly #accountIds: (() => Promise<ReadonlySet<string> | null>) | undefined;
   readonly #offerWait: ((accountId: string) => Promise<number>) | undefined;
   #prunedDay: string | null = null;
+  /** The prune under way, or the last one: the next waits for it. */
+  #pruning: Promise<unknown> = Promise.resolve();
 
   constructor(stateDir: string, options: TakeStoreOptions = {}) {
     this.directory = join(stateDir, 'takes');
@@ -1032,8 +1242,8 @@ export class TakeStore {
   }
 
   /**
-   * The record for a message, as the file holds it — null when there is none. One this release cannot read counts as
-   * held by another session (`unreadable`): what it said is not known, and the person's `takes release` writes it anew.
+   * The record for a message, as the file holds it — null when there is none. One this release cannot read is refused an
+   * act (`unreadable`, `TAKE_UNREADABLE`): what it said is not known, and the person's `takes release` writes it anew.
    */
   async #readFile(path: string): Promise<TakeRecord | null | 'unreadable'> {
     let text: string;
@@ -1148,7 +1358,7 @@ export class TakeStore {
     message: TakeMessage | TakeMessageRef,
     probe: boolean,
     decide: (current: TakeRecord | null, at: string) => { next: TakeRecord | null; result: T },
-    /** What a record that cannot be read is: refused as held by another session, or — for the person — replaced. */
+    /** What a record that cannot be read is: refused (`TAKE_UNREADABLE`), or — for the person — replaced. */
     unreadable: 'refuse' | 'replace' = 'refuse',
   ): Promise<T> {
     const path = this.#path(message);
@@ -1158,7 +1368,7 @@ export class TakeStore {
       let current: TakeRecord | null;
       let settledChanged = false;
       if (found === 'unreadable') {
-        if (unreadable === 'refuse') throw takenElsewhere('HELD');
+        if (unreadable === 'refuse') throw takeUnreadable();
         // What it said is not known: the person's act writes it anew, as a record whose state nobody holds.
         const ref = checkedTakeRef(message);
         current = {
@@ -1255,7 +1465,7 @@ export class TakeStore {
       throw new CommsError('USAGE', `a hand-back's reason is one of ${HAND_BACK_REASONS.join(', ')}`);
     }
     const kept = checkedNote(note);
-    return this.#update<TakeOutcome>(ref, true, (current, at) => {
+    const outcome = await this.#update<TakeOutcome>(ref, true, (current, at) => {
       if (current === null || current.state === 'open') throw takeRequired(act);
       const refusal = elsewhere(current, caller);
       if (refusal !== null) throw refusal;
@@ -1271,12 +1481,14 @@ export class TakeStore {
       const next = opened(current, line, at);
       return { next, result: { record: next, view: takenViewOf(next, caller), changed: true } };
     });
+    await this.#endHandOffQuietly(ref, caller);
+    return outcome;
   }
 
   /** The holder marks a message done (T3): others stay refused. Only the holder may; a note is the person's. */
   async finish(ref: TakeMessageRef, caller: TakeHolder, note: string | undefined, act: TakeAct): Promise<TakeOutcome> {
     const kept = checkedNote(note);
-    return this.#update<TakeOutcome>(ref, true, (current, at) => {
+    const outcome = await this.#update<TakeOutcome>(ref, true, (current, at) => {
       if (current === null || current.state === 'open') throw takeRequired(act);
       if (current.state === 'offered') {
         const offer = current.offer as TakeOffer;
@@ -1302,6 +1514,8 @@ export class TakeStore {
       };
       return { next, result: { record: next, view: takenViewOf(next, caller), changed: true } };
     });
+    await this.#endHandOffQuietly(ref, caller);
+    return outcome;
   }
 
   /**
@@ -1330,7 +1544,7 @@ export class TakeStore {
     }
     const pin =
       options.approvalId !== undefined && APPROVAL_ID.test(options.approvalId) ? options.approvalId : undefined;
-    return this.#update<TakeGatePass>(ref, true, (current, at) => {
+    const passed = this.#update<TakeGatePass>(ref, true, (current, at) => {
       if (current === null || current.state === 'open') {
         if (options.required) throw requiredOf(act, caller);
         return { next: current, result: { held: false, line: null } };
@@ -1357,6 +1571,12 @@ export class TakeStore {
       };
       return { next, result: { held: true, line } };
     });
+    // A store that cannot be locked says no more than a record that cannot be read does, and is refused as one is: an
+    // act on it never goes through on what is not known, and never fails with the file system's words (WS36, Review
+    // Focus 4). A refusal this gate made stands as it was.
+    return passed.catch((error: unknown) => {
+      throw error instanceof CommsError ? error : takeUnreadable();
+    });
   }
 
   /**
@@ -1370,7 +1590,7 @@ export class TakeStore {
       const path = this.#path(ref);
       const found = await this.#readFile(path);
       if (found === null) continue;
-      if (found === 'unreadable') throw takenElsewhere('HELD');
+      if (found === 'unreadable') throw takeUnreadable();
       if (!this.#retained(found)) continue;
       // A quick look first; only a record someone else seems to hold is looked at under its lock, with its holder's parent.
       if (elsewhere((await this.#settle(found, null)).record, caller) === null) continue;
@@ -1384,7 +1604,8 @@ export class TakeStore {
 
   /**
    * Who has each message (T7), for a read's `taken` and for `taken`: one file look per message, lapses worked out on the
-   * lease alone, nothing written. An unreadable record reads as held by another session.
+   * lease alone, nothing written. An unreadable record reads as held by another session: a read's closed words have none
+   * for "not known", and an act on it is refused for what it is (`TAKE_UNREADABLE`).
    */
   async views(refs: readonly TakeMessageRef[], caller: TakeCaller): Promise<Map<string, TakenView>> {
     const views = new Map<string, TakenView>();
@@ -1599,8 +1820,8 @@ export class TakeStore {
         return { next, result: { record: next, changed: true } };
       });
     } catch (error) {
-      // A record that cannot be read counts as held by another session: the offer leaves it as it is.
-      if (error instanceof CommsError && error.code === 'TAKEN_ELSEWHERE') return { record: null, changed: false };
+      // A record that cannot be read may be anyone's: the offer leaves it as it is.
+      if (error instanceof CommsError && error.code === 'TAKE_UNREADABLE') return { record: null, changed: false };
       throw error;
     }
   }
@@ -1650,7 +1871,7 @@ export class TakeStore {
         return { next, result: { record: next, changed: true } };
       });
     } catch (error) {
-      if (error instanceof CommsError && error.code === 'TAKEN_ELSEWHERE') return { record: null, changed: false };
+      if (error instanceof CommsError && error.code === 'TAKE_UNREADABLE') return { record: null, changed: false };
       throw error;
     }
   }
@@ -1773,6 +1994,323 @@ export class TakeStore {
     return newest;
   }
 
+  // ── Hand-offs: the event service's, and who is working on what (workspaces WS36) ───────────────────────────────
+
+  #handOffFolder(accountId: string): string {
+    return join(this.directory, HANDOFFS_FOLDER, accountId);
+  }
+
+  #handOffPath(subject: HandOffSubject): string {
+    const checked = subjectOf(subject);
+    if (checked === null)
+      throw new CommsError('USAGE', 'a hand-off names its channel, its account by id, and its message');
+    const name = createHash('sha256').update(handOffKey(checked)).digest('hex');
+    return join(this.#handOffFolder(checked.accountId), `${name}.json`);
+  }
+
+  /** One message's hand-offs as the file holds them: null for none, and `unreadable` for anything else that is wrong. */
+  async #readHandOff(path: string): Promise<HandOffRecord | null | 'unreadable'> {
+    let text: string;
+    try {
+      text = await readFile(path, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      return 'unreadable';
+    }
+    try {
+      return handOffRecordOf(JSON.parse(text)) ?? 'unreadable';
+    } catch {
+      return 'unreadable';
+    }
+  }
+
+  /**
+   * WS36: a workflow handed this message to this window — a lane's bound window, or the session its prompt went to. It
+   * counts as the window working on it until `endHandOff`, and for `TAKE_HANDOFF_MS` at the most. It refuses nobody, it
+   * makes and moves no take, and the event service writes it best-effort, after its delivery commits, whether or not
+   * the account asks for takes.
+   */
+  async recordHandOff(input: {
+    readonly message: HandOffSubject;
+    /** Its session, by either id; neither yet, for one a relay session stands for until its provider reports its id. */
+    readonly to: TakeWindow;
+    readonly at: number;
+    /** The relay session this went to, when it went to one, and who runs it. */
+    readonly relay?: { readonly session: string; readonly provider: string } | undefined;
+  }): Promise<void> {
+    const message = subjectOf(input.message);
+    if (message === null) {
+      throw new CommsError('USAGE', 'a hand-off names its channel, its account by id, and its message');
+    }
+    if (!Number.isFinite(input.at)) throw new CommsError('USAGE', 'a hand-off says when it was made');
+    const at = new Date(input.at).toISOString();
+    const entry = handOffEntryOf({
+      to: input.to,
+      at,
+      ...(input.relay === undefined ? {} : { relaySession: input.relay.session, provider: input.relay.provider }),
+    });
+    if (entry === null) {
+      throw new CommsError('USAGE', 'a hand-off names its window, or the relay session that stands for it');
+    }
+    const path = this.#handOffPath(message);
+    await withFileLock(`${path}.lock`, async () => {
+      const found = await this.#readHandOff(path);
+      const now = this.#now().getTime();
+      const others = (found === null || found === 'unreadable' ? [] : found.handed).filter(
+        (other) => Date.parse(other.at) + TAKE_HANDOFF_MS > now && !sameHandedSession(other, entry),
+      );
+      const record: HandOffRecord = { v: 1, message, handed: [...others, entry].slice(-MAX_HANDED_WINDOWS) };
+      await this.#writeHandOff(path, record);
+    });
+    void this.#maybePrune();
+  }
+
+  /**
+   * The relay sessions live hand-offs went to: where an id is still to be learned, or may have changed. A file that cannot
+   * be read is passed over here: `workingOn` is what says so. Never throws.
+   */
+  async handOffRelaySessions(): Promise<readonly string[]> {
+    const relays = new Set<string>();
+    const now = this.#now().getTime();
+    for (const path of await this.#handOffFiles()) {
+      const read = await this.#readHandOff(path);
+      if (read === null || read === 'unreadable') continue;
+      for (const entry of read.handed) {
+        if (entry.relaySession !== undefined && Date.parse(entry.at) + TAKE_HANDOFF_MS > now) {
+          relays.add(entry.relaySession);
+        }
+      }
+    }
+    return [...relays].sort();
+  }
+
+  /**
+   * What the relay says of a session its hand-offs went to: its id now, which every one of its live entries takes on, or
+   * that it has gone (`null`), when an entry still naming nobody goes with it. One already identified stays: that session
+   * may yet act, and its 24 hours end it. Never throws: the next look tries again.
+   */
+  async settleRelaySession(relaySession: string, sessionId: string | null): Promise<void> {
+    for (const path of await this.#handOffFiles()) {
+      const read = await this.#readHandOff(path);
+      if (read === null || read === 'unreadable') continue;
+      if (!read.handed.some((entry) => entry.relaySession === relaySession)) continue;
+      await withFileLock(`${path}.lock`, async () => {
+        const found = await this.#readHandOff(path);
+        if (found === null || found === 'unreadable') return;
+        const settled = found.handed.flatMap((entry) => {
+          if (entry.relaySession !== relaySession) return [entry];
+          if (sessionId !== null) return [{ ...entry, to: { ...entry.to, sessionId } }];
+          return entry.to.sessionId === null && entry.to.key === null ? [] : [entry];
+        });
+        if (settled.length === 0) await rm(path, { force: true });
+        else await this.#writeHandOff(path, { ...found, handed: settled });
+      }).catch(() => undefined);
+    }
+  }
+
+  /** Every hand-off file there is, by its path. Never throws: `workingOn` is what says a folder cannot be read. */
+  async #handOffFiles(): Promise<readonly string[]> {
+    const root = join(this.directory, HANDOFFS_FOLDER);
+    const files: string[] = [];
+    for (const accountId of await accountsIn(root).catch(() => [])) {
+      const folder = join(root, accountId);
+      for (const file of await recordsInFolder(folder).catch(() => [])) files.push(join(folder, file));
+    }
+    return files;
+  }
+
+  /**
+   * WS36: this session's work on this message is over. Its own entry goes, and the message's other sessions keep theirs,
+   * each until its own end or its own 24 hours. One that is not there is no error.
+   */
+  async endHandOff(ref: HandOffSubject, session: HandOffSession): Promise<void> {
+    const path = this.#handOffPath(ref);
+    if ((await this.#readHandOff(path)) === null) return;
+    await withFileLock(`${path}.lock`, async () => {
+      const found = await this.#readHandOff(path);
+      if (found === null || found === 'unreadable') return;
+      const left = found.handed.filter((entry) => !isHandedTo(entry.to, session));
+      if (left.length === found.handed.length) return;
+      if (left.length === 0) await rm(path, { force: true });
+      else await this.#writeHandOff(path, { ...found, handed: left });
+    });
+  }
+
+  /** A take's end ends its session's hand-off, and never fails the act that ended it: the 24 hours end it in any case. */
+  async #endHandOffQuietly(ref: TakeMessageRef, caller: TakeHolder): Promise<void> {
+    await this.endHandOff(ref, { sessionId: caller.sessionId, key: caller.grouped ? caller.key : null }).catch(
+      () => undefined,
+    );
+  }
+
+  /** Rebuilt field by field on the way out, as a take's record is: nothing but what one holds is written. */
+  async #writeHandOff(path: string, record: HandOffRecord): Promise<void> {
+    await writeFileAtomic(path, `${JSON.stringify(handOffRecordOf(JSON.parse(JSON.stringify(record))))}\n`);
+  }
+
+  /**
+   * WS36: what this session is working on, across its accounts: a message it has `taken`, one `offered` to it, and one
+   * `handed` to it, each listed once, in that order of what it is. A done or lapsed take does not count, nor an offer past
+   * its time, nor a hand-off past its 24 hours. It matches on its id or its window's key, whichever still fits, since a
+   * session's id can change while its window stays. The person, and an agent's shell that is no session (M4), hold none,
+   * and nothing is read for them.
+   *
+   * Unlike a listing, this **refuses when it cannot read** what it would answer from — a folder, a record or a hand-off:
+   * what that said is not known, and it may be this session's, so "nothing" would be a guess that lets a send through.
+   * `otherWorkspaceCheck` turns the refusal into the person's yes. Nothing is written.
+   */
+  async workingOn(caller: TakeCaller): Promise<readonly WorkingOn[]> {
+    const session = sessionOf(caller);
+    if (session === null) return [];
+    const found = new Map<string, WorkingOn>();
+    for (const accountId of await accountsIn(this.directory)) {
+      const folder = join(this.directory, accountId);
+      for (const file of await recordsInFolder(folder)) {
+        const read = await this.#readFile(join(folder, file));
+        if (read === null) continue;
+        if (read === 'unreadable') throw workingOnUnread();
+        if (!this.#retained(read)) continue;
+        const { record } = await this.#settle(read, null);
+        const how =
+          record.state === 'taken' && (holdsIt(record, session) || heldByWindow(record.holder, session))
+            ? 'taken'
+            : record.state === 'offered' &&
+                record.offer !== null &&
+                (offeredTo(record.offer.to, session) || isHandedTo(record.offer.to, sessionIds(session)))
+              ? 'offered'
+              : null;
+        if (how !== null) found.set(takeMessageKey(record.message), { accountId, id: record.message.id, how });
+      }
+    }
+    for (const { message, entry } of await this.#liveHandOffs()) {
+      const key = handOffKey(message);
+      if (!found.has(key) && isHandedTo(entry.to, sessionIds(session))) {
+        found.set(key, { accountId: message.accountId, id: message.id, how: 'handed' });
+      }
+    }
+    return [...found.values()].sort(
+      (a, b) =>
+        a.accountId.localeCompare(b.accountId) ||
+        WORKING_ORDER[a.how] - WORKING_ORDER[b.how] ||
+        a.id.localeCompare(b.id),
+    );
+  }
+
+  /**
+   * The live hand-offs this caller cannot be told apart from (WS36, security review F2): each to a session it may be, for
+   * all anyone here can say. An agent's shell that is no session may be any of them. An entry that names nobody yet may
+   * be anyone's, unless its provider is not one that gives a Claude Code session id and the caller has one. A caller with
+   * no session id of its own, as a Codex session has none, or as a failed read of who it is leaves one, may be any session
+   * known only by its id. What rules one out is a difference on the id both have. Empty for the person, with nothing read.
+   * Refuses, as `workingOn` does, when what it would answer from cannot be read.
+   */
+  async handOffsItMayBe(caller: TakeCaller): Promise<readonly WorkingOnSomewhere[]> {
+    if (caller === null) return [];
+    const session = sessionOf(caller);
+    return (await this.#liveHandOffs()).flatMap(({ message, entry }) =>
+      session === null || mayBeHandedTo(entry, session) ? [{ accountId: message.accountId, id: message.id }] : [],
+    );
+  }
+
+  /**
+   * What `workingOn` and `handOffsItMayBe` refuse on, by path, for the doctor to name (security review F8): the take and
+   * hand-off files that can't be read, and the folders that can't be listed. A path that should be a folder and is a file
+   * counts as a file. Nothing is written, nothing of what any of them holds is kept, and this never throws.
+   */
+  async unreadableRecords(): Promise<{ readonly files: readonly string[]; readonly folders: readonly string[] }> {
+    const files: string[] = [];
+    const folders: string[] = [];
+    const cannotList = (path: string, error: unknown): void => {
+      const cause = error instanceof Error ? (error.cause as NodeJS.ErrnoException | undefined) : undefined;
+      (cause?.code === 'ENOTDIR' ? files : folders).push(path);
+    };
+    const walk = async (root: string, read: (path: string) => Promise<unknown>): Promise<boolean> => {
+      let accounts: string[];
+      try {
+        accounts = await accountsIn(root);
+      } catch (error) {
+        cannotList(root, error);
+        return false;
+      }
+      for (const accountId of accounts) {
+        const folder = join(root, accountId);
+        let names: string[];
+        try {
+          names = await recordsInFolder(folder);
+        } catch (error) {
+          cannotList(folder, error);
+          continue;
+        }
+        for (const name of names) {
+          const path = join(folder, name);
+          if ((await read(path)) === 'unreadable') files.push(path);
+        }
+      }
+      return true;
+    };
+    // The hand-offs' folder is inside the takes' one, and says nothing of its own when that one can't be listed.
+    if (await walk(this.directory, (path) => this.#readFile(path))) {
+      await walk(join(this.directory, HANDOFFS_FOLDER), (path) => this.#readHandOff(path));
+    }
+    return { files, folders };
+  }
+
+  /** Every entry still within its 24 hours, of every hand-off. Refuses when a folder or a file cannot be read. */
+  async #liveHandOffs(): Promise<readonly { readonly message: HandOffSubject; readonly entry: HandOffEntry }[]> {
+    const now = this.#now().getTime();
+    const root = join(this.directory, HANDOFFS_FOLDER);
+    const live: { message: HandOffSubject; entry: HandOffEntry }[] = [];
+    for (const accountId of await accountsIn(root)) {
+      const folder = join(root, accountId);
+      for (const file of await recordsInFolder(folder)) {
+        const read = await this.#readHandOff(join(folder, file));
+        if (read === null) continue;
+        if (read === 'unreadable') throw workingOnUnread();
+        for (const entry of read.handed) {
+          if (Date.parse(entry.at) + TAKE_HANDOFF_MS > now) live.push({ message: read.message, entry });
+        }
+      }
+    }
+    return live;
+  }
+
+  /**
+   * The daily prune's hand-offs: each one past its 24 hours, and the folder of every account no longer connected, when
+   * those can be read. Not counted in what `prune` returns, which is about takes. Never fails the prune.
+   */
+  async #pruneHandOffs(held: ReadonlySet<string> | null): Promise<void> {
+    const root = join(this.directory, HANDOFFS_FOLDER);
+    const now = this.#now().getTime();
+    let accounts: string[];
+    try {
+      accounts = (await readdir(root)).filter((name) => ACCOUNT_ID.test(name));
+    } catch {
+      return;
+    }
+    for (const accountId of accounts) {
+      const folder = join(root, accountId);
+      if (held !== null && !held.has(accountId)) {
+        await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+        continue;
+      }
+      const files = await readdir(folder).catch(() => [] as string[]);
+      for (const file of files.filter((name) => RECORD_FILE.test(name))) {
+        const path = join(folder, file);
+        await withFileLock(`${path}.lock`, async () => {
+          const read = await this.#readHandOff(path);
+          const over =
+            read === 'unreadable'
+              ? await stat(path).then(
+                  (info) => info.mtimeMs + TAKE_HANDOFF_MS <= now,
+                  () => false,
+                )
+              : read?.handed.every((entry) => Date.parse(entry.at) + TAKE_HANDOFF_MS <= now);
+          if (over) await rm(path, { force: true });
+        }).catch(() => undefined);
+      }
+    }
+  }
+
   // ── Retention ───────────────────────────────────────────────────────────────────────────────────────────────
 
   /** Once a day per process, after a write: never awaited by the act, and never failing it. */
@@ -1786,8 +2324,19 @@ export class TakeStore {
   /**
    * §4: deletes every record thirty days past its last change, and the folder of every account no longer connected —
    * when the connected ones can be read. An unreadable record is judged by its file's time. Returns what it deleted.
+   * One at a time in a process: a prune asked for while another runs (the daily one a write starts, say) waits for it, so
+   * neither empties a folder the other is still locking files in.
    */
-  async prune(): Promise<{ records: number; accounts: string[] }> {
+  prune(): Promise<{ records: number; accounts: string[] }> {
+    const run = this.#pruning.then(
+      () => this.#pruneOnce(),
+      () => this.#pruneOnce(),
+    );
+    this.#pruning = run.catch(() => undefined);
+    return run;
+  }
+
+  async #pruneOnce(): Promise<{ records: number; accounts: string[] }> {
     const cutoff = this.#now().getTime() - TAKE_RETENTION_DAYS * DAY_MS;
     let held: ReadonlySet<string> | null = null;
     try {
@@ -1839,7 +2388,43 @@ export class TakeStore {
         }).catch(() => undefined);
       }
     }
+    await this.#pruneHandOffs(held);
     return { records, accounts: removed };
+  }
+}
+
+/** A hand-off's key, the same as a take's for the same message: `<channel>:<accountId>:<id>`. */
+function handOffKey(subject: HandOffSubject): string {
+  return `${subject.channel}:${subject.accountId}:${subject.id}`;
+}
+
+/** `workingOn`'s order within an account: what it holds, then what it is offered, then what it was handed. */
+const WORKING_ORDER: Readonly<Record<WorkingOn['how'], number>> = { taken: 0, offered: 1, handed: 2 };
+
+/** What `workingOn` refuses with: what a session is working on could not be read, so nobody should say it is nothing. */
+function workingOnUnread(cause?: unknown): CommsError {
+  return new CommsError('TRANSIENT', 'what this session is working on could not be read', {
+    ...(cause === undefined ? {} : { cause }),
+  });
+}
+
+/** The accounts' folders under `folder`: none when it is not there, and a refusal when it cannot be read. */
+async function accountsIn(folder: string): Promise<string[]> {
+  try {
+    return (await readdir(folder)).filter((name) => ACCOUNT_ID.test(name)).sort();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw workingOnUnread(error);
+  }
+}
+
+/** The record files in an account's folder: none when it has gone since, and a refusal when it cannot be read. */
+async function recordsInFolder(folder: string): Promise<string[]> {
+  try {
+    return (await readdir(folder)).filter((name) => RECORD_FILE.test(name)).sort();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw workingOnUnread(error);
   }
 }
 

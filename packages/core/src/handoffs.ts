@@ -1,6 +1,5 @@
-import type { ChannelEntry } from './channel-manifest.ts';
-import { CHANNEL_SNAPSHOT } from './channels.generated.ts';
-import { type CliCommandCaller, locateCliCommand, type NodeRuntime } from './cli-command.ts';
+import { CHANNEL_SNAPSHOT, SERVICE_SNAPSHOT } from './channels.generated.ts';
+import { type CliCommandCaller, type CliCommandTarget, locateCliCommand, type NodeRuntime } from './cli-command.ts';
 import { type CliHandoffs, type Handoff, type HandoffUse, requiredHandoffs } from './handoff-text.ts';
 import { type RegisteredServer, scanRegisteredServers } from './mcp-clients.ts';
 import type { PathName, ResolvedPaths } from './paths.ts';
@@ -58,11 +57,19 @@ export interface CliHandoffsOptions {
  */
 export const CORE_CALLER: CliCommandCaller = Object.freeze({ url: import.meta.url, packageName: '@agentcomms/core' });
 
-/** A channel of this release, by its word; a programming error for a word that is none. */
-function entryOf(channel: string): ChannelEntry {
+/**
+ * A product of this release, by its word: a channel, or a service by its server's name (`events`), whose command core can
+ * hand on though it is no channel. A programming error for a word that is neither.
+ */
+function entryOf(channel: string): CliCommandTarget {
   const entry = CHANNEL_SNAPSHOT.find((each) => each.manifest.channel === channel);
-  if (entry === undefined) throw new TypeError(`"${channel}" is not a channel of this release`);
-  return entry;
+  if (entry !== undefined) return entry;
+  const service = SERVICE_SNAPSHOT.find((each) => each.declaration.server.defaultName === channel);
+  if (service === undefined) throw new TypeError(`"${channel}" is not a channel of this release`);
+  return {
+    packageName: service.packageName,
+    manifest: { label: 'The event service', binary: service.declaration.binary },
+  };
 }
 
 /** The folders a command is pinned to. */
@@ -76,7 +83,7 @@ export function cliHandoffs(options: CliHandoffsOptions): CliHandoffs {
   const platform = options.platform ?? process.platform;
   const own = CHANNEL_SNAPSHOT.find((entry) => entry.packageName === caller.packageName);
   if (own === undefined) throw new TypeError(`${caller.packageName} is not a package of this suite`);
-  const locate = (target: ChannelEntry, words: readonly string[], use: HandoffUse | undefined): Handoff => {
+  const locate = (target: CliCommandTarget, words: readonly string[], use: HandoffUse | undefined): Handoff => {
     const result = locateCliCommand(
       {
         caller,

@@ -4,8 +4,11 @@ import {
   alphaValue,
   analyseLink,
   colorAlpha,
+  eachStyleRule,
+  hostShownIn,
   sanitizeHtmlToText,
   sanitizePlainText,
+  statementEnds,
   stripInvisible,
 } from '../src/sanitize.ts';
 
@@ -630,7 +633,7 @@ test('links render as text plus their real domain, with deception flags', () => 
   assert.match(text, /router \[192\.168\.1\.4 ip-literal\]/);
   assert.match(text, /docs\.example\.com \[docs\.example\.com\]/);
   assert.equal(report.links.length, 4);
-  assert.ok(!text.includes('https://evil.test/login'), 'the full URL is not emitted');
+  assert.doesNotMatch(text, /https?:\/\//, 'no link is emitted whole, the one to evil.test among them');
 });
 
 test('images are never loaded or emitted as fetchable markup', () => {
@@ -658,4 +661,228 @@ test('analyseLink flags punycode and non-http schemes and reads mailto domains',
   assert.deepEqual(analyseLink('run', 'javascript:alert(1)').flags.sort(), ['non-http']);
   assert.equal(analyseLink('mail us', 'mailto:help@example.org').domain, 'example.org');
   assert.deepEqual(analyseLink('x', 'not a url').flags, ['unparseable']);
+});
+
+// ── Time that grows with what a sender wrote, not with its square ─────────────────────────────────────────────────
+
+/*
+ * Code scanning flagged patterns here that start again at every character of a long run (js/polynomial-redos): a
+ * link's text of hyphens with no dot, and a style rule's selector of `[` with no `]`. Timed rather than argued: under
+ * the old patterns 10,000 characters took about a second each on a loaded Mac and doubling the run quadrupled the
+ * time, so 40,000 took fifteen seconds or more — for one message, stalling everything reading it. Read in one pass they
+ * take milliseconds. The bound is generous so a busy machine does not fail it, and the run long enough that the old
+ * patterns fail it by name rather than by timing out the file.
+ */
+const LONG_RUN = 40_000;
+const BOUND_MS = 2_000;
+
+function timed<T>(what: string, run: () => T): T {
+  const started = performance.now();
+  const result = run();
+  const took = performance.now() - started;
+  assert.ok(took < BOUND_MS, `${what} took ${Math.round(took)} ms`);
+  return result;
+}
+
+test('a link whose text is a long run with no dot is read in time, and its text is still compared with where it goes', () => {
+  const { text, report } = timed('a link whose text is 40,000 hyphens', () =>
+    sanitizeHtmlToText(`<a href="https://example.com/">${'-'.repeat(LONG_RUN)}</a>`),
+  );
+  assert.equal(report.links.length, 1);
+  assert.deepEqual(report.links[0]?.flags, [], 'no host in the text, so nothing to mismatch');
+  assert.ok(text.endsWith('- [example.com]'));
+  // The same run ending in a host that is not where the link goes is still caught.
+  const ending = timed('a link whose text is 40,000 hyphens and then a host', () =>
+    analyseLink(`${'-'.repeat(LONG_RUN)} www.mybank.com`, 'https://evil.test/login'),
+  );
+  assert.deepEqual(ending.flags, ['text-domain-mismatch']);
+});
+
+test('a hiding rule whose selector is a long run of brackets is read in time, and counted as one it could not read', () => {
+  const { text, report } = timed('a selector of 40,000 brackets', () =>
+    sanitizeHtmlToText(`<style>p${'['.repeat(LONG_RUN)}{display:none}</style><p>still here</p>`),
+  );
+  assert.match(text, /still here/);
+  assert.equal(report.unreadableHidingRules, 1, 'the reader is told a rule could not be read');
+  const nested = timed('a selector of 40,000 brackets after a class', () =>
+    sanitizeHtmlToText(`<style>.a${'[\\'.repeat(LONG_RUN / 2)}{display:none}</style><p class="a">still here</p>`),
+  );
+  assert.match(nested.text, /still here/);
+  assert.equal(nested.report.unreadableHidingRules, 1);
+});
+
+test('the host a link’s text shows is found as the pattern it replaced found it, for every short text', () => {
+  // The reference: the pattern itself, on every text of up to six characters from letters of both cases, a digit, a
+  // hyphen, a dot, a space, a letter past ASCII and a slash — where the host starts, where it ends, or that there is none.
+  const pattern = /([a-z0-9-]+\.)+[a-z]{2,}/i;
+  const alphabet = ['a', 'B', '1', '-', '.', ' ', 'é', '/'];
+  const texts = [''];
+  for (let length = 1, from = 0; length <= 6; length++) {
+    const to = texts.length;
+    for (let index = from; index < to; index++)
+      for (const character of alphabet) texts.push(`${texts[index]}${character}`);
+    from = to;
+  }
+  for (const text of texts) assert.equal(hostShownIn(text), pattern.exec(text)?.[0] ?? null, JSON.stringify(text));
+  assert.equal(hostShownIn('see www.MyBank.com today'), 'www.MyBank.com');
+  assert.equal(hostShownIn('a..b.co1'), 'b.co');
+});
+
+test('a class or id past ASCII is read, so the rule that hides it is applied rather than counted', () => {
+  const { text, report } = sanitizeHtmlToText(
+    '<style>p.café{display:none} #ñ{display:none}</style><p class="café">gone</p><p id="ñ">gone too</p><p>kept</p>',
+  );
+  assert.doesNotMatch(text, /gone/);
+  assert.match(text, /kept/);
+  assert.equal(report.unreadableHidingRules, 0);
+});
+
+test('a stylesheet whose rules each leave a bracket open is walked in time, and its rules are still read', () => {
+  /*
+   * Each rule's start looked ahead for a `;` that would make it a statement, and a bracket left open made that look
+   * run to the end of the stylesheet — from every rule: 20,000 rules of `a[{}` took four to fifteen seconds on a Mac,
+   * and doubling them quadrupled it. Where each statement ends is now worked out for the whole stylesheet at once.
+   */
+  for (const rule of ['a[{}', 'a({}', 'a["{}', "a['{}"]) {
+    const css = rule.repeat(40_000);
+    const seen: string[] = [];
+    timed(`a stylesheet of 40,000 \`${rule}\``, () => eachStyleRule(css, (selectors) => seen.push(selectors)));
+    assert.ok(seen.length > 0, `${rule}: its rules are still visited`);
+  }
+  const { text, report } = timed('a message with such a stylesheet and a hiding rule after it', () =>
+    sanitizeHtmlToText(`<style>${'a[{}'.repeat(20_000)}.x{display:none}</style><p class="x">gone</p><p>kept</p>`),
+  );
+  assert.doesNotMatch(text, /gone/, 'the hiding rule after them is still applied');
+  assert.match(text, /kept/);
+  assert.ok(report.hiddenElements >= 1);
+});
+
+/*
+ * The stylesheet walk as it was, read ahead from each rule: the reference the walk and its table must agree with.
+ * Kept here verbatim, with the two helpers it used, so a change to either side shows as a difference.
+ */
+function referenceEndOfStatement(css: string, from: number): number | null {
+  let quote: string | null = null;
+  let depth = 0;
+  for (let index = from; index < css.length; index++) {
+    const character = css[index];
+    if (quote) {
+      if (character === '\\') index++;
+      else if (character === quote) quote = null;
+      continue;
+    }
+    if (character === '"' || character === "'") quote = character;
+    else if (character === '(' || character === '[') depth++;
+    else if (character === ')' || character === ']') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && character === '{') return null;
+    else if (depth === 0 && character === ';') return index + 1;
+  }
+  return null;
+}
+
+function referenceIsPrintOnly(prelude: string): boolean {
+  if (!/@media\b/i.test(prelude)) return false;
+  const query = prelude.replace(/^\s*@media\s*/i, '');
+  return query
+    .split(',')
+    .every((part) => /\bprint\b/i.test(part) && !/\bnot\b/i.test(part) && !/\b(screen|all|speech)\b/i.test(part));
+}
+
+function referenceEachStyleRule(
+  css: string,
+  visit: (selectors: string, declarations: string) => void,
+  unreadable: { count: number },
+): void {
+  let index = 0;
+  while (index < css.length) {
+    const statementEnd = referenceEndOfStatement(css, index);
+    if (statementEnd !== null) {
+      if (/^\s*@import\b/i.test(css.slice(index, statementEnd))) unreadable.count += 1;
+      index = statementEnd;
+      continue;
+    }
+    const open = css.indexOf('{', index);
+    if (open < 0) return;
+    const prelude = css.slice(index, open).trim();
+    let depth = 1;
+    let cursor = open + 1;
+    let quote: string | null = null;
+    while (cursor < css.length && depth > 0) {
+      const character = css[cursor];
+      if (quote) {
+        if (character === '\\') cursor++;
+        else if (character === quote) quote = null;
+      } else if (character === '"' || character === "'") {
+        quote = character;
+      } else if (character === '{') {
+        depth++;
+      } else if (character === '}') {
+        depth--;
+      }
+      cursor++;
+    }
+    const body = css.slice(open + 1, Math.max(open + 1, cursor - 1));
+    if (prelude.startsWith('@')) {
+      const printOnly = referenceIsPrintOnly(prelude);
+      if (/^@(media|supports|layer|container|scope|document)\b/i.test(prelude) && !printOnly) {
+        referenceEachStyleRule(body, visit, unreadable);
+      }
+    } else if (prelude) {
+      visit(prelude, body);
+    }
+    index = cursor;
+  }
+}
+
+function walked(walk: typeof referenceEachStyleRule, css: string): { rules: string[]; unreadable: number } {
+  const rules: string[] = [];
+  const unreadable = { count: 0 };
+  walk(css, (selectors, declarations) => rules.push(`${selectors}|${declarations}`), unreadable);
+  return { rules, unreadable: unreadable.count };
+}
+
+/** Every string of up to `most` pieces of `alphabet`, the empty one first. */
+function piecesOf(alphabet: readonly string[], most: number): string[] {
+  const out = [''];
+  for (let length = 1, from = 0; length <= most; length++) {
+    const to = out.length;
+    for (let index = from; index < to; index++) for (const piece of alphabet) out.push(`${out[index]}${piece}`);
+    from = to;
+  }
+  return out;
+}
+
+test('where each statement ends is what reading ahead from there found, from every position of every short stylesheet', () => {
+  const alphabet = ['a', ';', '{', '}', '(', ')', '[', ']', '"', "'", '\\'];
+  for (const css of piecesOf(alphabet, 6)) {
+    const ends = statementEnds(css);
+    for (let from = 0; from <= css.length; from++) {
+      const end = ends[from] ?? -1;
+      assert.equal(end < 0 ? null : end, referenceEndOfStatement(css, from), `${JSON.stringify(css)} from ${from}`);
+    }
+  }
+});
+
+test('the stylesheet walk visits what it visited, and counts what it counted, for short and pathological stylesheets', () => {
+  const pieces = ['a', ';', '{', '}', '[', ']', '(', '"', "'", '\\', '@media x', '@import y', '@media print'];
+  for (const css of piecesOf(pieces, 5))
+    assert.deepEqual(walked(eachStyleRule, css), walked(referenceEachStyleRule, css), css);
+  // Long enough that the walk stops reading ahead and uses the table, with nested blocks walked in place after it.
+  let seed = 11;
+  const next = (): number => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed;
+  };
+  for (let count = 0; count < 40; count++) {
+    let tail = '';
+    for (let length = 20 + (next() % 60); length > 0; length--) tail += pieces[next() % pieces.length];
+    const css = `${'a[{}'.repeat(2_000)}${tail}@media screen{.x{display:none}@import "z";.y[{}.z{}}.w{}${tail}`;
+    assert.deepEqual(walked(eachStyleRule, css), walked(referenceEachStyleRule, css), tail);
+  }
+  // A statement inside a block that would end only past the block's end does not end inside it: the `@import` there
+  // is not counted, as it was not when the block was walked on its own.
+  for (const block of ['@media screen{@import "a"};.k{display:none}', '@media screen{.p{x}@import "b"}.q{};']) {
+    const css = `${'a[{}'.repeat(2_000)}${block}`;
+    assert.deepEqual(walked(eachStyleRule, css), walked(referenceEachStyleRule, css), block);
+  }
 });

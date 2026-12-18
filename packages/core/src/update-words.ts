@@ -38,10 +38,11 @@ export const PIN_WORDS: Readonly<Record<ProvenanceField, string>> = Object.freez
 const PIN_FIELDS = Object.keys(PIN_WORDS) as ProvenanceField[];
 
 /** What went wrong in a run that installed nothing it could switch to. */
-export type FailedWhat = 'install' | 'tarball' | 'selfCheck' | 'switch' | 'inUse';
+export type FailedWhat = 'backup' | 'install' | 'tarball' | 'selfCheck' | 'switch' | 'inUse';
 
 /** What went wrong, in fixed words. */
 export const FAILED_WORDS: Readonly<Record<FailedWhat, string>> = Object.freeze({
+  backup: "Agent Comms' data could not be backed up first, so nothing was installed",
   install: 'one of its packages could not be installed',
   tarball: 'what npm installed is not the tarball whose provenance was verified',
   selfCheck: 'one of its packages failed its self-check',

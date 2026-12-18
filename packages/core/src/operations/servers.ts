@@ -46,6 +46,7 @@ import {
   installManagedRuntime,
   installRemedyOf,
   isProductServer,
+  keptLocalBuild,
   type Launcher,
   listManagedRuntimes,
   localCliEntry,
@@ -452,6 +453,20 @@ function installOptions(request: ServerInstallRequest): InstallOptions {
  */
 export const INSTALL_RECEIPT = '.agentcomms-install.json';
 
+/** Writes the install receipt (`INSTALL_RECEIPT`) beside a runtime this machine fetched: which release, verified or not, by whom. */
+export function writeInstallReceipt(
+  runtime: string,
+  packageName: string,
+  version: string,
+  verified: boolean,
+  by: string,
+): Promise<void> {
+  return writeFileAtomic(
+    join(runtime, INSTALL_RECEIPT),
+    `${JSON.stringify({ package: packageName, version, verified, by, at: new Date().toISOString() }, null, 2)}\n`,
+  );
+}
+
 /** A sentence's first letter in capitals: core's command, said after a full stop. */
 const capitalised = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 
@@ -559,11 +574,7 @@ export function serverInstallChange(
       "core's `mcp install --server` checks it before it installs it",
     );
   /** The receipt a runtime this install fetched keeps beside it (`INSTALL_RECEIPT`). */
-  const writeReceipt = (runtime: string, packageName: string, version: string, verified: boolean, by: string) =>
-    writeFileAtomic(
-      join(runtime, INSTALL_RECEIPT),
-      `${JSON.stringify({ package: packageName, version, verified, by, at: new Date().toISOString() }, null, 2)}\n`,
-    );
+  const writeReceipt = writeInstallReceipt;
   /*
    * The runtime a managed registration starts, held to what the plan verified, before the launcher is pointed or
    * anything is registered. A runtime to fetch is fetched here, with npm running no package's script, and must then
@@ -747,7 +758,12 @@ export function serverInstallChange(
         );
       }
       if (request.print !== true && launcher === 'managed') {
-        effects.push(launcherSwitchEffect(core.paths.dataDir, facts.packageName, label, version));
+        const local = await keptLocalBuild(core.paths.dataDir, facts.packageName, version);
+        effects.push(
+          local === null
+            ? launcherSwitchEffect(core.paths.dataDir, facts.packageName, label, version)
+            : launcherKeptEffect(core.paths.dataDir, facts.packageName, version, local),
+        );
       }
       if (request.print !== true && launcher === 'managed' && managedShimsSupported(context)) {
         const path = managedShimPath({ env, dataDir: core.paths.dataDir, platform: context.platform }, facts.binary);
@@ -1014,6 +1030,12 @@ export function launcherSwitchEffect(dataDir: string, packageName: string, label
   return `points the stable launcher ${launcher} at ${managedRuntimeDir(dataDir, packageName, version)}: every ${label} registration on this machine that starts it runs ${version} from its next start`;
 }
 
+/** What a managed install says instead when the launcher starts a local build of the release, which it keeps. */
+function launcherKeptEffect(dataDir: string, packageName: string, version: string, local: string): string {
+  const { launcher } = launcherPaths(dataDir, launcherName(packageName));
+  return `keeps the stable launcher ${launcher} at ${local}, a local build of ${version}`;
+}
+
 /**
  * A managed install's CLI shim (CUE-406), once the registration's outcome is known: the command the locator finds in
  * the runtime the entry starts, written where nothing is or over this installation's own unchanged shim, and never
@@ -1093,7 +1115,7 @@ export async function withManagedShim(
  * the printing package's own, core's, or another product's found among this machine's registrations (CUE-403). The
  * installer says only the words; it may not import the locator.
  */
-async function remedyLocated(error: unknown, core: Core): Promise<unknown> {
+export async function remedyLocated(error: unknown, core: Core): Promise<unknown> {
   const remedy = installRemedyOf(error);
   if (remedy === undefined || !(error instanceof CommsError)) return error;
   const server = SERVERS.find((each) => serverFacts(each).binary === remedy.binary);

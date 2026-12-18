@@ -41,8 +41,12 @@ import { homeDirectory } from './paths.ts';
  * `claimChange` refuses when that is no longer what the person approved.
  */
 export interface GatedChange<T> {
-  /** Computes the change from the configuration as it is now. */
-  plan: (config: Config) => ChangeRequest | Promise<ChangeRequest>;
+  /**
+   * Computes the change from the configuration as it is now. `context.claiming` is true on the call that claims an
+   * approval: a change that writes what only adds as it is planned (`labelApply`) writes nothing then, so a claim the
+   * approval refuses has written nothing either.
+   */
+  plan: (config: Config, context?: PlanContext) => ChangeRequest | Promise<ChangeRequest>;
   /** Applies it. `consent` is what `ConfigStore.update` needs for a loosening; undefined when nothing loosens. */
   apply: (consent: LooseningConsent | undefined, request: ChangeRequest) => Promise<T>;
   /**
@@ -55,6 +59,18 @@ export interface GatedChange<T> {
    * Only the words are the change's. It is refused whatever this returns, and the approval is not claimed.
    */
   refuseApproval?: ((approvalId: string) => CommsError | Promise<CommsError>) | undefined;
+  /**
+   * What a program reading the result needs to know of what this change was prepared from, as fields of the pending
+   * result's details: read after `plan`, from the same read. A person's preview is words, cut to fit a line, and can
+   * quote what somebody else wrote, so nothing is to be parsed out of it.
+   */
+  pendingDetails?: (() => Record<string, unknown>) | undefined;
+}
+
+/** What a change's `plan` is told of the call it is planned for. */
+export interface PlanContext {
+  /** The call claims an approval: nothing is to be written before the approval is checked. */
+  readonly claiming: boolean;
 }
 
 export type GatedOutcome<T> =
@@ -93,7 +109,7 @@ export async function gatedChange<T>(
     askedHere?: boolean | undefined;
   },
 ): Promise<GatedOutcome<T>> {
-  const request = await change.plan(await core.config.load());
+  const request = await change.plan(await core.config.load(), { claiming: options.approvalId !== undefined });
   const loosens = classifyChange(request.before, request.after).loosened.length > 0;
   const acts = (request.effects ?? []).length > 0;
   if (!loosens && !acts) {
@@ -270,6 +286,7 @@ export async function gatedChangeAtTerminal<T>(
         preview: prepared.preview,
         expiresAt: prepared.expiresAt,
         approval: prepared.approval,
+        ...change.pendingDetails?.(),
       },
     });
   }
@@ -463,6 +480,14 @@ async function appliedFromApp<T>(
         { hint: atYourTerminal(core, options), details: { reason: 'ORIGIN_UNATTESTED' } },
       );
     }
+    if (!origin.ok && origin.reason === 'check-timed-out') {
+      // Neither yes nor no: codesign ran out of time on a busy Mac. Nothing is approved, and it is said as that.
+      throw new CommsError(
+        'TRANSIENT',
+        'this Mac was too busy to check in time that the Agent Comms app started this, so nothing was approved',
+        { hint: 'Try again in a moment.', details: { reason: origin.reason } },
+      );
+    }
     if (!origin.ok) {
       throw new CommsError(
         'APPROVAL_REQUIRED',
@@ -481,8 +506,8 @@ async function appliedFromApp<T>(
   }
   // Only an attested origin reaches here.
   if (!origin.ok) throw new CommsError('APPROVAL_REQUIRED', 'only the Agent Comms app can approve a change in the app');
-  // Planned first, from the configuration as it is now: a plan that refuses or throws approves nothing.
-  const request = await change.plan(await core.config.load());
+  // Planned first, from the configuration as it is now: a plan that refuses or throws approves nothing, and writes nothing.
+  const request = await change.plan(await core.config.load(), { claiming: true });
   // Checked against the approval before it is answered: only this exact change, which must need approval.
   await approveChangeInApp(core, approvalId, request, {
     surface: 'app',
@@ -546,7 +571,7 @@ export type AppOriginCheck = (check: {
  * a command that registers servers, and npm's global folder, which only `npm_config_prefix` names here, for one that
  * updates global packages.
  */
-function touchedFolders(core: Core, env: NodeJS.ProcessEnv, reach: AppReach | undefined): TouchedFolder[] {
+export function touchedFolders(core: Core, env: NodeJS.ProcessEnv, reach: AppReach | undefined): TouchedFolder[] {
   const { stateDir, dataDir, secretsDir } = core.paths;
   const folders: TouchedFolder[] = [
     { what: 'state folder', path: stateDir },

@@ -7,6 +7,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { gatedChange } from '../src/change-flow.ts';
 import { main } from '../src/cli.ts';
 import { type Core, openCore } from '../src/core.ts';
+import { DESKTOP_RELEASE_IDENTIFIER, type DesktopOrigin } from '../src/desktop-origin.ts';
 import { CommsError } from '../src/errors.ts';
 import { CORE_CALLER } from '../src/handoffs.ts';
 import { type CoreMcpOptions, createCoreMcpServer } from '../src/mcp/server.ts';
@@ -806,6 +807,12 @@ test('the doctor: nothing when there is no job; installed, missing, foreign and 
   assert.equal(stale?.warn, true);
   assert.match(String(stale?.detail), /^stale: /);
   assert.ok(String(stale?.fix).includes(inline(m, ['update', '--background-job', 'on'])), stale?.fix);
+  // The same fix as the app's calls (screens rework §9): set it up again first, as the words lead with it, or remove it.
+  assert.deepEqual(stale?.actions, [
+    { kind: 'updateBackgroundJob', on: true },
+    { kind: 'updateBackgroundJob', on: false },
+  ]);
+  assert.equal(installed?.actions, undefined, 'nothing to do, nothing offered');
   writeFileSync(m.launcher, '#!/bin/sh\n');
 
   // Missing: set up, and the file gone.
@@ -815,6 +822,10 @@ test('the doctor: nothing when there is no job; installed, missing, foreign and 
   assert.match(String(missing?.detail), /^missing: /);
   assert.ok(String(missing?.fix).includes(inline(m, ['update', '--background-job', 'on'])));
   assert.ok(String(missing?.fix).includes(inline(m, ['update', '--background-job', 'off'])));
+  assert.deepEqual(missing?.actions, [
+    { kind: 'updateBackgroundJob', on: true },
+    { kind: 'updateBackgroundJob', on: false },
+  ]);
 
   // Foreign: a job at that place this installation did not write.
   rmSync(updateJobMarkerPath(m.core.paths.stateDir));
@@ -824,6 +835,7 @@ test('the doctor: nothing when there is no job; installed, missing, foreign and 
   assert.match(String(foreign?.detail), /^foreign: /);
   assert.ok(String(foreign?.detail).includes('/opt/elsewhere/launch/core'));
   assert.match(String(foreign?.fix), /leaves it alone/);
+  assert.equal(foreign?.actions, undefined, "another installation's job is no call of this app's");
   assert.deepEqual(calls, [], 'the doctor runs nothing on macOS');
 });
 
@@ -1038,4 +1050,77 @@ test('every-14-days and never each remove the job, from the CLI and from comms_u
   } finally {
     await close();
   }
+});
+
+test("in the app, the background job and a level that updates less are approved there, as the person's own act", async () => {
+  // Screens rework §9: the app prepares each change with `--json` and no terminal, shows its preview, and on the
+  // person's press runs the same command with `--app-approval <id>`. The origin is handed in: a test is never the app.
+  const m = machine();
+  const { run } = recorder();
+  const attested = async (): Promise<DesktopOrigin> => ({
+    ok: true,
+    build: 'release',
+    identifier: DESKTOP_RELEASE_IDENTIFIER,
+  });
+  const unattested = async (): Promise<DesktopOrigin> => ({ ok: false, reason: 'unattested-platform' });
+  const cli = async (args: string[], appOrigin?: () => Promise<DesktopOrigin>) => {
+    const written: string[] = [];
+    const write = process.stdout.write;
+    process.stdout.write = ((chunk: string | Uint8Array, ...rest: unknown[]) => {
+      if (typeof chunk === 'string') {
+        written.push(chunk);
+        return true;
+      }
+      return (write as (...args: unknown[]) => boolean).call(process.stdout, chunk, ...rest);
+    }) as typeof process.stdout.write;
+    try {
+      const code = await main([...args, '--json'], m.env, 'darwin', {
+        updateJob: deps(run),
+        ...(appOrigin === undefined ? {} : { appOrigin }),
+      });
+      return { code, out: JSON.parse(written.join('').trim().split('\n')[0] ?? '') as Envelope };
+    } finally {
+      process.stdout.write = write;
+    }
+  };
+  const via = async (approvalId: string) => {
+    const record = (await m.core.approvals.list()).find(
+      (one) => one.form === 'v2' && one.record.approvalId === approvalId,
+    );
+    return record?.form === 'v2' ? record.record.approvedVia : undefined;
+  };
+
+  // Where nothing attests the app, nothing is set up, and the approval still waits for a terminal.
+  const first = await cli(['update', '--background-job', 'on']);
+  assert.equal(first.code, 10);
+  const refused = await cli(
+    ['update', '--background-job', 'on', '--app-approval', first.out.error.details.approvalId],
+    unattested,
+  );
+  assert.equal(refused.code, 10, JSON.stringify(refused.out));
+  assert.equal(refused.out.error.code, 'APPROVAL_REQUIRED');
+  assert.equal(existsSync(plistOf(m)), false);
+
+  const asked = await cli(['update', '--background-job', 'on']);
+  const jobApproval = asked.out.error.details.approvalId;
+  const on = await cli(['update', '--background-job', 'on', '--app-approval', jobApproval], attested);
+  assert.equal(on.code, 0, JSON.stringify(on.out));
+  assert.equal(on.out.data.backgroundJob, 'on');
+  assert.equal(existsSync(plistOf(m)), true);
+  assert.equal(await via(jobApproval), 'app');
+
+  // A level that updates less is a loosening, and takes the job away with it.
+  const less = await cli(['update', '--level', 'never']);
+  assert.equal(less.code, 10, JSON.stringify(less.out));
+  const levelApproval = less.out.error.details.approvalId;
+  const never = await cli(['update', '--level', 'never', '--app-approval', levelApproval], attested);
+  assert.equal(never.code, 0, JSON.stringify(never.out));
+  assert.equal(never.out.data.level, 'never');
+  assert.equal(existsSync(plistOf(m)), false);
+  assert.equal(await via(levelApproval), 'app');
+
+  // A level that updates more applies at once, and the app's approval beside a mode that takes none is refused.
+  assert.equal((await cli(['update', '--level', 'auto'])).code, 0);
+  assert.equal((await cli(['update', '--pause', '7', '--app-approval', levelApproval], attested)).code, 64);
+  assert.equal((await cli(['update', '--status', '--app-approval', levelApproval], attested)).code, 64);
 });

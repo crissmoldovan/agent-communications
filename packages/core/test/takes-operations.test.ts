@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { Client } from '@modelcontextprotocol/client';
@@ -9,6 +9,7 @@ import { CORE_CALLER } from '../src/handoffs.ts';
 import { createCoreMcpServer } from '../src/mcp/server.ts';
 import { doctor } from '../src/operations/maintenance.ts';
 import { listTakes } from '../src/operations/takes.ts';
+import { otherWorkspaceCheck } from '../src/take-flow.ts';
 import type { TakeHolder } from '../src/takes.ts';
 import { runMain } from './helpers/main-in-process.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -341,9 +342,100 @@ test('the person lists every take with its holder, and releases, keeps and gives
   assert.equal(wrong.code, 64, wrong.stdout + wrong.stderr);
 });
 
+/** The doctor's line on take records, and what the preflight makes of the same store. */
+async function lookedAt(m: Machine, platform: NodeJS.Platform = process.platform) {
+  const report = await doctor(m.core, m.env, { keyring: null, platform });
+  const config = await m.core.config.load();
+  const preflight = await otherWorkspaceCheck(m.core.takes, config, {
+    caller: SESSION_FOR_PREFLIGHT,
+    sendAccountId: inbox.id,
+    answers: null,
+  });
+  return { check: report.checks.find((each) => each.name === 'take records'), preflight };
+}
+
+const SESSION_FOR_PREFLIGHT: TakeHolder = {
+  key: 'abababababababab',
+  grouped: true,
+  process: 'a1a1a1a1a1a1',
+  sessionId: '11111111-1111-4111-8111-111111111111',
+  parent: null,
+  folder: '/example/home/work',
+  client: { name: 'claude-code', version: '2.1.0' },
+};
+
+test('F8: the doctor names what the preflight can’t read, says why sends are asking, and how to clear it', async () => {
+  const m = machine();
+  const quiet = await lookedAt(m);
+  assert.equal(quiet.check, undefined, 'nothing wrong, and nothing said');
+  assert.equal(quiet.preflight.crossing, false);
+
+  const account = 'acc_AAAAAAAAAAAAAAAA';
+  const take = join(m.core.paths.stateDir, 'takes', account, `${'a'.repeat(64)}.json`);
+  const handOff = join(m.core.paths.stateDir, 'takes', 'handoffs', account, `${'b'.repeat(64)}.json`);
+  mkdirSync(join(take, '..'), { recursive: true });
+  mkdirSync(join(handOff, '..'), { recursive: true });
+  writeFileSync(take, 'a corrupt record');
+  writeFileSync(handOff, 'a corrupt record');
+
+  const { check, preflight } = await lookedAt(m);
+  assert.equal(preflight.why, 'not-read', 'the send asks');
+  assert.equal(check?.ok, true, 'nothing goes out unasked');
+  assert.equal(check?.warn, true);
+  assert.match(check?.detail ?? '', /^2 records/u);
+  assert.ok(check?.detail.includes(take), check?.detail);
+  assert.ok(check?.detail.includes(handOff), check?.detail);
+  assert.match(check?.detail ?? '', /why sends are asking/u);
+  assert.doesNotMatch(check?.detail ?? '', /corrupt record/u, 'nothing of what a record holds');
+  if (process.platform !== 'win32') {
+    assert.ok(check?.fix?.startsWith('rm '), check?.fix);
+    assert.ok(check?.fix?.includes(take) && check.fix.includes(handOff), check?.fix);
+  }
+
+  const onWindows = await lookedAt(m, 'win32');
+  assert.ok(onWindows.check?.fix?.startsWith(`delete ${take}`), onWindows.check?.fix);
+
+  rmSync(take);
+  rmSync(handOff);
+  const cleared = await lookedAt(m);
+  assert.equal(cleared.check, undefined, 'what it says clears it');
+  assert.equal(cleared.preflight.crossing, false);
+});
+
+test('F8: a folder that can’t be listed, and a store that is a file, are named the same way as what stops the send', async (t) => {
+  const m = machine();
+  const account = 'acc_AAAAAAAAAAAAAAAA';
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    await t.test('a folder', async () => {
+      const folder = join(m.core.paths.stateDir, 'takes', 'handoffs', account);
+      mkdirSync(folder, { recursive: true });
+      chmodSync(folder, 0o000);
+      try {
+        const { check, preflight } = await lookedAt(m);
+        assert.equal(preflight.why, 'not-read');
+        assert.ok(check?.detail.includes(folder), check?.detail);
+        assert.ok(check?.fix?.startsWith('chmod 700 '), check?.fix);
+      } finally {
+        chmodSync(folder, 0o700);
+      }
+    });
+  }
+  await t.test('a file', async () => {
+    const takes = join(m.core.paths.stateDir, 'takes');
+    rmSync(takes, { recursive: true, force: true });
+    mkdirSync(m.core.paths.stateDir, { recursive: true });
+    writeFileSync(takes, 'not a folder');
+    const { check, preflight } = await lookedAt(m);
+    assert.equal(preflight.why, 'not-read');
+    assert.match(check?.detail ?? '', /^1 record /u, 'the one thing wrong, once');
+    assert.ok(check?.detail.includes(takes), check?.detail);
+    if (process.platform !== 'win32') assert.ok(check?.fix?.startsWith('rm '), check?.fix);
+  });
+});
+
 test('doctor says when taking cannot be read, and that every account must take a message first', async () => {
   const m = machine({ accounts: 'all' });
-  const report = await doctor(m.core, m.env, { platform: process.platform });
+  const report = await doctor(m.core, m.env, { keyring: null, platform: process.platform });
   const check = report.checks.find((each) => each.name === 'taking messages');
   assert.equal(check?.ok, false);
   assert.match(check?.detail ?? '', /every account must take a message first/);

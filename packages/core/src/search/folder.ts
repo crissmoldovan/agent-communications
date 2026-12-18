@@ -89,12 +89,22 @@ async function exists(path: string): Promise<boolean> {
  */
 export async function ensureSearchFolder(paths: SearchPaths, system: SearchSystem): Promise<BackupState> {
   await ensurePrivateDir(paths.dir);
+  return excludeFromTimeMachine(paths.dir, paths.excluded, system);
+}
+
+/**
+ * Leaves `dir`, which is there, out of Time Machine once on macOS (`tmutil addexclusion`, sticky), and notes it in
+ * `marker` so it is not asked again: Search's folder, and the backups taken before updates (design
+ * 2026-11-20-backups-before-updates §2). `not-excluded` when `tmutil` refused (it is tried again next time),
+ * `not-checked` elsewhere.
+ */
+export async function excludeFromTimeMachine(dir: string, marker: string, system: SearchSystem): Promise<BackupState> {
   if (system.platform !== 'darwin') return 'not-checked';
-  if (await exists(paths.excluded)) return 'excluded';
-  const ran = await system.run(TMUTIL, ['addexclusion', paths.dir]);
+  if (await exists(marker)) return 'excluded';
+  const ran = await system.run(TMUTIL, ['addexclusion', dir]);
   if (ran.code !== 0) return 'not-excluded';
-  const marker = await open(paths.excluded, 'a', FILE_MODE);
-  await marker.close();
+  const noted = await open(marker, 'a', FILE_MODE);
+  await noted.close();
   return 'excluded';
 }
 

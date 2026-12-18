@@ -123,7 +123,7 @@ export type TakeListEntry = TakeRecord & {
 export interface TakesListResult {
   readonly since: string | null;
   readonly takes: TakeListEntry[];
-  /** Files that cannot be read: each counts as held by another session until the person releases it. */
+  /** Files that cannot be read: an act on each is refused (`TAKE_UNREADABLE`) until the person releases or clears it. */
   readonly unreadable: { readonly account: string | null; readonly accountId: string; readonly file: string }[];
 }
 

@@ -10,6 +10,7 @@ import { releaseFactsReader, type UpdateDeps, updateCheck } from './operations/u
 import { PATH_OPTIONS, type ResolvedPaths } from './paths.ts';
 import { DECLARATION_DEADLINE_MS } from './release-facts.ts';
 import { childEnvironment } from './system-programs.ts';
+import { UPDATE_CHECK_CHILD_COMMAND } from './update-check-child.ts';
 import { TERMINAL_CHECK_WAIT_MS, type TerminalUpdateHooks } from './update-gate.ts';
 import type { ReleaseVerifier } from './update-release.ts';
 import {
@@ -270,12 +271,9 @@ async function ask(
 
 // ── The rest of a command's check, in a child of its own ───────────────────────────────────────────────────────────
 
-/**
- * The hidden command every CLI that asks the registry answers to — `agentcomms`, `agent-gmail`, `agent-slack`,
- * `agent-resend` — with the claim's time after it: the ask a command handed on (`terminalUpdateHooks`). Not in any
- * help, never given the update notice, and nothing a person or an agent runs.
- */
-export const UPDATE_CHECK_CHILD_COMMAND = 'update-check-child';
+// The hidden command every CLI that asks the registry answers to: its own module, which core's CLI reads before any
+// command, and so before it loads this one.
+export { UPDATE_CHECK_CHILD_COMMAND };
 
 /** How to start this CLI again: a program and the arguments before the hidden command. */
 export interface UpdateCheckChildEntry {

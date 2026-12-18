@@ -1,5 +1,7 @@
+import { type BackupFailure, backupTimeMachine, listBackups, readBackupFailure } from '../backups.ts';
 import type { UpdateLevel } from '../config.ts';
 import type { Core } from '../core.ts';
+import type { BackupState } from '../search/folder.ts';
 import {
   inspectUpdateJob,
   type UpdateJobDeps,
@@ -65,6 +67,16 @@ export interface UpdateStatus {
     /** Why the job could not be read: only with `unreadable`. */
     reason?: string;
   };
+  /**
+   * The backups taken before updates (design 2026-11-20-backups-before-updates): the newest one's name, and the last
+   * one that failed — an update's, the background job's or the app's — until one is made, with why.
+   */
+  backups: {
+    latest: string | null;
+    lastFailure: BackupFailure | null;
+    /** Whether Time Machine leaves the backups out, whichever path took them; null before the first. */
+    timeMachine: BackupState | null;
+  };
 }
 
 export async function updateStatus(
@@ -91,6 +103,19 @@ export async function updateStatus(
     security: securityRelease(record, VERSION),
     lastError: record.lastError,
     job: await jobStatus(core, env, platform, options.job, now),
+    backups: await backupStatus(core, platform),
+  };
+}
+
+/** The newest backup and the last that failed, from the backups folder alone; none when it cannot be read. */
+async function backupStatus(core: Core, platform: NodeJS.Platform): Promise<UpdateStatus['backups']> {
+  const latest = await listBackups(core, platform)
+    .then((list) => list.backups[0]?.id ?? null)
+    .catch(() => null);
+  return {
+    latest,
+    lastFailure: await readBackupFailure(core.paths.dataDir),
+    timeMachine: await backupTimeMachine(core.paths.dataDir, platform).catch(() => null),
   };
 }
 

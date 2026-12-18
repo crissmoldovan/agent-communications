@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { publicApproval } from '../src/approval-outcome.ts';
+import { decodeStored } from '../src/approval-stored.ts';
 import { ApprovalStore, type DisclosureBinding } from '../src/approvals.ts';
 import { CommsError } from '../src/errors.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -133,6 +134,16 @@ test('a disclosure binding drift voids the record and concurrent claims use it e
     ),
   );
   assert.equal(claims.filter((claim) => claim.status === 'fulfilled').length, 1);
+});
+
+test('F10: only a send is prepared by a session this way: a disclosure holding its ids is no disclosure this wrote', async () => {
+  const store = new ApprovalStore(tempDir());
+  const pending = await store.createDisclosure(BINDING);
+  const read = (over: object) =>
+    decodeStored(pending.approvalId, JSON.stringify({ ...pending, ...over }), null, new Date(pending.createdAt)).form;
+  assert.equal(read({}), 'v2');
+  assert.notEqual(read({ preparedSessionId: '11111111-1111-4111-8111-111111111111' }), 'v2');
+  assert.notEqual(read({ preparedSessionKey: 'aaaaaaaaaaaaaaaa' }), 'v2');
 });
 
 test('public views and generic revoke retain the disclosure discriminator without exposing its binding', async () => {

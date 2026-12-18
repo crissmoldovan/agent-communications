@@ -1,6 +1,7 @@
 import type { GatedChange } from '../change-flow.ts';
 import type { Config } from '../config.ts';
 import type { Core } from '../core.ts';
+import { parseName } from '../name-grammar.ts';
 import {
   migrateNames,
   type NamesMigrationPlan,
@@ -61,6 +62,10 @@ export function namesMigration(core: Core, renames: readonly string[] = []): Gat
         after: config,
         effects: [
           ...rows.map((row) => `renames ${kindWord(row)} "${row.from}" to "${row.to}"`),
+          ...rows.flatMap((row) => {
+            const word = parseName(row.to)?.org;
+            return word === undefined ? [] : [`stamps ${row.to} in the workspace ${word}`];
+          }),
           ...(notApplicable.length > 0
             ? [
                 `leaves out ${notApplicable.map((skipped) => `--rename ${skipped.rename}`).join(', ')}, which name${notApplicable.length === 1 ? 's' : ''} nothing on this computer`,

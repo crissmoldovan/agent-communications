@@ -14,6 +14,7 @@ import { INSTRUCTIONS_MAX_BYTES } from '../src/gateway/instructions.ts';
 import { runGateway } from '../src/gateway/serve.ts';
 import { runningGateways } from '../src/gateway/status.ts';
 import { CORE_CALLER } from '../src/handoffs.ts';
+import { signalProcess } from '../src/kill.ts';
 import { runMain } from './helpers/main-in-process.ts';
 import { tempDir } from './helpers/temp.ts';
 
@@ -294,7 +295,8 @@ test('P2: a gateway killed outright leaves no part running: each part ends when 
   assert.ok(parts.every(alive));
   const gateway = transport.pid;
   assert.ok(typeof gateway === 'number');
-  process.kill(gateway, 'SIGKILL');
+  // This test's own child, the gateway its transport started: by the pid the spawn gave, through the guarded kill.
+  assert.deepEqual(signalProcess(gateway, 'SIGKILL'), { sent: true });
   await waitFor(() => parts.every((pid) => !alive(pid)));
 });
 

@@ -28,6 +28,7 @@ import {
 } from '../activity-settings.ts';
 import type { GatedChange } from '../change-flow.ts';
 import type { ChangeSurface } from '../changes.ts';
+import { agentMarker } from '../cli-runtime.ts';
 import { externalCommand } from '../command-brands.ts';
 import type { Config } from '../config.ts';
 import type { Core } from '../core.ts';
@@ -36,6 +37,17 @@ import { type Remedy, remedy } from '../handoffs.ts';
 import { MCP_SERVER_MARKER, mcpServerOf } from '../mcp-marker.ts';
 import { homeDirectory, shortenHome } from '../paths.ts';
 import { pruneSearchIndex, searchHoldsWords } from '../search/indexer.ts';
+import type { SessionLine } from '../session-lines.ts';
+import {
+  claudeLines,
+  claudeOpenFor,
+  claudeTranscriptPath,
+  codexLines,
+  codexTranscriptPath,
+  isTranscriptSessionId,
+  type TranscriptRefusal,
+  transcriptTail,
+} from '../session-transcripts.ts';
 import { newBoundary, wrapUntrusted } from '../untrusted.ts';
 import type { DoctorCheck } from './maintenance.ts';
 
@@ -317,11 +329,16 @@ export interface ActivityItemsRequest {
   readonly ids?: readonly string[] | undefined;
 }
 
-/** The window a line came from: its key, its folder and the client it said it is. */
+/**
+ * The window a line came from: its key, its folder and the client it said it is; and for a command, the processes above
+ * it, nearest first, as the line recorded them (0.37.0) — so the app can tell its own reads, which it made to show you a
+ * message, from an agent's. A name a process gives itself is what it said, never proof of what it is.
+ */
 export interface ActivityItemSession {
   readonly key: string;
   readonly folder: string | null;
   readonly client: ClientInfo | null;
+  readonly ancestors?: readonly string[] | undefined;
 }
 
 /**
@@ -478,7 +495,12 @@ export async function activityItems(
       if (wanted !== undefined && !wanted.has(id)) continue;
       const from = item?.from;
       const entry: ActivityItemEntry = {
-        session: { key: line.session.key, folder: line.session.folder, client: line.session.client ?? null },
+        session: {
+          key: line.session.key,
+          folder: line.session.folder,
+          client: line.session.client ?? null,
+          ...(line.session.ancestors === undefined ? {} : { ancestors: [...line.session.ancestors] }),
+        },
         operation: line.operation,
         at: line.at,
         outcome: line.outcome,
@@ -738,5 +760,177 @@ export async function activityDoctorCheck(
     ok: true,
     ...(problems || overdue > 0 ? { warn: true as const } : {}),
     detail: `on, kept ${kept}: ${held}${waiting}${past}${problems}`,
+  };
+}
+
+// ── A session's transcript ───────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * What `activity transcript` answers (screens rework design 2026-11-16 §10): the tail of the session's own transcript on
+ * this Mac, as Active work's session area shows it — or why there is none. Every text is enveloped; nothing is stored.
+ */
+export interface ActivityTranscriptResult {
+  /** The activity session asked about, by its key. */
+  readonly session: string;
+  /** The app whose transcript it is, when core knows the session's own id in it; null otherwise. */
+  readonly app: 'claude-code' | 'codex' | null;
+  readonly found: boolean;
+  /** Why it was not read, in a closed word; null when it was. */
+  readonly reason: TranscriptRefusal | null;
+  /** Oldest first, at most `SESSION_LINES_MAX`. */
+  readonly lines: readonly SessionLine[];
+  /** Older lines than these are in the transcript, or were left out to fit. */
+  readonly partial: boolean;
+  /** When its newest record was written. */
+  readonly lastAt: string | null;
+  /**
+   * The link Open session opens, only when the transcript was read: for a Claude Code session, its
+   * `claude-cli://open?cwd=…&q=/resume <id>`, the folder being the transcript's own `cwd` whose real path is the take's
+   * folder's; null otherwise, and for a Codex one, whose app has no link that opens a conversation.
+   */
+  readonly open: string | null;
+}
+
+/**
+ * Refuses, as exit 10, inside an MCP server's process and in an agent's shell: a session's transcript can hold the words
+ * of whoever wrote to it, so it is the person's alone — a speed bump against agents, as `takes list` is, not a boundary.
+ */
+function refuseTranscriptToAgents(env: NodeJS.ProcessEnv): void {
+  refuseInsideMcpServer(env);
+  const marker = agentMarker(env);
+  if (marker !== null)
+    throw new CommsError(
+      'APPROVAL_REQUIRED',
+      "a session's transcript is for a person, in the app or at their terminal, not an agent",
+      {
+        hint: 'Over MCP, comms_activity gives the calling window its own activity.',
+        details: { reason: 'AGENT_SHELL', marker },
+      },
+    );
+}
+
+/** A Claude Code session core's takes recorded for an activity key: its id, and the folder recorded with it. */
+export interface ClaudeSessionOfKey {
+  readonly sessionId: string;
+  readonly folder: string;
+}
+
+/**
+ * For each of `keys`, the newest window core's takes name by that activity key with a Claude Code session id — a
+ * holder, an offer, or a line of a take's history — and the folder recorded with it, in one pass over the takes. A key
+ * no take names that way has no entry.
+ */
+export async function claudeSessionsOf(
+  core: Core,
+  keys: ReadonlySet<string>,
+): Promise<Map<string, ClaudeSessionOfKey>> {
+  const found = new Map<string, ClaudeSessionOfKey & { readonly at: string }>();
+  if (keys.size === 0) return found;
+  const consider = (
+    key: string | null,
+    window: { sessionId: string | null; folder: string | null } | null | undefined,
+    at: string,
+  ) => {
+    if (key === null || !keys.has(key) || window === null || window === undefined || window.folder === null) return;
+    if (!isTranscriptSessionId(window.sessionId)) return;
+    const held = found.get(key);
+    if (held === undefined || at > held.at) found.set(key, { sessionId: window.sessionId, folder: window.folder, at });
+  };
+  for (const entry of await core.takes.list()) {
+    if (!('record' in entry)) continue;
+    const record = entry.record;
+    const holder = record.holder;
+    if (holder !== null && !('person' in holder)) consider(holder.key, holder, record.updatedAt);
+    if (record.offer !== null) consider(record.offer.to.key, record.offer.to, record.updatedAt);
+    for (const line of record.history) consider(line.windowKey, line.window, line.at);
+  }
+  return new Map([...found].map(([key, { sessionId, folder }]) => [key, { sessionId, folder }]));
+}
+
+/**
+ * The newest window core's takes name by this activity key with a Claude Code session id, and the folder recorded with
+ * it (`claudeSessionsOf`). Null when no take names one.
+ */
+async function claudeSessionOf(core: Core, key: string): Promise<ClaudeSessionOfKey | null> {
+  return (await claudeSessionsOf(core, new Set([key]))).get(key) ?? null;
+}
+
+/**
+ * The Codex conversation core's activity recorded under this key (`CODEX_THREAD_ID`, §10), with when the session was last
+ * seen: its newest line that names one, in the days the activity log keeps. Null when none does.
+ */
+async function codexThreadOfSession(
+  core: Core,
+  key: string,
+): Promise<{ readonly thread: string; readonly lastSeen: Date } | null> {
+  // Only the days the session was seen are read (security review of phase 8, LOW-3).
+  const found = await core.activity.codexThreadOf(key);
+  return found === null ? null : { thread: found.thread, lastSeen: new Date(found.at) };
+}
+
+/**
+ * The tail of a session's own transcript on this Mac (§10), for the person's view: the Claude Code session core's takes
+ * record under this activity key, read from `~/.claude/projects/<folder>/<session>.jsonl`; or else the Codex conversation
+ * its activity recorded, from `~/.codex/sessions/<day>/rollout-…-<conversation>.jsonl` — the path derived, never given —
+ * its last lines enveloped, and for Claude Code the link that opens it. Refused inside an MCP server's process and in an
+ * agent's shell; no tool calls it. `deps.home` and `deps.now` are a test's.
+ */
+export async function activityTranscript(
+  core: Core,
+  key: string,
+  deps: {
+    readonly env?: NodeJS.ProcessEnv | undefined;
+    readonly home?: string | undefined;
+  } = {},
+): Promise<ActivityTranscriptResult> {
+  const env = deps.env ?? process.env;
+  refuseTranscriptToAgents(env);
+  if (!/^[0-9a-f]{16}$/u.test(key)) throw new CommsError('USAGE', `"${key.slice(0, 40)}" is not a session key`);
+  // Nothing found offers nothing to open (security review of phase 8, MED-1).
+  const none = (reason: TranscriptRefusal, app: ActivityTranscriptResult['app']) => ({
+    session: key,
+    app,
+    found: false,
+    reason,
+    lines: [],
+    partial: false,
+    lastAt: null,
+    open: null,
+  });
+  const home = deps.home ?? homeDirectory(env);
+  const claude = await claudeSessionOf(core, key);
+  if (claude === null) {
+    const codex = await codexThreadOfSession(core, key);
+    if (codex === null) return none('NO_SESSION_ID', null);
+    const where = await codexTranscriptPath(home, codex.thread, codex.lastSeen);
+    if (where === null) return none('NO_TRANSCRIPT', 'codex');
+    const tail = await transcriptTail(where, codexLines, newBoundary());
+    if (!tail.found) return none(tail.reason, 'codex');
+    return {
+      session: key,
+      app: 'codex',
+      found: true,
+      reason: null,
+      lines: tail.lines,
+      partial: tail.partial,
+      lastAt: tail.lastAt,
+      open: null,
+    };
+  }
+  const where = await claudeTranscriptPath(home, claude.sessionId, claude.folder);
+  if (where === null) return none('NO_TRANSCRIPT', 'claude-code');
+  const tail = await transcriptTail(where, claudeLines, newBoundary());
+  if (!tail.found) return none(tail.reason, 'claude-code');
+  // Open session: the transcript's own folder, only where its real path is the take's folder's (MED-1).
+  const open = await claudeOpenFor(claude.sessionId, claude.folder, tail.cwds);
+  return {
+    session: key,
+    app: 'claude-code',
+    found: true,
+    reason: null,
+    lines: tail.lines,
+    partial: tail.partial,
+    lastAt: tail.lastAt,
+    open,
   };
 }

@@ -16,6 +16,7 @@ import {
   type PlainConfig,
   parseConfig,
 } from '../src/config.ts';
+import type { Core } from '../src/core.ts';
 import { CommsError } from '../src/errors.ts';
 import { credentialsLockPath, withFileLock } from '../src/lock.ts';
 import { isValidName, nameShapeProblem, parseName } from '../src/name-grammar.ts';
@@ -30,6 +31,7 @@ import {
   resolveName,
   retargetFormerNames,
 } from '../src/names.ts';
+import { namesMigration } from '../src/operations/names-migrate.ts';
 import { enableNamesMigrationForTests } from '../src/release-gate.ts';
 import { parseConfigAsReleased014 } from './fixtures/v0.1.4-version-gate.ts';
 import { coreHandoffs, coreInline } from './helpers/handoffs.ts';
@@ -1231,4 +1233,128 @@ test('a migration that changes a behaviour rule beyond its name is refused', asy
     }),
     isError('CONFIG', /behaviour rules changed/),
   );
+});
+
+// ── An account stays in its workspace (design 2026-11-06-workspaces WS3, WS17) ───────────────────────────────────────
+
+function namedInbox(name: string, overrides: Partial<InboxConfig> = {}): ConfigV2 {
+  return v2({ inboxes: { [name]: inbox(IBX_A, overrides) } });
+}
+
+test('a rename within a word works', () => {
+  const renamed = renameEntry(namedInbox('acme/gmail'), 'inbox', 'acme/gmail', 'acme/gmail-main');
+  assert.equal(renamed.inboxes['acme/gmail-main']?.id, IBX_A);
+  assert.equal(renamed.inboxes['acme/gmail'], undefined);
+});
+
+test('a rename across a word is refused, and says what to do instead', () => {
+  const config = namedInbox('acme/gmail');
+  assert.throws(() => renameEntry(config, 'inbox', 'acme/gmail', 'northwind/gmail'), { code: 'USAGE' });
+  assert.throws(
+    () => renameEntry(config, 'inbox', 'acme/gmail', 'northwind/gmail'),
+    (error: unknown) =>
+      error instanceof CommsError &&
+      /stays in its workspace/.test(error.message) &&
+      /workspace move/.test(error.hint ?? '') &&
+      !/northwind/.test(`${error.message} ${error.hint}`),
+  );
+  const accounts = v2({ accounts: { 'acme/slack': account(ACC_A) } });
+  assert.throws(() => renameEntry(accounts, 'account', 'acme/slack', 'northwind/slack'), { code: 'USAGE' });
+});
+
+test('a stamped plain name may not take another word', () => {
+  const config = v1({ inboxes: { 'acme-tech': inbox(IBX_A, { tenant: 'acme' }) } });
+  assert.throws(() => renameEntry(config, 'inbox', 'acme-tech', 'northwind/gmail'), { code: 'USAGE' });
+  // It may take its own word, and a plain name: neither says anything else about where it belongs.
+  assert.equal(renameEntry(config, 'inbox', 'acme-tech', 'acme/gmail').inboxes['acme/gmail']?.id, IBX_A);
+  assert.equal(renameEntry(config, 'inbox', 'acme-tech', 'acme-main').inboxes['acme-main']?.id, IBX_A);
+});
+
+test('the stamp decides, not the name: an account an older release moved is still where its stamp says', () => {
+  const config = namedInbox('acme/gmail', { tenant: 'northwind' });
+  assert.throws(() => renameEntry(config, 'inbox', 'acme/gmail', 'acme/gmail-main'), { code: 'USAGE' });
+  assert.equal(renameEntry(config, 'inbox', 'acme/gmail', 'northwind/gmail').inboxes['northwind/gmail']?.id, IBX_A);
+});
+
+test('a stamp is kept through a rename', () => {
+  const renamed = renameEntry(namedInbox('acme/gmail', { tenant: 'acme' }), 'inbox', 'acme/gmail', 'acme/gmail-main');
+  assert.equal(renamed.inboxes['acme/gmail-main']?.tenant, 'acme');
+});
+
+test('a refused rename writes nothing', async () => {
+  const store = storeWith(namedInbox('acme/gmail'));
+  const before = readFileSync(store.path, 'utf8');
+  await assert.rejects(
+    store.update((config) => renameEntry(config, 'inbox', 'acme/gmail', 'northwind/gmail')),
+    isError('USAGE', /stays in its workspace/),
+  );
+  assert.equal(readFileSync(store.path, 'utf8'), before);
+});
+
+test('names migrate stamps each account with its new word, on the rows it writes', () => {
+  const before = v1({ inboxes: { work: inbox(IBX_A) }, accounts: { live: account(ACC_A) } });
+  const plan = ready(planNamesMigration(before, ['work=acme/gmail', 'live=northwind/slack']));
+  const after = applyNamesMigration(before, plan.rows);
+  assert.equal(after.inboxes['acme/gmail']?.tenant, 'acme');
+  assert.equal(after.accounts['northwind/slack']?.tenant, 'northwind');
+});
+
+test('names migrate stamps again, and its preview says so', async () => {
+  const config = v1({
+    inboxes: { work: inbox(IBX_A, { tenant: 'personal' }) },
+    accounts: { live: account(ACC_A) },
+  });
+  const change = namesMigration({} as Core, ['work=acme/gmail', 'live=northwind/slack']);
+  const { effects = [], after: unchanged } = await change.plan(config);
+  assert.ok(effects.includes('stamps acme/gmail in the workspace acme'), JSON.stringify(effects));
+  assert.ok(effects.includes('stamps northwind/slack in the workspace northwind'), JSON.stringify(effects));
+  assert.equal(unchanged, config, 'the plan writes nothing');
+  const plan = ready(planNamesMigration(config, ['work=acme/gmail', 'live=northwind/slack']));
+  assert.equal(applyNamesMigration(config, plan.rows).inboxes['acme/gmail']?.tenant, 'acme');
+});
+
+test('the migration is written with its stamps, and is recognised as done', async () => {
+  const store = storeWith(v1({ inboxes: { work: inbox(IBX_A) } }));
+  const plan = ready(planNamesMigration(await store.load(), ['work=acme/gmail']));
+  assert.equal((await migrateNames(store, plan)).status, 'migrated');
+  const written = JSON.parse(readFileSync(store.path, 'utf8')) as ConfigV2;
+  assert.equal(written.inboxes['acme/gmail']?.tenant, 'acme');
+  assert.equal((await migrateNames(store, plan)).status, 'already-migrated');
+});
+
+test('a build that writes any other stamp, or none, changes more than names and is refused', async () => {
+  const store = storeWith(v1({ inboxes: { work: inbox(IBX_A) } }));
+  const plan = ready(planNamesMigration(await store.load(), ['work=acme/gmail']));
+  const stamped =
+    (tenant: unknown) =>
+    (config: PlainConfig): NamedConfig => {
+      const next = applyNamesMigration(config, plan.rows);
+      next.inboxes['acme/gmail'] = { ...present(next.inboxes['acme/gmail']), tenant };
+      return next;
+    };
+  for (const tenant of ['northwind', undefined, 7]) {
+    await assert.rejects(
+      store.migrateNames(plan.fingerprint, plan.rows, stamped(tenant)),
+      isError('CONFIG', /changes more than names/),
+      String(tenant),
+    );
+  }
+  // The stamp is the one field that may move: another beside it is still refused.
+  await assert.rejects(
+    store.migrateNames(plan.fingerprint, plan.rows, (config) => {
+      const next = applyNamesMigration(config, plan.rows);
+      next.inboxes['acme/gmail'] = { ...present(next.inboxes['acme/gmail']), sendPolicy: 'chat' };
+      return next;
+    }),
+    isError('CONFIG', /changes more than names/),
+  );
+  assert.equal(JSON.parse(readFileSync(store.path, 'utf8')).version, 1, 'and nothing was written');
+});
+
+test('a stamp a plain name already has moves with the migration, as its preview says', async () => {
+  const store = storeWith(v1({ inboxes: { work: inbox(IBX_A, { tenant: 'personal' }) } }));
+  const plan = ready(planNamesMigration(await store.load(), ['work=acme/gmail']));
+  await migrateNames(store, plan);
+  const written = JSON.parse(readFileSync(store.path, 'utf8')) as ConfigV2;
+  assert.equal(written.inboxes['acme/gmail']?.tenant, 'acme');
 });

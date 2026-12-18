@@ -34,12 +34,18 @@ import {
   type ExtensionEffect,
   type ExtensionRegistry,
   type ExtensionVerdict,
+  fileIsGone,
   type GenerationState,
   generationState,
   type IgnoredExtension,
   ignoredListOf,
   ignoredOf,
+  isLinearAppSecret,
   KNOWN_EXTENSIONS,
+  type LinearApp,
+  linearAppOf,
+  linearAppSecretOf,
+  linearAppSecretRef,
   mailboxesOn,
   notAppliedText,
   type OrganisationDrift,
@@ -58,11 +64,31 @@ import {
   shownText,
   slackRecordFrom,
   strayMarkedRows,
+  suggestedLinear,
+  suggestedLinearOf,
   unmanagedSlackAccounts,
   withEach,
 } from '../organisations.ts';
+import {
+  keptDigest,
+  keptIsHeld,
+  keptIsTrusted,
+  keptOf,
+  keptProfilePath,
+  readKeptProfile,
+  removeKeptProfile,
+  writeKeptProfile,
+} from '../profile-copy.ts';
 import { writeOutcome } from '../reconcile.ts';
 import type { KeyringModule, SecretStore } from '../secrets.ts';
+import {
+  accountsOfTenant,
+  RESERVED_WORKSPACE_WORD,
+  readTenants,
+  TENANT_PERSONAL,
+  tenantLabelOf,
+  withTenantRecord,
+} from '../tenants.ts';
 import { VERSION } from '../version.ts';
 import { compareVersions } from '../versions.ts';
 
@@ -169,6 +195,12 @@ export interface OrganisationView {
   notes: string[];
   /** The profile's extensions here: those applied, and those not, with why (design 2026-10-19, X7). */
   extensions: ExtensionsView;
+  /** The private copy's digest, once there is one (WS37). */
+  kept: { sha256: string } | null;
+  /** The Linear workspaces it suggests (§11): words for a row, which connect nothing. */
+  suggests: readonly { urlKey: string; label: string; teams: readonly string[] }[];
+  /** The organisation's Linear app, which each person approves in Linear (design 2026-11-26 D1); `null` when none. */
+  linearApp: LinearApp | null;
 }
 
 /**
@@ -358,7 +390,8 @@ function changedWhileRunning(): CommsError {
  * bytes; the path's display is escaped for the person, and the digest beside it is what escaping cannot blur.
  */
 function sourceLine(file: ProfileFile): string {
-  return `reads it from ${shownPath(file.path)} (path SHA-256 ${pathDigest(file.path)}), profile SHA-256 ${file.sha256}`;
+  const from = file.fromCopy === undefined ? shownPath(file.path) : `its private copy, as ${file.fromCopy}`;
+  return `reads it from ${from} (path SHA-256 ${pathDigest(file.path)}), profile SHA-256 ${file.sha256}`;
 }
 
 /** Where the update caps were read from, bound as the profile's source is: its path, and both digests. */
@@ -420,6 +453,8 @@ interface PlanInput {
   verdict: ExtensionVerdict;
   /** The extensions this release knows. */
   registry: ExtensionRegistry;
+  /** Where this configuration keeps its files: the private copy is in its `profiles` folder (WS37). */
+  configDir: string;
 }
 
 interface ProfilePlan {
@@ -431,6 +466,11 @@ interface ProfilePlan {
   unmark: string[];
   /** The one owned client secret written, if any: always the active generation's. */
   secret: { name: string; ref: string } | null;
+  /**
+   * The Linear app's client secret (design 2026-11-26-linear-app-connect D1): written when the profile carries one the
+   * store does not hold as it says, deleted when the record had one and the profile no longer carries it.
+   */
+  linearSecret: { ref: string; action: 'write' | 'delete' } | null;
   /** What needs a person's approval, before → after. */
   changes: string[];
   /** What applies at once whatever else does: `--for-other-addresses off`, and what only tightens. */
@@ -442,6 +482,10 @@ interface ProfilePlan {
   notApplied: string[];
   needsApproval: boolean;
   gmail: { action: GmailAction | null; client: string | null };
+  /** Whether applying this writes the private copy: it is new, replaced, or not as the record says (WS37). */
+  writesCopy: boolean;
+  /** The workspace an add makes, when no record of that word has one yet (WS2, WS31). */
+  workspace: { label: string; createdAt: string } | null;
 }
 
 /**
@@ -555,6 +599,14 @@ async function planProfile(config: Config, input: PlanInput): Promise<ProfilePla
   const commandPath = displayedPath === file.path ? file.path : null;
   const previous =
     input.mode === 'update' ? requireRecord(config, organisation, handoffs) : recordOf(config, organisation);
+  if (input.mode === 'add' && (organisation === TENANT_PERSONAL || organisation === RESERVED_WORKSPACE_WORD)) {
+    throw new CommsError('BAD_DATA', `a profile can’t be for the word "${organisation}", so nothing was changed`, {
+      hint:
+        organisation === TENANT_PERSONAL
+          ? 'That word is your own accounts’ workspace, and no organisation’s. Ask your organisation for a profile with a word of its own.'
+          : 'That word is kept for the view of every workspace. Ask your organisation for a profile with a word of its own.',
+    });
+  }
   if (input.mode === 'add' && previous) {
     throw new CommsError('CONFIG', `the organisation profile "${organisation}" has already been added here`, {
       hint:
@@ -1033,6 +1085,28 @@ async function planProfile(config: Config, input: PlanInput): Promise<ProfilePla
       effect,
     );
   }
+  /*
+   * The Linear app's client secret (design 2026-11-26-linear-app-connect D1), kept in the secret store as Google's is and
+   * never in the record: the extension's line above says whether the profile carries one, and this what the store needs.
+   * A secret newly carried is that line's to name; a new one for the same app is a rotation, and one the store lost is a
+   * repair. One the profile no longer carries is deleted once the record no longer says it has one.
+   */
+  const linearRef = linearAppSecretRef(organisation);
+  const linearNow = understood.has('linear-app') ? linearAppSecretOf(profile) : undefined;
+  const linearHad = previous !== undefined && linearAppOf(previous)?.hasSecret === true;
+  let linearSecret: ProfilePlan['linearSecret'] = null;
+  if (linearNow !== undefined) {
+    const stored = await input.readSecret(linearRef);
+    if (stored !== linearNow) {
+      linearSecret = { ref: linearRef, action: 'write' };
+      if (linearHad) {
+        if (shaChanged && stored !== null) changes.push('Linear app client secret: secret changed');
+        else repairs.push('writes the Linear app’s client secret again: the store did not hold it');
+      }
+    }
+  } else if (linearHad) {
+    linearSecret = { ref: linearRef, action: 'delete' };
+  }
   // What is skipped here, said wherever the profile is shown, and recorded with the SHA-256 of each entry (X3).
   const notApplied = verdict.ignored.map((entry) => notAppliedText(entry));
   reports.push(...notApplied);
@@ -1115,6 +1189,65 @@ async function planProfile(config: Config, input: PlanInput): Promise<ProfilePla
       changes.push(`source: ${previous ? shownPath(previous.source.path) : 'none'} → ${shownPath(file.path)}`);
     if (shaChanged) changes.push(`profile SHA-256: ${previous?.sha256 ?? 'none'} → ${file.sha256}`);
   }
+  /*
+   * The private copy (WS37), written in the same locked step as the record. An add says so, and a changed or new file
+   * replaces it, as part of what is approved. The same bytes with no copy, or one that isn't what the record says, is a
+   * repair: a profile added before this release gets its copy here, at once.
+   */
+  /*
+   * A profile joins its word (WS2, WS31): an add makes the workspace, labelled from the profile, or attaches to one of
+   * that word, whose record it leaves as it is. A `tenants` value this release can't read isn't written over: the word
+   * still reads as an implied workspace, and `doctor` says why.
+   */
+  const joining = input.mode === 'add' ? readTenants(config).get(organisation) : undefined;
+  const makesWorkspace =
+    input.mode === 'add' && (joining === undefined || joining.implied) && tenantsWritable(config, organisation);
+  if (joining !== undefined) {
+    /*
+     * WS31 lets a profile join a word in use, and joining is more than a name: a new account under the word chooses its
+     * sign-in by the word (Gmail's `chooseClientForNewInbox`, Slack's `connectWorkspace`), so from here on it goes through
+     * this organisation's apps. An account already connected keeps its own: Gmail's re-sign-in stays on its recorded
+     * client, and Slack's on its own app, as it carries no provenance (`reauthTarget`).
+     */
+    const accounts = accountsOfTenant(config, organisation).length;
+    const already =
+      accounts === 0 ? '' : `, where ${accounts === 1 ? '1 account already is' : `${accounts} accounts already are`}`;
+    const naming = makesWorkspace ? `, and calls it ${tenantLabelOf(organisation, profile.label)}` : '';
+    const google = 'new mailboxes there will sign in through this profile’s Google app';
+    const signs =
+      profile.gmail !== undefined && profile.slack !== undefined
+        ? `: ${google}, and new Slack accounts through its apps`
+        : profile.gmail !== undefined
+          ? `: ${google}`
+          : profile.slack !== undefined
+            ? ': new Slack accounts there will sign in through this profile’s apps'
+            : '';
+    changes.push(`joins the workspace ${organisation}${already}${naming}${signs}`);
+  } else if (makesWorkspace) {
+    changes.push(`makes the workspace ${organisation}, called ${tenantLabelOf(organisation, profile.label)}`);
+  }
+  const copyDigest = keptDigest(file);
+  const copyPath = shownPath(keptProfilePath(input.configDir, organisation));
+  const copyHeld =
+    keptOf(previous)?.sha256 === copyDigest &&
+    (await keptIsHeld(input.configDir, organisation, copyDigest, file.sha256));
+  const copyWord = previous && keptOf(previous) !== null ? 'replaces its private copy' : 'keeps a private copy';
+  if (!copyHeld) {
+    const line = `${copyWord}, without its secret, in ${copyPath}`;
+    if (input.mode === 'add' || input.sourceGiven || shaChanged) changes.push(line);
+    else repairs.push(line);
+  }
+
+  /*
+   * Read from the copy, the file having gone: it reads and reports, and whatever differs waits for the person (WS37 as
+   * amended). The copy exists so checks keep working, and what it says may be older than what the record holds, so it
+   * is no authority to apply anything at once: not a repair, not what would otherwise only tighten.
+   */
+  const fromCopy = file.fromCopy !== undefined;
+  if (fromCopy) {
+    changes.unshift(...repairs.splice(0), ...immediate.splice(0));
+    reports.unshift(`${file.fromCopy}, so this was read from the private copy`);
+  }
 
   let next: OrganisationRecord = {
     ...(previous ?? {}),
@@ -1124,6 +1257,7 @@ async function planProfile(config: Config, input: PlanInput): Promise<ProfilePla
     readAt: now,
     addedAt: previous?.addedAt ?? now,
     forOtherAddresses,
+    kept: { sha256: copyDigest },
   };
   if (pg || generations.length > 0) next.gmail = { ...(previous?.gmail ?? {}), active, generations };
   else delete next.gmail;
@@ -1142,6 +1276,7 @@ async function planProfile(config: Config, input: PlanInput): Promise<ProfilePla
     rows,
     unmark: [...unmark].sort(),
     secret,
+    linearSecret,
     changes,
     immediate,
     repairs,
@@ -1154,9 +1289,28 @@ async function planProfile(config: Config, input: PlanInput): Promise<ProfilePla
       turningOn ||
       capsChanged ||
       agentChange !== null ||
-      extensionChanged,
+      extensionChanged ||
+      (fromCopy &&
+        (changes.length > 0 ||
+          unmark.size > 0 ||
+          Object.keys(rows).length > 0 ||
+          secret !== null ||
+          linearSecret !== null)),
     gmail,
+    writesCopy: !copyHeld,
+    workspace: makesWorkspace ? { label: profile.label, createdAt: now } : null,
   };
+}
+
+/** Whether this workspace's record can be written: `withTenantRecord` writes over nothing it can't read, at either level. */
+function tenantsWritable(config: Config, word: string): boolean {
+  const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+  const { tenants } = config;
+  if (tenants === undefined) return true;
+  if (!isRecord(tenants)) return false;
+  const entry = Object.hasOwn(tenants, word) ? tenants[word] : undefined;
+  return entry === undefined || isRecord(entry);
 }
 
 /** The configuration with a plan made in it, and nothing else. */
@@ -1170,8 +1324,13 @@ function withPlan(config: Config, plan: ProfilePlan, store: StoreKind | null): C
     const row = own(next.clients, name);
     if (row) delete row.organisation;
   }
-  if (plan.secret && store) next.secrets = { store };
-  return next;
+  if (writesSecret(plan) && store) next.secrets = { store };
+  return plan.workspace === null ? next : withTenantRecord(next, plan.organisation, plan.workspace);
+}
+
+/** Whether the plan writes a secret to the store: a Google client's, or the Linear app's. */
+function writesSecret(plan: ProfilePlan): boolean {
+  return plan.secret !== null || plan.linearSecret?.action === 'write';
 }
 
 /** Whether nothing in the plan writes anything. */
@@ -1182,7 +1341,8 @@ function writesNothing(plan: ProfilePlan): boolean {
     plan.repairs.length === 0 &&
     plan.unmark.length === 0 &&
     Object.keys(plan.rows).length === 0 &&
-    plan.secret === null
+    plan.secret === null &&
+    plan.linearSecret === null
   );
 }
 
@@ -1270,7 +1430,7 @@ function profileChange(
    * `--store` with nothing to write. A store chosen for the first time is a setting the person sees, even on a repair.
    */
   const storeFor = async (config: Config, profilePlan: ProfilePlan): Promise<StoreKind | null> => {
-    if (profilePlan.secret) {
+    if (writesSecret(profilePlan)) {
       const chosen = await chooseSecretStore(config, spec.store, {
         keyring: options.keyring,
         handoffs: commands.handoffs,
@@ -1305,7 +1465,41 @@ function profileChange(
       readSecret: async (ref) => (committed === null ? null : (await core.secrets(committed)).get(ref)),
       verdict,
       registry,
+      configDir: core.paths.configDir,
     });
+  };
+  /**
+   * The profile as `org update` reads it: its file, or, only when that has gone and no new one is given, the private
+   * copy (WS37), which then stands in for the same bytes from the same place, so what follows is the same-bytes branch.
+   */
+  const readFile = async (config: Config): Promise<ProfileFile> => {
+    const path = spec.path(config);
+    try {
+      return await readProfileOrRefuse(path, spec.mode, commands.handoffs, spec.organisation);
+    } catch (error) {
+      const record = spec.organisation === undefined ? undefined : recordOf(config, spec.organisation);
+      if (
+        !(error instanceof CommsError) ||
+        error.code !== 'NOT_FOUND' ||
+        spec.mode !== 'update' ||
+        spec.sourceGiven ||
+        spec.organisation === undefined ||
+        record === undefined ||
+        keptOf(record) === null
+      ) {
+        throw error;
+      }
+      const committed = committedSecretsStore(config);
+      const kept = await readKeptProfile(
+        core.paths.configDir,
+        spec.organisation,
+        record,
+        config.clients,
+        async (ref) => (committed === null ? null : (await core.secrets(committed)).get(ref)),
+        registry,
+      );
+      return fileIsGone(error) ? kept : { ...kept, fromCopy: error.message };
+    }
   };
   /** One call's plan: what it did at once on the way is recorded in `doneNow` as it goes, for a refusal to say. */
   const planCall = async (given: Config, doneNow: DoneNow): Promise<ChangeRequest> => {
@@ -1337,14 +1531,13 @@ function profileChange(
       (narrowedEarlier || (await approvalRecordsNarrowing(core, spec.approvalId)));
     narrowedEarlier ||= narrowedNow;
     const narrowed = narrowedNow || narrowedBefore;
-    const file =
-      spec.file ?? (await readProfileOrRefuse(spec.path(config), spec.mode, commands.handoffs, spec.organisation));
+    const file = spec.file ?? (await readFile(config));
     /*
      * What this release cannot take at all is refused before anything of the profile is applied, the tightenings
      * below included (design 2026-10-19, X3): an entry it does not know and must not skip, or one it knows marked in
      * a way it cannot be held to. The record stays exactly as the last approval left it.
      */
-    const verdict = profileExtensions(file.profile, registry);
+    const verdict = profileExtensions(file.profile, registry, file.extensionDigests);
     if (verdict.refused.length > 0) {
       throw needsNewerRelease(file.profile.organisation, verdict.refused, spec.mode, commands.handoffs);
     }
@@ -1355,7 +1548,7 @@ function profileChange(
      * approval it claims — each line held to the record it says it left.
      */
     let tightenedNow: string[] = [];
-    if (spec.mode === 'update' && !spec.sourceGiven && spec.organisation !== undefined) {
+    if (spec.mode === 'update' && !spec.sourceGiven && spec.organisation !== undefined && file.fromCopy === undefined) {
       const outcome = await tightenAtOnce(core, options, spec.organisation, file, verdict, registry, config);
       config = outcome.config;
       tightenedNow = outcome.done;
@@ -1418,6 +1611,19 @@ function profileChange(
         throw saidDoneAtOnce(error, done.doneNow);
       }
     },
+    // Which profile this was prepared from, for the app's panel: its word, its label, its file's fingerprint, and what it
+    // brings (screens rework §6, board `workspaces.html`'s "what it brings"), as facts with no secret in them.
+    pendingDetails: () =>
+      planned === null
+        ? {}
+        : {
+            profile: {
+              organisation: planned.plan.organisation,
+              label: planned.file.profile.label,
+              sha256: planned.file.sha256,
+              brings: bringsOf(planned.file),
+            },
+          },
   };
 }
 
@@ -1751,6 +1957,9 @@ function previewLines(mode: 'add' | 'update', plan: ProfilePlan, file: ProfileFi
   lines.push(...plan.notApplied);
   if (plan.secret && store)
     lines.push(`keeps the client secret of "${plan.secret.name}" in the ${store} store on this machine`);
+  if (plan.linearSecret?.action === 'write' && store)
+    lines.push(`keeps the Linear app’s client secret in the ${store} store on this machine`);
+  if (plan.linearSecret?.action === 'delete') lines.push('deletes the Linear app’s client secret from this machine');
   return lines;
 }
 
@@ -1765,6 +1974,8 @@ async function applyProfile(
   const { handoffs } = commands;
   const { plan, file, store } = planned;
   const { organisation } = plan;
+  /** What this apply found and could not do: a Linear app secret the store would not let go of. */
+  const leftBehind: string[] = [];
   const done = async (changed: boolean): Promise<OrgChangeResult> => {
     if (changed) {
       await core.audit.append({
@@ -1786,9 +1997,9 @@ async function applyProfile(
       organisation,
       changed: changed || planned.doneAtOnce.length > 0,
       applied: [...planned.doneAtOnce, ...plan.changes, ...plan.immediate, ...plan.repairs],
-      reported: plan.reports,
+      reported: [...plan.reports, ...leftBehind],
       gmail: plan.gmail,
-      store: plan.secret ? store : null,
+      store: writesSecret(plan) ? store : null,
       extensions: profile.extensions,
       profile,
     };
@@ -1805,6 +2016,8 @@ async function applyProfile(
       });
     }
     if (inputsOf(fresh) !== planned.inputs) throw changedWhileRunning();
+    // The copy first, in this locked step: should the write below not land, the next update sees it isn't the record's.
+    if (plan.writesCopy) await writeKeptProfile(core.paths.configDir, organisation, file);
     const write = async (refuse: (refused: boolean) => void = () => undefined): Promise<void> => {
       await core.config.update(
         (current) => {
@@ -1829,31 +2042,66 @@ async function applyProfile(
       canonical({
         record: recordOf(config, organisation) ?? null,
         rows: Object.fromEntries(touched.map((name) => [name, own(config.clients, name) ?? null])),
-        store: plan.secret ? (config.secrets?.store ?? null) : null,
+        store: writesSecret(plan) ? (config.secrets?.store ?? null) : null,
       });
     const expected = stateOf(parseConfig(JSON.stringify(withPlan(fresh, plan, store))));
     const landed = async (): Promise<boolean> => stateOf(await core.config.load()) === expected;
+    /*
+     * Each secret the plan writes, by the snapshot-and-restore procedure, one inside the other around the one
+     * configuration write: a failure anywhere puts back each that was written, in turn, as it was. A refusal of the
+     * write is told to each, so none mistakes it for a write that landed.
+     */
+    const writes: { ref: string; secret: string }[] = [];
     if (plan.secret && store) {
       const profileSecret = file.profile.gmail?.clientSecret;
       if (profileSecret === undefined)
         throw new CommsError('UNEXPECTED', 'a client secret was planned with no Google client');
+      writes.push({ ref: plan.secret.ref, secret: profileSecret });
+    }
+    if (plan.linearSecret?.action === 'write' && store) {
+      const linearSecret = linearAppSecretOf(file.profile);
+      if (linearSecret === undefined)
+        throw new CommsError('UNEXPECTED', 'a Linear app secret was planned with none in the profile');
+      writes.push({ ref: plan.linearSecret.ref, secret: linearSecret });
+    }
+    const secrets = writes.length === 0 || store === null ? null : await core.secrets(store);
+    const commitFrom = async (index: number, refuse: (refused: boolean) => void): Promise<void> => {
+      const next = writes[index];
+      if (next === undefined || secrets === null) return write(refuse);
       await writeSecretWithRestore({
-        secrets: await core.secrets(store),
-        secretRef: plan.secret.ref,
-        secret: profileSecret,
-        commit: write,
+        secrets,
+        secretRef: next.ref,
+        secret: next.secret,
+        commit: (inner) =>
+          commitFrom(index + 1, (refused) => {
+            inner(refused);
+            refuse(refused);
+          }),
         landed,
         howToCheck: handoffSentence(handoffs.core(['org', 'show', organisation]), (command) => `Run ${command}.`, {
           instead: 'Call comms_org_show from a chat.',
         }),
         restoreHint: restoreClause(handoffs.core(['org', 'update', organisation])),
       });
-    } else {
+    };
+    if (writes.length > 0) await commitFrom(0, () => undefined);
+    else {
       try {
         await write();
       } catch (error) {
         // A rejected write may have committed (see `writeOutcome`): it reports success only when it is there.
         if ((await writeOutcome(landed)) !== 'present') throw error;
+      }
+    }
+    // The record no longer says it has one, so nothing reads it: deleted now, and named when the store keeps it.
+    if (plan.linearSecret?.action === 'delete') {
+      const holding = committedSecretsStore(fresh);
+      try {
+        if (holding !== null) await (await core.secrets(holding)).delete(plan.linearSecret.ref);
+      } catch {
+        leftBehind.push(
+          `the Linear app’s client secret could not be deleted from this machine’s secret store (${plan.linearSecret.ref}): delete it by hand`,
+        );
       }
     }
     return done(true);
@@ -1931,6 +2179,8 @@ interface RemovalPlan {
   record: OrganisationRecord;
   remove: { name: string; clientId: string }[];
   kept: string[];
+  /** The Linear app's client secret this profile put in the store, deleted with it (design 2026-11-26 D1). */
+  linearSecret: string | null;
 }
 
 /**
@@ -2000,7 +2250,8 @@ async function planRemoval(config: Config, organisation: string, commands: OrgHa
     .filter((generation) => !remove.some((row) => row.name === generation.name) && own(config.clients, generation.name))
     .map((generation) => generation.name)
     .sort();
-  return { organisation, record, remove, kept };
+  const linearSecret = linearAppOf(record)?.hasSecret === true ? linearAppSecretRef(organisation) : null;
+  return { organisation, record, remove, kept, linearSecret };
 }
 
 function withoutProfile(config: Config, removal: RemovalPlan): Config {
@@ -2045,6 +2296,10 @@ export function orgRemoveChange(
           ),
           ...removal.kept.map((name) => `leaves "${name}" as it is: it is a client of your own`),
           ...(record.slack ? [`forgets its Slack apps in the workspace ${recorded(record.slack.workspace)}`] : []),
+          ...(removal.linearSecret === null ? [] : ['deletes its Linear app’s client secret from this machine']),
+          ...(keptOf(record) === null
+            ? []
+            : [`removes its private copy, in ${shownPath(keptProfilePath(core.paths.configDir, organisation))}`]),
         ],
       };
     },
@@ -2063,7 +2318,7 @@ export function orgRemoveChange(
          * changed; once open, each deletion that fails is named in `secretsLeft`.
          */
         let secrets: SecretStore | null = null;
-        if (removal.remove.length > 0) {
+        if (removal.remove.length > 0 || removal.linearSecret !== null) {
           try {
             secrets = await core.secrets();
           } catch (error) {
@@ -2098,13 +2353,18 @@ export function orgRemoveChange(
           });
           if (gone !== 'present') throw error;
         }
+        // One that can't be taken holds no secret, and the next add of this word writes over it.
+        await removeKeptProfile(core.paths.configDir, organisation).catch(() => undefined);
         const secretsLeft: string[] = [];
-        for (const { name } of removal.remove) {
+        for (const ref of [
+          ...removal.remove.map(({ name }) => clientSecretRef(name)),
+          ...(removal.linearSecret === null ? [] : [removal.linearSecret]),
+        ]) {
           try {
             if (secrets === null) throw new Error('no secret store');
-            await secrets.delete(clientSecretRef(name));
+            await secrets.delete(ref);
           } catch {
-            secretsLeft.push(clientSecretRef(name));
+            secretsLeft.push(ref);
           }
         }
         await core.audit.append({
@@ -2118,6 +2378,258 @@ export function orgRemoveChange(
       });
     },
   };
+}
+
+/** What `org check` says of a profile's file (design 2026-11-06-workspaces §11). Never a secret, and writes nothing. */
+export interface OrgCheckV1 {
+  organisation: string;
+  /** `cannot-read`: the file, or one beside it, is there and can't be opened. It isn't gone, and nothing says it changed. */
+  state: 'up-to-date' | 'file-changed' | 'file-gone' | 'cannot-read';
+  /** What couldn't be read, in a person's words, when that is the state: names a path, so it is shown as a file's name is. */
+  problem?: string | undefined;
+  /** What is approved here, one line each, as the record holds it; empty unless the file changed. */
+  before: readonly string[];
+  /** What the file says now, in the same words, so a person reads one against the other; empty unless it changed. */
+  after: readonly string[];
+  /** What differs from what was approved, as `org show` says it: beside any state. */
+  drift: readonly OrganisationDrift[];
+  /** The private copy's digest, once there is one. */
+  kept: { sha256: string } | null;
+  /**
+   * Whether the private copy can stand in for the file: `not-trusted` when it isn't the one written for this record
+   * (WS37), and then the person gives the file again.
+   */
+  copy: 'none' | 'trusted' | 'not-trusted';
+  /** The file's own SHA-256, read just now; none when it has gone. A person compares it with the one they were given. */
+  sha256: string | null;
+}
+
+/** What a profile sets up, in the same words whichever side it is read from. */
+interface ProfileFacts {
+  label: string;
+  gmail: { clientId: string; projectId?: string | undefined; serves: OrganisationGeneration['serves'] } | undefined;
+  slack:
+    | {
+        workspace: string;
+        workspaceName: string;
+        redirectPort: number;
+        apps: Partial<Record<'read' | 'send', { clientId: string; appId?: string | undefined } | undefined>>;
+        agent: { appId: string } | undefined;
+      }
+    | undefined;
+  caps: { max?: string | undefined; background?: boolean | undefined } | undefined;
+  /** What it suggests, in `suggests`'s own words. */
+  suggests: string;
+}
+
+/**
+ * One line each of what a profile sets up: the words a preview uses, without what only binds an approval — a path, a
+ * digest — so what did not change reads the same on both sides. Never its secret: neither side has one to say.
+ */
+function factLines(facts: ProfileFacts): string[] {
+  const { gmail, slack, caps } = facts;
+  const lines = [`called ${shownText(facts.label, 64)}`];
+  lines.push(
+    gmail
+      ? `Google client ${shownText(gmail.clientId, 120)}${gmail.projectId ? `, Google Cloud project ${shownText(gmail.projectId, 40)}` : ', no project named'}, for ${servesText(gmail.serves)}`
+      : 'no Google client',
+  );
+  if (slack) {
+    lines.push(
+      `Slack workspace ${shownText(slack.workspace, 40)} (${shownText(slack.workspaceName, 80)}), signing in on port ${slack.redirectPort}`,
+    );
+    for (const role of ['read', 'send'] as const) {
+      const app = slack.apps[role];
+      lines.push(
+        app
+          ? `Slack ${role} app: client id ${shownText(app.clientId, 64)}${app.appId ? `, app id ${shownText(app.appId, 64)}` : ''}`
+          : `no Slack ${role} app`,
+      );
+    }
+    if (slack.agent) lines.push(`Slack agent app: app id ${shownText(slack.agent.appId, 64)}`);
+  } else lines.push('no Slack apps');
+  if (caps) lines.push(`updates: ${capsText(caps)}`);
+  if (facts.suggests !== 'none') lines.push(facts.suggests);
+  return lines;
+}
+
+/** `suggests`'s words for a value, as the registry says them; nothing for a value it can't read. */
+function suggestsWords(value: unknown): string {
+  return KNOWN_EXTENSIONS.get('suggests')?.describe(value) ?? 'none';
+}
+
+/**
+ * What a profile brings, as plain facts for a screen to draw before it is added (screens rework design 2026-11-16 §6;
+ * board `workspaces.html`, Add workspace → what it brings): whether it has its own Google app and whom it serves; its
+ * Slack team, by the name it gives, and which apps; the Linear workspaces it suggests; and its update caps. Never its
+ * client secret, and no id — a client's, an app's, a Slack team's — since a screen shows none (W1). Every string is the
+ * file's own, so it is made safe (`shownText`) and is still drawn as text from outside.
+ */
+export interface ProfileBringsV1 {
+  google: { serves: 'any' | readonly string[] } | null;
+  slack: { team: string; apps: readonly ('read' | 'send')[]; agent: boolean } | null;
+  linear: readonly { label: string; teams: readonly string[] }[];
+  updates: { max: 'every-14-days' | 'never' | null; background: false | null } | null;
+}
+
+export function bringsOf(file: ProfileFile): ProfileBringsV1 {
+  const { gmail, slack } = file.profile;
+  const suggested = suggestedLinearOf(ownFieldsOf(file.profile.extensions?.suggests));
+  return {
+    google:
+      gmail === undefined
+        ? null
+        : { serves: gmail.serves === 'any' ? 'any' : gmail.serves.domains.map((domain) => shownText(domain, 80)) },
+    slack:
+      slack === undefined
+        ? null
+        : {
+            team: shownText(slack.workspaceName, 80),
+            apps: (['read', 'send'] as const).filter((role) => slack.apps[role] !== undefined),
+            agent: file.agentApp !== undefined,
+          },
+    // Made safe already, by `suggestedLinearOf`.
+    linear: suggested.map(({ label, teams }) => ({ label, teams })),
+    updates:
+      file.updates === undefined || (file.updates.max === undefined && file.updates.background === undefined)
+        ? null
+        : { max: file.updates.max ?? null, background: file.updates.background === false ? false : null },
+  };
+}
+
+function factsOfFile(file: ProfileFile): ProfileFacts {
+  const { gmail, slack } = file.profile;
+  return {
+    label: file.profile.label,
+    gmail: gmail && { clientId: gmail.clientId, projectId: gmail.projectId, serves: gmail.serves },
+    slack: slack && {
+      workspace: slack.workspace,
+      workspaceName: slack.workspaceName,
+      redirectPort: slack.redirectPort,
+      apps: slack.apps,
+      agent: file.agentApp && { appId: file.agentApp.appId },
+    },
+    caps: file.updates,
+    suggests: suggestsWords(ownFieldsOf(file.profile.extensions?.suggests)),
+  };
+}
+
+/** An extension's entry without what every entry has: what its own schema reads. */
+function ownFieldsOf(entry: Record<string, unknown> | undefined): unknown {
+  if (entry === undefined) return undefined;
+  const { required: _required, since: _since, ...own } = entry;
+  return own;
+}
+
+function factsOfRecord(record: OrganisationRecord): ProfileFacts {
+  const { slack } = record;
+  return {
+    label: record.label,
+    gmail: activeGeneration(record),
+    slack: slack && {
+      workspace: slack.workspace,
+      workspaceName: slack.workspaceName,
+      redirectPort: slack.redirectPort,
+      apps: slack.apps,
+      agent: slack.apps.agent,
+    },
+    caps: record.updates,
+    suggests: suggestsWords(record.suggests),
+  };
+}
+
+/**
+ * Whether the record is what this file would leave, so that `org update` has nothing to ask about: the profile's own
+ * bytes, each file beside it by its own digest (one gone counts), and each extension's value as the record holds it. So
+ * `org check` never says up to date of a file `org update` wants approval for.
+ */
+function holdsAsItsFileSays(record: OrganisationRecord, file: ProfileFile): boolean {
+  if (record.sha256 !== file.sha256) return false;
+  if ((record.updates?.sha256 ?? null) !== (file.updates?.sha256 ?? null)) return false;
+  if ((record.slack?.apps.agent?.sha256 ?? null) !== (file.agentApp?.sha256 ?? null)) return false;
+  const { understood } = profileExtensions(file.profile);
+  const named = new Set(understood.map((entry) => entry.name));
+  return (
+    understood.every((entry) => canonical(entry.extension.recorded(record)) === canonical(entry.value)) &&
+    [...KNOWN_EXTENSIONS.values()].every(
+      (extension) => named.has(extension.name) || extension.recorded(record) === undefined,
+    )
+  );
+}
+
+/**
+ * `agentcomms org check <organisation>` and `comms_org_check`: whether a profile's file still matches what was approved
+ * here. It reads the file again and compares its SHA-256 and each beside it, and applies nothing (D8's rule: nothing applies a profile on
+ * its own), so it asks nobody, opens no secret store, and writes nothing. A file that can't be read as a profile is
+ * refused as `org update` would refuse it, in the same words.
+ */
+export async function orgCheck(core: Core, organisation: string, platform: NodeJS.Platform): Promise<OrgCheckV1> {
+  const word = organisationArgument(organisation);
+  const config = await core.config.load();
+  const commands = orgHandoffs(core, platform);
+  const record = requireRecord(config, word, commands.handoffs);
+  if (record.source.kind !== 'file') {
+    throw new CommsError('CONFIG', `"${word}" was added from a source this release cannot read`, {
+      hint: 'Update agent-communications, or give the profile’s file with --source <file>.',
+    });
+  }
+  const handoffs = await viewHandoffs(commands, config, [word]);
+  const kept = keptOf(record);
+  const copy =
+    kept === null ? 'none' : (await keptIsTrusted(core.paths.configDir, word, record)) ? 'trusted' : 'not-trusted';
+  const common = { organisation: word, drift: organisationDrift(config, word, handoffs), kept, copy } as const;
+  let file: ProfileFile;
+  try {
+    file = await readProfileOrRefuse(record.source.path, 'update', commands.handoffs, word);
+  } catch (error) {
+    if (error instanceof CommsError && error.code === 'NOT_FOUND') {
+      const none = { before: [], after: [], sha256: null };
+      return fileIsGone(error)
+        ? { ...common, ...none, state: 'file-gone' }
+        : { ...common, ...none, state: 'cannot-read', problem: error.message };
+    }
+    throw error;
+  }
+  if (holdsAsItsFileSays(record, file)) {
+    return { ...common, state: 'up-to-date', before: [], after: [], sha256: file.sha256 };
+  }
+  return {
+    ...common,
+    state: 'file-changed',
+    sha256: file.sha256,
+    before: factLines(factsOfRecord(record)),
+    after: factLines(factsOfFile(file)),
+  };
+}
+
+/**
+ * The client secret of the Linear app a workspace's organisation profile names (design 2026-11-26-linear-app-connect D2),
+ * for the person's own `linear connect` to hand the event service as an approval starts: read from the secret store the
+ * configuration uses, and never shown, printed or put in argv. Null when there is no such profile, or it carries no
+ * secret, and the approval goes on with PKCE alone, as before. A profile that carries one whose store no longer holds it
+ * is refused: `org update` writes it back.
+ */
+export async function linearAppSecret(
+  organisation: string,
+  options: { readonly core: Pick<Core, 'config' | 'secrets'> },
+): Promise<string | null> {
+  const config = await options.core.config.load();
+  const record = typeof organisation === 'string' ? recordOf(config, organisation) : undefined;
+  if (record === undefined || linearAppOf(record)?.hasSecret !== true) return null;
+  const store = committedSecretsStore(config);
+  const secret =
+    store === null ? null : await (await options.core.secrets(store)).get(linearAppSecretRef(organisation));
+  if (!isLinearAppSecret(secret)) {
+    throw new CommsError(
+      'CONFIG',
+      `the secret store here no longer holds the client secret of ${shownText(organisation, 40)}'s Linear app`,
+      {
+        hint: `Update the organisation profile ${shownText(organisation, 40)} again: that writes it back from the profile.`,
+        details: { reason: 'LINEAR_APP_SECRET_MISSING' },
+      },
+    );
+  }
+  return secret;
 }
 
 /**
@@ -2234,5 +2746,8 @@ export function viewOf(
     drift: organisationDrift(config, organisation, handoffs),
     notes,
     extensions: { applied, ignored },
+    kept: keptOf(record),
+    suggests: suggestedLinear(record),
+    linearApp: linearAppOf(record),
   };
 }

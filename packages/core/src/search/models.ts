@@ -78,9 +78,9 @@ export const SEARCH_MODELS: readonly SearchModelProfile[] = Object.freeze([QWEN,
 /** The model the app offers to pull, and the one `search model set` uses when no name is given. */
 export const DEFAULT_SEARCH_MODEL: string = QWEN.name;
 
-/** A name Ollama runs elsewhere: `…cloud`, `…:…-cloud`. */
+/** A name Ollama runs elsewhere: `…cloud`, `…:…-cloud`, and with any tag after it, `…-cloud:latest`. */
 export function isCloudModelName(name: string): boolean {
-  return /cloud$/i.test(name.trim());
+  return /cloud(?::[^:/]*)?$/i.test(name.trim());
 }
 
 /** The profile for a name the person typed or the file holds — by its name or one of its aliases — or undefined. */

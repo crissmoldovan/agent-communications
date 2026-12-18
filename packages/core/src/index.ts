@@ -10,6 +10,12 @@ export * from './activity.ts';
 export * from './activity-settings.ts';
 export * from './addresses.ts';
 export * from './agent-label.ts';
+/*
+ * AI accounts (design 2026-11-06-workspaces WS4): where each may be used, read fail-closed.
+ */
+export * from './ai-accounts.ts';
+/** An approval an agent prepared, approved in the desktop app on a Mac (0.37.0, DA18): `approve --app-show|--app-answer`. */
+export * from './app-approve.ts';
 export * from './approval-binding.ts';
 /*
  * What a person and an agent are told while an approval waits for the person (design 2026-10-05 §D7): the person's
@@ -54,6 +60,11 @@ export { renderApprovalWait, type WaitCallContext, waitCallOptions } from './app
 export * from './approvals.ts';
 export * from './audit.ts';
 /*
+ * Which of the event service's master keys the kept backups need (design 2026-11-20-backups-before-updates §2): written
+ * into each backup's manifest by core, read by the event service before it deletes a retired one.
+ */
+export * from './backup-keys.ts';
+/*
  * What an agent may do (design 2026-10-19-agent-behaviour-rules): the rules, read fail-closed, the one decision every
  * channel's prepare and execute make, and how a change to them is judged.
  */
@@ -92,7 +103,17 @@ export * from './connections.ts';
 export * from './core.ts';
 export * from './desktop-origin.ts';
 export * from './digest.ts';
+export * from './doctor-action.ts';
 export * from './errors.ts';
+/*
+ * Workspaces (design 2026-11-06-workspaces): which there are and what belongs to each, read fail-closed.
+ */
+export * from './event-service-ask.ts';
+/*
+ * The event database's person-only settings a restore keeps live (design 2026-11-20-backups-before-updates §4): read by
+ * core's restore, written back by the event service as it starts.
+ */
+export * from './events-kept-live.ts';
 export * from './fs.ts';
 /*
  * The commands a package tells a person to run, located from where it is (CUE-403): `openCore({ caller })`, then
@@ -121,6 +142,8 @@ export * from './ids.ts';
 export * from './internet-mark.ts';
 export * from './jail.ts';
 export * from './keys.ts';
+/* Every signal sent goes through these, its target checked first: never 0, 1, a negative, this process or its group. */
+export * from './kill.ts';
 export * from './known-folders.ts';
 export * from './launcher.ts';
 export * from './ledger.ts';
@@ -164,10 +187,12 @@ export {
   narrowedAppPart,
 } from './operations/connections.ts';
 export {
+  linearAppSecret,
   type OrgAddRequest,
   type OrgChangeResult,
   type OrgOptions,
   orgAddChange,
+  orgCheck,
   readProfileOrRefuse,
 } from './operations/organisations.ts';
 /*
@@ -213,7 +238,12 @@ export {
   GENERATION_LIMIT,
   type GenerationState,
   generationState,
+  isLinearAppSecret,
+  LINEAR_APP_SECRET_PATTERN,
+  type LinearApp,
   learnProfileSlackAppId,
+  linearAppOf,
+  linearAppSecretRef,
   managingOrganisation,
   type OrganisationProfile,
   organisationAgentApp,
@@ -234,6 +264,11 @@ export {
 export * from './other-servers.ts';
 export * from './output.ts';
 export * from './paths.ts';
+/*
+ * The refusal of what only a person does, inside an MCP server's process and under an agent's marker: Discover people's
+ * reads in each channel (design 2026-11-20 §9) take it from here, as core's own person-only commands do.
+ */
+export { refusePersonOnly } from './person-only.ts';
 export * from './plans.ts';
 export * from './reconcile.ts';
 // What a registration pins, its stable launcher's pointer included: the channels' doctors read it as core does.
@@ -252,15 +287,46 @@ export * from './saved-files.ts';
 export {
   type CaptureOptions,
   captureForSearch,
+  SEARCH_HANDLE,
   type SearchCapture,
   type SearchChannel,
   type SearchDirection,
 } from './search/capture.ts';
+/*
+ * The event service's find (kept findings design 2026-11-23 §7) ranks workflows and kept findings as Search ranks
+ * messages: the reviewed models with their query and document formats, core's exact scan, and its reciprocal-rank
+ * fusion and constant.
+ */
+export { type SearchModelProfile, searchModelProfile } from './search/models.ts';
+export { fuse, nearest, RRF_K } from './search/rank.ts';
 export { readSearchSettings, type SearchSettings, searchKeeps } from './search/settings.ts';
+// Their settings per account, read fail-closed: a take required, a 👀 on taking, when a message nobody took is reminded of.
+/*
+ * What a likely secret looks like (native sessions design 2026-11-21 §5.3): verify:skills and the summary check read one
+ * list.
+ */
+export * from './secret-patterns.ts';
 export * from './secrets.ts';
 export * from './send-epoch.ts';
 export * from './send-pacing.ts';
 export * from './sending-lease.ts';
+/*
+ * A session's last activities as Active work's area shows them (screens rework design 2026-11-16 §10): closed words for
+ * what a line is, and every text through the plain-text sanitiser and the untrusted-content envelope.
+ */
+export * from './session-lines.ts';
+/*
+ * A Claude Code session's own transcript, read as `activity transcript` reads it (screens rework §10): the path derived
+ * from its id and folder, no link followed, a regular file of this user's, its tail only. The event service reads a
+ * session it started the same way (native sessions design 2026-11-21 §10).
+ */
+export {
+  claudeLines,
+  claudeTranscriptPath,
+  type TranscriptRefusal,
+  type TranscriptTail,
+  transcriptTail,
+} from './session-transcripts.ts';
 /*
  * Standing approvals (design 2026-10-19-standing-approvals): the contents a person writes in advance, named by digest,
  * the places and limits, what widens one, and the standard emoji a standing reaction may be.
@@ -284,6 +350,8 @@ export {
   type StandingUseRequest,
 } from './standing-use.ts';
 export * from './state.ts';
+/* A helper of the product's, such as a sign-in's listener, is asked to end through a file of its own: never a signal. */
+export * from './stop-file.ts';
 export * from './system-programs.ts';
 export * from './taint.ts';
 // The take steps, the gate every act that answers a message passes, and a read's `taken`: one way for every channel.
@@ -294,8 +362,8 @@ export * from './take-flow.ts';
  * passes, the two refusals, and the closed words an agent sees.
  */
 export * from './takes.ts';
-// Their settings per account, read fail-closed: a take required, a 👀 on taking, when a message nobody took is reminded of.
 export * from './taking.ts';
+export * from './tenants.ts';
 export * from './tool-arguments.ts';
 /*
  * The unsent report (design 2026-10-05 §D9): drafts grouped by each channel's declared rule, worded to the evidence the

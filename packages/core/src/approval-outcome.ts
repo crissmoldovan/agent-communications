@@ -5,6 +5,7 @@ import {
   type ApprovalKind,
   type ApprovalRecord,
   type ApprovalState,
+  excerptSpent,
   otherVersionRefusal,
   stricterPolicy,
 } from './approvals.ts';
@@ -321,8 +322,9 @@ function disclosureObjectOf(record: ApprovalRecord, claimable: boolean, reason?:
 /**
  * Every place an approval shows something a sender could have written (design 2026-10-05 §D8): the recipients and
  * subject a send expects — a draft's, which a reply takes from the mail it answers — and the names a download's
- * question would save its files under. Each is wrapped in the untrusted-content envelope on every record that shows it,
- * a removed owner's and an earlier release's included. Fixed: a field not on this list is never shown.
+ * question would save its files under, and the start of what a send the preflight raised says (WS36). Each is wrapped
+ * in the untrusted-content envelope on every record that shows it, a removed owner's and an earlier release's included.
+ * Fixed: a field not on this list is never shown.
  */
 export const SENDER_CONTROLLED_FIELDS: readonly string[] = Object.freeze([
   'expect.to',
@@ -331,10 +333,11 @@ export const SENDER_CONTROLLED_FIELDS: readonly string[] = Object.freeze([
   'expect.subject',
   'files.names',
   'files.listing',
+  'bodyExcerpt',
 ]);
 
 /** The kind of sender-controlled field a string is, for the envelope it goes in. */
-export type SenderField = 'to' | 'cc' | 'bcc' | 'subject' | 'filename';
+export type SenderField = 'to' | 'cc' | 'bcc' | 'subject' | 'filename' | 'body';
 
 /**
  * Wraps one sender-controlled string: core's envelope, always, by default. A channel that shows the object on its own
@@ -367,6 +370,25 @@ export interface PublicApprovalObject extends ApprovalObject {
    * which connection asks: absent for one prepared outside any connection, or by an earlier release.
    */
   readonly preparedBy?: string | undefined;
+  /**
+   * The preflight's line, on a send raised by `other-workspace` (design 2026-11-06-workspaces WS36), for the app's
+   * Approvals to lead with: words of ours and an account's name, so it needs no envelope. Absent on any other record.
+   */
+  readonly otherWorkspaceLine?: string | undefined;
+  /**
+   * On a send raised by `other-workspace` (WS36): the start of what it says, cut as its record keeps it, enveloped —
+   * it may quote a sender — for the app's Approvals to show as "What it says". Only where the caller asked for it
+   * (`PublicApprovalOptions.bodyExcerpt`), and only while the approval can still be used. Absent on any other record.
+   */
+  readonly bodyExcerpt?: string | undefined;
+  /**
+   * On a send raised by `other-workspace` (WS36, board `SendPreflight`'s "The session"): the folder of the session that
+   * prepared it, with the home as `~`, as the activity log records that session — or null when it can't be known: the
+   * record names no session, or no line of the log names its session. Not what the message says, but the person's view
+   * all the same (`activity sessions`), so shown only where `bodyExcerpt` may be: where the caller asked for it
+   * (`PublicApprovalOptions.sessionFolders`), and only while the approval can still be used. Absent on any other record.
+   */
+  readonly sessionFolder?: string | null | undefined;
 }
 
 /**
@@ -383,6 +405,20 @@ export interface PublicApprovalOptions {
   readonly wrap?: SenderFieldWrapper | undefined;
   /** The words for a used send on the surface showing it: "accepted by <channel> at …" when left out. */
   readonly usedSaid?: ((usedAt: string) => string) | undefined;
+  /**
+   * Whether to show what a send the preflight raised says (WS36): true only for the person's own surface — the CLI the
+   * Agent Comms app runs, attested as the app (`listApprovals`'s `person`). Every other surface leaves it out: the
+   * approvals list is every agent's, over MCP and from any shell (the security review of feat/0.37-left2, finding 1).
+   * Never shown for a spent approval (`excerptSpent`), whatever this says.
+   */
+  readonly bodyExcerpt?: boolean | undefined;
+  /**
+   * The folders of the sessions that prepared sends the preflight raised (WS36's "The session"), by session key, with the
+   * home as `~`: given only to the person's own surface, as `bodyExcerpt` is (`listApprovals`'s `person`). Given, each
+   * such send shows `sessionFolder` — its session's folder, or null when its record names no session or the folder is
+   * not here. Left out, none does. Never shown for a spent approval (`excerptSpent`), as the excerpt is not.
+   */
+  readonly sessionFolders?: ReadonlyMap<string, string> | undefined;
 }
 
 /** A channel's label, from the manifest snapshot, or its word when it is none this release knows. */
@@ -408,7 +444,8 @@ export function downloadExpiredWords(answered: boolean): string {
 export function downloadAnsweredWords(record: Pick<ApprovalRecord, 'approvedVia' | 'download'>): string {
   const answer = record.download?.answer;
   if (record.approvedVia === undefined || answer === undefined) return 'answered (in chat)';
-  const where = record.approvedVia === 'terminal' ? 'at the terminal' : 'in a form';
+  const where =
+    record.approvedVia === 'terminal' ? 'at the terminal' : record.approvedVia === 'app' ? 'in the app' : 'in a form';
   const folder =
     answer.choice === 'other' ? answer.folder : `${answer.choice} (${record.download?.folders[answer.choice]})`;
   return `answered ${where}: save to ${folder}`;
@@ -529,7 +566,27 @@ export function publicApproval(
     ...(files === undefined ? {} : { files }),
     ...(said === undefined ? {} : { said }),
     ...(stored.form === 'v2' && stored.record.preparedBy !== undefined ? { preparedBy: stored.record.preparedBy } : {}),
+    ...(stored.form === 'v2' && stored.record.otherWorkspaceLine !== undefined
+      ? { otherWorkspaceLine: stored.record.otherWorkspaceLine }
+      : {}),
+    ...(options.bodyExcerpt === true &&
+    stored.form === 'v2' &&
+    stored.record.bodyExcerpt !== undefined &&
+    !excerptSpent(approval.state)
+      ? { bodyExcerpt: wrap(stored.record.bodyExcerpt, 'body') }
+      : {}),
+    ...(options.sessionFolders !== undefined &&
+    stored.form === 'v2' &&
+    stored.record.otherWorkspaceLine !== undefined &&
+    !excerptSpent(approval.state)
+      ? { sessionFolder: sessionFolderOf(options.sessionFolders, stored.record.preparedSessionKey) }
+      : {}),
   };
+}
+
+/** A preflight send's session folder, from the folders given: null — not known — for a record that names no session. */
+function sessionFolderOf(folders: ReadonlyMap<string, string>, key: string | undefined): string | null {
+  return key === undefined ? null : (folders.get(key) ?? null);
 }
 
 /**

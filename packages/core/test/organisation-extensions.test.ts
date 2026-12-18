@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { z } from 'zod';
@@ -12,13 +12,16 @@ import { CommsError } from '../src/errors.ts';
 import { CORE_CALLER } from '../src/handoffs.ts';
 import { doctor } from '../src/operations/maintenance.ts';
 import {
+  linearAppSecret,
   type OrgChangeResult,
   type OrgOptions,
   orgAddChange,
+  orgRemoveChange,
   orgShow,
   orgUpdateChange,
 } from '../src/operations/organisations.ts';
-import { PROFILE_MAX_BYTES, parseProfile, readProfileFile } from '../src/organisations.ts';
+import { secretRefsOf } from '../src/operations/secrets-migrate.ts';
+import { linearAppSecretRef, PROFILE_MAX_BYTES, parseProfile, readProfileFile } from '../src/organisations.ts';
 import { VERSION } from '../src/version.ts';
 import {
   readAgentAppAsReleased0200,
@@ -377,9 +380,11 @@ test('the two files beside a profile are read exactly as 0.20.0 reads them', asy
 
 // ── X2: the registry ─────────────────────────────────────────────────────────────────────────────────────────────
 
-test('the release ships the mechanism with an empty registry', async () => {
+test('the release knows the extensions it ships, and each says whether it can be skipped', async () => {
   const { KNOWN_EXTENSIONS } = await import('../src/organisations.ts');
-  assert.equal((KNOWN_EXTENSIONS as ReadonlyMap<string, unknown>).size, 0);
+  assert.deepEqual([...(KNOWN_EXTENSIONS as ReadonlyMap<string, unknown>).keys()], ['linear-app', 'suggests']);
+  assert.equal(KNOWN_EXTENSIONS.get('linear-app')?.ignorable, true);
+  assert.equal(KNOWN_EXTENSIONS.get('suggests')?.ignorable, true);
 });
 
 test('a known extension that must be understood is refused when marked optional, naming it; an ignorable one marked required is accepted', async () => {
@@ -964,4 +969,507 @@ test('a list of skipped entries edited by hand is put back at once from the same
   // Put back, it is as the profile says: the next update changes nothing.
   const again = await update(m);
   assert.equal(again.result.changed, false);
+});
+
+// ── suggests (design 2026-11-06-workspaces §11) ──────────────────────────────────────────────────────────────────
+
+const SUGGESTED = { required: false, since: '0.37.0', linear: [{ urlKey: 'acme', label: 'Acme', teams: ['Product'] }] };
+
+test('a suggestion is a loosening, shown first', async () => {
+  const m = machine();
+  writeProfile(m, profile({ extensions: { suggests: SUGGESTED } }));
+  const { prepared } = await add(m);
+  assert.ok(prepared);
+  assert.match(prepared.preview, /suggests the Linear workspace acme \(Acme\), teams Product/);
+  assert.deepEqual((await record(m))?.suggests, { linear: SUGGESTED.linear });
+  assert.deepEqual((await orgShow(m.core, 'acme', 'darwin')).suggests, SUGGESTED.linear);
+  // A new one in the file is approved before it shows anywhere.
+  const changed = { ...SUGGESTED, linear: [{ urlKey: 'acme-labs', label: 'Acme Labs', teams: [] }] };
+  writeProfile(m, profile({ extensions: { suggests: changed } }));
+  const next = await update(m);
+  assert.ok(next.prepared, 'approved first');
+  assert.match(next.prepared.preview, /extension suggests: .*acme .*→ .*acme-labs .*\(loosens\)/);
+  assert.deepEqual((await record(m))?.suggests, { linear: changed.linear });
+});
+
+test('a removed suggestion tightens', async () => {
+  const m = machine();
+  const path = writeProfile(m, profile({ extensions: { suggests: SUGGESTED } }));
+  await add(m);
+  writeFileSync(path, `${JSON.stringify(profile(), null, 2)}\n`);
+  const { prepared } = await update(m);
+  assert.match(prepared?.preview ?? '', /extension suggests: .*acme .*→ none \(tightens\)/);
+  assert.equal((await record(m))?.suggests, undefined);
+});
+
+test('a suggestion the same bytes no longer name goes at once, with nothing to approve', async () => {
+  const m = machine();
+  writeProfile(m, profile());
+  await add(m);
+  const raw = JSON.parse(readFileSync(m.configPath, 'utf8')) as ConfigV2;
+  (raw.organisations?.acme as OrganisationRecord).suggests = { linear: SUGGESTED.linear };
+  writeFileSync(m.configPath, JSON.stringify(raw));
+  const { prepared } = await update(m);
+  assert.equal(prepared, null);
+  assert.equal((await record(m))?.suggests, undefined);
+});
+
+for (const key of ['lin_api_x', 'ghp_x', 'github_pat_x', 'ntn_x', 'sk-x', 'xoxb-x', 'See sk-abc here']) {
+  test(`a string that looks like a key refuses the profile: ${key}`, async () => {
+    for (const where of ['label', 'teams']) {
+      const m = machine();
+      const linear = [
+        where === 'label'
+          ? { urlKey: 'acme', label: key, teams: [] }
+          : { urlKey: 'acme', label: 'Acme', teams: ['Product', key] },
+      ];
+      writeProfile(m, profile({ extensions: { suggests: { required: false, since: '0.37.0', linear } } }));
+      await assert.rejects(add(m), (error: unknown) => {
+        assert.ok(error instanceof CommsError);
+        assert.equal(error.code, 'BAD_DATA');
+        assert.ok(!`${error.message} ${error.hint ?? ''}`.includes(key), 'the value is not echoed');
+        return true;
+      });
+      assert.equal(await record(m), undefined, 'nothing was added');
+    }
+  });
+}
+
+test('a key shape is refused anywhere in a string, not only at a word’s start', async () => {
+  for (const label of [
+    'xlin_api_abc',
+    'lin_api_abc',
+    'LIN_API_x',
+    'myghp_abc',
+    'agithub_pat_x',
+    'contn_x',
+    'axoxb-1',
+    'a sk-abc',
+    'xox',
+  ]) {
+    const m = machine();
+    const linear = [{ urlKey: 'acme', label, teams: [] }];
+    writeProfile(m, profile({ extensions: { suggests: { required: false, since: '0.37.0', linear } } }));
+    await assert.rejects(add(m), { code: 'BAD_DATA' }, label);
+  }
+});
+
+test('the line for several suggestions says how many, as a long one is cut', async () => {
+  const m = machine();
+  const teams = Array.from({ length: 40 }, (_, index) => `team-${index}`);
+  const linear = [
+    { urlKey: 'first-one', label: 'First', teams },
+    { urlKey: 'second-one', label: 'Second', teams: [] },
+  ];
+  writeProfile(m, profile({ extensions: { suggests: { required: false, since: '0.37.0', linear } } }));
+  const { prepared } = await add(m);
+  const line = prepared?.preview.split('\n').find((each) => each.includes('extension suggests'));
+  assert.ok(line);
+  assert.ok(!line.includes('second-one'), 'the case this is for: the second has been cut from the line');
+  assert.match(line, /suggests 2 Linear workspaces/);
+});
+
+test('a word that only holds those letters is no key', async () => {
+  const m = machine();
+  const linear = [{ urlKey: 'desk-ops', label: 'Risk-team', teams: ['Task-force', 'Foxox'] }];
+  writeProfile(m, profile({ extensions: { suggests: { required: false, since: '0.37.0', linear } } }));
+  await add(m);
+  assert.deepEqual((await record(m))?.suggests, { linear });
+});
+
+test('the schema is strict: a key by any other name has nowhere to go', async () => {
+  for (const linear of [
+    [{ urlKey: 'acme', label: 'Acme', teams: [], apiKey: 'x' }],
+    [{ urlKey: 'NOT A KEY', label: 'Acme', teams: [] }],
+    [{ urlKey: 'a'.repeat(49), label: 'Acme', teams: [] }],
+  ]) {
+    const m = machine();
+    writeProfile(m, profile({ extensions: { suggests: { required: false, since: '0.37.0', linear } } }));
+    await assert.rejects(add(m), is('BAD_DATA'));
+  }
+  const m = machine();
+  writeProfile(m, profile({ extensions: { suggests: { required: false, since: '0.37.0', linear: [], github: [] } } }));
+  await assert.rejects(add(m), is('BAD_DATA'));
+});
+
+test('a suggestion connects nothing: no key asked, and no connection made', async () => {
+  const m = machine();
+  writeProfile(m, profile({ extensions: { suggests: SUGGESTED } }));
+  const before = await m.core.secrets('file');
+  await add(m);
+  const config = JSON.parse(readFileSync(m.configPath, 'utf8')) as Record<string, unknown>;
+  assert.equal(config.linearConnections, undefined);
+  assert.equal(config.linear, undefined);
+  assert.equal(await before.get('linear:key'), null);
+  // It is in one place: the record, as words.
+  assert.deepEqual(Object.keys((await record(m))?.suggests as object), ['linear']);
+});
+
+test('strings are neutralised and flattened', async () => {
+  const { KNOWN_EXTENSIONS } = await import('../src/organisations.ts');
+  const words = KNOWN_EXTENSIONS.get('suggests')?.describe({
+    linear: [{ urlKey: 'acme', label: 'Two\nlines\u0007 <|im_start|>', teams: ['A\tB'] }],
+  });
+  assert.ok(words !== undefined);
+  for (const char of ['\n', '\t', '\u0007']) assert.ok(!words.includes(char), words);
+  assert.ok(!words.includes('<|im_start|>'), words);
+});
+
+test('a release that does not know it skips it, and every other field means the same', async () => {
+  const m = machine();
+  writeProfile(m, profile({ extensions: { suggests: SUGGESTED } }));
+  const { result } = await add(m, new Map());
+  assert.equal((await record(m))?.suggests, undefined);
+  assert.deepEqual(
+    result.extensions.ignored.map((entry) => entry.name),
+    ['suggests'],
+  );
+  assert.equal(result.profile.gmail?.generations[0]?.clientId, CLIENT_A);
+  assert.equal(result.profile.slack?.workspace, 'TACME0001');
+});
+
+// ── linear-app (design 2026-11-26-linear-app-connect D1) ─────────────────────────────────────────────────────────────
+
+const LINEAR_CLIENT = '0123456789abcdef0123456789abcdef';
+const LINEAR_APP = { required: false, since: '0.37.0', clientId: LINEAR_CLIENT, redirectPort: 53794 };
+/** Made up, as every secret here is; shaped as Linear's are for the schema's sake only. */
+const LINEAR_SECRET = 'fake-secret-0123456789abcdef';
+
+test('a Linear app is a loosening, shown first, and org show names it', async () => {
+  const m = machine();
+  writeProfile(m, profile({ extensions: { 'linear-app': LINEAR_APP } }));
+  const { prepared } = await add(m);
+  assert.ok(prepared, 'adding is approved first');
+  assert.match(prepared.preview, /extension linear-app: none → names the Linear app 01234567…, port 53794 \(loosens\)/);
+  assert.ok(!prepared.preview.includes(LINEAR_CLIENT), 'only its first eight characters are shown');
+  assert.deepEqual((await record(m))?.linearApp, { clientId: LINEAR_CLIENT, redirectPort: 53794 });
+  assert.deepEqual((await orgShow(m.core, 'acme', 'darwin')).linearApp, {
+    clientId: LINEAR_CLIENT,
+    redirectPort: 53794,
+    hasSecret: false,
+  });
+});
+
+test('org show gives no Linear app when the profile names none', async () => {
+  const m = machine();
+  writeProfile(m, profile());
+  await add(m);
+  assert.equal((await orgShow(m.core, 'acme', 'darwin')).linearApp, null);
+});
+
+test('a removed Linear app tightens', async () => {
+  const m = machine();
+  const path = writeProfile(m, profile({ extensions: { 'linear-app': LINEAR_APP } }));
+  await add(m);
+  writeFileSync(path, `${JSON.stringify(profile(), null, 2)}\n`);
+  const { prepared } = await update(m);
+  assert.match(
+    prepared?.preview ?? '',
+    /extension linear-app: names the Linear app 01234567…, port 53794 → none \(tightens\)/,
+  );
+  assert.equal((await record(m))?.linearApp, undefined);
+  assert.equal((await orgShow(m.core, 'acme', 'darwin')).linearApp, null);
+});
+
+test('a Linear app’s client id is a word of 16–64 letters, digits, _ or -, and never a key', async () => {
+  const accepted = [LINEAR_CLIENT, 'Abc_def-0123456789', 'a'.repeat(64)];
+  for (const clientId of accepted) {
+    const m = machine();
+    writeProfile(m, profile({ extensions: { 'linear-app': { ...LINEAR_APP, clientId } } }));
+    await add(m);
+    assert.deepEqual((await record(m))?.linearApp, { clientId, redirectPort: 53794 }, clientId);
+  }
+  const refused = ['abc123', 'a'.repeat(15), 'a'.repeat(65), 'lin_api_xxxxxxxxxxxxxxxx', '0123456789 abcdef0123', ''];
+  for (const clientId of refused) {
+    const m = machine();
+    writeProfile(m, profile({ extensions: { 'linear-app': { ...LINEAR_APP, clientId } } }));
+    await assert.rejects(add(m), (error: unknown) => {
+      assert.ok(error instanceof CommsError, String(error));
+      assert.equal(error.code, 'BAD_DATA', clientId);
+      if (clientId.length > 0) {
+        assert.ok(!`${error.message} ${error.hint ?? ''}`.includes(clientId), 'the value is not echoed');
+      }
+      return true;
+    });
+    assert.equal(await record(m), undefined, `nothing was added: ${clientId}`);
+  }
+});
+
+test('a Linear app’s port is from 1024 to 65535, and the schema is strict', async () => {
+  for (const redirectPort of [1024, 65535]) {
+    const m = machine();
+    writeProfile(m, profile({ extensions: { 'linear-app': { ...LINEAR_APP, redirectPort } } }));
+    await add(m);
+    assert.equal(((await record(m))?.linearApp as { redirectPort?: number })?.redirectPort, redirectPort);
+  }
+  for (const over of [
+    { redirectPort: 1023 },
+    { redirectPort: 65536 },
+    { redirectPort: 5379.5 },
+    { redirectPort: '53794' },
+    { clientSecret: 'not a real secret' },
+    { hasSecret: true },
+    { redirectPort: undefined },
+  ]) {
+    const m = machine();
+    writeProfile(m, profile({ extensions: { 'linear-app': { ...LINEAR_APP, ...over } } }));
+    await assert.rejects(add(m), is('BAD_DATA'), JSON.stringify(over));
+    assert.equal(await record(m), undefined, 'nothing was added');
+  }
+});
+
+test('a Linear app’s describe words: its first eight characters, then its port', async () => {
+  const { KNOWN_EXTENSIONS } = await import('../src/organisations.ts');
+  const linearApp = KNOWN_EXTENSIONS.get('linear-app');
+  assert.ok(linearApp);
+  assert.equal(linearApp.ignorable, true);
+  assert.equal(
+    linearApp.describe({ clientId: LINEAR_CLIENT, redirectPort: 53794 }),
+    'names the Linear app 01234567…, port 53794',
+  );
+  assert.equal(linearApp.describe(undefined), 'none');
+  assert.equal(linearApp.classify(undefined, { clientId: LINEAR_CLIENT, redirectPort: 53794 }), 'loosens');
+  assert.equal(linearApp.classify({ clientId: LINEAR_CLIENT, redirectPort: 53794 }, undefined), 'tightens');
+});
+
+test('linearAppOf reads a record’s Linear app, and null for none or a shape this release can’t read', async () => {
+  const { linearAppOf } = await import('../src/organisations.ts');
+  const base = { label: 'Acme' } as unknown as OrganisationRecord;
+  assert.equal(linearAppOf(base), null);
+  assert.deepEqual(linearAppOf({ ...base, linearApp: { clientId: LINEAR_CLIENT, redirectPort: 53794 } }), {
+    clientId: LINEAR_CLIENT,
+    redirectPort: 53794,
+    hasSecret: false,
+  });
+  assert.deepEqual(
+    linearAppOf({ ...base, linearApp: { clientId: LINEAR_CLIENT, redirectPort: 53794, hasSecret: true } }),
+    { clientId: LINEAR_CLIENT, redirectPort: 53794, hasSecret: true },
+  );
+  for (const linearApp of [
+    { clientId: 'short', redirectPort: 53794 },
+    { clientId: LINEAR_CLIENT },
+    // A record never holds the secret itself: one that does is a shape this release can't read.
+    { clientId: LINEAR_CLIENT, redirectPort: 53794, clientSecret: LINEAR_SECRET },
+    { clientId: LINEAR_CLIENT, redirectPort: 53794, hasSecret: false },
+    'x',
+    null,
+  ]) {
+    assert.equal(linearAppOf({ ...base, linearApp } as OrganisationRecord), null, JSON.stringify(linearApp));
+  }
+});
+
+test('a release that does not know the Linear app skips it, and the rest of the profile means the same', async () => {
+  const m = machine();
+  writeProfile(m, profile({ extensions: { 'linear-app': LINEAR_APP } }));
+  const { result } = await add(m, new Map());
+  assert.equal((await record(m))?.linearApp, undefined);
+  assert.deepEqual(
+    result.extensions.ignored.map((entry) => entry.name),
+    ['linear-app'],
+  );
+  assert.equal(result.profile.linearApp, null);
+  assert.equal(result.profile.slack?.workspace, 'TACME0001');
+});
+
+// ── linear-app's client secret (design 2026-11-26-linear-app-connect D1, as amended) ───────────────────────────────
+
+/** Every file under `root` but those under `skip` whose bytes hold `needle`: where a secret leaked to, if anywhere. */
+function filesHolding(root: string, needle: string, skip: readonly string[]): string[] {
+  const found: string[] = [];
+  const walk = (folder: string): void => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name);
+      if (skip.some((each) => path === each || path.startsWith(`${each}/`))) continue;
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile() && readFileSync(path).includes(needle)) found.push(path);
+    }
+  };
+  walk(root);
+  return found;
+}
+
+const withSecret = (clientSecret: unknown = LINEAR_SECRET) =>
+  profile({ extensions: { 'linear-app': { ...LINEAR_APP, clientSecret } } });
+const storedLinearSecret = async (m: Machine): Promise<string | null> =>
+  (await m.core.secrets('file')).get(linearAppSecretRef('acme'));
+
+test('a Linear app’s client secret goes to the secret store and nowhere else: not the record, the copy, a preview, org show or a log', async () => {
+  const m = machine();
+  writeProfile(m, withSecret());
+  const { prepared, result } = await add(m);
+  assert.ok(prepared, 'adding is approved first');
+  assert.match(
+    prepared.preview,
+    /extension linear-app: none → names the Linear app 01234567…, port 53794, with its secret \(loosens\)/,
+  );
+  assert.match(prepared.preview, /keeps the Linear app’s client secret in the file store on this machine/);
+  assert.deepEqual((await record(m))?.linearApp, { clientId: LINEAR_CLIENT, redirectPort: 53794, hasSecret: true });
+  const shown = await orgShow(m.core, 'acme', 'darwin');
+  assert.deepEqual(shown.linearApp, { clientId: LINEAR_CLIENT, redirectPort: 53794, hasSecret: true });
+  // Both secrets are kept, each under its own reference: Google's and the Linear app's.
+  assert.equal(await storedLinearSecret(m), LINEAR_SECRET);
+  assert.equal(await (await m.core.secrets('file')).get('client:acme-1:secret'), SECRET_A);
+  assert.equal(await linearAppSecret('acme', { core: m.core }), LINEAR_SECRET);
+  for (const said of [prepared, result, shown]) assert.ok(!JSON.stringify(said).includes(LINEAR_SECRET));
+  // Not in the configuration, the private copy, an approval, the audit log or any other file of this machine's.
+  assert.deepEqual(filesHolding(m.home, LINEAR_SECRET, [m.files, m.core.paths.secretsDir]), []);
+  const copy = JSON.parse(readFileSync(join(m.configDir, 'profiles', 'acme.json'), 'utf8')) as {
+    extensions: Record<string, unknown>;
+  };
+  assert.deepEqual(copy.extensions['linear-app'], { ...LINEAR_APP, hasSecret: true }, 'the copy says only that');
+  assert.ok(secretRefsOf(await m.core.config.load()).includes(linearAppSecretRef('acme')), 'a migration moves it');
+});
+
+test('a Linear app without a secret leaves the approval to PKCE alone: nothing is stored, and there is none to read', async () => {
+  const m = machine();
+  writeProfile(m, profile({ extensions: { 'linear-app': LINEAR_APP } }));
+  const { prepared } = await add(m);
+  assert.doesNotMatch(prepared?.preview ?? '', /with its secret|Linear app’s client secret/u);
+  assert.equal(await storedLinearSecret(m), null);
+  assert.equal(await linearAppSecret('acme', { core: m.core }), null);
+  assert.equal(await linearAppSecret('nowhere', { core: m.core }), null);
+  assert.ok(!secretRefsOf(await m.core.config.load()).includes(linearAppSecretRef('acme')));
+  // A release that does not know the app keeps none of its secret either.
+  const older = machine();
+  writeProfile(older, withSecret());
+  await add(older, new Map());
+  assert.equal(await storedLinearSecret(older), null);
+  assert.equal(await linearAppSecret('acme', { core: older.core }), null);
+});
+
+test('a secret added to a Linear app is approved first and named; a new one is a rotation; taking it away tightens and deletes it', async () => {
+  const m = machine();
+  const path = writeProfile(m, profile({ extensions: { 'linear-app': LINEAR_APP } }));
+  await add(m);
+  writeFileSync(path, `${JSON.stringify(withSecret(), null, 2)}\n`);
+  const added = await update(m);
+  assert.ok(added.prepared, 'approved first');
+  assert.match(
+    added.prepared.preview,
+    /extension linear-app: names the Linear app 01234567…, port 53794 → names the Linear app 01234567…, port 53794, with its secret \(loosens\)/,
+  );
+  assert.match(added.prepared.preview, /keeps the Linear app’s client secret in the file store on this machine/);
+  assert.equal(await linearAppSecret('acme', { core: m.core }), LINEAR_SECRET);
+
+  const rotatedSecret = 'fake-secret-rotated-0123456789';
+  writeFileSync(path, `${JSON.stringify(withSecret(rotatedSecret), null, 2)}\n`);
+  const rotated = await update(m);
+  assert.ok(rotated.prepared, 'a new secret is a changed profile, approved first');
+  assert.match(rotated.prepared.preview, /Linear app client secret: secret changed/);
+  assert.doesNotMatch(rotated.prepared.preview, /extension linear-app/, 'the app itself is as it was');
+  for (const secret of [LINEAR_SECRET, rotatedSecret]) assert.ok(!JSON.stringify(rotated).includes(secret));
+  assert.equal(await linearAppSecret('acme', { core: m.core }), rotatedSecret);
+
+  writeFileSync(path, `${JSON.stringify(profile({ extensions: { 'linear-app': LINEAR_APP } }), null, 2)}\n`);
+  const dropped = await update(m);
+  assert.match(
+    dropped.prepared?.preview ?? '',
+    /extension linear-app: names the Linear app 01234567…, port 53794, with its secret → names the Linear app 01234567…, port 53794 \(tightens\)/,
+  );
+  assert.match(dropped.prepared?.preview ?? '', /deletes the Linear app’s client secret from this machine/);
+  assert.deepEqual((await record(m))?.linearApp, { clientId: LINEAR_CLIENT, redirectPort: 53794 });
+  assert.equal(await storedLinearSecret(m), null);
+  assert.equal(await linearAppSecret('acme', { core: m.core }), null);
+  assert.deepEqual(filesHolding(m.home, rotatedSecret, [m.files, m.core.paths.secretsDir]), []);
+});
+
+test('the same profile with its Linear app secret gone from the store: reading it is refused, and org update writes it back at once', async () => {
+  const m = machine();
+  writeProfile(m, withSecret());
+  await add(m);
+  await (await m.core.secrets('file')).delete(linearAppSecretRef('acme'));
+  await assert.rejects(linearAppSecret('acme', { core: m.core }), (error: unknown) => {
+    assert.ok(error instanceof CommsError);
+    assert.equal(error.code, 'CONFIG');
+    assert.equal(error.details?.reason, 'LINEAR_APP_SECRET_MISSING');
+    assert.match(`${error.message} ${error.hint}`, /no longer holds.*Linear app.*again/su);
+    return true;
+  });
+  const { prepared, result } = await update(m);
+  assert.equal(prepared, null, 'a repair applies at once');
+  assert.ok(result.applied.includes('writes the Linear app’s client secret again: the store did not hold it'));
+  assert.ok(!JSON.stringify(result).includes(LINEAR_SECRET));
+  assert.equal(await linearAppSecret('acme', { core: m.core }), LINEAR_SECRET);
+});
+
+test('the private copy stands in for the file with the Linear app secret from the store; a store without it asks for the file', async () => {
+  const m = machine();
+  const path = writeProfile(m, withSecret());
+  await add(m);
+  rmSync(path);
+  const fromCopy = await update(m);
+  assert.equal(fromCopy.prepared, null, 'the copy and the store say what the record does');
+  assert.equal(fromCopy.result.changed, false);
+  assert.deepEqual((await record(m))?.linearApp, { clientId: LINEAR_CLIENT, redirectPort: 53794, hasSecret: true });
+  await (await m.core.secrets('file')).delete(linearAppSecretRef('acme'));
+  await assert.rejects(update(m), is('BAD_DATA', /Linear app[\s\S]*Add the file again/u));
+});
+
+test('a Linear app’s client secret is 16–128 letters, digits, _ or -, never key-shaped, and never echoed', async () => {
+  for (const secret of ['a'.repeat(16), 'Z'.repeat(128), LINEAR_SECRET, '0123456789abcdef0123456789abcdef']) {
+    const m = machine();
+    writeProfile(m, withSecret(secret));
+    await add(m);
+    assert.equal(await linearAppSecret('acme', { core: m.core }), secret);
+  }
+  for (const secret of [
+    'a'.repeat(15),
+    'a'.repeat(129),
+    'not a real secret at all',
+    'lin_api_0123456789abcdef',
+    // Key-shaped, assembled at run time so this file holds no literal the repository's secret scan reads as one.
+    ['sk', '0123456789abcdefghij'].join('-'),
+    'xoxb-0123456789abcdefgh',
+    1234567890123456,
+    '',
+  ]) {
+    const m = machine();
+    writeProfile(m, withSecret(secret));
+    await assert.rejects(add(m), (error: unknown) => {
+      assert.ok(error instanceof CommsError, String(error));
+      assert.equal(error.code, 'BAD_DATA', String(secret));
+      const said = `${error.message} ${error.hint ?? ''} ${JSON.stringify(error.details ?? {})}`;
+      if (String(secret).length > 0) assert.ok(!said.includes(String(secret)), 'the value is never echoed');
+      assert.match(said, /extensions\.linear-app\.clientSecret: a Linear app’s client secret is 16–128/u);
+      return true;
+    });
+    assert.equal(await record(m), undefined, 'nothing was added');
+    assert.equal(await storedLinearSecret(m), null, 'and nothing stored');
+  }
+});
+
+test('a Linear app’s words with its secret, and taking the secret away tightens', async () => {
+  const { KNOWN_EXTENSIONS } = await import('../src/organisations.ts');
+  const linearApp = KNOWN_EXTENSIONS.get('linear-app');
+  assert.ok(linearApp);
+  const app = { clientId: LINEAR_CLIENT, redirectPort: 53794 };
+  const secret = { ...app, hasSecret: true };
+  assert.equal(linearApp.describe(secret), 'names the Linear app 01234567…, port 53794, with its secret');
+  assert.equal(
+    linearApp.describe({ ...app, clientSecret: LINEAR_SECRET }),
+    'none',
+    'the profile’s own form is no record',
+  );
+  assert.deepEqual(
+    linearApp.schema.parse({ ...app, clientSecret: LINEAR_SECRET }),
+    secret,
+    'read as a record holds it',
+  );
+  assert.equal(linearApp.classify(undefined, secret), 'loosens');
+  assert.equal(linearApp.classify(app, secret), 'loosens');
+  assert.equal(linearApp.classify(secret, app), 'tightens');
+  assert.equal(linearApp.classify(secret, undefined), 'tightens');
+  assert.equal(linearApp.classify(secret, { ...secret, redirectPort: 53795 }), 'loosens');
+  assert.equal(linearApp.classify(secret, { ...app, clientId: 'abcdefabcdefabcdef' }), 'loosens', 'another app');
+});
+
+test('org remove deletes the Linear app’s client secret with the profile', async () => {
+  const m = machine();
+  writeProfile(m, withSecret());
+  await add(m);
+  const { prepared, result } = await approved(m, () => orgRemoveChange(m.core, { organisation: 'acme' }, options(m)));
+  assert.match(prepared?.preview ?? '', /deletes its Linear app’s client secret from this machine/);
+  assert.deepEqual(result.secretsLeft, []);
+  assert.equal(await storedLinearSecret(m), null);
+  assert.equal(await linearAppSecret('acme', { core: m.core }), null);
 });

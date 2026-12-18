@@ -360,20 +360,27 @@ export async function beginChangeApproval(
   }
 }
 
-/** Records the approval, if the code typed back is the one shown. */
+/**
+ * Records the approval, if the code typed back is the one shown: at a terminal, or (0.37.0, DA18) typed in the desktop
+ * app on a Mac for a change an agent prepared, which core's `app-approve.ts` has checked the app started.
+ */
 export async function finishChangeApproval(
   core: Core,
   approvalId: string,
   answer: string,
-  options: ChangeOptions,
+  options: ChangeOptions & {
+    readonly via?: 'terminal' | 'app' | undefined;
+    readonly approvedBy?: 'desktop-app' | 'desktop-app (test build)' | undefined;
+  },
 ): Promise<ApprovalRecord> {
   let record: (ApprovalRecord & { change: ChangeBinding }) | undefined;
+  const via = options.via ?? 'terminal';
   try {
     record = await changeRecord(core, approvalId);
     const digest = changeDigest(record.change);
     const approved = await core.approvals.approve(
       approvalId,
-      'terminal',
+      via,
       { draftMessageId: digest, contentDigest: digest },
       answer,
       'change',
@@ -387,7 +394,8 @@ export async function finishChangeApproval(
       target: record.change.target,
       policy: changePolicyOf(record),
       paths: record.change.loosened.map((loosening) => loosening.path),
-      reason: 'approved at a terminal',
+      reason: via === 'app' ? 'approved in the desktop app, with its code' : 'approved at a terminal',
+      ...(via === 'app' && options.approvedBy !== undefined ? { approvedBy: options.approvedBy } : {}),
     });
     return approved;
   } catch (error) {
@@ -635,6 +643,10 @@ const SETTING_LABELS: Readonly<Record<string, string>> = {
   'agentLabel.rules': 'who each kind of message appears to come from',
   'agentLabel.slackIcons': 'the icon of the agent’s Slack posts',
   'agentLabel.slackStyles': 'how the agent’s Slack messages look',
+  'agentLabel.icon': 'the emoji that leads the agent label',
+  'agentLabel.repeatName': 'your name in the label of the agent’s Slack posts made as you',
+  'agentLabel.show': 'what the agent label shows by default',
+  'agentLabel.accounts': 'what the agent label shows',
   'behaviour.rules': 'what an agent may do',
   'activity.record': 'recording what agent sessions read and send',
   'activity.retentionDays': 'how many days the activity log keeps',
@@ -705,6 +717,20 @@ function meaning(field: string, after: SettingValue, scope: 'inboxes' | 'account
     case 'agentLabel.slackStyles':
       // Only app → labelled waits (the owner's decision, 2026-10-17): back to app tightens, and is never described here.
       return 'every agent message there goes out as you, labelled in its words, even where the app could post: it trades Slack’s own APP tag, which no one can fake, for words in the message';
+    case 'agentLabel.icon':
+      // Only one taken away or changed waits (L7): one added where there was none tightens, and is never described here.
+      return after === null
+        ? 'what an agent sends will carry your name and the word, with no emoji before them'
+        : 'what an agent sends will begin with this emoji, before your name and the word';
+    case 'agentLabel.repeatName':
+      // Before L9, only on → off waited (L8). It is the name's switch now, and the name on or off applies at once.
+      return 'where Slack shows your name beside a message an agent posts as you, its label will be the icon and the word only; the app’s own posts and mail keep your name';
+    case 'agentLabel.show':
+      // Only the word or the icon switched off waits (L9): turning one on, or the name either way, applies at once.
+      return 'where the label keeps the word or an icon, it shows less; where it keeps neither, what an agent sends goes out as you, with no label: it will look as if you wrote it yourself';
+    case 'agentLabel.accounts':
+      // An account's own switches and values (L9): a mark off, new text, or an icon taken away or changed waits.
+      return 'what an agent sends from it will be labelled so; an account left with neither the word nor an icon sends as you, with no label: it will look as if you wrote it yourself';
     case 'behaviour.rules':
       return 'where it allows more, an agent may start those acts; each one still waits for your yes';
     case 'activity.record':
@@ -736,11 +762,13 @@ function shown(value: SettingValue): string {
 
 /**
  * The label settings kept for each Slack workspace, by its name (`labelSettingValue`), and what a workspace with none
- * has: its style is `app`, and the app's posts show the person's photo.
+ * has: its style is `app`, the app's posts show the person's photo, and its label repeats the name.
  */
 const PER_WORKSPACE: Readonly<Record<string, string>> = {
   'agentLabel.slackStyles': 'app',
   'agentLabel.slackIcons': 'your Slack photo',
+  'agentLabel.repeatName': 'on',
+  'agentLabel.accounts': 'as the defaults',
 };
 
 function recordOf(value: SettingValue): Readonly<Record<string, unknown>> | undefined {

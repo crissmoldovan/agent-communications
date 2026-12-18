@@ -740,11 +740,11 @@ test(
     );
     assert.equal(written.status, 'created', 'the fixture begins with an owned shim an earlier release wrote');
     const shimRow = async () =>
-      (await doctor(m.core, m.env)).checks.find(
+      (await doctor(m.core, m.env, { keyring: null })).checks.find(
         (check) => check.name.startsWith('CLI shim at ') && check.name.includes('agent-events'),
       );
 
-    const nodeRow = (await doctor(m.core, m.env)).checks.find((check) => check.name === 'node');
+    const nodeRow = (await doctor(m.core, m.env, { keyring: null })).checks.find((check) => check.name === 'node');
     assert.equal(
       nodeRow?.detail,
       `Node ${process.versions.node} at ${link}, which resolves to ${process.execPath}`,

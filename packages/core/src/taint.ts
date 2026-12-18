@@ -66,14 +66,6 @@ export const PUBLIC_MAILBOX_DOMAINS: ReadonlySet<string> = new Set([
   '163.com',
 ]);
 
-/**
- * A pragmatic pattern to find addresses in free text; header fields are parsed properly elsewhere.
- *
- * Letters here are Unicode letters, not ASCII: an internationalised address (`jose@compañía.es`, a `.рф` domain) is
- * an address, and a pattern that cannot see one lets a reply-to hidden in the body past the checks that read this.
- */
-const ADDRESS_IN_TEXT = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}]{2,}/gu;
-
 /** Canonical form for matching: trimmed, lower-cased, IDN domain in punycode; no dot or plus folding. */
 export function canonicalAddress(address: string): string {
   const bare = normaliseAddress(address);
@@ -90,7 +82,68 @@ export function domainOf(address: string): string | null {
 }
 
 export function extractAddresses(text: string): string[] {
-  return [...new Set((text.match(ADDRESS_IN_TEXT) ?? []).map(canonicalAddress))];
+  return [...new Set(addressesIn(text).map(canonicalAddress))];
+}
+
+/*
+ * The parts of the pattern below, each read where it is put and nowhere else (sticky), and each with nothing after it
+ * to give characters back to: a run that may hold a local part, a run of labels joined by dots, and a top-level label's
+ * letters.
+ */
+const LOCAL_RUN = /[\p{L}\p{N}._%+-]+/uy;
+const LABELS = /[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*/uy;
+const TOP_LEVEL = /\p{L}{2,}/uy;
+
+/**
+ * Finds addresses in free text, pragmatically; header fields are parsed properly elsewhere. What
+ * `text.match(/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}]{2,}/gu)` finds, in order, read in one
+ * pass.
+ *
+ * Letters here are Unicode letters, not ASCII: an internationalised address (`jose@compañía.es`, a `.рф` domain) is
+ * an address, and a pattern that cannot see one lets a reply-to hidden in the body past the checks that read this.
+ *
+ * Matched whole, the pattern started again at every character of a run that could begin an address and did not — a
+ * message of 40,000 `%`, or of `x` with an `@` and no domain at the end — and read the run to its end each time, so the
+ * time grew with the square of the run (code scanning, js/polynomial-redos). A local part runs to the first character
+ * that cannot be in one, and must meet the `@` there; so wherever in a run the reading starts, it meets the same `@`
+ * and the same domain, and a run that holds no address is stepped past whole. After the `@`, the labels are read once
+ * and the dots between them tried from the last, as the pattern's repetition gives them back: the address ends after
+ * the first label, from the right, that starts with two letters or more, and only at those letters.
+ */
+function addressesIn(text: string): string[] {
+  const found: string[] = [];
+  let index = 0;
+  while (index < text.length) {
+    LOCAL_RUN.lastIndex = index;
+    const local = LOCAL_RUN.exec(text);
+    if (!local) {
+      // One character, as the pattern steps: a code point, never half of one.
+      index += (text.codePointAt(index) ?? 0) > 0xffff ? 2 : 1;
+      continue;
+    }
+    const at = index + local[0].length;
+    const end = text[at] === '@' ? domainEnd(text, at + 1) : -1;
+    if (end < 0) {
+      index = at;
+      continue;
+    }
+    found.push(text.slice(index, end));
+    index = end;
+  }
+  return found;
+}
+
+/** Where an address's domain starting at `from` ends, or -1 when there is none there. */
+function domainEnd(text: string, from: number): number {
+  LABELS.lastIndex = from;
+  const labels = LABELS.exec(text)?.[0];
+  if (labels === undefined) return -1;
+  for (let dot = labels.lastIndexOf('.'); dot > 0; dot = labels.lastIndexOf('.', dot - 1)) {
+    TOP_LEVEL.lastIndex = from + dot + 1;
+    const letters = TOP_LEVEL.exec(text)?.[0];
+    if (letters !== undefined) return from + dot + 1 + letters.length;
+  }
+  return -1;
 }
 
 /**

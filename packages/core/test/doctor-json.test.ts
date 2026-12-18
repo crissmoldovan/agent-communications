@@ -10,6 +10,7 @@ import { openCore } from '../src/core.ts';
 import { CORE_CALLER } from '../src/handoffs.ts';
 import { createCoreMcpServer } from '../src/mcp/server.ts';
 import { doctor } from '../src/operations/maintenance.ts';
+import { CHILD_NODE_FLAGS } from './helpers/cli-child.ts';
 import { tempDir } from './helpers/temp.ts';
 
 /*
@@ -22,7 +23,8 @@ import { tempDir } from './helpers/temp.ts';
  */
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
-const NODE_FLAGS = ['--experimental-strip-types', '--disable-warning=ExperimentalWarning'];
+// The test preload, so the keychain guard holds in each child too, and type stripping (`helpers/cli-child.ts`).
+const NODE_FLAGS = CHILD_NODE_FLAGS;
 
 function brokenMachine() {
   const home = tempDir('comms-doctor-json-');

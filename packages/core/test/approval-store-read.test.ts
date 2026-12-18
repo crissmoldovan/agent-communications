@@ -515,6 +515,77 @@ test('list loads the config exactly once', async () => {
   assert.equal(calls, 3, 'and once per get');
 });
 
+// A list read every record under its own lock — a file made, written, read back and removed for each — and the app asks
+// for approvals and standing approvals at once, so two lists took turns at every record of the last ninety days. A
+// finished record is now read as `get` reads it; an active one is still looked at under its lock.
+test('a list reads a finished record without its lock, and an active one under it', async () => {
+  const dir = tempDir();
+  const store = new ApprovalStore(dir);
+  const hour = 60 * 60_000;
+  const records = {
+    [id('A')]: v2Record({
+      kind: 'send',
+      state: 'used',
+      via: 'terminal',
+      start: Date.now() - 5 * hour,
+      approvalId: id('A'),
+    }),
+    [id('B')]: v2Record({
+      kind: 'send',
+      state: 'failed',
+      via: 'terminal',
+      start: Date.now() - 4 * hour,
+      approvalId: id('B'),
+    }),
+    [id('C')]: v2Record({ kind: 'change', state: 'revoked', start: Date.now() - 3 * hour, approvalId: id('C') }),
+    [id('D')]: v2Record({ kind: 'send', state: 'expired', start: Date.now() - 2 * hour, approvalId: id('D') }),
+    [id('E')]: v2Record({ kind: 'send', state: 'pending', start: Date.now() - 1000, approvalId: id('E') }),
+  };
+  const texts = Object.fromEntries(
+    Object.entries(records).map(([fileId, record]) => [fileId, write(dir, fileId, record)]),
+  );
+  // Held by somebody else, fresh: a look under the lock would wait for it, and give up after five seconds.
+  const held = `${JSON.stringify({ pid: process.pid, at: new Date().toISOString(), token: 'theirs' })}\n`;
+  const hold = (fileId: string) => writeFileSync(join(dir, 'approvals', `${fileId}.json.lock`), held);
+  for (const fileId of [id('A'), id('B'), id('C'), id('D')]) hold(fileId);
+
+  const listed = await store.inspectAll();
+  assert.deepEqual(
+    listed.map(({ stored, outcome }) => [asV2(stored)?.approvalId, outcome.state]),
+    [
+      [id('A'), 'used'],
+      [id('B'), 'failed'],
+      [id('C'), 'revoked'],
+      [id('D'), 'expired'],
+      [id('E'), 'pending'],
+    ],
+  );
+  for (const [fileId, text] of Object.entries(texts)) {
+    assert.equal(readFileSync(join(dir, 'approvals', `${fileId}.json`), 'utf8'), text, `${fileId} is as it was`);
+  }
+  for (const fileId of [id('A'), id('B'), id('C'), id('D')]) {
+    assert.equal(
+      readFileSync(join(dir, 'approvals', `${fileId}.json.lock`), 'utf8'),
+      held,
+      `${fileId}'s lock is untouched`,
+    );
+  }
+  assert.equal(
+    existsSync(join(dir, 'approvals', `${id('E')}.json.lock`)),
+    false,
+    'the active record’s lock was let go',
+  );
+
+  // The active record is still looked at under its lock: held, the list waits for it, as it always did.
+  hold(id('E'));
+  await assert.rejects(store.inspectAll(), (error: unknown) => {
+    assert.ok(error instanceof CommsError);
+    assert.equal(error.code, 'LOCK_TIMEOUT');
+    assert.ok(error.message.includes(`${id('E')}.json.lock`), error.message);
+    return true;
+  });
+});
+
 // ── The narrowing rules at the core sites ──────────────────────────────────────────────────────────────────────
 
 /** A core over a temp home, holding a version-1 Gmail mailbox and nothing else. */

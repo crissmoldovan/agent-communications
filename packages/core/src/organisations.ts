@@ -47,8 +47,8 @@ import { compareVersions } from './versions.ts';
  * **A profile is data, never code, and none of it is trusted.** Every field comes from whoever wrote the document, so
  * each has a grammar and a bound, an unknown key is an error — anywhere but inside `extensions`, the one door a later
  * release's fields come in by (design 2026-10-19) — and the two free-text fields are neutralised and put on one line
- * wherever they are shown. The client secret is never shown anywhere — not in a preview, an effect, an error, the audit
- * log, a command's output or a tool's result.
+ * wherever they are shown. A client secret — Google's, or the Linear app's — is never shown anywhere: not in a preview,
+ * an effect, an error, the audit log, a command's output or a tool's result.
  */
 
 /** What a profile says it is, in its first key. */
@@ -288,10 +288,252 @@ export interface KnownExtension {
 export type ExtensionRegistry = ReadonlyMap<string, KnownExtension>;
 
 /**
- * The extensions this release knows: none. 0.21.0 ships the mechanism with an empty registry; a later feature adds its
- * entry in the pull request that adds the feature, and tests inject their own.
+ * What looks like a key, in a string (workspaces design §11): Linear's, GitHub's, Notion's and a Slack token's prefix
+ * anywhere in it, as words run into them, and `sk-` and a bare `xox` only where a word starts, as `Risk-team` and `Foxox`
+ * are words. A suggestion is words for a row, never something to connect with.
  */
-export const KNOWN_EXTENSIONS: ExtensionRegistry = new Map<string, KnownExtension>();
+const KEY_SHAPED = /lin_api_|ghp_|github_pat_|ntn_|xox[a-z]-|(?:^|[^a-z0-9])(?:sk-|xox)/iu;
+
+const suggestionText = z
+  .string()
+  .refine((value) => !KEY_SHAPED.test(value), 'a suggestion holds no key: this looks like one, so it was refused');
+
+const suggestsSchema = z.strictObject({
+  linear: z.array(
+    z.strictObject({
+      urlKey: z
+        .string()
+        .regex(/^[a-z0-9-]{1,48}$/, 'a Linear workspace is named by 1–48 lowercase letters, digits or hyphens')
+        .pipe(suggestionText),
+      label: suggestionText,
+      teams: z.array(suggestionText),
+    }),
+  ),
+});
+
+/** What a profile suggests, in a preview's words: each string neutralised and on one line. */
+function suggestsText(value: unknown): string {
+  const parsed = suggestsSchema.safeParse(value);
+  if (!parsed.success) return 'none';
+  const { linear } = parsed.data;
+  if (linear.length === 0) return 'none';
+  const each = ({ urlKey, label, teams }: (typeof linear)[number]): string => {
+    const named = `${shownText(urlKey, 48)} (${shownText(label, 64)})`;
+    return teams.length === 0 ? named : `${named}, teams ${teams.map((team) => shownText(team, 40)).join(', ')}`;
+  };
+  const [only] = linear;
+  // How many first: a line that is cut (`extensionLine`) still says there are more than it shows.
+  return linear.length === 1 && only !== undefined
+    ? `suggests the Linear workspace ${each(only)}`
+    : `suggests ${linear.length} Linear workspaces: ${linear.map(each).join('; ')}`;
+}
+
+/** The Linear workspaces a record suggests, each string safe to show; none for a value this release can't read. */
+export function suggestedLinear(
+  record: OrganisationRecord,
+): readonly { urlKey: string; label: string; teams: readonly string[] }[] {
+  return suggestedLinearOf(record.suggests);
+}
+
+/** The same of a `suggests` value as a profile's file holds it, before anything is recorded. */
+export function suggestedLinearOf(
+  value: unknown,
+): readonly { urlKey: string; label: string; teams: readonly string[] }[] {
+  const parsed = suggestsSchema.safeParse(value);
+  if (!parsed.success) return [];
+  return parsed.data.linear.map(({ urlKey, label, teams }) => ({
+    urlKey: shownText(urlKey, 48),
+    label: shownText(label, 64),
+    teams: teams.map((team) => shownText(team, 40)),
+  }));
+}
+
+/**
+ * `suggests` (workspaces design §11): the Linear workspaces an organisation says it uses, which draw a row on the
+ * workspace's page and connect nothing.
+ *
+ * **Ignorable (X2):** without it every other field means the same, and this Mac is no looser: it is only a suggestion of
+ * what to connect, and connecting takes the person's own key. It is a loosening all the same, shown first, as words a
+ * person may act on; taking it away tightens. By shape it holds no secret: its schema is strict, and a string that looks
+ * like a key refuses the profile.
+ */
+const SUGGESTS: KnownExtension = {
+  name: 'suggests',
+  ignorable: true,
+  schema: suggestsSchema,
+  classify: (_before, after) => (after === undefined ? 'tightens' : 'loosens'),
+  recorded: (record) => record.suggests,
+  apply: (record, value) => {
+    const { suggests: _old, ...rest } = record;
+    return value === undefined ? rest : { ...rest, suggests: value };
+  },
+  describe: suggestsText,
+};
+
+/** A Linear app's client secret, as a profile may carry it: 16–128 letters, digits, `_` or `-`. */
+export const LINEAR_APP_SECRET_PATTERN: RegExp = /^[A-Za-z0-9_-]{16,128}$/;
+
+/** What a Linear app's client secret looks like, the one message any problem with it gets: never the value. */
+const LINEAR_APP_SECRET_WORDS = 'a Linear app’s client secret is 16–128 letters, digits, _ or -, and no key';
+
+/** A Linear app's own fields, which the profile, the record and the private copy all have. */
+const linearAppFields = {
+  /**
+   * Its client id, as Linear's docs leave the format unstated: a word of 16–64 letters, digits, `_` or `-`, so a real id
+   * is never refused — and never something shaped like a key, so a `lin_api_` key can never be put there.
+   */
+  clientId: z
+    .string()
+    .regex(/^[A-Za-z0-9_-]{16,64}$/, 'a Linear app’s client id is 16–64 letters, digits, _ or -')
+    .refine(
+      (value) => !KEY_SHAPED.test(value),
+      'a Linear app’s client id is no key: this looks like one, so it was refused',
+    ),
+  redirectPort: z
+    .number()
+    .int('a Linear app’s port is a whole number from 1024 to 65535')
+    .min(1024, 'a Linear app’s port is from 1024 to 65535')
+    .max(65535, 'a Linear app’s port is from 1024 to 65535'),
+};
+
+/**
+ * The Linear app as a record and the private copy hold it: never its secret, only that the profile carries one, which is
+ * then in the secret store (`linearAppSecretRef`). Absent rather than false when there is none, so a profile without a
+ * secret is recorded exactly as before it could have one.
+ */
+const linearAppRecordSchema = z.strictObject({ ...linearAppFields, hasSecret: z.literal(true).optional() });
+
+/**
+ * The Linear app as a profile writes it: its client secret too, when the organisation gives one, for Linear refuses an
+ * app's approval (`actor=app`) without it (measured 2026-11-26). What this release reads of it is the record's shape:
+ * the secret becomes `hasSecret`, so nothing that compares, records, describes or copies an extension's value ever holds
+ * it. The secret itself is read from the profile only where it is written to the store (`linearAppSecretOf`).
+ */
+const linearAppSchema = z
+  .strictObject({
+    ...linearAppFields,
+    clientSecret: z
+      .string(LINEAR_APP_SECRET_WORDS)
+      .regex(LINEAR_APP_SECRET_PATTERN, LINEAR_APP_SECRET_WORDS)
+      .refine((value) => !KEY_SHAPED.test(value), LINEAR_APP_SECRET_WORDS)
+      .optional(),
+  })
+  .transform(({ clientSecret, ...app }) => (clientSecret === undefined ? app : { ...app, hasSecret: true as const }));
+
+/** The Linear app a profile names, as this release reads it: never its secret, only whether this Mac holds one. */
+export interface LinearApp {
+  clientId: string;
+  redirectPort: number;
+  /** Whether the profile carries the app's client secret, kept in this Mac's secret store. */
+  hasSecret: boolean;
+}
+
+/**
+ * A Linear app in a preview's words: the first eight characters of its client id, its port, and whether its secret
+ * comes with it. Of a record's value; never the secret.
+ */
+function linearAppText(value: unknown): string {
+  const parsed = linearAppRecordSchema.safeParse(value);
+  if (!parsed.success) return 'none';
+  const { clientId, redirectPort, hasSecret } = parsed.data;
+  return `names the Linear app ${clientId.slice(0, 8)}…, port ${redirectPort}${hasSecret === true ? ', with its secret' : ''}`;
+}
+
+/** The Linear app a record names; `null` for none, or for a value this release can't read. */
+export function linearAppOf(record: OrganisationRecord): LinearApp | null {
+  const parsed = linearAppRecordSchema.safeParse(record.linearApp);
+  return parsed.success
+    ? {
+        clientId: parsed.data.clientId,
+        redirectPort: parsed.data.redirectPort,
+        hasSecret: parsed.data.hasSecret === true,
+      }
+    : null;
+}
+
+/**
+ * Where this Mac keeps an organisation's Linear app secret: derived from the organisation, as a Google client's is from
+ * its name, and in a namespace of its own, so no client name can ever be the same reference.
+ */
+export function linearAppSecretRef(organisation: string): string {
+  return `linear-app:${organisation}:secret`;
+}
+
+/**
+ * Whether a value is a Linear app's client secret as a profile may carry one: its shape, and nothing shaped like a key.
+ * The one rule, for the profile, the store and the event service that takes it from the person.
+ */
+export function isLinearAppSecret(value: unknown): value is string {
+  return typeof value === 'string' && LINEAR_APP_SECRET_PATTERN.test(value) && !KEY_SHAPED.test(value);
+}
+
+/**
+ * The client secret a profile's `linear-app` entry carries, when it carries one that its schema takes; never shown,
+ * only written to the store. Undefined for none, or for an entry this release refuses anyway.
+ */
+export function linearAppSecretOf(profile: OrganisationProfile): string | undefined {
+  const entry = profile.extensions?.[LINEAR_APP_NAME];
+  const secret = (entry as { clientSecret?: unknown } | undefined)?.clientSecret;
+  return isLinearAppSecret(secret) ? secret : undefined;
+}
+
+/** The record's own `linear-app` value with whether it has a secret, or none, as a classifier reads it. */
+function linearAppHasSecret(value: unknown): boolean {
+  const parsed = linearAppRecordSchema.safeParse(value);
+  return parsed.success && parsed.data.hasSecret === true;
+}
+
+/** Whether two values name the same app on the same port, whatever is said of its secret. */
+function sameLinearApp(a: unknown, b: unknown): boolean {
+  const left = linearAppRecordSchema.safeParse(a);
+  const right = linearAppRecordSchema.safeParse(b);
+  return (
+    left.success &&
+    right.success &&
+    left.data.clientId === right.data.clientId &&
+    left.data.redirectPort === right.data.redirectPort
+  );
+}
+
+const LINEAR_APP_NAME = 'linear-app';
+
+/**
+ * `linear-app` (design 2026-11-26-linear-app-connect D1): the organisation's Linear app, which each person approves for
+ * their own Linear account in the browser — OAuth with PKCE and a localhost callback on `redirectPort` — and, when the
+ * profile carries it, the app's client secret, which Linear asks for at the exchange and every refresh.
+ *
+ * **Ignorable (X2):** without it every other field means the same, and this Mac is no looser: connecting Linear takes
+ * the person's own key, as it did. It is a loosening all the same — one more way to connect, which the person still
+ * approves in Linear — shown first; taking it away tightens, and so does taking its secret away, which only stops what
+ * the app could do. The secret goes to this Mac's secret store as Google's does, and never into the record, the private
+ * copy, a preview, `org show` or any result: the value this release reads (`linearAppSchema`) says only that there is
+ * one. A client id or secret shaped like a key refuses the profile. The profile's key is `linear-app`, as the extension
+ * grammar (X1) allows no capitals; the record and `org show` call it `linearApp`.
+ */
+const LINEAR_APP: KnownExtension = {
+  name: LINEAR_APP_NAME,
+  ignorable: true,
+  schema: linearAppSchema,
+  classify: (before, after) =>
+    after === undefined || (sameLinearApp(before, after) && linearAppHasSecret(before) && !linearAppHasSecret(after))
+      ? 'tightens'
+      : 'loosens',
+  recorded: (record) => record.linearApp,
+  apply: (record, value) => {
+    const { linearApp: _old, ...rest } = record;
+    return value === undefined ? rest : { ...rest, linearApp: value };
+  },
+  describe: linearAppText,
+};
+
+/**
+ * The extensions this release knows. 0.21.0 shipped the mechanism with an empty registry; a feature adds its entry in
+ * the pull request that adds it, and tests inject their own.
+ */
+export const KNOWN_EXTENSIONS: ExtensionRegistry = new Map<string, KnownExtension>([
+  [LINEAR_APP.name, LINEAR_APP],
+  [SUGGESTS.name, SUGGESTS],
+]);
 
 /** Why an entry is not applied here: a later release has it, this one should and does not, or it waits for `org update`. */
 export type IgnoredReason = 'needs-newer' | 'unknown' | 'pending';
@@ -348,13 +590,14 @@ export function sinceReason(since: string, running: string = VERSION): 'needs-ne
 export function profileExtensions(
   profile: OrganisationProfile,
   registry: ExtensionRegistry = KNOWN_EXTENSIONS,
+  digests: Readonly<Record<string, string>> = {},
 ): ExtensionVerdict {
   const verdict: ExtensionVerdict = { understood: [], ignored: [], refused: [] };
   const entries = profile.extensions ?? {};
   for (const name of Object.keys(entries).sort()) {
     const entry = entries[name] as ProfileExtension;
     const known = registry.get(name);
-    const sha256 = extensionSha256(entry);
+    const sha256 = (Object.hasOwn(digests, name) ? digests[name] : undefined) ?? extensionSha256(entry);
     if (known === undefined) {
       const item = { name, since: entry.since, reason: sinceReason(entry.since) };
       if (entry.required) verdict.refused.push(item);
@@ -500,6 +743,9 @@ function issuesText(issues: readonly z.core.$ZodIssue[], has: string): string {
       if (issue.path.join('.') === 'gmail.clientSecret') {
         return `${where}: the client secret is 1–256 printable ASCII characters`;
       }
+      if (issue.path.join('.') === `extensions.${LINEAR_APP_NAME}.clientSecret`) {
+        return `${where}: ${LINEAR_APP_SECRET_WORDS}`;
+      }
       return `${where}: ${issue.message}`;
     })
     .join('; ');
@@ -643,6 +889,13 @@ export interface ProfileFile {
   updates?: UpdatesFile | undefined;
   /** The organisation's agent app, from the file beside the profile (`agentAppPathFor`); absent when there is none. */
   agentApp?: AgentAppFile | undefined;
+  /**
+   * Read from the private copy (WS37), and why the file couldn't be: nothing a copy says applies at once, and an update
+   * asks. The words are a person's, as in `the file isn't there any more`.
+   */
+  fromCopy?: string | undefined;
+  /** From the copy: the digest each extension whose values it left out had in the file (`profileExtensions`). */
+  extensionDigests?: Readonly<Record<string, string>> | undefined;
 }
 
 /**
@@ -653,7 +906,7 @@ export interface ProfileFile {
  * nothing for a file beside it (`readSideFile`) when it is not there, and a refusal when it is there and cannot be
  * opened.
  */
-async function readBounded(
+export async function readBounded(
   path: string,
   what: { unopened: (error: unknown) => null; noun: string; size: string },
 ): Promise<Buffer | null> {
@@ -720,6 +973,16 @@ export function profileTarget(path: string): string {
   });
 }
 
+const isGone = (error: unknown): boolean => {
+  const { code } = error as NodeJS.ErrnoException;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+};
+
+/** Of a read refused as `NOT_FOUND`: that the file isn't there, rather than that it is, and can't be read. */
+export function fileIsGone(error: CommsError): boolean {
+  return error.cause === undefined ? true : isGone(error.cause);
+}
+
 /**
  * Reads a profile from an absolute path (`readBounded`), and each file the organisation keeps beside it when there is
  * one: its update caps (`updatesPathFor`) and its agent app (`agentAppPathFor`). Each is bound by the SHA-256 of its
@@ -732,10 +995,18 @@ export function profileTarget(path: string): string {
 export async function readProfileFile(path: string): Promise<ProfileFile> {
   const target = profileTarget(path);
   const bytes = (await readBounded(target, {
-    unopened: () => {
-      throw new CommsError('NOT_FOUND', `no profile file at ${shownPath(path)}`, {
-        hint: 'Pass the path of your organisation’s .agentcomms.json file — after `git pull` in its repository, if it came from one.',
-      });
+    unopened: (error) => {
+      const gone = isGone(error);
+      throw new CommsError(
+        'NOT_FOUND',
+        gone ? `no profile file at ${shownPath(path)}` : `the profile at ${shownPath(path)} could not be opened`,
+        {
+          hint: gone
+            ? 'Pass the path of your organisation’s .agentcomms.json file — after `git pull` in its repository, if it came from one.'
+            : 'It is there, and this user can’t read it. Check who may read it, or give another copy of the file.',
+          cause: error,
+        },
+      );
     },
     noun: 'the profile',
     size: 'a profile',
@@ -888,7 +1159,7 @@ const agentAppSchema = z.strictObject({
 });
 
 /** The agent app's file, held to the profile's organisation and to its own Slack workspace. */
-async function readAgentAppFile(path: string, profile: OrganisationProfile): Promise<AgentAppFile | undefined> {
+export async function readAgentAppFile(path: string, profile: OrganisationProfile): Promise<AgentAppFile | undefined> {
   const read = await readSideFile(path, profile, {
     noun: 'the agent app file',
     size: 'an agent app file',
@@ -1661,7 +1932,7 @@ const updatesSchema = z.strictObject({
 });
 
 /** The updates file, held to the profile's organisation (`readSideFile`). */
-async function readUpdatesFile(path: string, profile: OrganisationProfile): Promise<UpdatesFile | undefined> {
+export async function readUpdatesFile(path: string, profile: OrganisationProfile): Promise<UpdatesFile | undefined> {
   const read = await readSideFile(path, profile, {
     noun: 'the updates file',
     size: 'an updates file',

@@ -148,8 +148,8 @@ interface Loosening {
   words: readonly string[];
   /** What the configuration says once the change is applied. */
   applied: (config: Config) => void;
-  /** The same command, the other way: it only takes away, and applies at once. */
-  tightening?: { words: readonly string[]; applied: (config: Config) => void };
+  /** The same command, the other way: it only takes away, and applies at once — from `config` when it has one. */
+  tightening?: { config?: Record<string, unknown>; words: readonly string[]; applied: (config: Config) => void };
 }
 
 const label = (config: Config) => agentLabelOf(config);
@@ -220,6 +220,30 @@ const LOOSENINGS: readonly Loosening[] = [
       // From labelled, as the loosening above left it in another machine: back to the app applies at once.
       words: ['label', 'style', 'acme/slack', 'app'],
       applied: (config) => assert.notEqual(label(config)?.slackStyles?.[slack.id], 'labelled'),
+    },
+  },
+  {
+    // L7 (2026-11-16): the label's icon taken away waits; one added where there was none applies at once.
+    title: 'label --icon',
+    config: { agentLabel: { icon: '🤖' } },
+    words: ['label', '--icon', 'none'],
+    applied: (config) => assert.equal(label(config)?.icon, undefined),
+    tightening: {
+      config: {},
+      words: ['label', '--icon', '🤖'],
+      applied: (config) => assert.equal(label(config)?.icon, '🤖'),
+    },
+  },
+  {
+    // L9 (2026-11-17): a part of the label switched off on one account waits; on again, it applies at once. The name
+    // once (`--repeat-name`, L8) is the name's switch now, and applies at once either way, so it is not one of these.
+    title: 'label show',
+    words: ['label', 'show', 'word', 'off', '--account', 'acme/slack'],
+    applied: (config) => assert.deepEqual(label(config)?.accounts, { [slack.id]: { word: { on: false } } }),
+    tightening: {
+      config: { agentLabel: { accounts: { [slack.id]: { word: { on: false } } } } },
+      words: ['label', 'show', 'word', 'on', '--account', 'acme/slack'],
+      applied: (config) => assert.deepEqual(label(config)?.accounts, { [slack.id]: { word: { on: true } } }),
     },
   },
   {
@@ -334,9 +358,10 @@ for (const loosening of LOOSENINGS.filter((one) => one.tightening !== undefined)
   test(`${loosening.title}: a tightening applies at once, and the app's approval is refused for it, approving nothing`, async () => {
     // label style's tightening starts from labelled: what its loosening leaves.
     const m = machine(
-      loosening.title === 'label style'
-        ? { agentLabel: { slackStyles: { [slack.id]: 'labelled' } } }
-        : loosening.config,
+      tightening.config ??
+        (loosening.title === 'label style'
+          ? { agentLabel: { slackStyles: { [slack.id]: 'labelled' } } }
+          : loosening.config),
     );
     const before = JSON.stringify(await m.core.config.load());
     // An approval waiting for something else, which an app call for the tightening must leave as it is.
@@ -365,21 +390,82 @@ for (const loosening of LOOSENINGS.filter((one) => one.tightening !== undefined)
   });
 }
 
+test('keeping activity longer is approved in the app; keeping it shorter applies at once; recording takes no approval', async () => {
+  // Screens rework §9: Settings → Search's How long, which core's `activity retention` keeps.
+  const m = machine();
+  const shorter = await m.run(['activity', 'retention', '7']);
+  assert.equal(shorter.code, 0, shorter.stdout);
+  const approvalId = await prepare(m, ['activity', 'retention', '90']);
+  const refused = await m.run(['activity', 'retention', '90', '--app-approval', approvalId], { origin: UNATTESTED });
+  assert.equal(refused.code, 10, refused.stdout);
+  assert.equal(envelope(refused).error?.details?.reason, 'ORIGIN_UNATTESTED');
+  const agent = await m.run(['activity', 'retention', '90', '--app-approval', approvalId], {
+    origin: ATTESTED,
+    extra: { CLAUDECODE: '1' },
+  });
+  assert.equal(agent.code, 10, agent.stdout);
+  const kept = await m.run(['activity', 'retention', '90', '--app-approval', approvalId], { origin: ATTESTED });
+  assert.equal(kept.code, 0, kept.stdout + kept.stderr);
+  assert.deepEqual(await standing(m.core, approvalId), { state: 'used', via: 'app' });
+  const record = await m.run(['activity', 'record', 'off', '--app-approval', approvalId], { origin: ATTESTED });
+  assert.equal(record.code, 64, record.stdout);
+});
+
+test('an account in no workspace is moved into one by the app’s approval, only from the attested app', async () => {
+  // Screens rework §4: Workspaces → Not in a workspace → Move to…, approved on the J2 card.
+  const m = machine({
+    version: 1,
+    inboxes: { jo: inbox },
+    accounts: {},
+    tenants: { acme: { label: 'Acme', createdAt: CREATED } },
+  });
+  const approvalId = await prepare(m, ['workspace', 'move', 'jo', 'acme']);
+  const refused = await m.run(['workspace', 'move', 'jo', 'acme', '--app-approval', approvalId], {
+    origin: UNATTESTED,
+  });
+  assert.equal(refused.code, 10, refused.stdout);
+  assert.equal(envelope(refused).error?.details?.reason, 'ORIGIN_UNATTESTED');
+  const agent = await m.run(['workspace', 'move', 'jo', 'acme', '--app-approval', approvalId], {
+    origin: ATTESTED,
+    extra: { CLAUDECODE: '1' },
+  });
+  assert.equal(agent.code, 10, agent.stdout);
+  // Another workspace than the one prepared is not what was approved: it voids the approval, and moves nothing.
+  const other = await m.run(['workspace', 'move', 'jo', 'personal', '--app-approval', approvalId], {
+    origin: ATTESTED,
+  });
+  assert.equal(envelope(other).error?.code, 'APPROVAL_VOID', other.stdout);
+  assert.equal((await m.core.config.load()).inboxes?.jo?.tenant, undefined);
+  const again = await prepare(m, ['workspace', 'move', 'jo', 'acme']);
+  const moved = await m.run(['workspace', 'move', 'jo', 'acme', '--app-approval', again], { origin: ATTESTED });
+  assert.equal(moved.code, 0, moved.stdout + moved.stderr);
+  assert.deepEqual(await standing(m.core, again), { state: 'used', via: 'app' });
+  assert.equal((await m.core.config.load()).inboxes?.jo?.tenant, 'acme');
+  const lines = await auditOf(m.core, 'tenant.move');
+  assert.deepEqual(
+    lines.map((line) => [line.reason, line.surface]),
+    [['jo → acme', 'app']],
+  );
+});
+
 test('--app-approval is refused on every command the app does not approve with it, and on a report', async () => {
   const m = machine();
   const id = 'ap_0123456789ABCDEFGHJKMNPQRS';
   for (const words of [
     ['label'],
+    ['label', '--account', 'acme/slack'],
     ['behaviour'],
     ['policy', 'chat'],
     ['attach', 'roots', 'add', '/example/home/folder'],
     ['standing', 'off'],
     ['update', '--check'],
     ['update', '--status'],
-    ['update', '--rollback'],
-    ['update', '--level', 'never'],
+    // From 0.37.0 `--rollback`, `--level` and `--background-job` take it (screens rework §9); these still take none.
     ['update', '--pause', '7'],
+    ['update', '--resume'],
     ['mcp', 'prune'],
+    ['workspace', 'show', 'acme'],
+    ['workspace', 'adopt'],
   ]) {
     const run = await m.run([...words, '--app-approval', id], { origin: ATTESTED });
     assert.equal(run.code, 64, `${words.join(' ')}: ${run.stdout}`);

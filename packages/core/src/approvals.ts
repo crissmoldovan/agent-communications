@@ -51,7 +51,7 @@ import {
   type StoredApproval,
   stateOf,
 } from './approval-stored.ts';
-import { CLOCK_ANOMALY } from './approval-validate.ts';
+import { bodyExcerptOf, CLOCK_ANOMALY } from './approval-validate.ts';
 import { AuditLog } from './audit.ts';
 import { accountChannels } from './channel-words.ts';
 import {
@@ -413,9 +413,11 @@ export interface ApprovalRecord {
   /**
    * Where a person approved, or answered: the terminal, or a trusted client's form. Absent on a chat-route claim.
    * `standing` on a standing approval's child, and on nothing else: the person approved it in advance, at a terminal.
-   * `app` on a change, and on no other kind: the person approved it in the desktop app (`--app-approval`: `mcp install`
-   * from 0.32.0; `label`, `behaviour allow|clear` and `update` from 0.34.0), the way judge setup's disclosures are
-   * approved there.
+   * `app` on a change: the person approved it in the desktop app (`--app-approval`: `mcp install` from 0.32.0; `label`,
+   * `behaviour allow|clear` and `update` from 0.34.0), the way judge setup's disclosures are approved there. From 0.37.0
+   * (screens rework §8, DA18) also on a send and a download's answer an agent prepared: the person read its preview
+   * again in the app and typed its code there, or chose where its files go, in a process the app itself started (macOS,
+   * `desktopAppOrigin`).
    */
   approvedVia?: ApprovalChannel | 'standing' | 'app' | undefined;
   /** A send's or a change's approval: when, and the binding the person approved, which must still be the record's. */
@@ -487,6 +489,55 @@ export interface ApprovalRecord {
    * everything prepared outside a connection, and on every record an earlier release wrote.
    */
   preparedBy?: string | undefined;
+  /**
+   * On a send raised by `other-workspace` (design 2026-11-06-workspaces WS36): the preflight's line, kept with its flag so
+   * every surface that shows the send says it, the person's terminal and the app included, where no session is asked.
+   * Workspace words and an account's name: never a sender's. Not bound, as `preparedBy` is not: the flag and the route
+   * decide, this only says why, and a release with no such field reads the record unchanged. Read only as such a line:
+   * anything else makes the record corrupt.
+   */
+  otherWorkspaceLine?: string | undefined;
+  /**
+   * On a send raised by `other-workspace` (WS36, board `SendPreflight`'s "What it says"): the start of what it says,
+   * as `bodyExcerptOf` cuts it, so the app's Approvals can show what crosses beside the line. A sender may be quoted in
+   * it, so it is shown only inside the untrusted-content envelope. Not bound, as the line is not: the claim checks the
+   * message itself, and the person's terminal shows it whole. Read only as such an excerpt: anything else makes the
+   * record corrupt.
+   */
+  bodyExcerpt?: string | undefined;
+  /**
+   * The session that prepared this send (security review F10), for the claim to tell it from any other: its Claude Code
+   * session id, and its key when that is an agent window's. Absent on one the person prepared, on one prepared by a caller
+   * with neither, and on every record an earlier release wrote. Never shown. Not bound: all it decides is whether a claim
+   * that is refused anyway also voids the approval. Read only as such an id: anything else makes the record corrupt.
+   */
+  preparedSessionId?: string | undefined;
+  preparedSessionKey?: string | undefined;
+}
+
+/** What a send says, as its record keeps it: an excerpt, and only on a send the preflight raised (WS36); or none. */
+function excerptBeside(input: CreateApprovalInput): { bodyExcerpt?: string } {
+  const excerpt = input.otherWorkspaceLine === undefined ? undefined : bodyExcerptOf(input.body);
+  return excerpt === undefined ? {} : { bodyExcerpt: excerpt };
+}
+
+/**
+ * The states in which nothing can be sent with an approval any more: what its send said is no longer kept, nor shown
+ * (WS36; the security review of feat/0.37-left2, finding 1). A failed or unknown send keeps it, for the person to see
+ * what may or may not have gone.
+ */
+export const EXCERPT_SPENT_STATES: readonly ApprovalState[] = Object.freeze(['revoked', 'expired', 'used']);
+
+/** Whether an approval in `state` is spent, as `EXCERPT_SPENT_STATES` says: its excerpt is dropped and never shown. */
+export function excerptSpent(state: string): boolean {
+  return (EXCERPT_SPENT_STATES as readonly string[]).includes(state);
+}
+
+/** `record` without the start of what its send said, once it is spent (`excerptSpent`); otherwise itself, unchanged. */
+function withoutSpentExcerpt<T extends ApprovalRecord | LegacyApprovalRecord>(record: T): T {
+  if (!('bodyExcerpt' in record) || !excerptSpent(record.state)) return record;
+  const { bodyExcerpt: _dropped, ...kept } = record;
+  return kept as T;
 }
 
 /** The connection a record made in this process is prepared through, as the record keeps it: `{ preparedBy }`, or none. */
@@ -546,6 +597,16 @@ export interface CreateApprovalInput {
   requiredPolicy: SendPolicy;
   riskFlags: string[];
   expect: Expectation;
+  /** The preflight's line, on a send raised by `other-workspace` (WS36). */
+  otherWorkspaceLine?: string | undefined;
+  /**
+   * What the send says, as its preview shows it: kept, cut to an excerpt, only beside `otherWorkspaceLine`, and
+   * dropped on any other send.
+   */
+  body?: string | undefined;
+  /** Who prepared it (security review F10), as `preparedSessionOf` gives it. */
+  preparedSessionId?: string | undefined;
+  preparedSessionKey?: string | undefined;
 }
 
 export interface CreateChangeApprovalInput {
@@ -953,8 +1014,10 @@ export class ApprovalStore {
     return decodeStored(approvalId, text, config, this.#now());
   }
 
+  /** Writes `record` whole — less what its send said once it is spent (`withoutSpentExcerpt`), on every path. */
   async #write(record: ApprovalRecord | LegacyApprovalRecord): Promise<void> {
-    await writeFileAtomic(this.#path(record.approvalId), `${JSON.stringify(record, null, 2)}\n`);
+    const kept = withoutSpentExcerpt(record);
+    await writeFileAtomic(this.#path(kept.approvalId), `${JSON.stringify(kept, null, 2)}\n`);
   }
 
   /**
@@ -978,7 +1041,12 @@ export class ApprovalStore {
     if (record.state === 'pending' || record.state === 'approved') {
       const approvedAt = record.state === 'approved' ? record.approvedAt : undefined;
       if (now < Date.parse(record.createdAt) || (approvedAt !== undefined && now < Date.parse(approvedAt))) {
-        return { ...record, state: 'expired', reason: CLOCK_ANOMALY, expiredAt: observed.toISOString() };
+        return withoutSpentExcerpt({
+          ...record,
+          state: 'expired',
+          reason: CLOCK_ANOMALY,
+          expiredAt: observed.toISOString(),
+        });
       }
       let deadline =
         record.state === 'approved' && record.kind !== 'download' && record.usableUntil !== undefined
@@ -996,7 +1064,12 @@ export class ApprovalStore {
         if (narrowed < Date.parse(deadline)) deadline = new Date(narrowed).toISOString();
       }
       if (now >= Date.parse(deadline)) {
-        return { ...record, state: 'expired', reason: 'the approval window passed', expiredAt: deadline };
+        return withoutSpentExcerpt({
+          ...record,
+          state: 'expired',
+          reason: 'the approval window passed',
+          expiredAt: deadline,
+        });
       }
       return record;
     }
@@ -1088,6 +1161,10 @@ export class ApprovalStore {
       expiresAt: new Date(now.getTime() + pendingMs).toISOString(),
       updatedAt: now.toISOString(),
       ...preparedByThisProcess(),
+      ...(input.otherWorkspaceLine === undefined ? {} : { otherWorkspaceLine: input.otherWorkspaceLine }),
+      ...excerptBeside(input),
+      ...(input.preparedSessionId === undefined ? {} : { preparedSessionId: input.preparedSessionId }),
+      ...(input.preparedSessionKey === undefined ? {} : { preparedSessionKey: input.preparedSessionKey }),
     });
     await this.#write(record);
     return record;
@@ -1174,13 +1251,16 @@ export class ApprovalStore {
         throw notTheClaim(approvalId);
       }
       const stored = found.record;
-      const current = outcome.revokes && action !== 'inspect' && action !== 'wait' ? outcome.record : derived.record;
+      const current = withoutSpentExcerpt(
+        outcome.revokes && action !== 'inspect' && action !== 'wait' ? outcome.record : derived.record,
+      );
       if (current.state !== stored.state) await this.#write({ ...current, updatedAt: this.#now().toISOString() });
       const objectOf = (record: ApprovalRecord) => approvalObjectOf(record, live, this.#now());
       let next: ApprovalRecord;
       try {
         await options.before?.(current, outcome);
-        next = decide(current, outcome, live);
+        // Spent, it keeps nothing of what its send said: returned as it is written.
+        next = withoutSpentExcerpt(decide(current, outcome, live));
       } catch (error) {
         throw withApproval(error, objectOf(current));
       }
@@ -1486,12 +1566,17 @@ export class ApprovalStore {
         'nothing was disclosed: a standing disclosure approval is only accepted on the trusted terminal or app route',
       );
     }
-    // The desktop app approves a change and nothing else (0.32.0): a send, a standing approval or a download it shows
-    // is approved at a terminal or in a trusted form, as before. Refused before the record is touched.
-    if (via === 'app' && kind !== 'change') {
-      throw new CommsError('APPROVAL_REQUIRED', 'nothing was approved: only a change is approved in the desktop app', {
-        details: { approvalId, kind },
-      });
+    /*
+     * The desktop app approves a change (0.32.0) and, from 0.37.0, a send an agent prepared and a standing approval,
+     * each with its code typed there (screens rework §8, DA18); the caller has checked that the app itself started it.
+     * Nothing else is approved in the app here. Refused before the record is touched.
+     */
+    if (via === 'app' && kind !== 'change' && kind !== 'send' && kind !== 'standing') {
+      throw new CommsError(
+        'APPROVAL_REQUIRED',
+        'nothing was approved: only a change, a send or a standing approval is approved in the desktop app',
+        { details: { approvalId, kind } },
+      );
     }
     let failure: Failure | null = null;
     const done = await this.#transition(
@@ -1515,14 +1600,14 @@ export class ApprovalStore {
         }
         /*
          * A standing approval lets acts happen with nobody asked (design 2026-10-19-standing-approvals, S8): it is
-         * approved with the code typed at a terminal and nothing else, whatever the change policy — never a client's
-         * form. Voided here, before any other evidence could be written.
+         * approved with its code typed at a terminal or, from 0.37.0, in the desktop app on a Mac (DA18), and nothing
+         * else, whatever the change policy — never a client's form. Voided here, before any other evidence is written.
          */
-        if (kind === 'standing' && via !== 'terminal') {
+        if (kind === 'standing' && via !== 'terminal' && via !== 'app') {
           failure = {
             code: 'APPROVAL_VOID',
             reason:
-              'a standing approval is approved only with its code at a terminal, and this was not approved at a terminal',
+              'a standing approval is approved only with its code, at a terminal or in the app, and this was not approved at a terminal or in the app',
           };
           return { ...current, state: 'revoked', reason: failure.reason, revokedAt: at.toISOString() };
         }
@@ -2055,8 +2140,9 @@ export class ApprovalStore {
     const unbound =
       standing.state !== 'approved'
         ? 'the standing approval is not in force'
-        : standing.approvedVia !== 'terminal' || standing.approvedBindingDigest !== standing.bindingDigest
-          ? 'the standing approval was not approved at a terminal'
+        : (standing.approvedVia !== 'terminal' && standing.approvedVia !== 'app') ||
+            standing.approvedBindingDigest !== standing.bindingDigest
+          ? 'the standing approval was not approved with its code at a terminal or in the app'
           : standing.standingEpoch !== input.standingEpoch || standing.sendEpoch !== input.sendEpoch
             ? 'the use is not bound to the epochs its standing approval was made under'
             : standing.inboxSub !== input.inboxSub
@@ -2219,7 +2305,8 @@ export class ApprovalStore {
    */
   async answerDownload(
     approvalId: string,
-    via: ApprovalChannel,
+    // `app`: the person chose in the desktop app, in a process it started (0.37.0, DA18).
+    via: ApprovalChannel | 'app',
     answer: RecordedSaveAnswer,
     _platform: NodeJS.Platform = process.platform,
   ): Promise<ApprovalRecord & { download: DownloadBinding }> {
@@ -2392,6 +2479,36 @@ export class ApprovalStore {
   }
 
   /**
+   * Every pending or approved record of every kind — send, change, download, standing, disclosure — marked expired now,
+   * under its own lock, as `revoke` voids one: what a settings repair does (design 2026-11-20-backups-before-updates §4),
+   * so no approval made before it can be claimed whatever the configuration it put back says. A record from an earlier
+   * release is retired in its own shape (`revokeLegacy`); a corrupt or unreadable one can be claimed by nobody and is
+   * left as it is. Returns how many it voided.
+   */
+  async expireOutstanding(reason: string): Promise<number> {
+    let voided = 0;
+    for (const stored of await this.list({ states: ['pending', 'approved'] })) {
+      try {
+        if (stored.form === 'legacy') {
+          await this.revokeLegacy(stored.record.approvalId, reason);
+          voided += 1;
+          continue;
+        }
+        if (stored.form !== 'v2') continue;
+        const { record } = await this.#transition(stored.record.approvalId, {}, 'revoke', (current) =>
+          current.state === 'pending' || current.state === 'approved'
+            ? { ...current, state: 'expired', reason, expiredAt: this.#now().toISOString(), challengeHash: undefined }
+            : current,
+        );
+        if (record.state === 'expired') voided += 1;
+      } catch {
+        // Finished, or gone, between the list and its lock: there is nothing left to void.
+      }
+    }
+    return voided;
+  }
+
+  /**
    * Retires a record from an earlier release (version 1) in that release's own shape, so a process still running it
    * can no longer claim the record — and nothing more.
    *
@@ -2434,6 +2551,9 @@ export class ApprovalStore {
    * boundary, a stale send's `unknown` — never a revocation: an owner removed or a stale epoch is shown as revoked, and
    * written by the next action.
    *
+   * A finished record is the exception (`#finishedLook`): read as `get` reads one, without its lock, since nothing can
+   * change it any more and a look at it writes nothing.
+   *
    * `inboxId` keeps the records whose owner is that id (`ownerOf`), so one whose owner cannot be trusted never matches;
    * `states` keeps those whose classified state is listed — a stored state, `corrupt`, and for a download's answered
    * question its stored `approved` or `used`.
@@ -2451,27 +2571,33 @@ export class ApprovalStore {
       throw error;
     }
     const config = await this.#config();
+    // What taking a record's lock did to the folder — kept owner-only — done once, now that finished records take none.
+    if (names.length > 0) await ensurePrivateDir(this.directory);
     const found: Array<{ stored: StoredApproval; outcome: ApprovalOutcome }> = [];
     for (const name of names) {
       const approvalId = name.slice(0, -5);
-      const seen = await withFileLock(`${this.#path(approvalId)}.lock`, async () => {
-        const read = await this.#read(approvalId, config);
-        // Gone between the listing and the read: there is nothing to show.
-        if (read === null) return null;
-        const derived = this.#derived(read);
-        if (read.form === 'v2' && derived.form === 'v2' && derived.record.state !== read.record.state) {
-          await this.#write({ ...derived.record, updatedAt: this.#now().toISOString() });
-        }
-        const live = config === null || derived.form !== 'v2' ? null : liveGateOf(config, derived.record);
-        const outcome = approvalOutcome(derived, { action: 'inspect', live, now: this.#now() });
-        // The one revocation a look writes down: what a loosening could otherwise take back (`writtenAtALook`).
-        if (writtenAtALook(outcome) && outcome.record !== null) {
-          const ended = { ...outcome.record, updatedAt: this.#now().toISOString() };
-          await this.#write(ended);
-          return { stored: { form: 'v2' as const, record: ended }, outcome };
-        }
-        return { stored: derived, outcome };
-      });
+      const finished = await this.#finishedLook(approvalId, config);
+      if (finished === 'gone') continue;
+      const seen =
+        finished ??
+        (await withFileLock(`${this.#path(approvalId)}.lock`, async () => {
+          const read = await this.#read(approvalId, config);
+          // Gone between the listing and the read: there is nothing to show.
+          if (read === null) return null;
+          const derived = this.#derived(read);
+          if (read.form === 'v2' && derived.form === 'v2' && derived.record.state !== read.record.state) {
+            await this.#write({ ...derived.record, updatedAt: this.#now().toISOString() });
+          }
+          const live = config === null || derived.form !== 'v2' ? null : liveGateOf(config, derived.record);
+          const outcome = approvalOutcome(derived, { action: 'inspect', live, now: this.#now() });
+          // The one revocation a look writes down: what a loosening could otherwise take back (`writtenAtALook`).
+          if (writtenAtALook(outcome) && outcome.record !== null) {
+            const ended = withoutSpentExcerpt({ ...outcome.record, updatedAt: this.#now().toISOString() });
+            await this.#write(ended);
+            return { stored: { form: 'v2' as const, record: ended }, outcome };
+          }
+          return { stored: derived, outcome };
+        }));
       if (seen === null) continue;
       if (filter.inboxId !== undefined && filter.inboxId !== '' && ownerOf(seen.stored) !== filter.inboxId) continue;
       const shown = seen.outcome.state === 'answered' ? stateOf(seen.stored) : seen.outcome.state;
@@ -2479,6 +2605,38 @@ export class ApprovalStore {
       found.push(seen);
     }
     return found.sort((a, b) => byCreation(a.stored, b.stored));
+  }
+
+  /**
+   * A list's look at a finished record — used, failed, revoked or expired — without its lock: what that look would see
+   * under it, `'gone'` when the file went between the listing and the read, or `undefined` for every other record, which
+   * is looked at under its lock.
+   *
+   * Nothing moves a record out of those states, and a look at one derives nothing and writes nothing; every write is an
+   * atomic rename (`#write`), so a read without the lock sees one whole record, as `get` does. Taking each one's lock —
+   * create, write, read back and remove a file — was most of what a list did: a list reads every record of the last
+   * ninety days, nearly all of them finished, and two lists at once (the app asks for approvals and for standing
+   * approvals together) waited on each other at every record. Anything else — an active record, one that is not a
+   * version-2 record, one whose look would write, a read that fails — goes under the lock as before.
+   */
+  async #finishedLook(
+    approvalId: string,
+    config: Config | null,
+  ): Promise<{ stored: StoredApproval; outcome: ApprovalOutcome } | 'gone' | undefined> {
+    let read: StoredApproval | null;
+    try {
+      read = await this.#read(approvalId, config);
+    } catch {
+      return undefined;
+    }
+    if (read === null) return 'gone';
+    if (read.form !== 'v2' || !FINISHED_STATES.has(read.record.state)) return undefined;
+    const derived = this.#derived(read);
+    if (derived.form !== 'v2' || derived.record.state !== read.record.state) return undefined;
+    const live = config === null ? null : liveGateOf(config, derived.record);
+    const outcome = approvalOutcome(derived, { action: 'inspect', live, now: this.#now() });
+    if (writtenAtALook(outcome)) return undefined;
+    return { stored: derived, outcome };
   }
 
   /**
@@ -2523,6 +2681,12 @@ function requireEpochs(sendEpoch: number, standingEpoch: number): void {
     }
   }
 }
+
+/**
+ * The states no transition leaves: a send finishes `used` or `failed` from `sending` or `unknown`, and a revoke leaves
+ * any record that is not pending or approved as it is. `unknown` is not one of them — its claim may still finish it.
+ */
+const FINISHED_STATES: ReadonlySet<ApprovalState> = new Set<ApprovalState>(['used', 'failed', 'revoked', 'expired']);
 
 /** Oldest first; a record that cannot be read has no time to be ordered by, and follows, by id. */
 function byCreation(a: StoredApproval, b: StoredApproval): number {

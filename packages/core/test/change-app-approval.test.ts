@@ -286,6 +286,32 @@ test('on macOS a process the app did not start cannot approve in the app: refuse
   assert.equal(await policyNow(core), 'never');
 });
 
+test('an app approval whose check ran out of time is said as a busy Mac, not as a stranger, and approves nothing', async () => {
+  // 2026-11-02: codesign took 20 to 27 seconds on a Mac short of memory; one that runs out of time said neither yes nor
+  // no, so it is refused as something to try again, never as a process the app did not start.
+  const { core } = coreWith('never');
+  const change = setSendPolicy(core, 'chat');
+  const approvalId = await prepared(core, change);
+  await assert.rejects(
+    gatedChangeAtTerminal(core, change, {
+      ...APP,
+      appOrigin: async () => ({ ok: false, reason: 'check-timed-out' }),
+      appApproval: approvalId,
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof CommsError);
+      assert.equal(error.code, 'TRANSIENT');
+      assert.equal((error.details as { reason?: string }).reason, 'check-timed-out');
+      assert.match(error.message, /too busy to check in time that the Agent Comms app started this/u);
+      assert.doesNotMatch(error.message, /only|not started by it/u);
+      assert.equal(error.hint, 'Try again in a moment.');
+      return true;
+    },
+  );
+  assert.deepEqual(await standing(core), { state: 'pending', via: undefined });
+  assert.equal(await policyNow(core), 'never');
+});
+
 test('the local test build approves only as itself: its audit line says desktop-app (test build), never desktop-app', async () => {
   const { core } = coreWith('never');
   const change = setSendPolicy(core, 'chat');
@@ -480,10 +506,16 @@ test('review regression: anything that throws once the code is being answered re
   assert.equal((await standing(core)).state, 'revoked');
 });
 
-test('only a change is approved through the app channel: a send is not', async () => {
+test('the app channel approves a change, and from 0.37.0 a send (DA18): a download is answered, never approved, there', async () => {
   const { core } = coreWith('never');
   await assert.rejects(
-    core.approvals.approve('ap_0123456789ABCDEFGHJKMNPQRS', 'app', { draftMessageId: 'x', contentDigest: 'x' }, 'x'),
+    core.approvals.approve(
+      'ap_0123456789ABCDEFGHJKMNPQRS',
+      'app',
+      { draftMessageId: 'x', contentDigest: 'x' },
+      'x',
+      'download',
+    ),
     (error: unknown) => error instanceof CommsError && error.code === 'APPROVAL_REQUIRED',
   );
 });

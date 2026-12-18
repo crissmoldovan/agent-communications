@@ -81,6 +81,7 @@ test('status reads level, pause, last check, latest and running from local files
     security: LATEST,
     lastError: 'the registry did not answer in time',
     job: NO_JOB,
+    backups: { latest: null, lastFailure: null, timeMachine: null },
   });
 
   // A pause that has ended holds nothing, and says so.
@@ -101,6 +102,7 @@ test('status reads level, pause, last check, latest and running from local files
     security: null,
     lastError: null,
     job: NO_JOB,
+    backups: { latest: null, lastFailure: null, timeMachine: null },
   });
 });
 

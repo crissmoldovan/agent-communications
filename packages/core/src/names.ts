@@ -14,7 +14,8 @@ import {
   RESERVED_ALIASES,
 } from './config.ts';
 import { CommsError } from './errors.ts';
-import { nameShapeProblem } from './name-grammar.ts';
+import { nameShapeProblem, parseName, RESERVED_WORKSPACE_WORD } from './name-grammar.ts';
+import { tenantOfEntry } from './tenants.ts';
 
 /**
  * Every lookup of an account by name, and every check that a name may be taken, goes through here.
@@ -96,6 +97,9 @@ function defaultNotFound(config: Config, kind: NameKind, name: string): CommsErr
   return new CommsError('NOT_FOUND', `no account called "${name}"`);
 }
 
+/** The two maps a name is looked up in, for a caller that holds no more of the config than these. */
+type NameMaps = Pick<Config, 'inboxes' | 'accounts'>;
+
 /**
  * The live account under exactly this name, or undefined — no former names, no refusal.
  *
@@ -103,9 +107,9 @@ function defaultNotFound(config: Config, kind: NameKind, name: string): CommsErr
  * acts on the answer for a person who typed the name should use `resolveName`, which tells them what an old name is
  * called now.
  */
-export function lookupName(config: Config, kind: 'inbox', name: string): InboxConfig | undefined;
-export function lookupName(config: Config, kind: 'account', name: string): AccountConfig | undefined;
-export function lookupName(config: Config, kind: NameKind, name: string): InboxConfig | AccountConfig | undefined {
+export function lookupName(config: NameMaps, kind: 'inbox', name: string): InboxConfig | undefined;
+export function lookupName(config: NameMaps, kind: 'account', name: string): AccountConfig | undefined;
+export function lookupName(config: NameMaps, kind: NameKind, name: string): InboxConfig | AccountConfig | undefined {
   return kind === 'inbox' ? own(config.inboxes, name) : own(config.accounts, name);
 }
 
@@ -204,6 +208,13 @@ export function nameAvailable(config: Config, kind: NameKind, name: string, plat
 
   const problem = nameShapeProblem(name, platform);
   if (problem) return refuse(new CommsError('USAGE', problem));
+  if (parseName(name)?.org === RESERVED_WORKSPACE_WORD) {
+    return refuse(
+      new CommsError('USAGE', `"${RESERVED_WORKSPACE_WORD}" is kept for the view of every workspace`, {
+        hint: 'Choose another first word for its name.',
+      }),
+    );
+  }
   if (own(config.inboxes, name) || own(config.accounts, name)) {
     return refuse(new CommsError('CONFIG', `"${name}" is already connected`, { hint: 'Choose another name.' }));
   }
@@ -230,12 +241,23 @@ export function nameAvailable(config: Config, kind: NameKind, name: string, plat
  *
  * The behaviour rules that hold the account are renamed with it (`behaviourRenamed`), so a rename, which needs no
  * approval, never sheds one.
+ *
+ * A rename keeps an account in its workspace (design 2026-11-06-workspaces WS3, WS17), so a name whose word is another
+ * workspace is refused here, the one place every rename passes, by the workspace the account is in rather than the word
+ * its name has now. A plain name says nothing about where it belongs, so it is not refused. `workspace move` is the one
+ * way to another workspace: it stamps the account with the new word first, so its rename here passes.
  */
 export function renameEntry<C extends Config>(config: C, kind: NameKind, from: string, to: string): C {
   const map = MAP[kind];
-  const entries: Record<string, { id: string }> = config[map];
+  const entries: Record<string, { id: string; tenant?: unknown }> = config[map];
   const row = own(entries, from);
   if (!row) throw new CommsError('NOT_FOUND', `no ${kind} called "${from}"`);
+  const word = parseName(to)?.org;
+  if (word !== undefined && word !== tenantOfEntry(from, row)) {
+    throw new CommsError('USAGE', 'a mailbox or account stays in its workspace', {
+      hint: 'The first word of a name is its workspace, and a rename keeps it. To have this account in another workspace, move it there: workspace move, or Move to… on its page in the app.',
+    });
+  }
   const renamed: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(entries)) if (key !== from) renamed[key] = value;
   renamed[to] = row;
@@ -401,17 +423,20 @@ export function planNamesMigration(config: Config, renames: readonly string[] = 
 
 /**
  * `organisation/platform` names from plain ones and a plan made from them: every key renamed, every old name recorded,
- * nothing else. Version 1 becomes version 2; version 3 stays version 3, with `naming: 2` — never written back as 2.
+ * each account stamped with the word of its new name (design 2026-11-06-workspaces WS17), nothing else. A plain name has
+ * no word, so this is the one write that gives an account its workspace by name, and its preview says so. Version 1
+ * becomes version 2; version 3 stays version 3, with `naming: 2` — never written back as 2.
  */
 export function applyNamesMigration(config: PlainConfig, rows: readonly NamesMigrationRow[]): NamedConfig {
   const target = new Map(rows.map((row) => [`${row.kind}:${row.from}`, row.to]));
-  const rename = <T extends { id: string }>(kind: NameKind, entries: Record<string, T>) => {
+  const rename = <T extends { id: string; tenant?: unknown }>(kind: NameKind, entries: Record<string, T>) => {
     const renamed: Record<string, T> = {};
     const former: Record<string, { name: string; id: string }> = {};
     for (const [alias, row] of Object.entries(entries)) {
       const to = target.get(`${kind}:${alias}`);
       if (to === undefined) throw new CommsError('CONFIG', `the plan does not say what "${alias}" becomes`);
-      renamed[to] = row;
+      const word = parseName(to)?.org;
+      renamed[to] = word === undefined ? row : { ...row, tenant: word };
       former[alias] = { name: to, id: row.id };
     }
     return { renamed, former };

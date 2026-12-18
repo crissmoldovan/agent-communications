@@ -5,6 +5,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { asV2, stateOf } from '../src/approval-stored.ts';
+import { backupsFolder } from '../src/backups.ts';
 import { type GatedOutcome, gatedChange } from '../src/change-flow.ts';
 import { serverFacts } from '../src/channel-servers.ts';
 import { type Core, openCore } from '../src/core.ts';
@@ -111,6 +112,8 @@ function machine(): Machine {
   const home = tempDir('comms-no-escape-hatch-');
   mkdirSync(join(home, 'bin'));
   mkdirSync(join(home, 'config'));
+  // There before any attempt, as on a machine with Agent Comms installed: an update's backup goes in it.
+  mkdirSync(join(home, 'data'));
   writeFileSync(
     join(home, 'config', 'config.json'),
     `${JSON.stringify({ version: 2, secrets: { store: 'file' } }, null, 2)}\n`,
@@ -183,14 +186,18 @@ function cursor(
   writeFileSync(join(m.home, '.cursor', 'mcp.json'), `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`);
 }
 
-/** Every file and folder in the home but the state folder — approvals, the audit, caches — by content. */
+/**
+ * Every file and folder in the home but the state folder — approvals, the audit, caches — and the backups an update
+ * takes before it changes anything (design 2026-11-20-backups-before-updates), by content.
+ */
 function files(m: Machine): Record<string, string> {
   const found: Record<string, string> = {};
   const state = resolve(m.core.paths.stateDir);
+  const backups = resolve(backupsFolder(m.core.paths.dataDir));
   const walk = (dir: string) => {
     for (const name of readdirSync(dir).sort()) {
       const path = join(dir, name);
-      if (resolve(path) === state) continue;
+      if (resolve(path) === state || resolve(path) === backups) continue;
       const key = relative(m.home, path).split(sep).join('/');
       const stat = lstatSync(path);
       if (stat.isSymbolicLink()) found[key] = `link to ${readlinkSync(path)}`;

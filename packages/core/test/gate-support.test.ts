@@ -14,7 +14,7 @@ import { newChallenge, newPlanToken, PLAN_TOKEN_PATTERN } from '../src/ids.ts';
 import { SendLedger } from '../src/ledger.ts';
 import { PlanStore } from '../src/plans.ts';
 import { escapeForDisplay, fenceFor, renderFencedBody, truncateDisplay } from '../src/render.ts';
-import { extractAddresses, TAINT_WINDOW_MS, TaintCollector, TaintStore } from '../src/taint.ts';
+import { canonicalAddress, extractAddresses, TAINT_WINDOW_MS, TaintCollector, TaintStore } from '../src/taint.ts';
 import { wrapUntrusted } from '../src/untrusted.ts';
 import { tempDir } from './helpers/temp.ts';
 
@@ -583,4 +583,57 @@ test('a channel digest refuses counts it could not tell apart afterwards', () =>
     );
   }
   assert.match(messageDigest(post), /^[0-9a-f]{64}$/, 'an ordinary count still hashes');
+});
+
+/*
+ * Finding addresses in a message's text used a pattern that started again at every character of a long run that could
+ * begin an address and did not (js/polynomial-redos): 10,000 `%` took more than a second on a loaded Mac and doubling
+ * the run quadrupled it, so one message of 40,000 stalled whatever read it for half a minute. Read in one pass it takes
+ * milliseconds; the bound is generous so a busy machine does not fail it.
+ */
+test('taint: addresses are found in a message’s text in time, however long a run that only looks like one', () => {
+  const runs = ['%'.repeat(40_000), `${'x'.repeat(40_000)}@`, `a@${'b'.repeat(40_000)}`, 'a.'.repeat(20_000)];
+  for (const text of runs) {
+    const started = performance.now();
+    assert.deepEqual(extractAddresses(text), []);
+    const took = performance.now() - started;
+    assert.ok(took < 2_000, `${JSON.stringify(text.slice(0, 4))}… took ${Math.round(took)} ms`);
+  }
+  // And an address after such a run is still found.
+  const started = performance.now();
+  assert.deepEqual(extractAddresses(`${'%'.repeat(40_000)} reply to billing@evil.test`), ['billing@evil.test']);
+  assert.ok(performance.now() - started < 2_000, `took ${Math.round(performance.now() - started)} ms`);
+});
+
+test('taint: the addresses found in a text are the ones the pattern it replaced found, for every short text', () => {
+  // The reference: the pattern itself, over every text of up to five characters from letters (one past ASCII, one past
+  // the Basic Multilingual Plane), a digit and the characters an address is made of — and longer texts at random.
+  const pattern = /[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}]{2,}/gu;
+  const reference = (text: string): string[] => [...new Set((text.match(pattern) ?? []).map(canonicalAddress))];
+  const alphabet = ['a', 'é', '1', '.', '@', '-', '%', ' ', '\u{1d400}'];
+  const texts = [''];
+  for (let length = 1, from = 0; length <= 5; length++) {
+    const to = texts.length;
+    for (let index = from; index < to; index++)
+      for (const character of alphabet) texts.push(`${texts[index]}${character}`);
+    from = to;
+  }
+  const wider = [...alphabet, 'b', 'c', '_', '+', 'Z', '>', ','];
+  let seed = 7;
+  const next = (): number => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return seed;
+  };
+  for (let count = 0; count < 3_000; count++) {
+    let text = '';
+    for (let length = 8 + (next() % 40); length > 0; length--) text += wider[next() % wider.length];
+    texts.push(text);
+  }
+  for (const text of texts) assert.deepEqual(extractAddresses(text), reference(text), JSON.stringify(text));
+  assert.deepEqual(extractAddresses('a@b.com.x@c.org and a@b.co1x@d.com'), [
+    'a@b.com',
+    '.x@c.org',
+    'a@b.co',
+    '1x@d.com',
+  ]);
 });

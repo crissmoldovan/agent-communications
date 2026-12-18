@@ -67,7 +67,7 @@ export interface PreparedStanding {
 /** The first line of a preview an agent proposed (S8), in the spec's words. */
 export const STANDING_AGENT_LINE = 'An agent proposed these contents and places. Check each one.';
 
-type StandingSurface = 'cli' | 'mcp';
+type StandingSurface = 'cli' | 'mcp' | 'app';
 
 /** One audit line for a step of a standing approval: never a reply's text, only ids and digests. */
 async function auditStanding(
@@ -426,6 +426,76 @@ export async function approveStandingAtTerminal(
       });
     }
     return { approvalId, state: 'approved' };
+  } catch (error) {
+    await auditRefused(core, error, step);
+    throw error;
+  }
+}
+
+/**
+ * A standing approval, read back from its record and shown in the desktop app on a Mac (0.37.0, DA18), with its code
+ * issued: the preview the terminal prints, rendered only once it reproduces its digest. Core's `app-approve.ts` has
+ * checked, before this, that the app itself started the command; nothing here asks who is there.
+ */
+export async function beginStandingInApp(
+  core: Core,
+  approvalId: string,
+  platform?: NodeJS.Platform | undefined,
+): Promise<{ preview: string; challenge: string }> {
+  const { stored, outcome } = await core.approvals.inspect(approvalId, { kind: 'standing' }, { action: 'approve' });
+  if (outcome.error) throw outcome.error;
+  const record = asV2(stored);
+  if (record === null) throw new CommsError('APPROVAL_VOID', `nothing was sent: approval ${approvalId} cannot be read`);
+  if (record.state !== 'pending') {
+    throw new CommsError('USAGE', 'nothing was sent: it is approved already, and a person approves it once', {
+      details: { approvalId, state: record.state },
+    });
+  }
+  const preview = renderStandingPreview(record);
+  const challenge = await core.approvals.issueChallenge(approvalId, 'standing', platform);
+  return { preview, challenge };
+}
+
+/**
+ * The code the person typed in the app for a standing approval (0.37.0, DA18): approved `approvedVia: 'app'`, its record
+ * read again under its lock and bound to the digest it was shown with; three wrong codes void it, as at a terminal.
+ * Approving one that replaces another ends that one.
+ */
+export async function finishStandingInApp(
+  core: Core,
+  approvalId: string,
+  answer: string,
+  options: {
+    readonly platform?: NodeJS.Platform | undefined;
+    readonly approvedBy: 'desktop-app' | 'desktop-app (test build)';
+  },
+): Promise<ApprovalRecord> {
+  const step = { operation: 'standing.approve' as const, surface: 'app' as const, approvalId };
+  try {
+    const record = asV2(await core.approvals.get(approvalId));
+    if (record === null)
+      throw new CommsError('APPROVAL_VOID', `nothing was sent: approval ${approvalId} cannot be read`);
+    const approved = await core.approvals.approve(
+      approvalId,
+      'app',
+      { draftMessageId: record.contentDigest, contentDigest: record.contentDigest },
+      answer,
+      'standing',
+      options.platform,
+    );
+    await auditStanding(core, {
+      ...step,
+      outcome: 'ok',
+      inboxId: record.inboxId,
+      reason: `approved in the desktop app, with its code (${options.approvedBy})`,
+    });
+    const replaces = approved.standing?.replaces;
+    if (replaces !== undefined) {
+      await endStanding(core, replaces, `replaced by ${approvalId}`).catch((error: unknown) => {
+        if (!(error instanceof CommsError && error.code === 'NOT_FOUND')) throw error;
+      });
+    }
+    return approved;
   } catch (error) {
     await auditRefused(core, error, step);
     throw error;

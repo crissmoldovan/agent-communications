@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import { refuseWhileRestoreNotePending } from '../backups.ts';
 import type { GatedChange } from '../change-flow.ts';
 import { SERVERS, type ServerId, serverFacts, serverLabel } from '../channel-servers.ts';
 import type { Core } from '../core.ts';
@@ -108,6 +109,13 @@ async function planRollback(core: Core): Promise<{ plans: RollbackPlan[]; left: 
   return { plans, left };
 }
 
+/** Refused while a restore's note waits, when the event service would go back to a release that does not read it. */
+async function refuseRollingBackEvents(core: Core, plans: readonly RollbackPlan[]): Promise<void> {
+  const events = plans.find((plan) => plan.channel === 'events');
+  if (events === undefined) return;
+  await refuseWhileRestoreNotePending(core.paths.stateDir, 'rolling the event service back', events.previous);
+}
+
 export function updateRollbackChange(core: Core): GatedChange<UpdateRollbackResult> {
   let planned: { plans: RollbackPlan[]; left: UpdateRollbackResult['left'] } | null = null;
   return {
@@ -115,6 +123,8 @@ export function updateRollbackChange(core: Core): GatedChange<UpdateRollbackResu
       // Never beside a background run: refused here, before an approval is prepared or claimed, and held below.
       await refuseWhileUpdating(core.paths.stateDir, 'rollback');
       planned = await planRollback(core);
+      // Never to an event service that would not read a restore's note while one waits (§4): one that reads it may.
+      await refuseRollingBackEvents(core, planned.plans);
       const { plans } = planned;
       return {
         before: config,
@@ -132,7 +142,14 @@ export function updateRollbackChange(core: Core): GatedChange<UpdateRollbackResu
     apply: async () => {
       if (planned === null) throw new CommsError('UNEXPECTED', 'the rollback was applied before it was planned');
       const { plans, left } = planned;
-      return withPersonUpdateLock(core.paths.stateDir, () => rollBack(core, plans, left), 'rollback');
+      return withPersonUpdateLock(
+        core.paths.stateDir,
+        async () => {
+          await refuseRollingBackEvents(core, plans);
+          return rollBack(core, plans, left);
+        },
+        'rollback',
+      );
     },
     refuseApproval: (approvalId) =>
       new CommsError('USAGE', 'nothing was changed: no stable launcher here has a release before to go back to', {

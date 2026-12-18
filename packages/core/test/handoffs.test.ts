@@ -302,9 +302,10 @@ test('openCore gives core its handoffs from a caller, and core’s own CLI and s
   const help = own.handoffs?.own(['--help'], { uses: [] });
   assert.ok(help !== undefined && isCommand(help));
   assert.equal(help.words.at(-2), fileURLToPath(new URL('../src/cli.ts', import.meta.url)));
-  // The two places core opens itself, read from their source: neither may leave the caller out.
+  // The two places core opens itself, read from their source: neither may leave the caller out. The CLI's is its
+  // program, which the entry (`cli.ts`) loads to run a command.
   const source = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
-  assert.match(source('../src/cli.ts'), /openCore\(\{ env, platform, pathOverrides, caller: CORE_CALLER \}\)/);
+  assert.match(source('../src/cli-program.ts'), /openCore\(\{ env, platform, pathOverrides, caller: CORE_CALLER \}\)/);
   assert.match(source('../src/mcp/server.ts'), /openCore\(\{ env, caller: CORE_CALLER \}\)/);
   assert.throws(
     () => cliHandoffs({ caller: { url: CORE_CALLER.url, packageName: '@someone/else' }, paths: PATHS }),

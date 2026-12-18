@@ -5,6 +5,9 @@
  * can: the message read from its provider and checked as inbound (T5), and its own words for how to take it.
  */
 
+import type { ApprovalObject } from './approval-outcome.ts';
+import type { StoredApproval } from './approval-stored.ts';
+import type { ApprovalExpectation, ApprovalRecord, RevokeDisposition } from './approvals.ts';
 import type { Config } from './config.ts';
 import { CommsError } from './errors.ts';
 import { type CliHandoffs, handoffSentence } from './handoff-text.ts';
@@ -27,8 +30,11 @@ import {
   type TakeRecord,
   type TakeStore,
   unmatchedTakesNothing,
+  type WorkingOn,
+  type WorkingOnSomewhere,
 } from './takes.ts';
 import { takingFor } from './taking.ts';
+import { accountsOfTenant, tenantOfAccountId } from './tenants.ts';
 
 /** §5: what a channel's take tool does, told apart by `step`. */
 export const TAKE_STEPS: readonly ['take', 'hand-back', 'done'] = Object.freeze(['take', 'hand-back', 'done'] as const);
@@ -194,6 +200,119 @@ export async function gateTake(
   });
 }
 
+/**
+ * The risk flag a send from another workspace carries (design 2026-11-06-workspaces WS36): it raises the send to `confirm`
+ * by the path every other flag does, so an agent cannot claim it under `chat`, and a person says yes at their terminal.
+ */
+export const OTHER_WORKSPACE_FLAG = 'other-workspace';
+
+/**
+ * What `otherWorkspaceCheck` found: whether this send needs the person's yes, the preview's first line saying why, and
+ * which of the reasons it is: a session seen working on another workspace's message, a caller that cannot be told from a
+ * session that is, or something that could not be read.
+ */
+export interface OtherWorkspaceResult {
+  readonly crossing: boolean;
+  readonly line: string | null;
+  readonly why: 'working-elsewhere' | 'cannot-tell' | 'not-read' | 'no-workspace' | null;
+}
+
+const NO_CROSSING: OtherWorkspaceResult = { crossing: false, line: null, why: null };
+
+/**
+ * Review Focus 4, and security review F8: said when a record of what a session is working on cannot be read, so the send
+ * goes up to the person. It says what went wrong: no message arrived, and the record may not even be this session's.
+ */
+const NOT_READ: OtherWorkspaceResult = {
+  crossing: true,
+  why: 'not-read',
+  line: "Agent Comms couldn't read a record of what sessions on this computer are working on, so this send needs your yes. Agent Comms doctor names the record and says how to clear it.",
+};
+
+/** Said when a held message or the send is in an account this file does not have, whose workspace nobody can say. */
+const NO_WORKSPACE: OtherWorkspaceResult = {
+  crossing: true,
+  why: 'no-workspace',
+  line: "Agent Comms couldn't tell which workspace this send or this session's message belongs to, so this send needs your yes.",
+};
+
+/**
+ * Security review F2: said when this may be the session a message of another workspace was handed to, and nothing here can
+ * say. It names nothing of that workspace: all an agent in another session should learn is that it has to ask.
+ */
+const CANNOT_TELL: OtherWorkspaceResult = {
+  crossing: true,
+  why: 'cannot-tell',
+  line: "Agent Comms can't tell which session this is, and a message of another workspace was handed to a session on this computer, so this send needs your yes.",
+};
+
+function isAnswered(message: WorkingOn, answers: TakeMessageRef): boolean {
+  return message.accountId === answers.accountId && message.id === answers.id;
+}
+
+/** Words as a sentence lists them: `acme`, `acme and zeta`, `acme, northwind and zeta`. */
+function listed(words: readonly string[]): string {
+  if (words.length < 2) return words.join('');
+  return `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
+}
+
+/**
+ * The preflight's one check (WS36): is this session, working on a message of one workspace, about to send from an account
+ * of another? Asked by every channel at prepare and again at the claim, beside `gateTake`.
+ *
+ * | The session holds | The send | Result |
+ * |---|---|---|
+ * | Nothing | Anything | nothing changes |
+ * | Only in the send's workspace | Anything | nothing changes |
+ * | Only in another, one or several | Anything | a crossing, naming them |
+ * | In the send's workspace and another | Answers a message it holds, from that message's account | nothing changes |
+ * | In the send's workspace and another | Anything else | a crossing, naming both |
+ *
+ * "Holds" is `workingOn`: taken, offered or handed. The person holds nothing, and nothing is read for them.
+ *
+ * A caller that can't be matched to a hand-off still isn't let through on that: an agent's shell that is no session, a
+ * session with no id of its own, or any caller while an entry waits to learn whose it is. When it may be the session of a
+ * live hand-off in another workspace (`handOffsItMayBe`), that is a crossing too, saying it can't tell. With none
+ * elsewhere, nothing changes.
+ *
+ * What cannot be read is a crossing too, saying why: never waved through, and never thrown. So is a held message or a send
+ * in an account this file does not have, whose workspace nobody can say. The line is ours: workspace words and an account's
+ * name, which the name grammar closes. It never holds a label, nor a sender's word.
+ */
+export async function otherWorkspaceCheck(
+  store: TakeStore,
+  config: Config,
+  input: { readonly caller: TakeCaller; readonly sendAccountId: string; readonly answers: TakeMessageRef | null },
+): Promise<OtherWorkspaceResult> {
+  const { caller, sendAccountId, answers } = input;
+  if (caller === null) return NO_CROSSING;
+  let held: readonly WorkingOn[];
+  let unsure: readonly WorkingOnSomewhere[];
+  try {
+    held = await store.workingOn(caller);
+    unsure = await store.handOffsItMayBe(caller);
+  } catch {
+    return NOT_READ;
+  }
+  if (held.length === 0 && unsure.length === 0) return NO_CROSSING;
+  const sendsIn = tenantOfAccountId(config, sendAccountId);
+  const workspaces = new Set(held.map((message) => tenantOfAccountId(config, message.accountId)));
+  if (sendsIn === null || workspaces.has(null)) return NO_WORKSPACE;
+  // It answers a message it holds, from that message's account: the send says which one it is working on.
+  const answering = answers?.accountId === sendAccountId && held.some((message) => isAnswered(message, answers));
+  if (!answering && [...workspaces].some((word) => word !== sendsIn)) {
+    const account = accountsOfTenant(config, sendsIn).find((entry) => entry.id === sendAccountId);
+    if (account === undefined) return NO_WORKSPACE;
+    const named = listed([...workspaces].sort() as string[]);
+    return {
+      crossing: true,
+      why: 'working-elsewhere',
+      line: `This session is working on ${held.length === 1 ? 'a message' : 'messages'} in ${named}. This would send from ${account.name}, in ${sendsIn}.`,
+    };
+  }
+  return unsure.some((message) => tenantOfAccountId(config, message.accountId) !== sendsIn) ? CANNOT_TELL : NO_CROSSING;
+}
+
 /** §6: whether a take is required in an account, as the gates read it. Never throws. */
 export function takeRequiredIn(config: Config, accountId: string): boolean {
   return takingFor(config, accountId).required;
@@ -227,4 +346,85 @@ export async function takenViews(
   } catch {
     return new Map(refs.map((ref) => [ref.id, null]));
   }
+}
+
+/** What a claim needs of the approvals, as the store and Slack's narrower port both give it. */
+export interface ClaimApprovals {
+  revoke(
+    approvalId: string,
+    reason: string,
+    options: { disposition: RevokeDisposition; expect?: ApprovalExpectation | undefined },
+  ): Promise<StoredApproval>;
+  approvalOf(record: ApprovalRecord): Promise<ApprovalObject>;
+}
+
+/**
+ * The preflight at the claim (WS36), for an act prepared without its line. A real crossing was never shown to the person,
+ * so the approval is voided: "prepare it again", so the preview is always what they saw.
+ *
+ * Anything short of that refuses and leaves the approval as it was (security review F8): a record that can't be read may
+ * be a brief read error, and doesn't burn a yes the person already gave. So does a caller that can't be told from another
+ * session, or a workspace nobody can name. The next prepare carries the line, so none of them is a dead end.
+ *
+ * What is judged is the caller, so only the session that prepared the approval can void it (security review F10). Any
+ * other is refused for itself, and the session that prepared it, which may be working on nothing else, can still send.
+ *
+ * `ask` replaces what the agent is told to do next, for a standing child, which has no prepare to go back to.
+ */
+export async function refuseCrossingAtClaim(
+  approvals: ClaimApprovals,
+  input: {
+    readonly approvalId: string;
+    readonly crossing: OtherWorkspaceResult;
+    readonly expect: ApprovalExpectation;
+    /** Whether the caller is the session that prepared this approval: `isPreparedBy`, or a standing child's own. */
+    readonly preparedByCaller: boolean;
+    readonly ask?: string | undefined;
+  },
+): Promise<void> {
+  const { approvalId, crossing, expect, preparedByCaller, ask } = input;
+  if (!crossing.crossing) return;
+  if (crossing.why === 'not-read') {
+    throw new CommsError(
+      'TRANSIENT',
+      'nothing was sent: a record of what sessions here are working on could not be read, and the approval is as it was',
+      {
+        hint:
+          ask ??
+          'Try again. If it keeps happening, the doctor names the record and says how to clear it; or prepare it again, and the person is asked, with a line that says why.',
+        details: { approvalId, reason: 'not-read' },
+      },
+    );
+  }
+  if (crossing.why !== 'working-elsewhere') {
+    throw new CommsError(
+      'APPROVAL_REQUIRED',
+      crossing.why === 'cannot-tell'
+        ? "nothing was sent: this may be a session working on another workspace's message, and the approval is as it was"
+        : "nothing was sent: which workspace this send or this session's message belongs to is not known, and the approval is as it was",
+      {
+        hint: ask ?? 'Prepare it again, so the person is asked, with a line that says why.',
+        details: { approvalId, reason: crossing.why ?? 'other-workspace' },
+      },
+    );
+  }
+  if (!preparedByCaller) {
+    throw new CommsError(
+      'APPROVAL_REQUIRED',
+      "nothing was sent: this session is working on another workspace's message and did not prepare this send, and the approval is as it was",
+      {
+        hint: ask ?? 'Prepare it from this session, so the person is asked, with a line that says why.',
+        details: { approvalId, reason: 'not-the-preparer' },
+      },
+    );
+  }
+  const said = 'this session started working on another workspace’s message after the preview was prepared';
+  const voided = await approvals.revoke(approvalId, said, { disposition: 'lifecycle', expect });
+  throw new CommsError('APPROVAL_VOID', `nothing was sent: ${said}`, {
+    hint: ask ?? 'Prepare it again, so the person sees what it would do now.',
+    details: {
+      approvalId,
+      approval: voided.form === 'v2' ? await approvals.approvalOf(voided.record) : null,
+    },
+  });
 }

@@ -66,6 +66,26 @@ test('recipientDomains keeps only lower-cased unique domains', () => {
     'example.com',
     'other.test',
   ]);
+  // What a written-out address leaves after its domain — the closing bracket, white space — is not part of it.
+  assert.deepEqual(recipientDomains(['Jo <jo@Example.com> ', 'sam@other.test\t\n', 'ana@third.test>>']), [
+    'example.com',
+    'other.test',
+    'third.test',
+  ]);
+});
+
+test('recipientDomains reads an address with a long run of white space inside its domain in time', () => {
+  /*
+   * The trailing `>` and white space came off with `/[>\s]+$/`, which tried the run from each of its characters to
+   * the end and failed at the last when something else ended the text: 10,000 tabs took more than a second on a loaded
+   * Mac, and doubling them quadrupled it (code scanning, js/polynomial-redos). Read from the end, it takes
+   * milliseconds; the bound is generous so a busy machine does not fail it.
+   */
+  const tabs = '\t'.repeat(40_000);
+  const started = performance.now();
+  assert.deepEqual(recipientDomains([`a@b${tabs}x`, `c@d.test${tabs}`]), [`b${tabs}x`, 'd.test']);
+  const took = performance.now() - started;
+  assert.ok(took < 2_000, `took ${Math.round(took)} ms`);
 });
 
 test('large id lists are condensed so lines stay small', async () => {

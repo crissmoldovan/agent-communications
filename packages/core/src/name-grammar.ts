@@ -58,6 +58,13 @@ export const PLATFORM_PATTERN: RegExp = new RegExp(`^${PLATFORM}$`);
  */
 export const PLAIN_NAME_PATTERN: RegExp = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
+/**
+ * The word no new workspace, profile or account takes: the app's view of every workspace is called by it, and a workspace
+ * of that word could pass for it. A check on what is new, never part of the grammar above: an account already named under
+ * it still reads, because a file that reads today must read tomorrow.
+ */
+export const RESERVED_WORKSPACE_WORD = 'all';
+
 export const NAME_MESSAGE =
   'names look like organisation/platform, optionally with a qualifier: cue/gmail, wf/gmail-tech, cue/slack';
 

@@ -652,11 +652,21 @@ export function parseHidingSelector(selector: string): HidingRule | null {
    * report says how many rules could not be read. Interaction pseudo-classes are refused above, because `:hover`
    * hides nothing when a message is opened.
    */
-  const pattern = /^([a-z][\w-]*)|\.([\w-]+)|#([\w-]+)|\[([^\]]*)\]/;
-  let rest = subject;
+  /*
+   * Each part is read where the walk stands and nowhere else: the pattern is sticky. Only its first alternative used
+   * to be anchored, so a part it could not read sent it searching on through the rest of the compound for the next
+   * `.class` or `[attribute]` — from every `[` of a long run with no `]`, which took time growing with the square of
+   * the run (code scanning, js/polynomial-redos) — and the walk then stepped on by that match's length rather than to
+   * its end. A part it cannot read now ends the walk, and the rule is counted as one it could not read, as a browser
+   * drops a selector it cannot parse.
+   *
+   * A class or id may hold any character past ASCII, as CSS allows: `.é#x` hides `<p class="é" id="x">`. The old
+   * walk read that one only by luck, when the stray step happened to land on `#x` again; read here, it is exact.
+   */
+  const pattern = /([a-z][\w\u0080-\uffff-]*)|\.([\w\u0080-\uffff-]+)|#([\w\u0080-\uffff-]+)|\[([^\]]*)\]/y;
   let first = true;
-  while (rest.length > 0) {
-    const match = pattern.exec(rest);
+  while (pattern.lastIndex < subject.length) {
+    const match = pattern.exec(subject);
     if (!match) return null;
     if (match[1] !== undefined) {
       if (!first) return null;
@@ -666,7 +676,10 @@ export function parseHidingSelector(selector: string): HidingRule | null {
     } else if (match[3] !== undefined) {
       rule.id = match[3];
     } else if (match[4] !== undefined) {
-      const attribute = /^\s*([\w-]+)\s*(?:([~^$*|]?=)\s*"?([^"\]]*)"?)?\s*$/.exec(match[4]);
+      // No white space reaches here: the selector was split on it above, so `[a = "b"]` never arrives whole. The
+      // pattern once allowed white space around each part anyway, which code scanning read as slow on a run of
+      // spaces; for what can arrive, it reads the same without.
+      const attribute = /^([\w-]+)(?:([~^$*|]?=)"?([^"\]]*)"?)?$/.exec(match[4]);
       if (!attribute?.[1]) return null;
       rule.attributes.push({
         name: attribute[1].toLowerCase(),
@@ -674,7 +687,6 @@ export function parseHidingSelector(selector: string): HidingRule | null {
         value: attribute[3] ?? '',
       });
     }
-    rest = rest.slice(match[0].length);
     first = false;
   }
   const specific = Boolean(rule.id) || rule.classes.length > 0 || rule.attributes.length > 0;
@@ -687,15 +699,17 @@ export function parseHidingSelector(selector: string): HidingRule | null {
 const NESTING_AT_RULES = /^@(media|supports|layer|container|scope|document)\b/i;
 
 /**
- * If the next thing in the stylesheet ends with `;` rather than a block, returns where it ends; otherwise null.
+ * If the next thing in the stylesheet from `from` ends with `;` rather than a block, before `to`, returns where it
+ * ends; otherwise null.
  *
  * Quotes and brackets are tracked because a semicolon inside them is part of a value, not the end of a statement:
  * `@import url("a;b.css");` is one statement, and `@import "x"; .hide{display:none}` is two.
  */
-function endOfStatement(css: string, from: number): number | null {
+function endOfStatement(css: string, from: number, to: number, steps: { count: number }): number | null {
   let quote: string | null = null;
   let depth = 0;
-  for (let index = from; index < css.length; index++) {
+  let index = from;
+  for (; index < to; index++) {
     const character = css[index];
     if (quote) {
       if (character === '\\') index++;
@@ -705,10 +719,109 @@ function endOfStatement(css: string, from: number): number | null {
     if (character === '"' || character === "'") quote = character;
     else if (character === '(' || character === '[') depth++;
     else if (character === ')' || character === ']') depth = Math.max(0, depth - 1);
-    else if (depth === 0 && character === '{') return null;
-    else if (depth === 0 && character === ';') return index + 1;
+    else if (depth === 0 && character === '{') break;
+    else if (depth === 0 && character === ';') {
+      steps.count += index - from;
+      return index + 1;
+    }
   }
+  steps.count += index - from;
   return null;
+}
+
+const SEMICOLON = 0x3b;
+const OPEN_BRACE = 0x7b;
+const DOUBLE_QUOTE = 0x22;
+const SINGLE_QUOTE = 0x27;
+const BACKSLASH = 0x5c;
+
+/**
+ * What `endOfStatement` answers from every position of a stylesheet at once, to its end: just past the `;` that ends
+ * the statement starting there, or -1.
+ *
+ * Read from the end back, each position's answer follows from answers already known. A plain character or a closing
+ * bracket with none open answers as the next position does; a quote answers as the position just past the string it
+ * opens, and an opening bracket as the position just past the bracket that closes it — at which nothing is open, as at
+ * a fresh start. Inside brackets, where a `;` or `{` ends nothing, the same holds for where the run closes.
+ */
+export function statementEnds(css: string): Int32Array {
+  const length = css.length;
+  const never = length + 1;
+  // In a string quoted with `"` (or `'`), from each position: just past the quote that closes it, or `never`.
+  const afterDouble = new Int32Array(length + 2).fill(never);
+  const afterSingle = new Int32Array(length + 2).fill(never);
+  // Inside brackets, from each position: just past the bracket that closes the innermost one open, or `never`.
+  const afterBracket = new Int32Array(length + 2).fill(never);
+  const ends = new Int32Array(length + 2).fill(-1);
+  const past = (table: Int32Array, at: number, then: Int32Array, otherwise: number): number => {
+    const next = table[at] ?? never;
+    return next >= never ? otherwise : (then[next] ?? otherwise);
+  };
+  for (let index = length - 1; index >= 0; index--) {
+    const code = css.charCodeAt(index);
+    const opening = code === 0x28 || code === 0x5b;
+    const closing = code === 0x29 || code === 0x5d;
+    // A backslash in a string escapes the character after it.
+    afterDouble[index] =
+      code === BACKSLASH
+        ? (afterDouble[index + 2] ?? never)
+        : code === DOUBLE_QUOTE
+          ? index + 1
+          : (afterDouble[index + 1] ?? never);
+    afterSingle[index] =
+      code === BACKSLASH
+        ? (afterSingle[index + 2] ?? never)
+        : code === SINGLE_QUOTE
+          ? index + 1
+          : (afterSingle[index + 1] ?? never);
+    afterBracket[index] = closing
+      ? index + 1
+      : opening
+        ? past(afterBracket, index + 1, afterBracket, never)
+        : code === DOUBLE_QUOTE
+          ? past(afterDouble, index + 1, afterBracket, never)
+          : code === SINGLE_QUOTE
+            ? past(afterSingle, index + 1, afterBracket, never)
+            : (afterBracket[index + 1] ?? never);
+    ends[index] =
+      code === SEMICOLON
+        ? index + 1
+        : code === OPEN_BRACE
+          ? -1
+          : opening
+            ? past(afterBracket, index + 1, ends, -1)
+            : code === DOUBLE_QUOTE
+              ? past(afterDouble, index + 1, ends, -1)
+              : code === SINGLE_QUOTE
+                ? past(afterSingle, index + 1, ends, -1)
+                : (ends[index + 1] ?? -1);
+  }
+  return ends;
+}
+
+/**
+ * Where the statement starting at `from` ends, before `to`, or null: `endOfStatement`, read ahead from `from` while that
+ * stays cheap, and from `statementEnds` once it is not.
+ *
+ * Read ahead each time, a bracket left open made the reading run to the end of the stylesheet, and the walk asks again
+ * at every rule: a stylesheet of 40,000 rules that each leave one open took half a minute (time growing with the square
+ * of its length). Once the reading has cost a few times the stylesheet's length, every answer is worked out at once,
+ * which takes one pass back and a few numbers a character; an ordinary stylesheet never gets there.
+ */
+function statementEndsOf(css: string): (from: number, to: number) => number | null {
+  let table: Int32Array | null = null;
+  const steps = { count: 0 };
+  const budget = 4 * css.length + 1024;
+  return (from, to) => {
+    if (table === null) {
+      const end = endOfStatement(css, from, to, steps);
+      if (steps.count > budget) table = statementEnds(css);
+      return end;
+    }
+    // A statement that ends past `to` does not end before it: read from here alone, it reaches `to` and stops.
+    const end = table[from] ?? -1;
+    return end >= 0 && end <= to ? end : null;
+  };
 }
 
 /**
@@ -739,13 +852,25 @@ export function eachStyleRule(
   visit: (selectors: string, declarations: string) => void,
   unreadable: { count: number } = { count: 0 },
 ): void {
-  let index = 0;
-  while (index < css.length) {
+  walkStyleRules(css, 0, css.length, statementEndsOf(css), visit, unreadable);
+}
+
+/** `eachStyleRule` for the part of `css` from `from` to `to`, as it would walk that part on its own. */
+function walkStyleRules(
+  css: string,
+  from: number,
+  to: number,
+  endOf: (from: number, to: number) => number | null,
+  visit: (selectors: string, declarations: string) => void,
+  unreadable: { count: number },
+): void {
+  let index = from;
+  while (index < to) {
     // Find where this rule's prelude ends. A `;` before the `{` ends a statement that has no block at all — `@import`,
     // `@charset`, `@namespace`, or a stray semicolon. Taking everything up to the next `{` instead would glue that
     // statement onto the selector that follows it, and the merged text starts with `@`, so a hiding rule after an
     // `@import` would be skipped as though it were an at-rule. A browser discards the statement and applies the rule.
-    const statementEnd = endOfStatement(css, index);
+    const statementEnd = endOf(index, to);
     if (statementEnd !== null) {
       // An `@import` pulls in a stylesheet this never fetches, and that stylesheet may hold the rule that hides
       // the injected text. Counted, for the same reason a selector we cannot read is counted: the reader is told
@@ -755,8 +880,10 @@ export function eachStyleRule(
       index = statementEnd;
       continue;
     }
-    const open = css.indexOf('{', index);
-    if (open < 0) return;
+    // The next `{` before `to`, looked for no further: a block nested in another is its own part.
+    let open = index;
+    while (open < to && css.charCodeAt(open) !== OPEN_BRACE) open++;
+    if (open >= to) return;
     const prelude = css.slice(index, open).trim();
 
     // Braces inside a string are text, not structure: `.a::after{content:"}"}` would otherwise end the rule early
@@ -764,7 +891,7 @@ export function eachStyleRule(
     let depth = 1;
     let cursor = open + 1;
     let quote: string | null = null;
-    while (cursor < css.length && depth > 0) {
+    while (cursor < to && depth > 0) {
       const character = css[cursor];
       if (quote) {
         if (character === '\\') cursor++;
@@ -778,14 +905,16 @@ export function eachStyleRule(
       }
       cursor++;
     }
-    const body = css.slice(open + 1, Math.max(open + 1, cursor - 1));
+    const bodyEnd = Math.max(open + 1, cursor - 1);
 
     if (prelude.startsWith('@')) {
       const printOnly = isPrintOnly(prelude);
-      if (NESTING_AT_RULES.test(prelude) && !printOnly) eachStyleRule(body, visit, unreadable);
+      // Walked in place, as the body on its own would be: one reading of the stylesheet serves every level.
+      if (NESTING_AT_RULES.test(prelude) && !printOnly)
+        walkStyleRules(css, open + 1, bodyEnd, endOf, visit, unreadable);
       // @font-face, @keyframes, @import and the rest hide nothing.
     } else if (prelude) {
-      visit(prelude, body);
+      visit(prelude, css.slice(open + 1, bodyEnd));
     }
     index = cursor;
   }
@@ -1009,6 +1138,59 @@ function registrable(host: string): string {
   return MULTI_LABEL_SUFFIXES.has(lastTwo) ? parts.slice(-3).join('.') : lastTwo;
 }
 
+/** An ASCII letter, digit or `-`: what a host's label is made of, as a link's text is read for one. */
+function isLabelCode(code: number): boolean {
+  return isLetterCode(code) || (code >= 0x30 && code <= 0x39) || code === 0x2d;
+}
+
+function isLetterCode(code: number): boolean {
+  return (code >= 0x61 && code <= 0x7a) || (code >= 0x41 && code <= 0x5a);
+}
+
+/**
+ * The first thing in a link's text that reads as a host — labels each ending in a dot, then two letters or more — or
+ * null: what `/([a-z0-9-]+\.)+[a-z]{2,}/i` finds, read in one pass.
+ *
+ * That pattern started again at every character of a run of labels that held no host, and read the run to its end
+ * each time: a link's text of 40,000 hyphens took seconds, and doubling it quadrupled the time (code scanning,
+ * js/polynomial-redos). A run of labels joined by dots holds a host or does not wherever in its first label the
+ * reading starts, and a label later in the run sees only what the first does, so each run is read once and stepped
+ * past whole when it holds none. Within a run, the most labels are tried first and then one fewer each time, as the
+ * pattern's repetition gives them back.
+ */
+export function hostShownIn(text: string): string | null {
+  const length = text.length;
+  let index = 0;
+  while (index < length) {
+    if (!isLabelCode(text.charCodeAt(index))) {
+      index++;
+      continue;
+    }
+    const start = index;
+    // Where each label after a dot starts, and so where the last two letters or more may start.
+    const afterDots: number[] = [];
+    let cursor = index;
+    for (;;) {
+      let end = cursor;
+      while (end < length && isLabelCode(text.charCodeAt(end))) end++;
+      if (end === cursor || text.charCodeAt(end) !== 0x2e) {
+        cursor = end;
+        break;
+      }
+      afterDots.push(end + 1);
+      cursor = end + 1;
+    }
+    for (let candidate = afterDots.length - 1; candidate >= 0; candidate--) {
+      const from = afterDots[candidate] ?? length;
+      let end = from;
+      while (end < length && isLetterCode(text.charCodeAt(end))) end++;
+      if (end - from >= 2) return text.slice(start, end);
+    }
+    index = cursor;
+  }
+  return null;
+}
+
 /** Analyses one link as a human would see it: its visible text versus where it really goes. */
 export function analyseLink(text: string, href: string): SanitizedLink {
   const flags: LinkFlag[] = [];
@@ -1022,9 +1204,9 @@ export function analyseLink(text: string, href: string): SanitizedLink {
   if (host.split('.').some((label) => label.startsWith('xn--'))) flags.push('punycode');
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) || host.startsWith('[')) flags.push('ip-literal');
   if (URL_SHORTENERS.has(host)) flags.push('shortener');
-  const shown = /([a-z0-9-]+\.)+[a-z]{2,}/i.exec(text.replace(/^https?:\/\//i, ''));
+  const shown = hostShownIn(text.replace(/^https?:\/\//i, ''));
   if (shown) {
-    const shownHost = shown[0].toLowerCase();
+    const shownHost = shown.toLowerCase();
     if (registrable(shownHost) !== registrable(host)) flags.push('text-domain-mismatch');
   }
   return { text, domain: host, flags };

@@ -93,9 +93,25 @@ const SLACK_MESSAGE = /^[CDG][A-Z0-9]{1,40}\/\d{1,12}\.\d{1,8}$/;
 const SLACK_PART = /^[A-Z0-9]{1,40}$/;
 const ACCOUNT_ID = /^(?:ibx|acc)_[A-Za-z0-9]{1,64}$/;
 const ADDRESS = /^[^\s@<>()"',;:]{1,64}@[^\s@<>()"',;:]{1,255}$/;
-/** A handle: `email:<canonical address>` or `slack:<teamId>/<userId>`. */
+/**
+ * A handle: `email:<canonical address>`, `slack:<teamId>/<userId>`, or `linear:<organizationId>/<userId>` — Linear's
+ * two ids lowercase UUIDs (discover people design §8, 2026-11-20). A Linear handle comes only from the person's own
+ * `search add`: no message is captured from Linear.
+ */
 export const SEARCH_HANDLE: RegExp =
-  /^(?:email:[^\s@<>()"',;:]{1,64}@[^\s@<>()"',;:]{1,255}|slack:[A-Z0-9]{1,40}\/[A-Z0-9]{1,40})$/;
+  /^(?:email:[^\s@<>()"',;:]{1,64}@[^\s@<>()"',;:]{1,255}|slack:[A-Z0-9]{1,40}\/[A-Z0-9]{1,40}|linear:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+
+/** Who an identity is with: a handle's provider, by its prefix. A later provider is one more prefix. */
+export type SearchProvider = 'mail' | 'slack' | 'linear';
+
+/** A handle's provider — `email:` mail, `slack:` Slack, `linear:` Linear — or null for anything that is not a handle. */
+export function providerOf(handle: string): SearchProvider | null {
+  if (typeof handle !== 'string' || !SEARCH_HANDLE.test(handle)) return null;
+  if (handle.startsWith('email:')) return 'mail';
+  if (handle.startsWith('slack:')) return 'slack';
+  if (handle.startsWith('linear:')) return 'linear';
+  return null;
+}
 
 /** A message's id, as the join names it, for its channel: valid or undefined. */
 export function searchSourceId(channel: SearchChannel, id: unknown): string | undefined {
