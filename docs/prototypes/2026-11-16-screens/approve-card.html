@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Approve card — board</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+html,body{height:100%}
+body{display:flex;flex-direction:column;overflow:hidden}
+.app{flex:1;min-height:0}
+.nav{overflow:auto}
+.main{min-height:0}
+.top .seg button{padding:4px 9px;font-size:12.5px}
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
+.ctx{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ctx .where{font-size:12px;color:var(--text3)}
+.host{flex:1;min-width:0;display:flex;filter:saturate(.9)}
+.nowafter{display:grid;grid-template-columns:52px 1fr;gap:6px 10px;align-items:baseline}
+.top .seg .fb{border-style:dashed;color:var(--text3);font-size:11.5px;margin-left:10px}
+.fbnote{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;background:var(--s2);color:var(--text3);font-size:12px;align-self:flex-start}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+// The one approve card (J2), in three of the places a change waits for the person's yes. Prototype only; names made up.
+const STATES = [['trio', 'Side by side'], ['tag', 'Agent tag'], ['connection', 'Adding a connection'], ['update', 'An update'], ['exact', 'Exact change open'], ['approved', 'Approved']];
+// Off macOS only, where the app can't be attested: the one place the Terminal path stays (J3). Kept apart and quiet.
+const FALLBACK = ['terminal', 'Fallback: off macOS'];
+const params = new URLSearchParams(location.search);
+const STATE = params.get('s') || 'trio';
+const S = { waiting: params.get('wait') === '1', done: STATE === 'approved' };
+
+frame({
+  board: 'approve-card', title: 'Approve card', active: STATE === 'update' || STATE === 'connection' ? 'tools' : 'agents',
+  extra: `<span class="seg" role="group" aria-label="State">${STATES.map(([k, n]) => `<button data-state="${k}" aria-pressed="${k === STATE}">${n}</button>`).join('')}<button class="fb" data-state="${FALLBACK[0]}" aria-pressed="${STATE === FALLBACK[0]}">${FALLBACK[1]}</button></span>`,
+  note: '<b>One approve card</b> (J2) wherever a change waits for your yes: "Approve: what changes", our words as plain lines (Now → After, or what agents could then do), core\'s exact text folded under <b>Exact change</b>, then Cancel · Approve, approved here in the app (J3). Only off macOS, where the app can’t be attested, does the button fall back to Terminal (the dashed state).',
+});
+
+const said = 'Thanks, I’ll look at this today.';
+const CARDS = {
+  tag: {
+    where: 'Your agents · Change name, step 2 of 2',
+    title: 'Approve: agents sign as “Ana E. (agent)”',
+    lines: `<div class="nowafter"><span class="muted" style="font-size:12px">Now</span><span>Ana Example (agent): ${said}</span><span class="muted" style="font-size:12px">After</span><span>Ana E. (agent): ${said}</span></div><div class="muted" style="font-size:12.5px">In every account: Acme and Northwind on Slack, ana@acme.example</div>`,
+    exact: 'Change the name on every agent message\n  Ana Example (agent) → Ana E. (agent)\nApplies to: acme/slack, northwind/slack, acme/gmail',
+    approve: 'Approve',
+  },
+  connection: {
+    where: 'Tools for agents · Add a connection, step 4 of 4',
+    title: 'Approve: add billing-tool to Claude Code',
+    lines: '<div>Agents in Claude Code, in ~/archive/billing-tool, could then:</div><ul><li>read and search mail in ana@acme.example; draft, and prepare mail that waits for your yes</li><li>read channels in Acme on Slack; prepare posts that wait for your yes</li><li>work through the Queue, and see the workflows</li></ul>',
+    exact: 'Add the connection “billing-tool”\n  Claude Code, in /Users/ana/archive/billing-tool\n  Agent Comms itself; Gmail (acme/gmail); Slack (acme/slack); Events',
+    approve: 'Approve and add',
+  },
+  update: {
+    where: 'Tools for agents · 2 need an update · Update…',
+    title: 'Approve: update Agent Comms for Work and Reviews',
+    lines: '<div class="nowafter"><span class="muted" style="font-size:12px">Now</span><span>0.35.0 in Claude Code (Work) and Codex (Reviews)</span><span class="muted" style="font-size:12px">After</span><span>0.37.0 in both</span></div><div class="muted" style="font-size:12.5px">What agents may do stays as it is. Restart both apps afterwards.</div>',
+    exact: 'Bring Agent Comms up to date\n  claude-code (user, ~/.claude.json): 0.35.0 → 0.37.0\n  codex (~/.codex-reviews/config.toml): 0.35.0 → 0.37.0',
+    approve: 'Approve and update',
+  },
+};
+
+function card(c, { open = false, terminal = false } = {}) {
+  const btn = terminal
+    ? (S.waiting ? '<span class="wait">Waiting for Terminal…</span><button class="btn" data-j="cancel">Cancel</button><button class="btn" data-j="term">Open Terminal</button>'
+      : '<button class="btn" data-j="cancel">Cancel</button><button class="btn pri" data-j="term">Approve in Terminal</button>')
+    : `<button class="btn" data-j="cancel">Cancel</button><button class="btn pri" data-j="ok">${c.approve}</button>`;
+  return `<div class="ag-approve" role="group" aria-label="${c.title}"><div class="ttl">${c.title}</div>${c.lines}
+    <details ${open ? 'open' : ''}><summary>Exact change</summary><div class="ag-pre">${c.exact}</div></details>
+    <div class="acts">${btn}</div></div>`;
+}
+
+// A quiet stand-in for the screen behind the dialog.
+function host(title, rows) {
+  return `<div class="host"><section class="ag-lcol"><div class="ag-lh"><div class="t"><h1>${title}</h1><button class="info">i</button></div></div><div class="ag-scroll">
+    ${rows.map(([a, b], i) => `<div class="row" ${i === 0 ? 'aria-current="true"' : ''}><span class="two"><span class="a">${a}</span><span class="b">${b}</span></span></div>`).join('')}</div></section>
+    <div class="ag-detail"><div class="ag-dh"><h1>${rows[0][0]}</h1><div class="ag-meta">${rows[0][1]}</div></div></div></div>`;
+}
+function dialog(title, stepn, done, body) {
+  return `<div class="scrim"><div class="jr ag-wide" role="dialog" aria-modal="true" aria-labelledby="dt">
+    <div class="jh"><h2 id="dt">${title}</h2><button class="x" aria-label="Close">×</button></div>
+    ${stepn ? `<div class="prog" aria-hidden="true">${stepn[1].map((on) => `<i class="${on ? 'on' : ''}"></i>`).join('')}</div><div class="stepn">${stepn[0]}</div>` : ''}
+    ${done.length ? `<div class="done">${done.map((t) => `<div><span class="ck">✓</span>${t}${t === 'Approved' ? '' : '<button>Change</button>'}</div>`).join('')}</div>` : ''}
+    <div class="ag-jbody" style="padding:12px 18px 18px">${body}</div></div></div>`;
+}
+
+function render() {
+  const main = document.getElementById('main');
+  if (STATE === 'trio' || STATE === 'exact') {
+    main.innerHTML = `<div class="ag-pane"><div class="ph"><h1>One approve card</h1><button class="info" title="Where it shows">i</button></div>
+      <div class="trio">${['tag', 'connection', 'update'].map((k) => `<div class="ctx"><span class="where">${CARDS[k].where}</span>${card(CARDS[k], { open: STATE === 'exact' })}</div>`).join('')}</div></div>`;
+    return;
+  }
+  if (STATE === 'tag' && S.done) {
+    main.innerHTML = host('Your agents', [['How agents sign', 'Name · Ana E. · Word · agent'], ['Sessions', '4 in the last day']])
+      + '<div class="ag-toast"><span class="ag-st ag-ok"></span>Agents now sign as “Ana E. (agent)”.</div>';
+    return;
+  }
+  if (STATE === 'tag' || STATE === 'terminal') {
+    main.innerHTML = host('Your agents', [['How agents sign', 'Name · Ana Example · Word · agent'], ['Sessions', '4 in the last day']])
+      + dialog('Change the name agents sign with', ['Step 2 of 2', [true, true]], ['Name: Ana E.'],
+        (STATE === 'terminal' ? '<div class="fbnote" style="margin-bottom:10px">Fallback · Windows and Linux only</div>' : '') + card(CARDS.tag, { terminal: STATE === 'terminal' }));
+    return;
+  }
+  if (STATE === 'connection') {
+    main.innerHTML = host('Tools for agents', [['Work', 'Claude Code · every folder'], ['Acme site', 'Claude Code · acme-site'], ['Personal', 'Claude Desktop']])
+      + dialog('Add a connection', ['Step 4 of 4', [true, true, true, true]], ['Claude Code', 'In billing-tool · ~/archive/billing-tool', 'Gmail, Slack and Events · Acme Studio’s accounts'],
+        S.done ? '<div class="ans">billing-tool is added <span>· open ~/archive/billing-tool in Claude Code to use it</span></div><div class="jf" style="padding:14px 0 0"><button class="btn pri">Open it</button></div>'
+          : `<div class="field" style="margin-bottom:12px"><label for="cn">Name</label><input id="cn" value="billing-tool"></div>${card(CARDS.connection)}`);
+    return;
+  }
+  main.innerHTML = host('Tools for agents', [['Work', 'Claude Code · every folder · Older version'], ['Reviews', 'Codex · ~/.codex-reviews · Older version'], ['Personal', 'Claude Desktop']])
+    + dialog('Update Agent Comms', null, S.done ? ['Approved'] : [],
+      S.done ? '<div class="ans">Updated <span>· Work and Reviews now start 0.37.0. Restart Claude Code and Codex to use it.</span></div><div class="jf" style="padding:14px 0 0"><button class="btn pri">Done</button></div>'
+        : card(CARDS.update));
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.dataset.state) { location.search = `?s=${t.dataset.state}`; return; }
+  if (t.dataset.j === 'term') { S.waiting = true; render(); }
+  if (t.dataset.j === 'ok') { S.done = true; render(); }
+  if (t.dataset.j === 'cancel' && !S.waiting) { S.done = false; render(); }
+});
+render();
+</script>
+</body>
+</html>

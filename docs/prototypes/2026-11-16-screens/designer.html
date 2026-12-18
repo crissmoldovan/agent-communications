@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Designer — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// The designer: steps | canvas | properties under one toolbar (the owner, 2026-10-29), with properties in words.
+const N = AU.CLIENT_ASKS.nodes;
+const PALETTE = [
+  ['Decide', [['⋎', 'Condition'], ['?', 'Ask a judge'], ['⋔', 'Which project?'], ['⇉', 'Side by side']]],
+  ['Sessions', [['○', 'Find a session'], ['◎', 'Find this conversation’s session'], ['▷', 'Start a session'], ['⑂', 'Make a worktree'], ['→', 'Deliver to a session']]],
+  ['Linear', [['◇', 'Create an issue'], ['✎', 'Update the issue'], ['❝', 'Comment on the issue'], ['✓', 'Close the issue']]],
+  ['Hand over, and tell', [['▤', 'Put it in the Queue'], ['↗', 'Send to a webhook'], ['!', 'Notify me'], ['◌', 'Raise an event']]],
+  ['Wait', [['◷', 'Wait for the turn to end'], ['◷', 'Wait for a free session'], ['◷', 'Wait for a time']]],
+];
+const sel = (v) => `<div class="au-in sel">${v}</div>`;
+const field = (label, control) => `<div class="au-f"><span class="lb">${label}</span>${control}</div>`;
+const tok = (t) => `<span class="au-tok">${t}</span>`;
+
+const PROPS = {
+  find: () => `${head('find')}
+    ${field('Label', '<div class="au-in"><span class="au-ph0">Your words on its box</span></div>')}
+    ${field('Where', sel('In the project Which project? chose'))}
+    ${field('With', '<span class="au-tg"><button aria-pressed="true">Claude Code</button><button aria-pressed="false">Codex</button></span>')}
+    <div class="au-h5" style="font-weight:500">Only an idle one<span class="sp"></span><button class="au-swt" aria-label="Only an idle one"></button></div>
+    <div class="au-hr"></div><div class="au-h5">Goes on to</div>
+    ${field('When it’s idle', sel('Deliver to the session'))}
+    ${AU.state === 'problems'
+      ? field('<span style="color:var(--warn)">When it’s busy</span>', '<div class="au-in sel" style="border-color:var(--warn)"><span class="au-ph0">Choose a step, or Stops here</span></div>')
+      : field('When it’s busy', sel('Wait for a free session'))}
+    ${field('When there’s none', sel('Find an idle session'))}
+    ${field('Comes from', '<button class="au-link" style="text-align:left" data-pick="issue">Create a Linear issue, when done</button>')}
+    <button class="au-fold" aria-expanded="false">Raises no events</button>`,
+  issue: () => `${head('issue', true)}
+    ${field('Linear', sel('Acme Linear · team ACME'))}
+    ${field('Title', `<div class="au-in">${tok('Sender’s name')} asks about ${tok('Project')}<span class="sp"></span><button class="au-link" style="margin-left:auto" title="Add a part of the message">+ Insert</button></div>`)}
+    ${field('Description', `<div class="au-in area">${tok('The message’s text')}</div>`)}
+    ${field('Labels', '<div class="au-in"><span class="au-ph0">None</span><button class="au-link" style="margin-left:auto">+ Add</button></div>')}
+    ${field('Assignee', '<span class="au-tg"><button aria-pressed="true">Me</button><button aria-pressed="false">Nobody</button></span>')}
+    <div class="au-hr"></div><div class="au-h5">Goes on to</div>
+    ${field('When it’s done', sel('Find a session'))}
+    ${field('When it fails', sel('Notify me'))}
+    ${field('Comes from', '<button class="au-link" style="text-align:left" data-pick="route">Which project?, a project</button>')}
+    <button class="au-fold" aria-expanded="false">Raises 1 event: issue made</button>`,
+  tell: () => `${head('tell')}
+    ${field('<span style="color:var(--warn)">It says</span>', '<div class="au-in area" style="border-color:var(--warn)"><span class="au-ph0">What should it tell you?</span></div>')}
+    ${field('Comes from', '<span>Which project? (none), Create a Linear issue (failed), Wait for a free session (timed out), Wait for the turn to end (timed out)</span>')}`,
+  settings: () => `<div class="au-pane-h"><h3>The workflow</h3><span class="sp"></span><span class="q muted" style="font-size:12px">client-asks</span></div>
+    <div class="au-h5"><span class="au-num">1</span>When</div>
+    ${field('Account', sel('Slack · acme/slack'))}${field('Where', sel('#client-acme'))}
+    <div class="au-hr"></div><div class="au-h5"><span class="au-num">2</span>Which messages</div>
+    ${field('Pass on messages that match', '<span class="au-tg"><button aria-pressed="true">all of these</button><button aria-pressed="false">any of these</button></span>')}
+    ${field('', `${sel('Text')}${sel('exists')}`)}
+    <button class="au-link" style="text-align:left">+ Add a condition</button>
+    <div class="au-hr"></div><div class="au-h5"><span class="au-num">3</span>Ask a judge<span class="sp"></span><button class="au-swt on" aria-label="Ask a judge"></button></div>
+    ${field('Judge', '<div class="au-in">Jev 1.14, through OpenRouter<a class="au-link" href="ai-journeys.html" style="margin-left:auto;font-size:12px">Change ›</a></div>')}
+    ${field('Question', '<div class="au-in area">Is this a change request?</div>')}
+    ${field('It looks at', `<div class="au-in">${tok('Sender')}${tok('Text')}<button class="au-link" style="margin-left:auto">+ Add</button></div>`)}
+    ${field('Yes when it is', sel('Fairly sure (70%)'))}${field('When it’s unsure', sel('Stop'))}
+    <div class="au-hr"></div><div class="au-h5"><span class="au-num">4</span>What’s kept</div>
+    ${field('Parts', `<div class="au-in">${tok('Sender’s name')}${tok('Text')}<button class="au-link" style="margin-left:auto">+ Add</button></div>`)}
+    ${field('For', sel('Until delivered, 7 days at most'))}
+    <div class="au-hr"></div><div class="au-h5"><span class="au-num">5</span>The limit</div>
+    ${field('Runs', sel('At most 60 an hour'))}`,
+};
+function head(k, outside) {
+  return `<div class="au-ph"><div class="au-ico">${N[k].ic}</div><div style="min-width:0"><div class="tt">${N[k].t}${outside ? ' <span class="muted" title="Acts outside Agent Comms: listed when you approve" style="font-weight:400">↗</span>' : ''}</div><div class="q2" title="${AU.SENTENCES[k]}">${AU.SENTENCES[k]}</div></div>
+    <span class="au-rel" style="margin-left:auto"><button class="au-ib" title="More: copy, remove">⋯</button></span></div>`;
+}
+function generic(k) {
+  return `${head(k)}${field('Label', '<div class="au-in"><span class="au-ph0">Your words on its box</span></div>')}
+    <div class="au-hr"></div><div class="au-h5">Goes on to</div>${(N[k].outs || []).map((o) => field(`When ${o}`, sel('…'))).join('') || '<p class="muted" style="margin:0">It ends the run.</p>'}`;
+}
+
+let picked = null;
+function render(k) {
+  const pick = picked || { find: 'find', issue: 'issue', settings: 'settings', problems: 'find' }[k];
+  const problems = k === 'problems';
+  AU.main().innerHTML = `<div class="au-ed">
+    <div class="au-tb">
+      <a class="au-ib au-plain" href="workflows.html" title="Back to client-asks (asks first if anything is unsaved)">←</a>
+      <h1>Edit client-asks</h1><button class="info" title="What the designer is for">i</button>
+      <span class="q">Version 5, a draft · version 4 is on</span>
+      ${problems ? '<span class="au-rel"><button class="au-tool warn" id="fix">⚠ 2 to fix</button></span>' : ''}
+      <span class="sp"></span>
+      <button class="btn sm" ${problems ? 'disabled' : ''}>Save draft</button>
+      <a class="btn sm pri au-plain" href="workflow-review.html" ${problems ? 'style="opacity:.45;pointer-events:none"' : ''}>Review and approve…</a>
+      <span class="rowbreak"></span>
+      <span class="au-tg" role="group" aria-label="View as"><button aria-pressed="true">Canvas</button><button aria-pressed="false">Text</button><button aria-pressed="false">JSON</button></span>
+      <span class="au-tg" role="group" aria-label="Direction"><button aria-pressed="true">↓</button><button aria-pressed="false">→</button></span>
+      <span class="sep"></span>
+      <a class="au-tool au-plain" href="describe.html?state=question">✦ Describe it…</a>
+      <a class="au-tool au-plain" href="workflow-tools.html?state=cases">⚗ Test</a>
+      <a class="au-tool au-plain" href="workflow-tools.html?state=suggest">✧ Suggest…</a>
+      <span class="sep"></span>
+      <button class="au-ib" title="Undo">↶</button><button class="au-ib" title="Redo" disabled style="opacity:.45">↷</button>
+    </div>
+    <div class="au-panes">
+      <aside class="au-left" aria-label="Steps"><div class="au-pal">
+        <div class="ph5" style="padding-top:12px"><h5 style="font-size:13px;color:var(--text);font-weight:600">Steps</h5><span style="flex:1"></span><button class="au-ib" title="Show the steps as icons" style="width:24px;height:24px;flex-basis:24px">‹</button></div>
+        ${PALETTE.map(([g, items]) => `<div class="ph5"><h5>${g}</h5></div>${items.map(([i, n]) => `<button draggable="true"><i>${i}</i>${n}</button>`).join('')}`).join('')}
+      </div></aside>
+      <div class="au-center">${AU.canvas('cv')}</div>
+      <aside class="au-right" aria-label="Properties">${(PROPS[pick] || (() => generic(pick)))()}</aside>
+    </div></div>`;
+  const def = problems ? { ...AU.CLIENT_ASKS, edges: AU.CLIENT_ASKS.edges.filter(([a, , b]) => !(a === 'find' && b === 'free')) } : AU.CLIENT_ASKS;
+  const states = problems ? { find: 'warnring', tell: 'warnring' } : {};
+  const badges = problems ? { find: '“busy” leads nowhere', tell: 'says nothing yet' } : {};
+  AU.flow('cv', def, {
+    states, badges, sel: pick === 'settings' ? null : pick,
+    show: pick === 'settings' ? ['when', 'route'] : pick === 'issue' ? ['route', 'find'] : pick === 'tell' ? ['free', 'tell'] : ['issue', 'free', 'give'],
+    onNode: (n) => { picked = n; render(AU.state); },
+  });
+  document.getElementById('cv').addEventListener('click', (e) => { if (!e.target.closest('.au-n')) { picked = 'settings'; render(AU.state); } });
+  if (problems && AU.openFix !== false) openFix();
+}
+function openFix() {
+  const b = document.getElementById('fix');
+  if (!b || b.parentElement.querySelector('.au-menu')) return;
+  b.insertAdjacentHTML('afterend', `<div class="au-menu l" style="min-width:300px">
+    <div class="hd">2 things to fix before it can be saved</div>
+    <button data-pick="find"><span class="au-d warn"></span>Find a session: “busy” leads nowhere</button>
+    <button data-pick="tell"><span class="au-d warn"></span>Notify me: it says nothing yet</button></div>`);
+}
+document.addEventListener('click', (e) => {
+  const p = e.target.closest('[data-pick]');
+  if (p) { picked = p.dataset.pick; AU.openFix = false; render(AU.state); return; }
+  if (e.target.closest('#fix')) { const m = document.querySelector('#fix + .au-menu'); if (m) m.remove(); else openFix(); }
+});
+AU.boot({
+  board: 'designer',
+  title: 'Designer',
+  active: 'workflows',
+  folded: true,
+  note: '<b>Designer.</b> The step’s own name heads its properties, its sentence a quiet line; every choice in words, no ids or {{templates}} (W1); labels above controls; one “2 to fix” only when there is something to fix.',
+  states: [['find', 'Find a session selected'], ['issue', 'Create a Linear issue selected'], ['settings', 'The workflow’s settings'], ['problems', 'Two problems open']],
+  render: (k) => { picked = null; AU.openFix = true; render(k); },
+});
+</script>
+</body>
+</html>

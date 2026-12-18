@@ -113,6 +113,9 @@ What these tools do today:
 
 ### L1 — One phrase, the same everywhere: `<name> (<word>)`
 
+(Since 2026-11-16 the phrase may lead with one emoji, L7, and leaves the name out where Slack shows it beside a post
+made as the person, if the person says so, L8. Every channel makes it with the one function, the core's `labelPhrase`.)
+
 The **word** is one setting for the person, from L2's list, and the default is `agent`. The **name** comes from the
 channel itself where it has one:
 - Slack: the signed-in user's display name, or their real name when they have none, read with `users.info`;
@@ -208,6 +211,272 @@ One capability in the core: `agentcomms label` on the CLI, and `comms_label` as 
   workspace's style.
 
 Each prepare tool on Slack, Gmail and Resend gains an optional `as` parameter, and its CLI command gains `--as`.
+
+### L7 — The icon (added 2026-11-16, the owner's decision; screens spec 2026-11-16 §6a)
+
+The owner: "apart from choosing a word: I should be able to choose an icon, as an emoji, like a robot emoji … so we
+can know that's the agent."
+
+- **One emoji leads the phrase**, on every channel: `🤖 Jo Example (agent)`. It is stored as `agentLabel.icon`, or is
+  absent for none. It is not the Slack app's `icon_emoji` (S4, `slackIcons`): that is the picture beside an app post;
+  this is part of the words of the label, wherever they go — the app post's `username`, the fallback's words and
+  notification (S3), an edit's new words (S5), and the From name in mail (G1, R1).
+- **What an icon is.** Exactly one grapheme cluster that is pictographic: `\p{Extended_Pictographic}`, each with an
+  optional VS16 and skin tone, joined by ZWJ into one emoji (`👩🏽‍💻`, `🏳️‍🌈`), at most 12 code points. Nothing else: no
+  letter, digit or space, no flag (regional indicators) or keycap, no tag character, no code point this release's
+  Unicode does not know, and no hidden or control character but VS16 and ZWJ (the core's `isDangerous`). The check is
+  the core's `labelIconProblem`; the desktop app checks the same before it builds a word.
+- **It counts toward each platform's limit** (L2), as the rest of the phrase does, in code points. A phrase that would
+  no longer fit is refused, never cut: at prepare for a channel's own name, and when the icon, the word or the name
+  setting is changed for the name setting (80 characters, the shortest limit).
+- **Not led twice.** A name that already begins with the icon and a space is not given it again, as a name that already
+  ends with ` (<word>)` is not labelled twice (L1). (With the word off, L9, it is led again, after review.)
+- **Read fail-safe.** A stored icon that is not one emoji is no icon: the label keeps the name and the word, and the
+  report lists it as ignored.
+- **Previews show the bytes.** A preview makes every hidden character visible (the shared table in `chars.ts`), so an
+  icon with ZWJ or VS16 shows them there — `👩🏽<U+200D>💻` — as it would any other. What is approved is exactly what
+  goes.
+
+### L8 — The name once (added 2026-11-16, the owner's decision)
+
+The owner: in an account's Look, when Slack posts as the person, "Slack shows their name and the label repeats it — I
+should be able to toggle on/off if my name is repeated".
+
+- **Where it applies: only where the platform already shows the person's name beside the message** — a Slack act the
+  person's token makes, labelled (S3): the labelled fallback wherever it is taken (a DM, a room the app is not in, every
+  file, the `labelled` style, an app whose token cannot be read), and an agent's edit of the person's own message (S5).
+  There the label is the icon and the word only: `🤖 (agent): …`, or `(agent): …` with no icon. The preview's first
+  line still names who it appears to come from (S7): `Jo Example · labelled "🤖 (agent):" at the start of the message ·
+  <reason>` — or `you · …` when Slack has no name for the person, which a post with the name left out does not need.
+- **The app's own post keeps the name.** Its `username` is the only place its readers see whose agent it is (S4).
+- **Mail keeps the name.** The From line is the only place a recipient sees it, so mail never reads the switch, and a
+  change of it for a mail account is refused (USAGE, saying so). WhatsApp labels nothing (§2).
+- Stored per Slack account id as `agentLabel.repeatName: { <accountId>: false }`. Absent, or anything but `false`,
+  repeats the name: the stronger disclosure. Keyed by id, as `slackStyles` is.
+- A label with no name is still a label: `beginsAsAgentLabelled` (standing approvals, S4 there) knows `🤖 (agent): ` and
+  `(agent): ` at the start of a message, as it knows `<name> (<word>): `.
+
+### L5 for L7 and L8 — which changes wait
+
+Judged as the word is: by the values in force (`readAgentLabelSettings`), so writing down what is already so changes
+nothing, and every change goes through the one change flow and the app's approval path (0.34.0). The owner chose one
+difference from the word: **a change that only adds to the label applies at once.**
+
+| Change | Classified | Why |
+|---|---|---|
+| an icon where there was none | at once | the name and the word stay; it only adds a mark |
+| the icon taken away | waits | it changes how the label looks, as a new word does |
+| the icon changed for another | waits | the same: a new mark could read as something else |
+| a Slack workspace's name left out (`off`) | waits | what goes out as the person no longer names them in its words |
+| the name repeated again (`on`) | at once | it only adds the name back |
+
+The preview of one that waits shows each account's look **now → after**, from what the core knows — the channel's own
+name as `<your name in Slack>` — e.g. `acme/slack: as you, beginning "🤖 <your name in Slack> (agent):" → as you,
+beginning "🤖 (agent):"`. An icon added at once has nothing to approve and no preview, as every tightening.
+
+### L6 for L7 and L8 — the CLI and the MCP tool
+
+The same capability, the same operation (`labelChange`), each with its own row in `capabilities.json`:
+- `agentcomms label --icon <emoji|none>`, and `comms_label` with `labelIcon: "🤖"`, or `null` for none. The tool's field
+  is `labelIcon` because `comms_label`'s `icon` already names the Slack app post's emoji (`label icon <account>`).
+- `agentcomms label --repeat-name on|off --account <account>`, and `comms_label` with `repeatName: { account, on }`.
+- Both take `--approval`/`approvalId` and the app's `--app-approval`, as `label word` does. `--account` is refused on
+  every other `label` command, and `--icon` and `--repeat-name` on every other command.
+- The report adds `icon` (null for none) and, for each Slack workspace, `repeatName`.
+
+### L9 — Which parts show, and an account's own values (added 2026-11-17, the lead's and the owner's decisions)
+
+Each part of the label — the name, the word, the icon — can be switched off, by default and for one account. An account
+can also have its own name, word and icon, in place of the defaults' (the owner's update, the same day: "just like the
+main"). This section changes three things L8 said; each is marked where it does.
+
+**Settings.**
+- `agentLabel.show: { name?, word?, icon? }` holds the default switches; a part left out is on. The default values are
+  the settings that were already there: `name`, `word`, `icon`.
+- `agentLabel.accounts: { <accountId>: { name?: { on?, value? }, word?: { on?, value? }, icon?: { on?, value? } } }`
+  holds one account's own switches and values. Whatever an account leaves out follows the defaults, part by part and
+  field by field. It is keyed by the account's stable id, as `slackIcons` is, so it follows a rename and never reaches
+  another account.
+- A value is checked as the default is: a name the label can use (L2), a word from L2's list, one emoji (L7). In a Slack
+  workspace an icon may also be an emoji by its name, `:jo-agent:`.
+- Settings from before L9 are still read, and nothing on disk is migrated:
+  - a Slack workspace's `repeatName[id] === false` (L8) reads as its name switched off, until its own `name.on` says
+    otherwise. Mail never reads it, as L8 said;
+  - a Slack workspace's `slackIcons[id]` (S4) reads as its icon value, until its own `icon.value` says otherwise;
+  - writing an account's `name` switch takes its `repeatName` entry away, so one switch says it. `label icon` still
+    writes `slackIcons`.
+
+**The look of one account** (the core's `accountLabelLook` and `labelValuesOf`, which every channel and the report
+call):
+- **name** on: the account's own name if it has one. That leads over the channel's own name for the person, because the
+  person chose it for this account. Otherwise the channel's own name, else the name setting (L1). Off: no name, and none
+  is needed, so a prepare that had no name to label is no longer refused there.
+- **word** on: ` (<word>)`, the account's own word, else the default. Off: no word.
+- **icon** on: the account's icon leads the words. That is its own value, else a Slack workspace's `slackIcons` emoji,
+  else the default icon (L7). With none set, there is no icon. An emoji by its name is no icon outside Slack.
+
+`labelPhrase` makes `🤖 Name (agent)`, `Name (agent)`, `🤖 (agent)`, `(agent)`, `🤖 Name` and `🤖`. It refuses a label
+with neither the word nor an icon, and still refuses rather than cuts one over the limit (L2). An account's own values
+are held to the name setting's 80 characters when they are set, as the defaults are.
+
+After the security review (2026-11-17):
+- **With the word off, the icon always leads**, even before a name that begins with it (`🤖 🤖 Jo`). The label then
+  never reads as the person's own name.
+- **A name holds no tab or line break**, the defaults' or an account's.
+- **An icon set from now on must show as an emoji** (`newLabelIconProblem`). Its first character must be
+  `\p{Emoji_Presentation}`, or be followed by VS16. Symbols such as ™, ©, ✔ and ↔ can draw as plain text, so they are
+  refused. A stored one is still read, and still leads the label while the word is on.
+
+**A label keeps the word or an icon that marks it alone.** With the word off, only an icon that shows as an emoji is a
+mark (`iconMarksAlone`). An emoji by its Slack name is not: its image is the workspace's to change. Nor is a stored
+symbol that can read as text. An account whose look has neither has no label to give. There, `resolveIdentity`
+turns what a rule or the default makes `agent` into `me`, with the source `switches`, and every preview shows L3's
+unlabelled line. A message that asks for `as: "agent"` there is refused (USAGE, reason `label-switched-off`): the person
+asked for that one to be labelled, and it cannot be. A Slack reaction a standing approval makes asks for `agent`, so it
+is refused there too.
+
+**Where each channel puts it.**
+- **Gmail and Resend:** the From name is the account's look. *Changed from L8:* mail no longer always keeps the name; its
+  `name` switch, or the default's, can take it out. The account's own name leads over the send-as name or the caller's.
+- **Slack, as the person** (the fallback, S3, and an edit, S5): the words begin with the look, led by the account's icon,
+  an emoji by its name included.
+- **Slack, as the app** (S4):
+  - The `username` has the name and the word where they are on. It is led by the account's icon where that is one
+    emoji.
+  - Where the icon is an emoji by its name, Slack would show that name in a post's name as plain text. So that emoji
+    is the post's picture instead, and the default icon leads the name.
+  - With the icon off, the picture is the person's plain photo.
+  - The preview's first line names the picture where it is such an emoji: `… · posted by the app Acme Agent · its
+    picture :jo-agent:`. A label change's preview says it too: `as the app "…" beside :jo-agent:`.
+  - Slack's APP tag and the picture sit beside the name, so the name may stand alone there. With the name and the word
+    off and no icon in the name, it would be empty, so the prepare is refused, naming the switches.
+  - *Changed from L8:* the app's post no longer always keeps the name. A workspace with `repeatName` off now leaves it out
+    of the app's posts too.
+- `beginsAsAgentLabelled` also recognises a label with no word: one emoji, or a Slack emoji's name, then a name or
+  nothing, then `: `. A person's own message that starts that way is read as made by a machine, so it is only
+  acknowledged less.
+
+**Which changes wait** (L5). Each change is judged by the switches and values in force on each side: for the defaults,
+and for each account that has its own.
+
+| Change | Classified | Why |
+|---|---|---|
+| the word or the icon switched off, by default or on an account | waits | it takes a mark away; an account left with neither goes as you |
+| the icon switched off while no icon is set | waits | the switch is judged, not the icon behind it |
+| an account's own name or word set, changed or taken away | waits | as the defaults' name and word |
+| an account's own icon changed or taken away, or set where its emoji from before L9 was | waits | as the default icon |
+| an account's own icon where there was none | at once | it only adds a mark, as the default icon does |
+| any change to an icon that is an emoji by its Slack name: set, changed, taken away, or switched on or off | waits | it is the app post's picture, as `slackIcons` always waited (after review) |
+| an account left with no mark, e.g. its only icon now one that marks nothing alone | waits | it goes as you |
+| an account back to the defaults (`reset`) | by what it then shows | waits if a mark goes or the name, word or icon changes; else at once |
+| any part switched on | at once | it only adds |
+| the name switched off where a Slack workspace's agent posts as the app (`app` style), by default, `show`, `--repeat-name` or a reset | waits | there the name is the only word that says whose agent it is (after review; as L8) |
+| the name switched on, or off anywhere else (mail, a `labelled` workspace) | at once | the name is not the mark there |
+
+Changing the default word or name text still waits, as before. Within one request, a part that only adds is applied at
+once, even beside a part that waits. It is written before the rest is planned, the preview lists it as done already, and
+a claim finds it done. A change that waits shows each account's look now → after, including `as you, with no label` for
+an account left with neither mark. The approval binds the stored `show`, `accounts`, `repeatName` and `slackIcons`, as it
+binds every label setting.
+
+**Read fail-safe, toward on.** In the defaults, any value but `false` is on. If anything in an account's entry cannot be
+read, the whole account reads as every part on, with the defaults' values. That covers a switch that is neither `true`
+nor `false`, a value it cannot use, or an entry that is not an object. The account never takes the looser reading of the
+rest of its entry. If the record of accounts cannot be read at all, every part reads on everywhere, the defaults' too,
+since it cannot say which account holds what. The report lists each of these under `ignored`.
+
+**The CLI and the MCP tool** (L6). One operation (`labelChange`), three new change kinds:
+- **`show`**, an account's or the defaults' switches:
+  - `agentcomms label show <name|word|icon> on|off|default [<part> on|off|default …] [--account <account>]`. Without
+    `--account` it sets the defaults, where `default` means on. With it, it sets that account, where `default` follows
+    the defaults again.
+  - `comms_label` takes `show: { account?, name?, word?, icon? }`, each `true`, `false` or `null`.
+- **`values`**, an account's own values:
+  - `agentcomms label word <word|default> --account <account>`.
+  - `agentcomms label name <name>|--clear --account <account>`.
+  - `agentcomms label --icon <emoji|default> --account <account>`. `--icon none` with `--account` is refused, and points
+    to `label show icon off`.
+  - `comms_label` takes `values: { account, name?, word?, icon? }`, each a value or `null`, which follows the defaults.
+- **`reset`**, one account back to the defaults: every switch and value of its own, its `repeatName` and its
+  `slackIcons`.
+  - `agentcomms label show reset --account <account>`.
+  - `comms_label` takes `reset: { account }`.
+- **`custom`** (added 2026-11-18, the owner's default-and-custom: the defaults are the main setting, and the accounts
+  that override them are a list the person adds to), one account given a label of its own: an empty record,
+  `accounts[id] = {}`, that follows the defaults part by part until one is changed.
+  - `agentcomms label custom <account>`.
+  - `comms_label` takes `custom: { account }`.
+  - It changes nothing that goes out, so `classifyAgentLabelChange` finds nothing and it applies at once. An account that
+    has a record already is left so.
+  - A record stays once it is stored: setting an account's parts back to the defaults leaves `{}`, so the account stays in
+    the list. Only `reset` takes the record away.
+  - The report gives each labelled account `custom`: true where it has a record, or anything of its own, a `repeatName`
+    or `slackIcons` entry from before L9 included.
+- `capabilities.json` has the rows `core.label.show`, `core.label.show.reset`, `core.label.custom`,
+  `core.label.values.word`, `core.label.values.name` and `core.label.values.icon`.
+- `--repeat-name on|off --account <workspace>` stays as the Slack form of the name switch, and writes where `show`
+  writes. It is still refused for a mail account, and points to `label show name … --account`.
+- The report adds `show`, the defaults. Each account a channel labels gets:
+  - `show`: its switches in force;
+  - `values`: its name, word and icon in force, with a null name where the channel's own is used;
+  - `own`: what it sets itself;
+  - `labelled`;
+  - `look` (added 2026-11-17, for the desktop app's one preview): the label as it goes out — `phrase`, a mail's From
+    name or what begins a Slack message sent as the person, null where it goes as you; `yourName`, the words that stand
+    for the channel's own name for the person in it (`<your name in Slack>`), where that is the name; and, in a Slack
+    workspace whose app posts there, `app`: the app post's name and its picture. A screen shows these, and makes none.
+
+  A kind of message sent as you because of the switches says `source: "switches"`.
+
+### L10 — Several changes, one review (added 2026-11-18, the owner's decision)
+
+The owner, looking at a switch that opened its approve box at once: "This should not immediately ask me to apply or
+approve. I make the changes and then a banner says 'Apply your changes', and it prevents me from navigating away … When I
+say 'Review and approve', it shows me what it's going to do in a pop-up. Then, when I approve, it shows a spinner, and
+then everything is approved."
+
+**The operation** (`labelApply`, `labelApplyPreview`; rows `core.label.apply` and `core.label.apply.preview`):
+- `agentcomms label apply <change>… [--dry-run]`, each change one word: `show.<part>=on|off`, `word=<word>`,
+  `name=<name>` (`name=` clears it), `icon=<emoji>|none`; for one account `<account>:show.<part>=on|off|default`,
+  `<account>:word=<word>|default`, `<account>:name=<name>` (`name=` follows the defaults), `<account>:icon=<emoji>|default`,
+  `<account>:style=app|labelled`, `<account>:custom`, `<account>:reset`. An account's name holds no `:` or `=`.
+- `comms_label` takes `apply`: a list of the changes `comms_label` takes alone — `word`, `name`, `labelIcon`, `show`,
+  `values`, `reset`, `custom`, `style` — one key each; `dryRun: true` with it only reads. A rule, a Slack app icon and the
+  name once go on their own.
+- At most 64 changes, and each thing once: a part's switch, a part's value, an account's style, custom, or its reset beside
+  anything else of it. A batch that changes one thing twice is refused whole.
+
+**Which changes wait.** Each part of each change is judged alone, against the settings in force, as L5 and L9 judge one
+change. What only adds is written at once, before the rest is planned, without consent — the store refuses it if it
+loosens after all — and the preview lists it as done; a claim finds it done. If what only adds would loosen once written
+together, all of it waits — checked whether or not anything else waits (after review: a Slack workspace's name off, then
+back to the app, is two parts that only add alone); if what waits would not loosen once written together, all of it
+applies at once. A batch with nothing that waits applies whole, at once, and asks nobody. The call that claims the
+approval writes nothing before the approval is checked (`PlanContext.claiming`), so a claim for another set is refused
+with nothing of it written.
+
+A Slack workspace moved back to the app (`style app`) while its name is off waits too (after review): its app posts would
+then carry no word of whose agent it is, as the name switched off there already waits.
+
+**One approval, bound to the set.** What waits is one change through the change flow: one preview, one approval, one
+write. Its effects are each waiting change in core's words, a Slack style's trade where there is one, and each account's
+look now → after; its digest binds those, every setting the write moves and what was applied at once. A claim for another
+set — a change more or fewer, one value moved, the changes reordered — makes another digest, and is refused with nothing
+written. Each change written is audited on its own line, saying it was one of a batch.
+
+**The dry run** plans the same way and writes nothing: each change's words, whether it waits, and the lines its approval
+would bind. The desktop app's review shows it before the person approves.
+
+**In the desktop app** (How agents sign and an account's Agents part): every switch, ✓, Add custom, Remove custom and
+Posts change a local draft; a banner counts what is not applied; every way out asks Stay or Discard and leave; Review
+and approve lists each change Now → After with the dry run's words under Exact change, and Approve sends the set once.
+Rust allows one call for it (`labelApply`), answered in the app only for the batch the app prepared (`Prepared::holds`)
+and after one macOS prompt. Its words are core's, for every part that waits: the pending result's `labelWaits`, which
+Rust reads from core's answer to the prepare and records beside the batch, never from the window — "change how agents
+sign: what the agent label shows on acme/gmail: name off; the agent label on acme/gmail: the name Jo Ops", each part
+cut to 60 characters, as many as fit and then "and N more"; the count alone if core said none. The app answers only
+when the pending result's `labelEffects` are the dry run's the person reviewed, word for word; otherwise it revokes the
+approval and reads core's words again.
 
 ## 4. Slack
 

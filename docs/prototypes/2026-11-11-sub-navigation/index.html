@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Screen sidebars: audit and boards</title>
+<style>
+:root{--bg:#F7F7F8;--s1:#FFFFFF;--s2:#F0F0F2;--text:#18181B;--text2:#52525B;--text3:#71717A;--accent:#4C52D3;--accentSoft:rgba(76,82,211,.10);--on:#FFFFFF;--ok:#15803D;--okSoft:rgba(21,128,61,.09);--warn:#9A5806;--warnSoft:rgba(161,92,7,.10)}
+@media (prefers-color-scheme: dark){:root{--bg:#0E0E10;--s1:#18181B;--s2:#1F1F23;--text:#EDEDF0;--text2:#A1A1AA;--text3:#8B8B94;--accent:#8A90F8;--accentSoft:rgba(138,144,248,.16);--on:#0E0E10;--ok:#4ADE80;--okSoft:rgba(74,222,128,.12);--warn:#F5B454;--warnSoft:rgba(245,180,84,.12)}}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif}
+main{max-width:1040px;margin:0 auto;padding:32px 16px 64px}
+h1{font-size:22px;margin:0 0 6px}
+h2{font-size:16px;margin:32px 0 8px}
+h3{font-size:14px;margin:18px 0 6px}
+p{color:var(--text2);margin:0 0 8px}
+ul.boards{margin:0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:8px}
+ul.boards a{display:flex;flex-direction:column;gap:2px;background:var(--s1);border-radius:12px;padding:12px 14px;text-decoration:none;color:var(--text);height:100%;box-sizing:border-box}
+ul.boards a:hover{box-shadow:inset 0 0 0 1.5px var(--accent)}
+ul.boards span{color:var(--text2);font-size:13px}
+ol.rules{margin:0;padding-left:20px;color:var(--text2);display:flex;flex-direction:column;gap:6px}
+ol.rules b{color:var(--text)}
+.tw{overflow-x:auto;background:var(--s1);border-radius:12px}
+table{border-collapse:collapse;width:100%;min-width:760px;font-size:13px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--s2)}
+th{font-weight:600;color:var(--text3);font-size:12px}
+tr:target td{background:var(--accentSoft)}
+td:first-child{font-weight:500;white-space:nowrap}
+.v{display:inline-block;border-radius:7px;padding:1px 8px;font-size:12px;font-weight:600;white-space:nowrap}
+.v-rail{background:var(--accentSoft);color:var(--accent)}
+.v-filter{background:var(--okSoft);color:var(--ok)}
+.v-keep{background:var(--s2);color:var(--text2)}
+.v-tabs{background:var(--warnSoft);color:var(--warn)}
+.card{background:var(--s1);border-radius:12px;padding:14px 16px;margin:8px 0}
+.card p:last-child{margin:0}
+a{color:var(--accent)}
+.faint{color:var(--text3);font-size:12.5px}
+a[href^="#soon"]{opacity:.6;pointer-events:none}
+ul.boards a[href^="#soon"] b::after{content:" · being drawn, a few minutes";font-weight:400;color:var(--text3)}
+td a[href^="#soon"]::after{content:" (being drawn)"}
+</style>
+</head>
+<body>
+<main>
+<h1>Screens with their own sidebar</h1>
+<p>An audit of every screen, and boards for the long ones. Prototype only: nothing here is built. Names are made up. The boards work like the app: click the rail, the switches, the workspace at the top. Each one has "See it in a narrow window".</p>
+
+<h2>New: please look at these</h2>
+<ul class="boards">
+<li><a href="Settings.dc.html"><b>Settings</b><span>Seven parts, one at a time. New: Appearance, with theme, light or dark, typeface and density. Try them: every board follows.</span></a></li>
+<li><a href="Account.dc.html"><b>One account</b><span>About, what agents may do, exceptions, taking messages, how messages look, approved in advance. Today these stack about three screens deep.</span></a></li>
+<li><a href="Workspace.dc.html"><b>A workspace</b><span>Accounts, Linear, AI accounts, what each job uses, and the profile, which today hides behind a chip.</span></a></li>
+<li><a href="Workflow.dc.html"><b>A workflow</b><span>Overview, runs, deliveries and versions, instead of one long page.</span></a></li>
+<li><a href="Doctor.dc.html"><b>Doctor</b><span>What to look at first, then each part with its own status.</span></a></li>
+<li><a href="Messages.dc.html"><b>Messages</b><span>Filter by channel or account in this workspace, search, and group into threads.</span></a></li>
+<li><a href="People.dc.html"><b>People</b><span>Why the list is short, filling it from the past 30 days, finding and sorting people.</span></a></li>
+</ul>
+
+<h2>The pattern</h2>
+<ol class="rules">
+<li><b>One part at a time.</b> A long screen gets a rail of its parts, under its title, on the left. Picking one shows only that part, so no screen scrolls through everything.</li>
+<li><b>It is not a second main sidebar.</b> The rail sits on the page, its chosen part marked in colour; the main sidebar keeps its grey. The title, the info button and the screen's own buttons stay in the same place as on every other screen.</li>
+<li><b>Each part says how it stands.</b> A short word, a dot or a count beside it (On, Paused, 2 problems, 1 of 5), so you can see where to go without opening it.</li>
+<li><b>Long parts get a short list of their own sections</b>, under the part, while it is open (Search on this Mac: accounts, how long, where it's kept…). There is never a third level.</li>
+<li><b>Rare and risky things go last</b>, apart from the rest: Folders under Advanced, Disconnect and Delete everything at the end of their part.</li>
+<li><b>It remembers.</b> Each screen opens on the part you left it on. Links from elsewhere open the right part even while the screen is open (today Settings' links only work when Settings was closed).</li>
+<li><b>In a narrow window</b> the rail folds into one "Section" button under the title, listing the same parts with the same words.</li>
+<li><b>List screens get a filter rail instead</b>: where things came from (a channel, one account), with counts, inside the workspace you chose. The state filters (Waiting for you, Handled…) stay above the list.</li>
+</ol>
+<p class="faint">Built on the design kit's own Sidebar, so it needs no new kind of control.</p>
+
+<h2>Every screen</h2>
+<p>How long each is today, with about nine accounts in five workspaces, and what it would become.</p>
+<div class="tw"><table>
+<thead><tr><th>Screen</th><th>Today</th><th>Becomes</th><th>Its parts</th></tr></thead>
+<tbody>
+<tr id="settings"><td>Settings</td><td>Six blocks in one narrow column, about 45 to 60 rows and controls. Taking messages (a panel per account) and Search (six panels) are most of it.</td><td><span class="v v-rail">Rail</span> <a href="Settings.dc.html">board</a></td><td>General · Appearance (new) · Event service · Taking messages (one row per account) · Integrations · Search on this Mac · Folders</td></tr>
+<tr id="accounts"><td>Accounts → one account</td><td>A Slack account stacks four sections under an easy-to-miss About | Agents here switch: about three screens.</td><td><span class="v v-rail">Rail</span> <a href="Account.dc.html">board</a></td><td>About · What agents may do · In one conversation (or For some people) · Taking messages · How messages look · Approved in advance</td></tr>
+<tr><td>Accounts, the list</td><td>One group per workspace, about 1.5 screens.</td><td><span class="v v-keep">Keep</span></td><td>It already follows the workspace switcher. The first crumb on an account page says "Gmail" though there is no Gmail list to go back to: it should say Accounts.</td></tr>
+<tr id="workspace"><td>Workspace</td><td>Five groups, about two screens; the AI half is the densest. Profile and Linear pages hide behind a chip and a button.</td><td><span class="v v-rail">Rail</span> <a href="Workspace.dc.html">board</a></td><td>Set up (while something is left) · Accounts · Linear · AI accounts · What each job uses · Profile</td></tr>
+<tr id="workflows"><td>Workflows → one workflow</td><td>Plain words, six facts, the last 7 days, up to 20 runs, versions and technical details: two to three screens.</td><td><span class="v v-rail">Rail</span> <a href="Workflow.dc.html">board</a></td><td>Overview · Runs · Deliveries · Versions · Technical details</td></tr>
+<tr><td>Workflows, the list and the designer</td><td>The list has its Show filter; the designer already has palette, canvas and properties.</td><td><span class="v v-keep">Keep</span></td><td>A rail would fight the designer's palette.</td></tr>
+<tr id="doctor"><td>Doctor</td><td>Problems first, then a panel per product with every passed check: long with all six products.</td><td><span class="v v-rail">Rail</span> <a href="Doctor.dc.html">board</a></td><td>To look at · then each part with its status: Agent Comms, Gmail, Slack, Resend, WhatsApp, Event service</td></tr>
+<tr id="messages"><td>Messages</td><td>Up to 100 cards a page; a Show filter and an Account dropdown.</td><td><span class="v v-filter">Filter rail</span> <a href="Messages.dc.html">board</a></td><td>All · by channel · by account, in this workspace. Search, Show, and Group into threads above the list.</td></tr>
+<tr id="people"><td>People</td><td>A plain list with no search, sort or filter.</td><td><span class="v v-filter">Filter rail</span> <a href="People.dc.html">board</a></td><td>Everyone · by channel · by account. Find, sort, Waiting for you, From outside.</td></tr>
+<tr id="agent"><td>Your agents</td><td>Three sections, about two screens; the first is tall (two sample messages and inline forms).</td><td><span class="v v-rail">Rail</span></td><td>How people see it · Exceptions · Per account</td></tr>
+<tr id="projects"><td>Projects</td><td>Each project is one tall card (folders, sessions, what it knows, hints): three to five cards fill two to three screens.</td><td><span class="v v-rail">List, then a rail</span></td><td>The list becomes short rows; one project opens with Overview · Sessions working in it · What Agent Comms knows · Hints</td></tr>
+<tr id="connections"><td>Tools for agents → one connection</td><td>Five or six panels, more when its parts are being changed.</td><td><span class="v v-rail">Rail</span></td><td>About · Key · Parts and accounts · Recent activity · Remove (last, apart)</td></tr>
+<tr><td>Tools for agents, the list</td><td>Short, but the Move and Bring up to date panels sit below the cards.</td><td><span class="v v-keep">Keep</span></td><td>Move those two up, above the cards, when they apply.</td></tr>
+<tr id="deliveries"><td>Deliveries</td><td>Two unrelated things stacked: who gets events, then the delivery log beside a fixed help column.</td><td><span class="v v-tabs">Two tabs</span></td><td>What was delivered · Who gets events. The help column moves into the info button.</td></tr>
+<tr id="activity"><td>Activity</td><td>A list of sessions, then one session's timeline in place of it; a timeline can be very long.</td><td><span class="v v-keep">Later: side by side</span></td><td>Sessions on the left, the chosen one's timeline on the right. A new layout, not a rail; not part of this round.</td></tr>
+<tr id="overview"><td>Overview</td><td>About one screen: four tiles, Doctor, standing approvals, updates.</td><td><span class="v v-keep">Keep</span></td><td></td></tr>
+<tr id="queue"><td>Queue</td><td>Five tabs and one list; Open can hold up to 100.</td><td><span class="v v-keep">Keep</span></td><td>Its tabs fit. Lanes and Not taken are not states of an item; they could become their own tabs group later.</td></tr>
+<tr id="approvals"><td>Approvals</td><td>Two tabs, Waiting and Recent.</td><td><span class="v v-keep">Keep</span></td><td></td></tr>
+<tr id="judges"><td>Judges</td><td>One panel of four rows; the rest lives in dialogs.</td><td><span class="v v-keep">Keep</span></td><td></td></tr>
+<tr id="ai-accounts"><td>AI accounts</td><td>Three groups, eight rows, about one screen.</td><td><span class="v v-keep">Keep</span></td><td></td></tr>
+<tr id="updates"><td>Updates</td><td>Five short panels, about one screen.</td><td><span class="v v-keep">Keep</span></td><td></td></tr>
+<tr><td>A message, a run, a person, a delivery</td><td>Four to six stacked sections each, medium length.</td><td><span class="v v-keep">Later, maybe</span></td><td>Could take a short "on this page" list. Not needed for this round.</td></tr>
+</tbody></table></div>
+
+<h2>Your other questions</h2>
+<h3>Messages in threads</h3>
+<div class="card"><p>It can be done. Today the event service keeps each message's own id (Gmail's message id, Slack's channel and time), not the thread it belongs to. To group them, it also keeps the thread's id: Gmail's thread id, Slack's thread time. That is an id like the ones it keeps, never the text. Messages caught from then on group into threads. Older ones show on their own, unless the app has already read their text.</p></div>
+<h3>Filter Messages by account and channel</h3>
+<div class="card"><p>The filter rail on the Messages board: All, then Gmail and Slack, then each account in the workspace you chose. It replaces today's Account dropdown. Show (Waiting for you, Handled by an agent…) and a search box stay above the list.</p></div>
+<h3>Why People shows so few</h3>
+<div class="card"><p>People is built from what Search on this Mac keeps, and Search keeps only messages an agent read through Agent Comms, from the accounts you switched on, from that moment on. It never copies a whole inbox or a whole Slack. On your Mac this morning it held 10 messages from 4 people, kept since you switched it on early today.</p><p>The People board offers Fill from the past 30 days: once, it would keep the messages agents already read in the last 30 days (the activity record names them, and each is read again from Gmail or Slack). It asks first. It also gets a search box, a sort and the filter rail.</p></div>
+<h3>Theme and density</h3>
+<div class="card"><p>The app already has them, in the Appearance menu at the foot of the sidebar: three themes (Soft, Cue, Terminal), light, dark or the Mac's choice, Inter or SF Pro under Soft, and five densities. The Settings board gives them a proper place in Settings → Appearance, with a sample to see the result. The design kit has more themes than the three the app ships; adding them is a small change.</p></div>
+
+<h2>What building it takes</h2>
+<div class="card"><p>One shared rail for screens, on the design kit's Sidebar: parts, hints, the narrow-window button, remembering the last part, and links that open a part while the screen is open. Then each screen moves its sections into parts, without changing what they do. Threads need the event service to keep thread ids; Fill from the past 30 days needs Search to read a list of messages once. Nothing is built until you have looked at these.</p></div>
+</main>
+</body>
+</html>

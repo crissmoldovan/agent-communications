@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Describe it · You already have this — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+<style>
+/* Buttons as the app has them since 30edf0f0 (quiet-buttons look 5): a main button is accent words with no box, every
+   other button keeps its outline. Nothing on this board is filled. */
+.kb{height:28px;display:inline-flex;align-items:center;gap:6px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:var(--s1);color:var(--text);font-size:12.5px;font-weight:500;white-space:nowrap;text-decoration:none;cursor:pointer;flex:0 0 auto}
+.kb:hover{background:var(--s2)}
+.kb.pri{border-color:transparent;background:transparent;color:var(--accent);padding:0 7px}
+.kb.pri:hover{background:var(--accentSoft)}
+.kb.ghost{border-color:transparent;background:transparent;color:var(--text2)}
+.kb.ghost:hover{background:var(--s2);color:var(--text)}
+.kb.lg{height:30px;font-size:13px}
+.k-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+/* ⓘ: in an overlay, never on the page. */
+.k-pop{position:absolute;z-index:20;background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(0,0,0,.28);padding:12px 14px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--text2);white-space:normal;font-weight:400;width:min(340px,calc(100vw - 48px));line-height:1.45}
+.k-pop b{color:var(--text);font-size:13px}
+.k-pop p{margin:0}
+.info[aria-expanded="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+
+/* The start page's text box, with a caret while the words are still coming. */
+.da-caret{display:inline-block;width:1px;height:1.1em;background:var(--text);vertical-align:-2px;margin-left:1px}
+
+/* The one card under the text box: a workflow you already have. An even, thin edge all round; nothing on its left. */
+.da-card{background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:12px 14px;display:flex;flex-direction:column;gap:4px;position:relative}
+.da-card .cap{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text3)}
+.da-card .cap svg{width:14px;height:14px;color:var(--accent);flex:0 0 14px}
+.da-card .cap .info{margin-left:2px}
+.da-card .tt{font-size:14px;font-weight:600}
+.da-card .sn{color:var(--text2);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.da-card .fx{display:flex;align-items:center;gap:8px;color:var(--text3);font-size:12.5px;font-variant-numeric:tabular-nums}
+.da-card .k-row{margin-top:6px;margin-left:-7px}
+.da-card .k-pop{top:34px;left:12px}
+
+/* Open it: what you wrote on one side, the workflow you have on the other, the three choices under both. */
+.da-peek{flex:1;min-height:0;display:flex;flex-direction:column}
+.da-ph{display:flex;align-items:center;gap:8px;padding:18px 24px 12px;position:relative;flex-wrap:wrap}
+.da-ph h1{margin:0;font-size:20px;font-weight:600}
+.da-ph .k-pop{top:48px;left:24px}
+.da-cols{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:16px;padding:0 24px 16px;overflow:auto}
+.da-side{display:flex;flex-direction:column;gap:8px;min-width:0}
+.da-lab{font-size:12px;font-weight:600;color:var(--text3);display:flex;align-items:center;gap:8px}
+.da-you{border:1px solid var(--line);border-radius:12px;background:var(--s1);padding:12px;color:var(--text);line-height:1.5}
+.da-wf{border:1px solid var(--line);border-radius:12px;background:var(--s1);box-shadow:var(--shadow);padding:12px 14px 6px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.da-wf .hd{display:flex;align-items:center;gap:10px;min-width:0}
+.da-wf .hd h2{margin:0;font-size:15px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.da-wf .hd .au-s{margin-left:auto}
+.da-wf .mt{color:var(--text3);font-size:12.5px;font-variant-numeric:tabular-nums}
+.da-wf .sn{color:var(--text2);line-height:1.5}
+.da-steps{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;border-top:1px solid var(--line)}
+.da-steps li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:2px 10px;padding:8px 0;border-top:1px solid var(--line);align-items:start}
+.da-steps li:first-child{border-top:0}
+.da-steps i{font-style:normal;width:20px;height:20px;border-radius:5px;background:var(--s3);color:var(--text2);display:inline-flex;align-items:center;justify-content:center;font-size:11px;margin-top:1px}
+.da-steps .t{font-weight:500;font-size:13px}
+.da-steps .s{grid-column:2;color:var(--text2);font-size:12.5px}
+/* The choices sit beside the question, top right, where the board's note never covers them. */
+.da-acts{margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+
+/* The designer on the copy: what to change, then the copy drawn. */
+.da-chg{border:1px solid var(--line);border-radius:12px;background:var(--s1);box-shadow:var(--shadow);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.da-chg .lab{font-size:12px;font-weight:600;color:var(--text3)}
+.da-chg .tx{color:var(--text);line-height:1.5}
+.da-chg .k-row{justify-content:flex-end}
+.da-q{position:relative;display:inline-flex}
+.da-q .k-pop{top:28px;left:-8px}
+
+/* The list beside a workflow's page, as kept-findings draws it. */
+.k-list{width:320px;flex:0 0 320px;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.k-lh{padding:14px 12px 10px 14px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--line)}
+.k-tr{display:flex;align-items:center;gap:8px;min-width:0;height:28px;position:relative}
+.k-tr h1{margin:0;font-size:17px;font-weight:600;white-space:nowrap}
+.k-acts{margin-left:auto;display:flex;gap:4px;align-items:center;flex:0 0 auto}
+.k-ctl{display:flex;align-items:center;gap:6px;min-width:0;height:28px}
+.k-ib{width:28px;height:28px;flex:0 0 28px;border:0;border-radius:8px;background:transparent;color:var(--text2);display:inline-flex;align-items:center;justify-content:center;padding:0}
+.k-ib:hover{background:var(--s2);color:var(--text)}
+.k-ib svg,.k-mb svg{width:15px;height:15px;flex:0 0 15px}
+.k-mb{height:28px;flex:1 1 auto;min-width:0;display:inline-flex;align-items:center;gap:6px;padding:0 8px 0 10px;border:1px solid var(--line);border-radius:8px;background:var(--s1);font-size:12.5px;font-weight:500;color:var(--text)}
+.k-mb .cnt{color:var(--text3);font-weight:400;font-variant-numeric:tabular-nums}
+.k-mb svg{margin-left:auto;color:var(--text3)}
+.k-rows{flex:1;min-height:0;overflow:auto;padding:6px 0 24px}
+.ag-toast .kb.pri{margin-left:4px}
+
+/* At phone width: one column; the sidebar goes. */
+@media (max-width:640px){
+  .nav{display:none}
+  .k-list{display:none}
+  .da-cols{grid-template-columns:1fr;padding:0 16px 16px}
+  .da-ph{padding:16px 16px 10px}
+  .da-acts{margin-left:0;width:100%;justify-content:flex-start}
+  .au-panes{flex-direction:column}
+  .au-left{width:auto !important;flex:0 0 auto !important;border-right:0;border-bottom:1px solid var(--line)}
+}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// Describe it · You already have this (board, 2026-12-04). The owner: "I want that existing workflow thing. 'You already
+// have this.' I should be able to open it to see if it's that, but that means the original thing [what I wrote] should
+// somehow be kept there, so I may be able to peek into it … if it's the same, I should just dismiss what I did, or if
+// it's different, I should say this is a different one. I should be able to make a change or a variation to it."
+// Starts from workflows-kept-findings.html `describe-suggest`. Prototype only; every name, address and message is made up.
+
+const ICON = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+// lucide workflow: the Workflows icon in the sidebar, so the card reads as one of your workflows, not a finding.
+const WF_ICON = ICON('<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>');
+const WAND = ICON('<path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/>');
+const PLUS = ICON('<path d="M5 12h14"/><path d="M12 5v14"/>');
+const SEARCH = ICON('<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>');
+const SORT = ICON('<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>');
+const CHEV = ICON('<path d="m6 9 6 6 6-6"/>');
+
+// What the person writes. Close to supplier-invoices, with one real difference: they want to be told on Slack.
+const TYPED = 'When a supplier emails an invoice, make a Linear issue in Finance with the PDF and tell me on Slack';
+const TYPING = 'When a supplier emails an invoice, make a Linear';
+
+// The workflow they already have (the one kept-findings' `made` drew), switched on since.
+const HAVE = {
+  id: 'supplier-invoices',
+  sentence: 'When a supplier invoice with a PDF reaches acme/gmail, make a Linear issue in Finance and notify me.',
+  st: ['ok', 'On'],
+  last: 'last run 2:12 AM',
+  meta: 'Gmail · acme/gmail · version 3 · last run 2:12 AM',
+  steps: [
+    ['▸', 'When', 'New mail in acme/gmail’s inbox'],
+    ['≡', 'Which messages', 'It has a PDF'],
+    ['?', 'Ask a judge', 'Is it a supplier invoice?'],
+    ['◇', 'Create a Linear issue', 'Finance · the PDF · its due date'],
+    ['!', 'Notify me', '“An invoice is in Finance”, here and on your phone'],
+  ],
+};
+const VARIATION = `${HAVE.id}-variation`;
+const SUPPLIER = {
+  cols: [28],
+  nodes: {
+    when: { c: 0, r: 0, ic: '▸', t: 'When', sb: 'new mail in acme/gmail’s inbox' },
+    which: { c: 0, r: 1, ic: '≡', t: 'Which messages', sb: 'it has a PDF' },
+    judge: { c: 0, r: 2, ic: '?', t: 'Ask a judge', sb: 'Is it a supplier invoice?', outs: ['yes', 'no'] },
+    issue: { c: 0, r: 3, ic: '◇', t: 'Create a Linear issue', sb: 'Finance · the PDF · its due date', outs: ['done', 'failed'] },
+    tell: { c: 0, r: 4, ic: '!', t: 'Notify me', sb: '“An invoice is in Finance”' },
+  },
+  edges: [['when', null, 'which'], ['which', null, 'judge'], ['judge', 'yes', 'issue'], ['issue', 'done', 'tell']],
+};
+// The list beside supplier-invoices' page, newest run first.
+const WF = [
+  { id: 'supplier-invoices', when: '2:12 AM', meta: 'Gmail · acme/gmail', st: ['ok', 'On'] },
+  { id: 'build-alerts', when: '2:06 AM', meta: 'Gmail · acme/gmail', st: ['warn', '1 problem'] },
+  { id: 'david-on-slack', when: '1:45 AM', meta: 'Slack · acme/slack', st: ['ok', 'On'] },
+  { id: 'client-asks', when: 'Yesterday', meta: 'Slack · acme/slack', st: ['warn', '2 problems'] },
+  { id: 'deploy-alerts', when: 'Sat', meta: 'Gmail · acme/gmail', st: ['warn', 'Not switched on'] },
+  { id: 'newsletters', when: '12 Nov', meta: 'Gmail · acme/gmail', st: ['', 'Off'] },
+];
+
+let S = null;
+let timer = null;
+const fresh = (k) => ({ k, info: null, card: true, toast: k === 'same-done', sent: false });
+
+// ── Describe it's start page ─────────────────────────────────────────────────────────────────────────────────────
+function cardPop() {
+  return `<div class="k-pop" role="dialog" aria-label="About this"><b>You already have this</b>
+    <p>One of your workflows is close to what you wrote.</p>
+    <p>Open it to compare. What you wrote stays.</p>
+    <p>Not this hides it here.</p></div>`;
+}
+function card() {
+  return `<div class="da-card" role="group" aria-label="You already have this">
+    <span class="cap">${WF_ICON}You already have this<button class="info" data-info="card" aria-expanded="${S.info === 'card'}" aria-label="About this" title="About this">i</button></span>${S.info === 'card' ? cardPop() : ''}
+    <span class="tt">${HAVE.id}</span>
+    <span class="sn" title="${HAVE.sentence}">${HAVE.sentence}</span>
+    <span class="fx">${AU.dot(HAVE.st[0], HAVE.st[1])}<span>·</span><span>${HAVE.last}</span></span>
+    <div class="k-row"><button class="kb pri" data-go="peek">Open it</button><button class="kb" data-notthis="1">Not this</button></div></div>`;
+}
+function startPage() {
+  const typing = S.k === 'typing';
+  const words = typing ? `${TYPING}<span class="da-caret" aria-hidden="true"></span>` : TYPED;
+  const showCard = S.k === 'already' && S.card;
+  return `<div class="au-ed"><div class="au-tb"><a class="au-ib au-plain" href="workflows.html" title="Back to Workflows">←</a><h1>New workflow</h1>
+      <span class="q">Describe it · Claude</span><span class="sp"></span><a class="kb au-plain" href="workflows.html">Cancel</a></div>
+    <div class="au-conv"><div class="au-col" style="padding-top:48px;gap:14px">
+      <div class="ph"><h1 style="font-size:20px">Describe your workflow</h1><button class="info" title="What Describe it does, and what it reads">i</button></div>
+      <div class="au-ta" style="min-height:96px" aria-label="What should happen">${words}</div>
+      ${showCard ? card() : ''}
+      <div class="au-strip">Looks things up in <button class="au-link">Acme’s Gmail and Slack ▾</button><span>·</span>Drafts with <button class="au-link">Claude ▾</button></div>
+      <div class="k-row" style="margin-left:-7px"><a class="kb pri lg au-plain" href="describe.html?state=working">Start</a><a class="kb lg au-plain" href="designer.html?state=settings">Start from scratch</a></div>
+    </div></div></div>`;
+}
+
+// ── Open it: compare, then choose ────────────────────────────────────────────────────────────────────────────────
+function peekPop() {
+  return `<div class="k-pop" role="dialog" aria-label="About the choices"><b>Is it the same?</b>
+    <p><b>It’s the same</b> drops what you wrote and opens ${HAVE.id}.</p>
+    <p><b>It’s different</b> takes you back to your words. ${HAVE.id} isn’t offered again here.</p>
+    <p><b>Make a variation</b> opens a copy of ${HAVE.id} in the designer, to change by your words. ${HAVE.id} stays as it is.</p></div>`;
+}
+function peekPage() {
+  return `<div class="au-ed"><div class="au-tb"><button class="au-ib" data-go="already" title="Back to Describe it" aria-label="Back to Describe it">←</button><h1>New workflow</h1>
+      <span class="q">Describe it · Claude</span><span class="sp"></span><a class="kb au-plain" href="workflows.html">Cancel</a></div>
+    <div class="da-peek">
+      <div class="da-ph"><h1>Is it the same?</h1><button class="info" data-info="peek" aria-expanded="${S.info === 'peek'}" aria-label="About the choices" title="About the choices">i</button>${S.info === 'peek' ? peekPop() : ''}
+        <span class="da-acts"><button class="kb ghost" data-go="already">Back</button>
+          <button class="kb" data-go="different">It’s different</button><button class="kb" data-go="variation">Make a variation</button><button class="kb pri" data-go="same-done">It’s the same</button></span></div>
+      <div class="da-cols">
+        <section class="da-side" aria-label="You wrote"><span class="da-lab">You wrote</span><div class="da-you">${TYPED}</div></section>
+        <section class="da-side" aria-label="You have"><span class="da-lab">You have</span>
+          <div class="da-wf"><div class="hd"><h2>${HAVE.id}</h2>${AU.dot(HAVE.st[0], HAVE.st[1])}</div>
+            <span class="mt">${HAVE.meta}</span>
+            <span class="sn">${HAVE.sentence}</span>
+            <ol class="da-steps" aria-label="Its steps">${HAVE.steps.map(([ic, t, s]) => `<li><i>${ic}</i><span class="t">${t}</span><span class="s">${s}</span></li>`).join('')}</ol>
+          </div></section>
+      </div>
+    </div></div>`;
+}
+
+// ── It's the same: supplier-invoices' own page ───────────────────────────────────────────────────────────────────
+function listHead() {
+  return `<div class="k-lh"><div class="k-tr"><h1>Workflows</h1><button class="info" aria-label="About Workflows" title="About Workflows">i</button>
+      <span class="k-acts"><a class="k-ib au-plain" href="workflows-discover.html?state=choose" aria-label="Discover workflows" title="Discover workflows">${WAND}</a><a class="k-ib au-plain" href="?state=typing" aria-label="New workflow…" title="New workflow…">${PLUS}</a></span></div>
+    <div class="k-ctl"><button class="k-ib" aria-label="Find" title="Find">${SEARCH}</button>
+      <button class="k-mb" title="Show"><span>All</span><span class="cnt">${WF.length}</span>${CHEV}</button>
+      <button class="k-ib" aria-label="Sort" title="Sort">${SORT}</button></div></div>`;
+}
+function wfRow(w) {
+  return `<a class="au-r au-plain" href="${w.id === HAVE.id ? '?state=same-done' : 'workflows.html'}" title="${w.id}" ${w.id === HAVE.id ? 'aria-current="true"' : ''}>
+    <span class="l1"><span class="n">${w.id}</span><span class="w">${w.when}</span></span>
+    <span class="l2"><span class="m">${w.meta}</span>${AU.dot(w.st[0], w.st[1])}</span></a>`;
+}
+function samePage() {
+  const toast = S.toast ? `<div class="ag-toast" role="status">What you wrote was dropped.<button class="kb pri" data-undo="1">Undo</button></div>` : '';
+  return `<section class="k-list" aria-label="Workflows">${listHead()}<div class="k-rows">${WF.map(wfRow).join('')}</div></section>
+    <section class="au-detail" aria-label="${HAVE.id}"><div class="au-dh"><h2>${HAVE.id}</h2><div class="act">
+        <a class="kb au-plain" href="designer.html">Edit…</a><button class="au-ib" title="More" aria-label="More">⋯</button></div></div>
+      <div class="au-meta">${AU.dot(HAVE.st[0], HAVE.st[1])}<span>Gmail · acme/gmail</span><span>version 3</span></div>
+      <div class="au-tabs" role="tablist"><button role="tab" aria-selected="true">Overview</button><button role="tab" aria-selected="false">Runs</button><button role="tab" aria-selected="false">Versions</button></div>
+      <div class="au-body" style="overflow:hidden;gap:10px"><div class="au-strip"><span>Last run 2:12 AM</span><span>9 runs this week</span></div>${AU.canvas('cv')}</div></section>${toast}`;
+}
+
+// ── Make a variation: the designer on a copy ─────────────────────────────────────────────────────────────────────
+function varPop() {
+  return `<div class="k-pop" role="dialog" aria-label="About this copy"><b>A variation</b>
+    <p>A copy of ${HAVE.id}. It is named when you first save it.</p>
+    <p>${HAVE.id} stays as it is, and keeps running.</p></div>`;
+}
+function variationPage() {
+  const left = S.sent
+    ? `<div class="au-you">${TYPED}</div>
+       <div class="au-tline"><span class="ok">✓</span>Read the copy<span class="muted">· 5 steps</span></div>
+       <div class="au-tline"><span class="au-spin"></span>Changing Notify me</div>`
+    : `<div class="da-chg"><span class="lab">What to change</span><div class="tx">${TYPED}</div>
+         <div class="k-row"><button class="kb pri" data-send="1">Send</button></div></div>`;
+  return `<div class="au-ed"><div class="au-tb">
+      <a class="au-ib au-plain" href="?state=same-done" title="Back to Workflows">←</a>
+      <h1>${VARIATION}</h1><span class="da-q"><button class="info" data-info="var" aria-expanded="${S.info === 'var'}" aria-label="About this copy" title="About this copy">i</button>${S.info === 'var' ? varPop() : ''}</span>
+      <span class="q">A copy of ${HAVE.id} · not saved</span>
+      <span class="sp"></span>
+      <button class="kb">Save draft…</button><a class="kb pri au-plain" href="workflow-review.html?state=first">Review and approve…</a></div>
+    <div class="au-panes">
+      <aside class="au-left" style="width:400px;flex-basis:400px" aria-label="Describe it">
+        <div class="au-convwrap"><div class="au-conv" style="padding:14px 0 8px"><div class="au-col" style="width:calc(100% - 32px)">${left}</div></div>
+        ${S.sent ? '<div class="au-compwrap" style="padding:0 0 12px"><div class="au-col" style="width:calc(100% - 32px)"><div class="au-comp"><span class="au-ph0">It’s working…</span><button class="kb">Stop</button></div></div></div>' : ''}</div>
+      </aside>
+      <div class="au-center"><div class="au-strip" style="padding:0 4px"><span>A copy, not saved</span><span>·</span><span>${HAVE.id} stays as it is</span></div>${AU.canvas('cv')}</div>
+    </div></div>`;
+}
+
+function render() {
+  const m = AU.main();
+  const nav = document.querySelector('.nav');
+  if (nav) nav.classList.toggle('folded', S.k === 'peek' || S.k === 'variation');
+  if (S.k === 'same-done') {
+    m.innerHTML = samePage();
+    AU.flow('cv', SUPPLIER, { show: ['when', 'tell'] });
+    return;
+  }
+  if (S.k === 'peek') { m.innerHTML = peekPage(); return; }
+  if (S.k === 'variation') {
+    m.innerHTML = variationPage();
+    AU.flow('cv', SUPPLIER, { states: S.sent ? { tell: 'chg' } : {}, badges: S.sent ? { tell: 'changing' } : {}, show: ['when', 'tell'] });
+    return;
+  }
+  m.innerHTML = startPage();
+}
+
+function apply(k) {
+  clearTimeout(timer);
+  S = fresh(k);
+  render();
+}
+
+// ── Moving through it (a state picked from the menu stays still; only a press starts the toast's few seconds) ─────
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button, a');
+  if (!t) { if (S.info) { S.info = null; render(); } return; }
+  const d = t.dataset;
+  if (d.info) { S.info = S.info === d.info ? null : d.info; render(); return; }
+  if (d.notthis) { S.card = false; S.info = null; render(); return; }
+  if (d.send) { S.sent = true; render(); return; }
+  if (d.undo) { AU.go('already'); return; }
+  if (d.go) {
+    AU.go(d.go);
+    if (d.go === 'same-done') timer = setTimeout(() => { S.toast = false; render(); }, 8000);
+    return;
+  }
+  if (S.info) { S.info = null; render(); }
+});
+
+AU.boot({
+  board: 'describe-already',
+  title: 'Describe it · You already have this',
+  active: 'workflows',
+  note: '<b>You already have this</b> (4 Dec): while you write, Describe it offers one workflow of yours that is close. Open it compares it with your words, kept on the left; then it’s the same, it’s different, or make a variation from a copy. Notes and the open question: <code>describe-already.notes.md</code>.',
+  states: [
+    ['typing', 'Writing, nothing offered'], ['already', 'You already have this'], ['peek', 'Open it: compare'],
+    ['same-done', 'It’s the same'], ['variation', 'Make a variation'], ['different', 'It’s different'],
+  ],
+  render: apply,
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Settings · Updates · Backups — board</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="shared.css">
+<style>
+html,body{height:100%}
+body{display:flex;flex-direction:column;overflow:hidden}
+.app{flex:1;min-height:0}
+.nav{overflow:auto}
+.main{min-height:0}
+.statesel{display:inline-flex;align-items:center;gap:6px;color:var(--text2)}
+.statesel select{font:inherit;color:var(--text);background:var(--s2);border:1px solid var(--line);border-radius:8px;padding:4px 8px;max-width:300px}
+/* Settings' rail, as settings.html draws it: Updates chosen. */
+#srail{overflow:auto;flex:0 0 210px}
+#srail .it{width:100%;min-width:0}
+#srail .it span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#srail .it[aria-current="page"]{background:var(--accentSoft);color:var(--accent);box-shadow:none}
+#srail .grpcap{font-size:11.5px;font-weight:500;color:var(--text3);padding:12px 9px 4px}
+#srail .cnt{margin-left:auto;font-size:11.5px;color:var(--text3)}
+#srail .cnt.warn{color:var(--warn);font-weight:600}
+.rh{display:flex;align-items:center;gap:8px;padding:0 8px 10px}
+.rh h1{margin:0;font-size:15px;font-weight:600}
+/* Updates, as the app draws it today (Updates.tsx): the title with its ⓘ, then each part a quiet heading over a soft
+   panel — Versions, Backups (new), Level, Pause, Background updates, Rollback. */
+.pg{flex:1;min-width:0;overflow:auto;padding:16px 24px 56px}
+.pgin{max-width:760px;display:flex;flex-direction:column;gap:22px}
+.ph{display:flex;align-items:center;gap:8px}
+.ph h2{margin:0;font-size:19px;font-weight:600}
+.part{display:flex;flex-direction:column;gap:8px}
+.part .hd{display:flex;align-items:center;gap:8px;min-height:28px;font-size:12.5px;font-weight:600;color:var(--text2);padding:0 2px;position:relative}
+.part .hd .end{margin-left:auto;display:flex;align-items:center;gap:8px;font-weight:400}
+.panel{background:var(--s1);border-radius:12px;box-shadow:var(--shadow);padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.panel.rows{padding:2px 16px;gap:0}
+.facts{display:grid;grid-template-columns:120px minmax(0,1fr);gap:6px 16px;margin:0}
+.facts dt{color:var(--text3)}
+.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.upbox{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-radius:8px;background:var(--warnSoft);padding:8px 10px}
+.upbox.focus{box-shadow:0 0 0 2px var(--ring)}
+.seg2{display:inline-flex;background:var(--s2);border-radius:9px;padding:3px;gap:2px;align-self:flex-start}
+.seg2 button{border:1px solid transparent;background:transparent;border-radius:7px;padding:4px 11px;color:var(--text2);font-weight:500}
+.seg2 button[aria-pressed="true"]{background:var(--accentSoft);color:var(--accent);border-color:var(--accent)}
+.pause{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pause .lead{flex:1;min-width:0}
+.pause .k{color:var(--text3);font-size:12.5px}
+.btn{white-space:nowrap;display:inline-flex;align-items:center;gap:7px}
+.btn.out-dng{background:transparent;border:1px solid rgba(229,72,77,.45);color:#E5484D}
+.btn[disabled]{opacity:.45;cursor:default}
+.btn[aria-busy="true"]{opacity:.85;cursor:progress}
+.dw{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:var(--text2);font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:0 0 7px;background:var(--text3)}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:#E5484D}
+.tag{font-size:11.5px;padding:1px 8px;border-radius:999px;background:var(--okSoft);color:var(--ok);white-space:nowrap}
+.busyw{font-size:12px;color:var(--text2);white-space:nowrap}
+/* Backups: a row is when, which update, its size, and Restore…. */
+.bk{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);min-width:0}
+.bk:first-child{border-top:0}
+.bk .two{flex:1;min-width:0}
+.bk .two .b{font-variant-numeric:tabular-nums}
+.bk .end{display:flex;align-items:center;gap:12px;flex:0 0 auto}
+.bk .sz{color:var(--text3);font-size:12.5px;font-variant-numeric:tabular-nums;white-space:nowrap;min-width:60px;text-align:right}
+.bk.fresh{animation:fresh .5s ease-out}
+@keyframes fresh{from{background:var(--accentSoft)}to{background:transparent}}
+.none{padding:12px 0;color:var(--text3)}
+/* A backup that failed before an update: a tinted box, bordered all round (never one edge). */
+.err{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:10px;border:1px solid rgba(229,72,77,.35);background:rgba(229,72,77,.06)}
+.err .t{display:flex;align-items:center;gap:8px;font-weight:600}
+.err .w{color:var(--text2)}
+.err .acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+/* Spinners: in a button, in the button's own colour. */
+.spin{width:16px;height:16px;flex:0 0 16px;border-radius:50%;border:2px solid var(--s3);border-top-color:var(--accent);animation:spin .8s linear infinite}
+.spin.s12{width:12px;height:12px;flex-basis:12px}
+.btn .spin{width:13px;height:13px;flex-basis:13px;border-color:transparent;border-top-color:currentColor;border-right-color:currentColor}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none;border-color:var(--accent);border-right-color:var(--s3)}.bk.fresh{animation:none}}
+/* ⓘ: what a thing means, in an overlay — never on the page. */
+.pop{position:absolute;z-index:9;top:30px;left:0;background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(0,0,0,.28);padding:12px 14px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--text2);font-weight:400;white-space:normal;width:min(380px,calc(100vw - 48px))}
+.pop b{color:var(--text);font-size:13px}
+.pop p{margin:0}
+.info[aria-expanded="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+/* Restore…: a dialog with its steps. */
+.scrim{position:fixed;inset:0;background:var(--scrim);display:flex;align-items:center;justify-content:center;z-index:20;padding:16px}
+.sheet{width:min(460px,100%);background:var(--s1);border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,.35);padding:16px 18px;display:flex;flex-direction:column;gap:12px}
+.sheet .sh-h{display:flex;flex-direction:column;gap:2px}
+.sheet .sh-t{display:flex;align-items:center;gap:8px;position:relative}
+.sheet .sh-t b{font-size:15px}
+.sheet .sub{color:var(--text3);font-size:12.5px;font-variant-numeric:tabular-nums}
+.sheet .sh-f{display:flex;justify-content:flex-end;gap:8px;padding-top:2px}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.steps li{display:flex;flex-direction:column;padding:9px 0;border-top:1px solid var(--line);min-width:0}
+.steps li:first-child{border-top:0}
+.steps .ln{display:flex;align-items:center;gap:10px}
+.steps .n{width:22px;height:22px;flex:0 0 22px;border-radius:50%;background:var(--s2);color:var(--text2);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.steps li.done .n{background:var(--okSoft);color:var(--ok)}
+.steps li.now .n{background:transparent}
+.steps li.wait .t{color:var(--text3)}
+.steps .t{flex:1;min-width:0;font-weight:500}
+.parts{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 12px;padding:6px 0 0 32px;font-size:12.5px;color:var(--text2)}
+.parts span:nth-child(even){color:var(--text3);text-align:right;font-variant-numeric:tabular-nums}
+.kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:6px 12px}
+.kv span:nth-child(odd){color:var(--text3)}
+.fix{display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:10px;background:var(--warnSoft);color:var(--text)}
+.note code{font-size:11.5px}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+// Settings › Updates › Backups (board, 2026-11-20). The owner, after Discover people moved Search's store to schema 3:
+// "I just need to make sure that all this data is backed up between updates." Their choices the same day: all the data,
+// the secrets folder too; on this Mac, the last 3, private (docs/superpowers/specs/2026-11-20-backups-before-updates-design.md).
+// Drawn into Updates as the app has it today (apps/desktop/src/screens/Updates.tsx): Versions, then the new Backups
+// part, then Level, Pause, Background updates and Rollback. Prototype only; every name, version and size is made up.
+
+// ── Board kit (as people-discover.html) ─────────────────────────────────────────────────────────────────────────────
+const $ = (s, r = document) => r.querySelector(s);
+function stateSelect(states, current) {
+  return `<label class="statesel">State <select id="statesel">${states.map(([k, n]) => `<option value="${k}" ${k === current ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+}
+function bindStates(apply) {
+  const sel = $('#statesel');
+  // The address and the State menu follow each other (2026-11-17): picking a state writes #state, and a new #state in
+  // the address shows that state at once, without reloading the page.
+  if (sel) sel.addEventListener('change', () => { history.replaceState(null, '', `#${sel.value}`); apply(sel.value); });
+  window.addEventListener('hashchange', () => {
+    const k = decodeURIComponent(location.hash.slice(1));
+    if (k && sel && [...sel.options].some((o) => o.value === k)) { sel.value = k; apply(k); }
+  });
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h && sel && [...sel.options].some((o) => o.value === h)) { sel.value = h; apply(h); return true; }
+  return false;
+}
+function setState(k) { const sel = $('#statesel'); if (sel) sel.value = k; }
+// A move inside the board to one of the named states: the menu and the address follow it (replaceState fires no
+// hashchange, so this never loops).
+function moveTo(k) { setState(k); try { history.replaceState(null, '', `#${k}`); } catch {} }
+
+const STATES = [
+  ['list', 'The last 3'],
+  ['info', 'ⓘ Backups'],
+  ['backing-up', 'Back up now · working'],
+  ['confirm', 'Restore… · confirm'],
+  ['restoring', 'Restoring'],
+  ['restored', 'Restored'],
+  ['newer', 'Refused · from a newer version'],
+  ['empty', 'No backups yet'],
+  ['updating', 'Updating · backing up first'],
+  ['failed', 'Backup failed before an update'],
+  ['updated', 'Updated, with its backup'],
+];
+
+// A backup: `kind` update (from → to), hand (Back up now) or aside (what a restore kept aside, not one of the 3);
+// `made` is the version that wrote it, `size` in MB (its manifest's sum).
+const BK = (id, when, kind, size, made, from, to) => ({ id, when, kind, size, made, from, to });
+const SEED = () => [
+  BK('b3', 'Today 08:14', 'update', 48.6, '0.36.2', '0.36.2', '0.37.0'),
+  BK('b2', '13 Nov, 03:00', 'update', 45.1, '0.36.1', '0.36.1', '0.36.2'),
+  BK('b1', '9 Nov, 17:40', 'hand', 44.8, '0.36.1'),
+];
+const what = (b) => (b.kind === 'update' ? `${b.from} → ${b.to}` : b.kind === 'hand' ? `By hand · ${b.made}` : `Before a restore · ${b.made}`);
+const mb = (n) => `${n.toFixed(1)} MB`;
+// Versions compared part by part: above 0 when `a` is the newer.
+const cmp = (a, b) => { const x = a.split('.').map(Number); const y = b.split('.').map(Number); for (let i = 0; i < 3; i += 1) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
+// What a backup holds, each part's size from its manifest.
+function partsOf(b) {
+  const ev = Math.round(b.size * 4.4) / 10;
+  const se = Math.round(b.size * 5.12) / 10;
+  const ac = Math.max(0.1, Math.round((b.size - ev - se - 0.08) * 10) / 10);
+  return [['Event service', mb(ev)], ['Search', mb(se)], ['Activity record', mb(ac)], ['Settings', '64 KB'], ['Secrets folder', '12 KB']];
+}
+const RESTORE_STEPS = ['Keep your current data aside', 'Stop the event service', 'Put back', 'Start the event service'];
+
+let S = null;
+let timers = [];
+function stop() { timers.forEach((t) => { clearTimeout(t); clearInterval(t); }); timers = []; }
+const later = (ms, f) => { timers.push(setTimeout(f, ms)); };
+function fresh(state) {
+  return {
+    state, running: '0.37.0', latest: '0.37.1', list: SEED(), info: false, dinfo: false,
+    dlg: null, // { id, step: -1 idle, 0–3 working, refused }
+    busy: null, // 'backup' | 'update' | 'retry' | 'force' | 'restore'
+    step: null, // the update's word while it works: Backing up, Installing
+    failed: false, restored: null, toast: null, focus: false, n: 0, freshId: null,
+  };
+}
+const B = (id) => S.list.find((b) => b.id === id);
+const regular = () => S.list.filter((b) => b.kind !== 'aside');
+
+function apply(k) {
+  stop();
+  S = fresh(k);
+  if (k === 'info') S.info = true;
+  if (k === 'backing-up') S.busy = 'backup';
+  if (k === 'confirm') S.dlg = { id: 'b3', step: -1 };
+  if (k === 'restoring') { S.dlg = { id: 'b3', step: 2 }; S.busy = 'restore'; }
+  if (k === 'restored') { S.list = [BK('ka', 'Today 10:41', 'aside', 49.2, '0.37.0'), ...SEED()]; S.restored = 'b3'; S.toast = 'Restored.'; }
+  if (k === 'newer') {
+    // After Rollback to 0.36.2: the backup Back up now made under 0.37.0 is newer than what runs here.
+    S.running = '0.36.2'; S.latest = '0.37.0';
+    S.list = [BK('b4', 'Today 09:30', 'hand', 48.9, '0.37.0'), ...SEED().slice(0, 2)];
+    S.dlg = { id: 'b4', refused: true };
+  }
+  if (k === 'empty') S.list = [];
+  if (k === 'updating') { S.busy = 'update'; S.step = 'Backing up'; }
+  if (k === 'failed') S.failed = true;
+  if (k === 'updated') { S.running = '0.37.1'; S.latest = '0.37.1'; S.list = [BK('b5', 'Today 10:41', 'update', 48.9, '0.37.0', '0.37.0', '0.37.1'), ...SEED().slice(0, 2)]; }
+  render();
+}
+
+// ── Settings' rail ─────────────────────────────────────────────────────────────────────────────────────────────────
+function rail() {
+  const due = S.latest !== S.running || S.failed;
+  const parts = [['general', 'General', ''], ['appearance', 'Appearance', '<span class="cnt">Soft</span>'], ['agents', 'Your agents', ''],
+    ['updates', 'Updates', due ? '<span class="cnt warn">1</span>' : ''], ['health', 'Health', '<span class="cnt warn">1</span>'],
+    ['cap', 'Automations'], ['event', 'Event service', '<span class="cnt">On</span>'], ['search', 'Search on this Mac', '<span class="cnt">On</span>'],
+    ['integrations', 'Integrations', '<span class="cnt">Ready</span>'], ['cap', 'Advanced'], ['folders', 'Folders', '']];
+  $('#srail').innerHTML = `<div class="rh"><h1>Settings</h1><button class="info" title="What this page is for" aria-label="About Settings">i</button></div>
+    ${parts.map(([k, n, end]) => (k === 'cap' ? `<div class="grpcap">${n}</div>` : `<a class="it" href="${k === 'updates' ? '#list' : `settings.html#${k === 'event' ? 'event-on' : k}`}" style="text-decoration:none" ${k === 'updates' ? 'aria-current="page"' : ''}><span>${n}</span>${end}</a>`)).join('')}`;
+}
+
+// ── Updates' parts, as today; Backups is the new one ───────────────────────────────────────────────────────────────
+const spin = '<span class="spin" aria-hidden="true"></span>';
+const busyBtn = (key, label, cls, on) => `<button class="btn sm ${cls}" data-${key}="1" ${S.busy ? 'disabled' : ''} ${on ? 'aria-busy="true"' : ''}>${on ? spin : ''}${label}</button>`;
+function versions() {
+  let box = '';
+  if (S.failed) {
+    // The update stopped where it was started: what failed, and the two ways on.
+    // While Update without a backup works, the update is under way: the title drops "not updated".
+    box = `<div class="err" role="alert"><span class="t"><span class="dot bad"></span>${S.busy === 'force' ? 'Couldn’t back up' : 'Couldn’t back up · not updated'}</span>
+      <span class="w">Not enough space on this Mac: 52 MB needed, 18 MB free.</span>
+      <span class="acts">${busyBtn('retry', 'Try again', 'pri', S.busy === 'retry')}${busyBtn('force', 'Update without a backup', '', S.busy === 'force')}${S.step && (S.busy === 'retry' || S.busy === 'force') ? `<span class="busyw">${S.step}</span>` : ''}</span></div>`;
+  } else if (S.latest !== S.running) {
+    box = `<div class="upbox ${S.focus ? 'focus' : ''}" id="upbox">${busyBtn('update', 'Bring everything up to date', 'pri', S.busy === 'update')}${S.busy === 'update' && S.step ? `<span class="busyw">${S.step}</span>` : ''}</div>`;
+  }
+  return `<section class="part" aria-label="Versions"><div class="hd">Versions</div><div class="panel">
+    <dl class="facts"><dt>Running</dt><dd class="mono">${S.running}</dd><dt>Latest</dt><dd class="mono">${S.latest}</dd><dt>Last checked</dt><dd>Today 03:00</dd></dl>${box}</div></section>`;
+}
+function infoPop() {
+  return `<div class="pop" role="dialog" aria-label="About backups"><b>Backups</b>
+    <p>Taken before every update, and when you press Back up now. The last 3 are kept.</p>
+    <p>Each holds the event service, Search, the activity record, settings and the secrets folder. Keys in the macOS Keychain stay where they are.</p>
+    <p>On this Mac only, private to you, left out of Time Machine. Delete everything in Search removes Search from them too.</p>
+    <p>Restore puts one back. Your current data is kept aside first, as Before a restore.</p></div>`;
+}
+function bkRow(b) {
+  const newer = cmp(b.made, S.running) > 0;
+  const chip = S.restored === b.id ? '<span class="dw" title="Restored today 10:41"><i class="dot ok"></i>Restored</span>'
+    : newer ? `<span class="dw" title="Made by ${b.made}; this Mac runs ${S.running}"><i class="dot warn"></i>Newer version</span>` : '';
+  return `<div class="bk ${S.freshId === b.id ? 'fresh' : ''}"><span class="two"><span class="a">${b.when}</span><span class="b">${what(b)}</span></span>
+    <span class="end">${chip}<span class="sz">${mb(b.size)}</span><button class="btn sm" data-restore="${b.id}" ${S.busy ? 'disabled' : ''}>Restore…</button></span></div>`;
+}
+function backups() {
+  const body = S.list.length ? S.list.map(bkRow).join('') : '<div class="none">No backups yet</div>';
+  return `<section class="part" aria-label="Backups"><div class="hd"><span style="display:inline-flex;align-items:center;gap:8px;position:relative">Backups
+      <button class="info" data-info="1" aria-expanded="${S.info}" aria-label="About backups" title="About backups">i</button>${S.info ? infoPop() : ''}</span>
+    <span class="end">${busyBtn('backup', 'Back up now', '', S.busy === 'backup')}</span></div>
+    <div class="panel rows">${body}</div></section>`;
+}
+const rest = () => `
+  <section class="part" aria-label="Level"><div class="hd">Level<button class="info" aria-label="About level" title="Auto: checks daily; installs in the background once that is set up. Every 14 days: installs only with your yes. Never: updates only by hand.">i</button></div>
+    <div class="panel"><div class="seg2" role="group" aria-label="Update level"><button aria-pressed="false">Auto</button><button aria-pressed="true">Every 14 days</button><button aria-pressed="false">Never</button></div></div></section>
+  <section class="part" aria-label="Pause"><div class="hd">Pause</div>
+    <div class="panel"><div class="pause"><span class="lead">Update notices are on.</span><span class="k">Pause for</span><button class="btn sm">1 day</button><button class="btn sm">7 days</button><button class="btn sm">14 days</button></div></div></section>
+  <section class="part" aria-label="Background updates"><div class="hd">Background updates<button class="info" aria-label="About background updates" title="Background updates install at the level Auto only.">i</button><span class="end"><span class="tag">set up</span></span></div>
+    <div class="panel"><dl class="facts"><dt>Where</dt><dd class="mono">~/Library/LaunchAgents/com.example.agentcomms.update.plist</dd><dt>Set up</dt><dd>19 Oct, 10:35</dd><dt>Last run</dt><dd>Today 03:00</dd></dl>
+      <div><button class="btn sm out-dng">Remove</button></div></div></section>
+  <section class="part" aria-label="Rollback"><div class="hd">Rollback<button class="info" aria-label="About rollback" title="Puts back the release this machine ran before its last update.">i</button></div>
+    <div class="panel"><div><button class="btn sm">Roll back to the release before</button></div></div></section>`;
+
+// ── Restore… ───────────────────────────────────────────────────────────────────────────────────────────────────────
+function dialog() {
+  if (!S.dlg) return '';
+  const b = B(S.dlg.id);
+  if (S.dlg.refused) {
+    return `<div class="scrim" data-scrim="1"><div class="sheet" role="alertdialog" aria-modal="true" aria-label="Can’t restore this backup">
+      <div class="sh-h"><div class="sh-t"><b>Can’t restore this backup</b></div><span class="sub">${b.when} · ${what(b)} · ${mb(b.size)}</span></div>
+      <div class="kv"><span>Made by</span><span class="mono">${b.made}</span><span>This Mac runs</span><span class="mono">${S.running}</span></div>
+      <div class="fix"><span class="dot warn"></span>Update to ${b.made}, then restore it.</div>
+      <div class="sh-f"><button class="btn" data-dclose="1">Close</button><button class="btn pri" data-goupdate="1">Update…</button></div></div></div>`;
+  }
+  const working = S.dlg.step >= 0;
+  const mark = (i) => (!working ? `${i + 1}` : i < S.dlg.step ? '✓' : i === S.dlg.step ? '<span class="spin s12" aria-hidden="true"></span>' : `${i + 1}`);
+  const cls = (i) => (!working ? '' : i < S.dlg.step ? 'done' : i === S.dlg.step ? 'now' : 'wait');
+  const steps = RESTORE_STEPS.map((t, i) => `<li class="${cls(i)}"><span class="ln"><span class="n">${mark(i)}</span><span class="t">${t}</span></span>
+      ${i === 2 ? `<span class="parts">${partsOf(b).map(([n, s]) => `<span>${n}</span><span>${s}</span>`).join('')}</span>` : ''}</li>`).join('');
+  const pop = S.dinfo ? `<div class="pop" role="dialog" aria-label="About keeping your data aside"><b>Kept aside</b>
+      <p>Your data as it is now, shown in Backups as Before a restore. Restore… on it undoes this.</p><p>It isn’t one of the 3, and the next restore replaces it.</p></div>` : '';
+  return `<div class="scrim" data-scrim="1"><div class="sheet" role="dialog" aria-modal="true" aria-label="Restore this backup?" ${working ? 'aria-busy="true"' : ''}>
+    <div class="sh-h"><div class="sh-t"><b>Restore this backup?</b><button class="info" data-dinfo="1" aria-expanded="${S.dinfo}" aria-label="About keeping your data aside" title="About keeping your data aside">i</button>${pop}</div>
+      <span class="sub">${b.when} · ${what(b)} · ${mb(b.size)}</span></div>
+    <ol class="steps" ${working ? 'role="status" aria-live="polite"' : ''}>${steps}</ol>
+    <div class="sh-f"><button class="btn" data-dclose="1" ${working ? 'disabled' : ''}>Cancel</button><button class="btn pri" data-go="1" ${working ? 'disabled aria-busy="true"' : ''}>${working ? spin : ''}Restore</button></div></div></div>`;
+}
+
+function render() {
+  rail();
+  $('#main').innerHTML = `<div class="pg"><div class="pgin">
+      <div class="ph"><h2>Updates</h2><button class="info" title="What this page is for" aria-label="About Updates">i</button></div>
+      ${versions()}${backups()}${rest()}</div></div>${dialog()}
+    ${S.toast ? `<div class="ag-toast" role="status"><span class="ag-st ag-ok"></span>${S.toast}</div>` : ''}`;
+}
+
+// ── Moving through it (only a press starts an animation; a state picked from the menu stays still) ────────────────
+function toast(t) { S.toast = t; later(3000, () => { if (S) { S.toast = null; render(); } }); }
+// A new backup lands on top; once it is written whole, a fourth of the regular ones removes the oldest. What a restore
+// kept aside is not one of the 3.
+function land(b) {
+  S.list = [b, ...S.list];
+  const regs = regular();
+  if (regs.length > 3) { const drop = regs[regs.length - 1]; S.list = S.list.filter((x) => x !== drop); }
+  S.freshId = b.id;
+}
+function backUp() {
+  stop();
+  S.busy = 'backup'; S.info = false; S.toast = null; S.state = 'backing-up'; moveTo('backing-up'); render();
+  later(1600, () => {
+    S.n += 1; land(BK(`h${S.n}`, 'Today 10:41', 'hand', 48.9, S.running));
+    S.busy = null; S.state = 'list'; moveTo('list'); toast('Backed up.'); render();
+  });
+}
+// An update: its backup first, then the install. `how` is the button pressed: update, retry (Try again) or force
+// (Update without a backup, which skips the backup).
+function update(how) {
+  stop();
+  S.busy = how; S.toast = null; S.focus = false; S.info = false;
+  S.step = how === 'force' ? 'Installing' : 'Backing up';
+  if (how === 'update') { S.state = 'updating'; moveTo('updating'); }
+  render();
+  const install = () => {
+    S.step = 'Installing'; render();
+    later(1200, () => {
+      S.running = S.latest; S.busy = null; S.step = null; S.failed = false; S.state = 'updated'; moveTo('updated');
+      toast('Updated.'); render();
+    });
+  };
+  if (how === 'force') { later(300, install); return; }
+  later(1400, () => {
+    S.n += 1; land(BK(`u${S.n}`, 'Today 10:41', 'update', 48.9, S.running, S.running, S.latest));
+    // Try again's backup is written: the failure is over, and the update goes on in its own box.
+    if (how === 'retry') { S.failed = false; S.busy = 'update'; }
+    install();
+  });
+}
+function restore() {
+  stop();
+  S.dlg.step = 0; S.busy = 'restore'; S.dinfo = false; S.state = 'restoring'; moveTo('restoring'); render();
+  const tick = () => {
+    S.dlg.step += 1;
+    if (S.dlg.step >= RESTORE_STEPS.length) {
+      const id = S.dlg.id;
+      S.list = S.list.filter((b) => b.kind !== 'aside');
+      S.list.unshift(BK('ka', 'Today 10:41', 'aside', 49.2, S.running));
+      S.freshId = 'ka'; S.restored = id; S.dlg = null; S.busy = null; S.state = 'restored'; moveTo('restored');
+      toast('Restored.'); render();
+      return;
+    }
+    render(); later(750, tick);
+  };
+  later(750, tick);
+}
+const working = () => S.dlg && S.dlg.step >= 0;
+function closeDialog() { if (working()) return; S.dlg = null; S.dinfo = false; S.state = 'list'; moveTo('list'); render(); }
+
+document.addEventListener('click', (e) => {
+  if (e.target.closest('.top') || e.target.closest('.nav') || e.target.closest('.note')) return;
+  const t = e.target.closest('button');
+  if (!t) {
+    // A press on the dim around the dialog closes it, except while it works.
+    if (e.target.dataset && e.target.dataset.scrim) { closeDialog(); return; }
+    if (S.info || S.dinfo) { S.info = false; S.dinfo = false; render(); }
+    return;
+  }
+  const d = t.dataset;
+  if (t.disabled) return;
+  if (d.info) { S.info = !S.info; render(); return; }
+  if (d.dinfo) { S.dinfo = !S.dinfo; render(); return; }
+  if (S.info || S.dinfo) { S.info = false; S.dinfo = false; }
+  if (d.backup) { backUp(); return; }
+  if (d.update) { update('update'); return; }
+  if (d.retry) { update('retry'); return; }
+  if (d.force) { update('force'); return; }
+  if (d.restore) {
+    stop();
+    const b = B(d.restore);
+    S.dlg = cmp(b.made, S.running) > 0 ? { id: b.id, refused: true } : { id: b.id, step: -1 };
+    S.state = S.dlg.refused ? 'newer' : 'confirm'; moveTo(S.state); render(); return;
+  }
+  if (d.go) { restore(); return; }
+  if (d.dclose) { closeDialog(); return; }
+  if (d.goupdate) {
+    S.dlg = null; S.focus = true; render();
+    const box = $('#upbox'); if (box) { box.scrollIntoView({ block: 'nearest' }); const btn = box.querySelector('button'); if (btn) btn.focus(); }
+    return;
+  }
+  render();
+});
+// Escape closes the dialog or an ⓘ — never while a restore works.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (S.dinfo) { S.dinfo = false; render(); return; }
+  if (S.dlg) { closeDialog(); return; }
+  if (S.info) { S.info = false; render(); }
+});
+
+frame({
+  board: 'settings · updates · backups · 20 Nov', title: 'Settings', active: 'settings', rail: '',
+  extra: stateSelect(STATES, 'list'),
+  note: '<b>Backups</b> (20 Nov), a new part of Updates, drawn into the page as the app has it today. It sits under Versions: a backup is an update’s first step, and one that fails stops the update there. The last 3, each with when, which update and its size; <b>Back up now</b>; <b>Restore…</b> with its steps, the first keeping your current data aside, shown after as <b>Before a restore</b> (not one of the 3). Not drawn: the update’s approve step, Delete everything in Search. Spec: <code>2026-11-20-backups-before-updates-design.md</code>.',
+});
+if (!bindStates(apply)) apply('list');
+</script>
+</body>
+</html>

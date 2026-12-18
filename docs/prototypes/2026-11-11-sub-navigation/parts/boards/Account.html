@@ -1,0 +1,67 @@
+<div class="pg">
+  <div class="hd"><button type="button" class="btn q" onClick="{{back}}">‹ Accounts</button></div>
+  <div class="hd"><span class="tile {{tone}}" aria-hidden="true">{{chIni}}</span><div class="who" style="flex:0 1 auto"><h1 class="h1">{{shownName}}</h1><span class="faint">{{chName}} · name for agents <span class="mono">{{acct}}</span></span></div>%%INFO%%<span class="chip c-ok">Working</span><span class="grow"></span><button type="button" class="btn q" onClick="{{signIn}}">Sign in again</button></div>
+  <div class="row"><span class="faint">Board only:</span><button type="button" class="btn q" style="height:24px;font-size:12px" onClick="{{other}}">{{otherWord}}</button></div>
+  %%RAILMENU%%
+  <sc-if value="{{said}}"><p role="status" class="said">{{said}}</p></sc-if>
+  <div class="sub">
+    %%RAIL:This account's parts%%
+    <div class="pane read">
+
+    <sc-if value="{{isAbout}}">
+      <div class="sh"><h2 class="h2">About</h2><span class="grow"></span><button type="button" class="btn" onClick="{{rename}}">Rename…</button></div>
+      <div class="card"><dl class="kv">
+        <sc-for list="{{facts}}" as="f"><dt>{{f.k}}</dt><dd>{{f.v}}</dd></sc-for>
+      </dl></div>
+      <div class="list"><div class="rw"><div class="who"><span class="nm">Disconnect this account</span><span class="faint">Shows first what stops working</span></div><div class="act"><button type="button" class="btn d" onClick="{{disconnect}}">Disconnect…</button></div></div></div>
+    </sc-if>
+
+    <sc-if value="{{isMay}}">
+      <div class="sh"><h2 class="h2">What agents may do</h2><span class="grow"></span><span class="faint">Each send still waits for your yes</span></div>
+      <div class="list">
+        <sc-for list="{{acts}}" as="a"><div class="rw"><div class="who"><span class="nm">{{a.name}}</span><span class="faint">{{a.say}}</span></div><div class="act"><button type="button" class="tg {{a.onCls}}" role="switch" aria-checked="{{a.on}}" aria-label="{{a.name}}" onClick="{{a.flip}}"><span></span></button></div></div></sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isOver}}">
+      <div class="sh"><h2 class="h2">{{overTitle}}</h2><span class="grow"></span><button type="button" class="btn" onClick="{{addOver}}">{{overAdd}}</button></div>
+      <div class="list">
+        <sc-for list="{{overs}}" as="o"><div class="rw"><div class="who"><span class="nm">{{o.where}}</span><span class="faint">{{o.say}}</span></div><div class="act"><button type="button" class="btn q" onClick="{{o.remove}}">Remove</button></div></div></sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isTaking}}">
+      <div class="sh"><h2 class="h2">Taking messages</h2><span class="grow"></span><span class="faint">The same as in Settings → Taking messages</span></div>
+      <div class="list">
+        <div class="rw"><div class="who"><span class="nm">A session must take a message before it acts on it</span></div><div class="act"><button type="button" class="tg {{takeOn}}" role="switch" aria-checked="{{take}}" aria-label="A session must take a message first" onClick="{{flipTake}}"><span></span></button></div></div>
+        <div class="rw"><div class="who"><span class="nm">When a session takes one</span><span class="faint">{{takenWords}}</span></div><div class="act"><button type="button" class="btn q" onClick="{{changeTaken}}">Change…</button></div></div>
+        <div class="rw"><div class="who"><span class="nm">If nobody takes it</span><span class="faint">Within 2 hours, it goes to the Queue</span></div><div class="act"><button type="button" class="btn q" onClick="{{changeNobody}}">Change…</button></div></div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isLook}}">
+      <div class="sh"><h2 class="h2">How their messages look</h2></div>
+      <div class="opts">
+        <sc-for list="{{looks}}" as="l"><button type="button" class="opt {{l.cls}}" aria-pressed="{{l.on}}" onClick="{{l.pick}}"><span class="nm">{{l.name}}</span><span class="sample" style="background:var(--s1)"><span class="rw" style="padding:6px 8px"><span class="tile" aria-hidden="true">{{l.ini}}</span><span class="who"><span><span class="nm">{{l.who}}</span> <span class="chip c-n" style="height:18px;font-size:11px">{{l.tag}}</span></span><span class="faint">Thanks, I'll look at it this afternoon.</span></span></span></span><span class="faint">{{l.say}}</span></button></sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isAdvance}}">
+      <div class="sh"><h2 class="h2">Replies you approved in advance</h2><span class="grow"></span><button type="button" class="btn d" onClick="{{endAll}}">End all</button></div>
+      <div class="list">
+        <sc-for list="{{advance}}" as="v"><div class="rw"><div class="who"><span class="nm">{{v.what}}</span><span class="faint">{{v.say}}</span></div><div class="st"><span class="chip c-acc">{{v.used}}</span></div><div class="act"><button type="button" class="btn q" onClick="{{v.end}}">End</button></div></div></sc-for>
+      </div>
+    </sc-if>
+
+    </div>
+  </div>
+</div>
+<sc-if value="{{info}}">
+<div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="inf">
+  <div class="row"><h2 id="inf" class="h2 grow">One account</h2><button type="button" class="btn q" onClick="{{closeInfo}}">Close</button></div>
+  <h3 class="h3">What this page is for</h3>
+  <p class="muted">Everything about one account: who it is, what agents may do in it, and how they act there. Pick a part on the left; only that part shows.</p>
+  <h3 class="h3">The parts</h3>
+  <ol><sc-for list="{{infoParts}}" as="p"><li>{{p}}</li></sc-for></ol>
+</aside></div>
+</sc-if>

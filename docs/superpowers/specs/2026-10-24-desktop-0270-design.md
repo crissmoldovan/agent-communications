@@ -108,6 +108,13 @@ behaviour (`login_item::within`).
   - Each restart is shown as a quiet line: "Restarted 2 min ago".
 - **Stopping it.** The switch's off runs `agent-events stop`. Quitting the app asks once "Keep the event service
   running?". The answers are **Keep running** (the default) and **Stop it**, with "Remember my answer".
+  - **Never a signal (the owner's decision, 2026-11-28).** Every stop the app makes — the switch's off, Restart to use
+    it, a new version (D5), Quit's Stop it — asks through `agent-events stop`, the service's control connection, and
+    asks once more when the service has not gone within the wait (20 s). A service still running after that is said not
+    to have stopped: Settings → Event service shows "The event service didn't stop when asked." with **Try again** (the
+    switch's off again, or Restart to use it while the switch is on), and `service.log` has a line saying so. The app
+    keeps it as the service it knows of and asks nothing more by itself until Try again, or its next run. Before this,
+    a stop that did not take sent SIGTERM to the recorded PID.
 - **At login.** If the app starts at login and the service is wanted, it starts.
 - **Unchanged:**
   - The app never approves anything: rules and enable-all are still approved in Terminal (DA10).
@@ -234,6 +241,23 @@ signal or a non-zero code.
   - Only `request` turns the switch off. `signal` counts as a crash: the app starts the service again with the usual
     waits, counting toward giving up.
   - This applies both when the app finds its service gone at launch or on a check, and when its own child exits.
+- **Amended again (the owner's call, 2026-11-20): the switch means "keep it running", whoever started the service.**
+  - **Why:** on 2026-11-20 the app's own service, no longer its child after a window restart on a busy Mac, was taken
+    for an adopted one. A signal then stopped it, the switch went off with nothing in the log, and the service stayed
+    down for 43 minutes, until the owner switched it on. The owner: "if this crashes, to recover somehow".
+  - **The rule:** while the switch is on, every stop that is not by request is recovered from, with the same waits
+    (1 s, 5 s, 30 s) and the same giving up (5 in 10 minutes): a signal, an exit that is not 0, a PID gone with no
+    marker. That now includes **an adopted service**: it is started again, as the app's own. A service run at a
+    terminal and stopped there with Ctrl-C while the switch is on is therefore started again by the app.
+  - Only a marker with `"reason": "request"` turns the switch off, for an adopted service too. Its marker is matched
+    by its PID, or, when its PID was never found, by being newer than its adoption.
+  - The second bullet above ("An adopted service … is not restarted") no longer holds.
+  - The app never takes its own service for a stranger's: a recorded PID that still runs, whose command line cannot be
+    read at a look, stays the service while `status` or the owner lock says the service runs. One whose command line
+    is read and is another program's is still never the service. The app sends the service no signal at all (the
+    owner's decision, 2026-11-28; D2's Stopping it).
+  - Every decision is a line in `service.log`: adopting, a restart, giving up, a stop by request with the switch off,
+    the switch turned off, and a PID kept though its command line could not be read.
 
 ### D5. A new version of the service (lead's call)
 

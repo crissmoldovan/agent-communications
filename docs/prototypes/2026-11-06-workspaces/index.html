@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workspaces clickthrough</title>
+<style>
+:root{--bg:#F7F7F8;--s1:#FFFFFF;--text:#18181B;--text2:#52525B;--accent:#4C52D3;--on:#FFFFFF}
+@media (prefers-color-scheme: dark){:root{--bg:#0E0E10;--s1:#18181B;--text:#EDEDF0;--text2:#A1A1AA;--accent:#8A90F8;--on:#0E0E10}}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:32px 16px 64px}
+h1{font-size:22px;margin:0 0 6px}
+h2{font-size:15px;margin:28px 0 8px}
+p{color:var(--text2);margin:0 0 8px}
+ul{margin:0;padding:0;list-style:none;display:grid;gap:6px}
+ul.wrap{display:flex;flex-wrap:wrap}
+li a{display:inline-block;background:var(--s1);border-radius:10px;padding:10px 14px;text-decoration:none;color:var(--text)}
+li a:hover{color:var(--accent)}
+.go{display:inline-block;margin:10px 0 4px;background:var(--accent);color:var(--on);border-radius:10px;padding:10px 16px;text-decoration:none;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Workspaces clickthrough</h1>
+<p>Prototype only, nothing here is built. It works like one app: every sidebar item opens its page, and the workspace you pick at the top of the sidebar stays picked as you move around.</p>
+<a class="go" href="Workspace.dc.html">Open the prototype ›</a>
+<h2>Every page in the sidebar</h2>
+<ul class="wrap"><li><a href="Workspace.dc.html">Workspaces</a></li><li><a href="Accounts.dc.html">Accounts</a></li><li><a href="Overview.dc.html">Overview</a></li><li><a href="Queue.dc.html">Queue</a></li><li><a href="SendPreflight.dc.html">Approvals</a></li><li><a href="Messages.dc.html">Messages</a></li><li><a href="People.dc.html">People</a></li><li><a href="Workflows.dc.html">Workflows</a></li><li><a href="Judges.dc.html">Judges</a></li><li><a href="Deliveries.dc.html">Deliveries</a></li><li><a href="YourAgents.dc.html">Your agents</a></li><li><a href="Projects.dc.html">Projects</a></li><li><a href="Connections.dc.html">Tools for agents</a></li><li><a href="Activity.dc.html">Activity</a></li><li><a href="AiAccounts.dc.html">AI accounts</a></li><li><a href="Updates.dc.html">Updates</a></li><li><a href="Doctor.dc.html">Doctor</a></li><li><a href="Settings.dc.html">Settings</a></li></ul>
+<h2>Particular states, each of which you can also reach by clicking</h2>
+<ul><li><a href="WorkspacePersonal.dc.html">A workspace with gaps</a></li><li><a href="WorkspaceAddAccount.dc.html">Add an account to a workspace</a></li><li><a href="WorkspaceTakeOut.dc.html">Take an AI account out of a workspace</a></li><li><a href="ProjectMove.dc.html">Move a project to another workspace</a></li><li><a href="WorkflowCopy.dc.html">Copy a workflow to another workspace</a></li><li><a href="WorkspaceAdd.dc.html">Add a workspace: pick the profile</a></li><li><a href="WorkspaceAddPreview.dc.html">Add a workspace: check what it brings</a></li><li><a href="WorkspaceAddConnect.dc.html">Add a workspace: connect what is left</a></li><li><a href="WorkspaceProfile.dc.html">A workspace’s profile</a></li><li><a href="WorkspaceNewerFile.dc.html">A newer profile file</a></li><li><a href="LinearConnections.dc.html">Linear in each workspace</a></li><li><a href="LinearRefused.dc.html">A Linear workspace already connected</a></li><li><a href="WorkflowIssueStep.dc.html">Add an issue: two connections, so choose</a></li><li><a href="WorkflowIssueOne.dc.html">Add an issue: one connection, chosen</a></li><li><a href="WorkflowIssueNone.dc.html">Add an issue: none connected</a></li><li><a href="WorkflowLooseFolder.dc.html">A session step on a loose folder</a></li><li><a href="WorkflowLooseSheet.dc.html">Create a project from this folder</a></li><li><a href="WorkflowFolderTaken.dc.html">A folder in another workspace’s project</a></li><li><a href="WorkflowRefused.dc.html">Refused at approval</a></li><li><a href="AgentsReached.dc.html">How agents are reached</a></li><li><a href="ProjectAdd.dc.html">Add a project</a></li><li><a href="WorkflowFolderNotAllowed.dc.html">A folder a session may not work in</a></li><li><a href="WorkflowFolderStreamList.dc.html">A folder Claude Stream has not allowed</a></li><li><a href="WorkflowFolderTooBroad.dc.html">Refused: the home folder</a></li><li><a href="WorkflowFolderSystem.dc.html">Refused: a system folder</a></li><li><a href="WorkflowFolderHolds.dc.html">Refused: a folder holding another workspace’s project</a></li><li><a href="WorkflowFolderInCheckout.dc.html">A folder inside a GitHub checkout</a></li><li><a href="WorkflowRefusedWorktree.dc.html">Refused: a worktree on a plain folder</a></li><li><a href="AgentsReachedStream.dc.html">A Claude Stream folder holding several workspaces</a></li><li><a href="TestFlow.dc.html">Testing a workflow</a></li><li><a href="TestRun.dc.html">A test case run, step by step</a></li></ul>
+
+</main>
+</body>
+</html>

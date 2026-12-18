@@ -20,7 +20,7 @@ service only, predates the owner's direction, and stays unmerged, as reference.
 ## 2. What is true (researched 2026-10-19, read-only)
 
 **Supbuddy** (`cueplusplus/supbuddy`, `apps/desktop`, 3.7.8) is a Tauri v2 app, migrated from Electron.
-- **The shell:** one main window, 1200×800 with a 900×600 minimum. On macOS it has an overlay title bar, with the
+- **The shell:** one main window, 1200×800 with a 1016×600 minimum (900×600 until 2026-11-18, raised so nothing in the frame folds by itself). On macOS it has an overlay title bar, with the
   traffic lights over the app's own header, which is the drag region.
 - **The tray:** closing the window hides it to the tray, and Cmd+Q asks before quitting. The tray menu is live.
 - **The rest of the shell:** clicking the dock icon reopens the window. It has a login item through SMAppService, and
@@ -83,7 +83,7 @@ change again with an `approvalId`, even under the `chat` change policy.
 
 - **Tauri v2.** The app lives in this repository at `apps/desktop`. It is a private workspace package, never
   published to npm.
-- **One main window,** 1200×800, minimum 900×600. On macOS the title bar overlays the app's header, which is the drag
+- **One main window,** 1200×800, minimum 1016×600 (900×600 until 2026-11-18). On macOS the title bar overlays the app's header, which is the drag
   region.
 - **The tray:**
   - its icon shows the number of approvals waiting;
@@ -115,8 +115,46 @@ change again with an `approvalId`, even under the `chat` change policy.
 - **No shell.** No argument is passed that the allow-list didn't build.
 - **Output** is parsed as JSON, and handed to the UI as data.
 
-**When nothing is installed:** the app shows the documented install command and stops there. It never installs
-anything itself. **(lead's call:** one install path, the verified one.**)**
+**When nothing is installed:** First run (screens rework design 2026-11-16 §9, board `first-run.html`), in two steps.
+Step 1, Install, runs core's `install` in the app and shows its progress as a short list of steps: it puts the tools on
+this Mac — core's runtime, verified as a first `mcp install` verifies one, and its launcher — and registers nothing, so
+it asks no yes (core refuses it wherever a launcher or its pointer is there already; changing an install is an update).
+Step 2, Add Agent Comms to Claude Code, is core's `mcp install --client claude-code`, run by the installed launcher as
+every other call is (`McpInstall`, then `McpInstallApproved`), approved by the person on the approve card (J2), as
+Connections adds a server. Where the app cannot run step 1 it shows the exact command it would run, to copy. Either way
+the app notices by itself that `<data>/launch/core` is there.
+- **One fixed command for step 1:** `npx -y @agentcomms/core@<the app's version> install --json` and the folder pins
+  every call carries, built in Rust (`installer.rs`). The window names only the run (a UUID it made) and whether to stop
+  it. The folder pins are Settings → Folders', which the person sets in the window: they are the folders the app uses
+  for every call, and the command shown to copy carries the same ones, so it installs where the app then looks.
+- **Never the app's child:** `/bin/sh` starts it in the background and waits for it (`"$@" & wait "$!"`, as a Claude or
+  Codex sign-in is started), so nothing it runs has the app as its parent and core's `desktopAppOrigin` takes none of it
+  for the app; `--app-approval` from anything under it is refused. No shell parses the words: they are `sh`'s
+  arguments. The filtered environment every child of the app gets (`runner::child_env`), with
+  `AGENT_COMMS_UPDATE_CHECK=off`, so core hands no update check to a detached child, and `/` as its folder, so no
+  `.npmrc` or `node_modules` of the folder the app was started in is read.
+- **`npx` and `node` found only where nobody else can put a program:** side by side in a folder of `PATH` as the app has
+  it, then of Homebrew's and the official installer's folders, the folder held to the rule a launcher is (M1: yours or
+  root's, closed to others, not a temporary folder); then each one's real file, every link followed, and every folder
+  above it up to where its path meets that folder's, held to the same rule. `npx` must be npm's own `npx-cli.js`; what
+  runs is that `node` running that script, by their real paths. Never a path from the window. None found: the command
+  is shown. (Homebrew leaves its `bin` and `lib` writable by the `admin` group, so on such a Mac its Node is passed over
+  and the command is shown.)
+- **Its output is data:** each stderr line is matched against a closed list of what core's `install` says of its steps;
+  the window gets a step and its state. Its answer is stdout's last line, kept whole: core's envelope. Only a failure's
+  message from it reaches the window, cleared of control and direction characters and cut short; an answer that is not
+  an envelope is a plain failure, and no raw JSON is shown.
+- **One run at a time.** Stop ends its whole process group, whatever its first program did; so do a 15-minute bound and
+  quitting the app (SIGTERM, then SIGKILL after two seconds). Refused in the test build, and wherever anything is at
+  `<data>/launch/core`, in the command and in `installer::run`.
+- **macOS only** for now. Elsewhere the command is shown.
+
+What it replaces, and why: "the app shows the documented install command and stops there; it never installs anything
+itself (lead's call: one install path, the verified one)". The screens rework moves every step a person took in Terminal
+into the app (§9, "run the installer from the app"). The README's one command does both steps, and its second is a
+change core asks the person's yes for, which a run with no terminal cannot ask and the app never answers for them (DA1).
+So the app runs the two halves: the first, which changes nothing that exists, with no yes; the second through the path
+every approved change in the app takes. Both are core's own verified install, held as above.
 
 **Refreshing:** on focus, and every 15 seconds while the window is visible. The tray badge refreshes every 60 seconds.
 
@@ -138,12 +176,15 @@ envelope. The app shows it as plain text, never as HTML or Markdown.
 3. **Approvals:**
    - each waiting approval with its full preview;
    - Revoke, which applies at once;
-   - Approve in Terminal.
+   - Approve in Terminal. **On a Mac, from 0.37.0, Approve in the app (DA18):** the approval read back and shown with
+     its preview, and approved once macOS confirms the device's owner (Touch ID or the login password); Windows and
+     Linux keep Approve in Terminal (DA8).
 4. **Agent:**
    - the label: word, name, rules and Slack style;
    - the behaviour rules: a form that adds or changes a rule; a tightening applies at once, and a loosening returns its
      preview with Approve in Terminal;
-   - standing approvals: list, revoke, and end them all.
+   - standing approvals: list, revoke, and end them all; on a Mac, from 0.37.0, one an agent prepared is approved in
+     the app once macOS confirms the device's owner (DA18).
 5. **Updates:**
    - level; pause for 1, 7 or 14 days; resume;
    - the background job, its status and its last run;
@@ -153,7 +194,8 @@ envelope. The app shows it as plain text, never as HTML or Markdown.
 7. **Doctor:** every check. A fix that is a command has Copy and Run in Terminal.
 
 **Sign-ins and secrets** (adding a mailbox or workspace, pasting a bot token) are "Run in Terminal" only. The app never
-handles a secret. **(lead's call)**
+handles a secret. **(lead's call)** *(Narrowed: a provider's key from 0.32.0 (DA10's note); sign-ins on a Mac (DA17); a
+Slack app's client secret and a Resend key on a Mac, on stdin from the app itself (DA18).)*
 
 ### DA6. Opening the terminal
 
@@ -221,8 +263,9 @@ The command is built in Rust from the allow-list. It is never text taken from th
 
 ## 4. Out of scope (v1)
 
-- Approving in the app.
-- Sign-ins in the app.
+- Approving in the app. *(Narrowed: changes the app prepared from 0.32.0 (DA10's notes, DA16, DA17); on a Mac, from
+  0.37.0, an approval an agent prepared — a send, a download's question, a change, a standing approval (DA18).)*
+- Sign-ins in the app. *(Taken out by DA17 on a Mac.)*
 - Managing the events service beyond what is listed.
 - A bundled runtime.
 - Auto-installing agent-communications.
@@ -245,6 +288,8 @@ the app works in two ways.
      confirms there, and the change applies there.
 - **An approval an agent prepared** (a send, or a change): the button opens the terminal with that channel's
   `approve <id>`, through its own launcher. The agent that is waiting on it (`approval wait`) applies it, as today.
+  *(On a Mac, from 0.37.0, the app approves it itself once macOS confirms the device's owner: DA18. Windows and Linux
+  keep this.)*
 - **The app never runs a change with `--approval`.**
 
 **Note, 2026-10-26 (0.32.0; owner decision of 2026-10-26: judges set up in the app).** For judges only, two rules
@@ -274,7 +319,11 @@ than 0.32.0 keeps Approve in Terminal. Every other change the app prepares still
   files), shown as plain text.
 - **Changes the app prepared itself:** the full preview.
 - **A command that reads back a stored preview** is future work: no release keeps the preview today, and keeping
-  sender text at rest needs its own design.
+  sender text at rest needs its own design. *(0.37.0, DA18: nothing new is kept. The channel's `approve <id>
+  --app-show` reads the approval back from where it already is — a Gmail send from its draft, a Slack act or a Resend
+  email from its record and prepared message, a change, a standing approval or a download's question from its record —
+  and renders the preview the terminal prints, whole, inside the untrusted-content envelope, with the record's digest.
+  The app shows it as text, open, in place of the summary.)*
 
 ### DA12. Launchers, folders, versions
 
@@ -294,6 +343,11 @@ than 0.32.0 keeps Approve in Terminal. Every other change the app prepares still
   - the update status needs 0.24.0 or later.
 
   The app is built after 0.23.0 ships.
+
+  **Only a version that was read and is older says "update"** (addendum, the owner, 2026-11-15). A version that could
+  not be read is not an old one: the section says "The installed version could not be read." with **Try again**, and
+  the app reads the installation again every 15 seconds while the window is visible, until it has a version. On a busy
+  Mac the read had run out of time, and every gated screen, Updates too, told the person to update a current install.
 
 ### DA13. Commands this release adds, and fixes
 
@@ -375,7 +429,8 @@ the plan, differ, this list is the later word.
   change the app prepares comes back with, and its call; a `Change` is refused unless its `revoke` id was recorded for
   an equal call, and takes it once. A fourteenth command, `revoke_preview`, revokes only such a recorded id, for a
   preview that is cancelled or left behind, and keeps the record when the revoke did not happen. **(lead's call, after
-  review)**
+  review)** *(0.37.0, DA18 part 1: an approval an agent prepared is answered in the app only for one `cli` recorded as
+  shown, with the approver and the digest core gave for it.)*
 - **A preview left behind revokes its own approval** when it goes — the screen changed, or the next change replaced
   it — unless Approve or Cancel already did, so the tray never counts an approval nobody will look at again. Cancel
   says "Cancelled" only once the revoke worked, and otherwise shows why and keeps the preview. **(lead's call, after
@@ -428,10 +483,291 @@ the plan, differ, this list is the later word.
     failed | unavailable`, the bytes verified of the total, and its stable reason codes, as plain text. A new call in
     the allow-list, `eventsJudgeModelStatus`, reads them: `judge model status`, through `<data>/launch/events-daemon`.
   - **Enable opens the terminal** with `judge kind enable laya`, through the same launcher. The service's preview and
-    its approval happen there; the app never approves.
+    its approval happen there; the app never approves. (From 0.37.0, on a Mac, the app turns Laya on itself: DA18
+    part 2.)
   - **Disable applies at once,** through another new allow-listed call, `eventsJudgeKindDisable` (`judge kind
     disable laya`): it is a tightening.
   - Removing the model files stays in the CLI and MCP.
   - **No model, runtime, worker or Laya artifact ever enters the app's bundle,** and the bundle check refuses one.
 
   E2's plan, Task 11, builds this. **(lead's call, 2026-10-19)**
+
+### DA17. Nothing in Terminal on a Mac (2026-11-16)
+
+The screens rework (`2026-11-16-screens-rework-design.md` §9, the owner: "the point of the app is to not do them through
+the terminal, but to do them here") adds these paths. Where this list and DA5, DA14, DA16 or §4 differ, this list is the
+later word. Windows and Linux keep every Terminal path until their builds are signed (DA8).
+
+- **Sign-ins in the app.** This takes "Sign-ins in the app" out of §4 and replaces DA5's Run in Terminal for them.
+  - **Gmail and Slack** sign in through their two-step `--start` / `--finish`. The app runs the start, opens the link
+    and runs the finish itself. The token goes to the channel and never through the app.
+  - **Access that widens** goes through the approval the app prepared, as any change does (DA16): Gmail asking for
+    more, or Slack's `send` mode.
+  - **Claude and Codex** sign in in the background (`ai_sign_in`, the app's 33rd command). The app runs the same words
+    as Sign in… in Terminal, with no terminal and no stdin, for at most 20 minutes. It stops on Stop. Sign in… in
+    Terminal stays for a sign-in that asks a question there. After the security review of 2026-11-16 (M1, L1):
+    - **Never the app's child.** `/bin/sh` starts the program in the background and waits for it, so its parent is
+      `sh`. Core's origin check (`desktopAppOrigin`) asks about the parent of the process that carries
+      `--app-approval`, so neither the program nor anything it runs can approve as the app. A test pins that the
+      program's parent is `sh` and not the app.
+    - **Found only where nobody else can put a program.** A `PATH` folder or a candidate is passed over when it is
+      relative, temporary (`/tmp`, `/var/tmp`, `/var/folders`, `$TMPDIR`), not the person's or root's, or writable by
+      group or others. The program found, with every link followed, and its folder must pass DA16's owner and mode rule
+      for a launcher, with root also trusted, as a program under `/usr/local/bin` may be root's. Otherwise it is
+      refused with `APP_UNSAFE_LAUNCHER`.
+    - **Stop names the run** by an id the window makes, so a Stop that comes before the run starts is kept, and nothing
+      runs. `sh` and the program share a process group of their own: Stop, the 20 minutes and quitting the app
+      (`RunEvent::Exit`) each end the whole group.
+  - **On a Mac only.** Off macOS, Rust refuses `ai_sign_in`, `signInStart` and `signInFinish`, and opens no sign-in
+    page.
+- **Open link takes two sign-in pages**, beside DA16's three hosts, and only for a sign-in the app runs:
+  `https://accounts.google.com/o/oauth2/v2/auth?` and `https://slack.com/oauth/v2/authorize?`.
+  - **Only the link the app's own sign-in printed** (security review M2). Rust records the `authUrl` a `signInStart`
+    or a `slackModeSet` returns through `cli`. Open link opens a sign-in page only when the URL equals one it recorded,
+    takes it once, and forgets it after ten minutes, a sign-in flow's life. A page the window names on its own never
+    opens.
+  - **Its shape.** The query is `name=value` pairs, each name one its page writes and each once: Google's
+    `client_id`, `redirect_uri`, `response_type`, `scope`, `state`, `code_challenge`, `code_challenge_method`,
+    `access_type`, `prompt`, `login_hint` and `hd`; Slack's `client_id`, `scope`, `user_scope`, `redirect_uri`,
+    `state`, `code_challenge`, `code_challenge_method` and `team`. A name with `%`, `.` or `[` in it is refused, so
+    nothing passes as a second `redirect_uri`. That one address must be the channel's own listener on this Mac:
+    Gmail's at `http://127.0.0.1:<port>/`, Slack's at `http://localhost:<port>/slack/callback`. A fragment is
+    refused. Every other host and path stays refused.
+- **Changes approved in the app** (`--app-approval`, the rule DA10 and DA16 set for core) now include:
+  - in the channels: Disconnect, an account's send and change policy, and Slack's mode;
+  - in core: the update level, the background job and a rollback, and how long activity is kept;
+  - in core, from the screens rework's follow-ups: an account in no workspace moved into one (`workspace move`, §4a of
+    the screens rework design), on the J2 card beside Not in a workspace's list.
+
+  Keeping activity for less time, and every other tightening, applies at once. Every call that carries the app's
+  approval is given 300 seconds at least (security review L6), since core's origin check can take two minutes on a
+  busy Mac.
+- **A webhook target added in the app** has a plain URL only, and no field that is a secret, a token, a password or a
+  key. An address whose path is its secret is refused as a plain URL, here and in the event service, which names
+  `target url set` (security review L3): Slack's incoming webhooks, Discord's, Microsoft Teams', Zapier's, IFTTT's and
+  Telegram's bot API.
+- **A local model pulled in the app** (`judge local-pull`) is one of Ollama's library: a name whose first part, before
+  a `/`, has a `.` or a `:` or is `localhost` names a registry, and is refused here and in the event service (security
+  review L4).
+- **Doctor's fixes as actions.** This replaces DA14's "future work". A check carries `actions` the app can make as
+  its own calls: update, the background job, and a sign-in started again. A fix that needs a terminal, a restart or
+  another program's settings stays text with Copy.
+- **Not here:**
+  - sending again a delivery the event service gave up on;
+  - a webhook target's signing secret or secret address;
+  - approving a send or a download, standing approvals, and binding a lane.
+
+  These change rules elsewhere (§8 of the screens rework) and come with their own review. *(Each is in the app on a
+  Mac from 0.37.0: DA18.)*
+
+### DA18. On a Mac, in the app: what a rule kept at Terminal (2026-11-16)
+
+The screens rework (`2026-11-16-screens-rework-design.md` §8, the owner's call 6) moves what a rule kept at a terminal
+into the app, on a Mac, each keeping its protection: the act still needs the person. It comes in two parts: approvals an
+agent prepared (part 1), and four of the event service's acts (part 2). Where this and DA5, DA10, DA11, DA16, DA17 or §4
+differ, this is the later word. Windows and Linux keep the terminal for every one of them until their builds are signed
+(DA8): Approve in Terminal, or Do it in Terminal.
+
+#### 1. Approvals an agent prepared
+
+Each is proven by the app's attested origin and macOS's own authentication of the device's owner.
+
+**Amended after the security review of phase 7a (MED-1, 2026-11-16).** As first built, the window received each code and
+the person typed it back there. That made the window the only proof the person was there: any script in it — the owner's
+live install is a `tauri dev` window served by Vite with hot reload from a worktree, so an agent that edits a `.tsx` file
+runs script in a window that passes codesign — could approve any waiting approval with the code it was handed, and a
+desktop-control agent could read the code off the screen and type it. It also reversed 0.33.0's rule
+(`rule_editor::without_challenges`: nothing but the CLI, at the person's press, answers one). Now the person's presence is
+proven by macOS, not by the window: **the code never leaves Rust**, and Rust answers with it only after
+LocalAuthentication has confirmed the device's owner. The steps below are the amended ones.
+
+- **What:** a send an agent prepared (Gmail; Slack's post, reply, reaction, edit, deletion and files; Resend), a
+  download's question (where a stranger's files are saved, Gmail and Slack), a change an agent prepared, and a standing
+  approval. Each was approved at a terminal by typing its code. In the app the person presses Approve, and macOS asks
+  for the device's owner — Touch ID, a paired watch, or the login password where there is none; for a question they also
+  choose the place there.
+- **Two steps, each the same `approve` the terminal runs**, through the approver's own launcher — the channel's for a
+  send, core's for the rest (`app_approvals.rs`):
+  1. `approve <id> --app-show` reads the approval back (DA11's note), renders the terminal's preview inside the
+     untrusted-content envelope, and issues the code, as the terminal does. Its answer carries the record's digest and
+     what the approval is about (its recipients or conversation, its one line, a question's files, and a Slack act's
+     conversation by the name Slack gives it, `where`, from Slack's own read — each enveloped).
+     **Rust keeps the code, the digest, the approver and the words macOS will show (`SHOWN`)**; the window gets only the
+     preview, the kind and a question's places (`app_approvals::for_window`, tested as `without_challenges` is).
+  2. The window's answer is the id alone, and for a question the place picked. Rust asks macOS for the device's owner
+     (`OwnerCheck`, `LAContext evaluatePolicy:LAPolicyDeviceOwnerAuthentication localizedReason:reply:`, through objc2 and
+     block2 with the LocalAuthentication framework linked), with words it builds from its own record and never from the
+     window: "approve sending to jo@example.com", "approve a Slack message or reaction in “#general”" (or "in a
+     Slack conversation" when Slack gave the app no name: never its id), "approve the
+     change: …", "approve the standing approval: …", "approve saving plan.pdf on this Mac". An agent or a sender chose
+     those names, so each is taken out of its envelope, stripped of control, format, private-use and unassigned
+     characters, line separators and blank fillers, kept to one line and 60 characters, and the whole to 160. On a
+     cancel, a failure or no way to ask, nothing is answered and the card says so in one line. Only on macOS's yes does
+     Rust run `approve <id> --app-answer <digest>`, with the code it kept — or the place — on stdin as one small JSON
+     object, never in argv. It approves through the terminal's own function (`finishApproval`, `finishSendApproval`,
+     `finishChangeApproval`, the standing flow, `answerDownloadInForm`), recorded `approvedVia: 'app'`, its audit line
+     `approvedBy: desktop-app`, surface `app`. Every check the terminal makes is made again: the draft or message read
+     again, the rules as they are now, three wrong codes void it.
+  3. The CLI checks who called before it reads stdin (security review LOW-1): an agent's shell is refused and audited
+     whatever it put there, and a stdin left open never holds a refusal up.
+- **What proves the person:** the attested app (below) and macOS's authentication of the device's owner. The window
+  never holds the code, so neither a script in it (a dev or compromised window) nor a desktop-control agent reading the
+  screen can answer one; an agent would have to pass Touch ID or type the login password into macOS's own prompt.
+- **Nothing the window says is believed about what is approved.** Rust records, from each show's answer, the id, the
+  approver, core's digest and the code (`SHOWN`); an answer runs only for an id this app showed, and is taken once
+  approved or once core says it can no longer be (a cancelled prompt or a wrong code keeps it). Core voids an approval
+  answered with a digest that is not its record's. The record's digest binds what the preview showed to what is
+  approved.
+- **Who may:** only a process the app started, on macOS, by its running code (`desktopAppOrigin`, as `--app-approval`
+  is checked: DA10's notes, DA16, DA17). Both steps are refused, before anything is read, under an agent's marker and
+  inside an MCP server's process, and where nothing attests the app (Windows, Linux: `ORIGIN_UNATTESTED`, with the
+  terminal's `approve` named); each refusal is audited (`approval.app`). Rust refuses both calls off a Mac. No MCP tool
+  reaches either step: approving in the app is a person's act, as at a terminal. A speed bump against agents, not a
+  boundary against code running as the person, as the terminal's check is.
+- **Approving sends nothing.** The agent waiting on it (`approval wait`) sends it, as after a terminal's approval; only
+  `send.execute` calls Gmail's send endpoints and only `executeSend` Resend's. A change is applied by the agent's own
+  call again with the approval; a standing approval is in force once approved (its use accepts `approvedVia: 'app'`,
+  S8); a question's answer saves where it says when the download is made again with its id.
+- **A Slack app's client secret and a Resend key typed in the app.** The app takes either in a bare password input,
+  outside Base UI's Field, whose validation would keep the value in React state (security review LOW-2), and never in
+  its own state (`SecretField`); it empties the input as it hands the secret on, and Rust gives it to the channel on
+  stdin, as `provider_key_set` gives a provider's key (DA10's note): Slack's `workspace add|reauth … --with-client-secret
+  --secret-stdin`, Resend's `account add <name> --key-stdin`, never argv, a variable, a log or a file. The channel reads
+  stdin only in a process the app started (`secretFromApp`, the same origin check), and refuses, before it reads
+  anything, an agent's marker, an MCP server's process and an unattested origin, naming the terminal command instead;
+  each read and refusal is audited without a byte of the secret. Adding a Resend account stays a change: it takes the
+  app's approval (`--app-approval`) as any other the app prepares. This replaces DA5's "The app never handles a secret"
+  for these two.
+  - **Rust's calls.** `channel_secret_call` (the app's thirty-eighth command, shaped like `linear_key_call`) runs only
+    Resend's `resendAccountAdd` — `account add <name> --key-stdin [--mode] [--send] [--domain] [--app-approval]` — and
+    a Slack `signInStart` with `clientSecret`, which adds `--with-client-secret --secret-stdin` beside its `clientId`
+    (adding only, with its port) and `port`; the secret is a checked argument of its own, on stdin, overwritten when
+    it goes; `cli` refuses both. Every word is checked in Rust: a Client ID is digits, a dot, digits; a port 1024
+    to 65535; a domain lowercase labels. On a Mac only. A change either comes back with is recorded and approved as
+    `cli` records one, and a sign-in's link as `cli` records one.
+  - **Add an account** takes Resend's key where its board draws it (`add-account.html`, Resend · its key): a
+    `SecretField` and Check key; the add comes back waiting, and its approve card has Approve alone. *(Follow-up,
+    2026-11-16, the owner's decision: the key is asked once.)* Rust keeps the key in memory (`provider_keys::HeldKeys`),
+    bound to the approval the add came back with and to that very call, only until that approval is answered —
+    whatever the answer came to — the app revokes it (`revoke_preview`), or ten minutes pass (a timer purges it then),
+    whichever is first, and then overwrites it; at most four at once, the oldest dropped first. Approve answers with no
+    secret (`null`), and Rust hands the one it holds to `--app-approval`'s run on stdin, once. An answer for another
+    change, or with nothing held, takes nothing and runs nothing, and the card asks for the key again. The key is never
+    written to a file, a setting or a log, never in argv, never in a result to the window, and its `Debug` shows none of
+    it. The board draws no client secret, so no screen takes one yet.
+- **A channel installed from Add an account (2026-11-17, board `add-account.html`, `#kind-missing` to `#resend-after`).**
+  On a Mac with a 0.37.0 core, step 1 offers every account channel, and one whose launcher is not here says Not on this
+  Mac. Choosing it prepares core's `channel install <channel>` (parity design §3.1, Channel install), whose preview comes
+  back with the release verified; the approve card's Approve and install is a change the app prepared, answered with
+  `--app-approval` as every such change is, and, because it fetches code and puts a program on the Mac, Rust first asks
+  macOS for the device's owner (`app_approvals::guard`, the same `OwnerCheck`), with words it builds from the closed
+  channel alone: "install Resend on this Mac". Declined, or with no way to ask, nothing runs. Rust's call is
+  `channelInstall` (`channel_install.rs`): the channel one of three closed words, answered only for the approval the app
+  prepared for that channel, once. The installation is read again after it, and the channel's usual steps follow. Off a
+  Mac, and before 0.37.0, only the channels here are offered, as before.
+  *(After its security review, 2026-11-17: the same prompt now comes before every change the app prepared that puts code
+  on the Mac or lets it start — a server added to an app (`mcpInstallApproved`: "add Agent Comms to Claude Code"), an
+  update, and a change to how updates come (`update*Approved`) — each worded from the call's closed words alone; and macOS
+  is asked only once Rust has found the app's own record of that approval for that very change
+  (`terminal::Prepared::holds`), so an approval the app did not prepare is refused with no prompt. Declined, the record is
+  kept and the card can approve it again.)*
+- **A change to how agents sign (2026-11-17, How agents sign's rows, label design L9; boards `settings.html#inline-macos`,
+  `workspace-settings.html#acc-agents-approve`).** Every label change the app prepared and the person approves in the app
+  — a part's switch, an account's own name, word or icon, a part or an account back to the defaults, the defaults' word,
+  name and icon, the name once, an exception, and a Slack workspace's style (`labelStyleApproved`) — is answered the same
+  way: only for the approval `Prepared` holds for that very change, and only once macOS has confirmed the device's owner,
+  with words Rust builds from the call's closed values alone (`label::label_reason`), each change in its own words, so a
+  script in the window cannot have one change approved in another's: "stop showing the agent word for acme/gmail",
+  "sign as "Jo Ops" for acme/gmail", "put acme/gmail's label back to the defaults", "turn off the agent word on every
+  account" — a name and an account each cleaned and cut to the prompt's fact limit (after the security review, 17 Nov).
+  Its approve step opens under the row it came from; Cancel and ✕ revoke it, and nothing applies.
+- **Default and Custom (2026-11-18, the owner: "Show only the top, and add 'custom' for an account via a button").** How
+  agents sign shows Default first, the main setting: the tag's three rows and one preview of the default tag, with its
+  meaning behind ⓘ. Below it, Custom lists only the accounts with a tag of their own (core's `custom`), with their count
+  and Add custom, a menu of the other accounts by workspace. It starts empty, with one line and Add custom. Choosing an
+  account calls `labelCustom` (core `label custom <account>`), which applies at once and takes no approval, and opens it
+  beside the list. A custom account's panel has its rows, Posts, Goes as you, its preview and Remove custom
+  (`labelReset`, approved where it loosens). An account's Agents part says Uses the default with Make custom, or shows its
+  rows and Remove custom.
+- **Not here:** making a standing approval in the app (no board draws its form yet); a screen for an own Slack app's
+  client secret, which no board draws. Binding a lane, a target's or a subscriber's secrets, Laya's enablement and Try
+  again are part 2. **(the owner's call 6, 2026-11-16; lead's call on the shape)**
+
+#### 2. The event service's four acts
+
+Four acts a rule kept at a terminal move into the app on a Mac. Each keeps its protection — the act still needs the
+person, now proven by the app's attested origin (core's `desktopAppOrigin`, which the events CLI runs to check with
+`codesign` that the Agent Comms app started it, as judge setup and `--app-approval` already do) and macOS's
+authentication of the device's owner, as for part 1. The app offers Do it in Terminal off a Mac, and wherever the CLI
+refuses the app as unattested.
+
+**Amended after the security review of phase 7b (H1, M2, 2026-11-16).** As first built, the window was the only proof
+of the person: the owner's live install is a signed `tauri dev` window that hot-reloads code from a worktree an agent
+could edit, so script in it passes the origin check, and a name typed in the window proved nothing a script could not
+type. Now each act is its own command — `event_secret`, `lane_bind`, `laya_setup` and `delivery_resend`, never a `cli`
+call, which refuses all three of the latter whatever their shape (`app_approvals::guard`) — and Rust asks macOS for the
+device's owner (`OwnerCheck`, the same `DEVICE_OWNER` as part 1) before anything runs. The words macOS shows are built in
+Rust from the call's checked arguments alone (`app_approvals::act_reason`, `EventSecret::reason`), stripped and capped
+as part 1's are, and never name an id: "create an access token for an event subscriber" (or "replace the access token
+…"), "create a signing secret for an event subscriber" (or a webhook target; "replace the signing secret …"), "set an
+event subscriber's secret address" (or a webhook target's), "bind the lane <lane> to an agent session" (the lane's name
+has passed its grammar), "send a webhook delivery again", "turn on Laya on this Mac". Declined, or with no way to ask,
+nothing runs and the screen says so in one line (`APP_NOT_CONFIRMED`, `APP_OWNER_UNAVAILABLE`); while macOS asks, it
+says that. Off a Mac nothing changes: the calls run as before and the event service refuses the app as unattested.
+
+- **A subscriber's or target's secret.** A live subscriber's token, a webhook subscriber's or target's signing secret
+  (made or made again) and a webhook's secret address go through `event_secret`, the app's thirty-fourth command, never
+  `cli`. A generated value is copied once and never shown in the window (after the security review of phase 7b, H1 and
+  L7): Rust takes it out of the CLI's answer, puts it on the Mac's pasteboard marked `org.nspasteboard.ConcealedType`
+  so clipboard managers skip it, clears the pasteboard 60 seconds later only if its change count says it still holds
+  that value, and overwrites its own copy (`pasteboard`, behind a trait a test fakes). The window gets the receipt —
+  what was made, for which subscriber or target — and "Copied: paste it within a minute."; no app state, log, setting,
+  file, tray or screen keeps the value, and Rotate makes a new one if it is lost. A secret address is typed into a
+  password field React never holds, read once, handed to the CLI on stdin, and overwritten in Rust when the call ends.
+  A hosted judge's key and the secret store's migration stay the terminal's (events design D2's note of 2026-11-16).
+- **Binding a lane.** Sessions' approve card has Bind, and the person types nothing: after macOS's yes, `lane_bind`
+  runs `lane bind <lane> --window <id>` with the lane's name on stdin from Rust's own checked argument, so the CLI's
+  check that the name it reads is the lane's stays as it was (routing design B1's note).
+- **Laya.** Turn on, after macOS's yes, runs `judge setup laya` (`laya_setup`), judge setup's path: the event service
+  approves Laya's enablement as the person's act on the origin the CLI declares once it has checked the app (events
+  design D2's note). The window's Laya
+  calls are four: status, disable, this, and `judge kind enable laya` at the terminal; E2's static rule and the daemon's
+  desktop contract say so.
+- **Try again on a delivery that gave up.** A failed webhook delivery's Try again, after macOS's yes, runs `delivery
+  resend` (`delivery_resend`), one more try now, once per delivery, which the event service takes only on a person's
+  origin (events design D7's note); a second is refused, and the page says Already sent again (M4).
+- **Who checks what, plainly** (after the security review of phase 7b, M3). The app checks the device's owner: Rust
+  runs nothing until macOS says yes. The CLI checks the app's origin: it refuses an agent's marker and an MCP server's
+  process, and off a terminal runs `desktopAppOrigin`, which asks `codesign` about the process that started it. The
+  event service trusts the CLI's check: the origin is a label the control client declares in its hello
+  (`person-setup:desktop-app`), compared as a string, and lane bind's wire checks none. So an agent that can read the
+  event service's control token, or edit a launcher, runs as the person and is outside this boundary, as SECURITY.md
+  already says of code running as the person: it can claim the label itself. No tool does any of the four, and a
+  `cli` call never reaches one. Each is given `APP_APPROVAL_TIMEOUT` (300 seconds), as the origin check can take two
+  minutes on a busy Mac.
+- **Where they are.** The secrets sheet (`EventSecretSheet`) opens from the workspace's Event subscribers part: a
+  subscriber's Secrets tab has one row, a live subscriber's access token or a webhook's signing secret, with Create…
+  and Rotate… (`subscribers list` does not say whether one is set); its ⋯ has Change its address… for a webhook, into
+  the version after its newest; and + Add's journey opens its token or signing secret once its subscription is
+  approved. Laya's sheet (`LayaEnableSheet`) opens from Laya's row in This Mac's AI accounts, as Turn on on a Mac with
+  the events service's 0.37.0; elsewhere the row keeps E2's Turn on in Terminal, whose frozen mutants and contract
+  tests stand as they were.
+
+### DA19. Open its folder: a folder a read gave, revealed in Finder (2026-11-16)
+
+The screens rework's follow-ups (boards `activity.html`, Open its folder in a session's ⋯; `projects.html`, a project's
+folders) reveal a folder in Finder. **(lead's call on the shape)**
+
+- **Only a folder a read gave.** `links::RevealFolders` records, from each result `cli` returns, the folders four reads
+  give: `activitySessions` and `activityShow` (a session's `folder`, the full path core recorded, not the `~` form the page
+  shows) and `eventsProjectsList` and `eventsProjectShow` (each `folders[].folder`), as `SessionLinks` keeps a session's
+  link: for 30 minutes, at most 256 at once, the oldest dropped first, each read giving them again. A path the window types,
+  or one no read gave, is refused, and nothing opens.
+- **Its shape, and the disk as it is now.** An absolute path of at most 1,024 characters, no control character, no `.` or
+  `..` step and no empty one; there, and a folder, as `fs::metadata` says at the press (a file, or one gone since, is
+  refused).
+- **How.** The app's fortieth command, `reveal_folder`, runs `/usr/bin/open -R <folder>` from Rust: no shell, the folder its
+  own argument, the child's environment the allow-list every child of the app gets (DA16). Not the opener plugin, whose
+  capabilities stay as DA7 and DA16 set them.
+- **On a Mac only.** Elsewhere Rust refuses it, and the window offers it nowhere.
+

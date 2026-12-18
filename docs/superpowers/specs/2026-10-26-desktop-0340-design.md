@@ -74,7 +74,10 @@ event service runs the same check (`personSetupOrigin`, `program.ts` 815–867) 
 set|remove`, `integration set agent-sessions` and `rule approve`. On Windows and Linux nothing attests the app, so each
 refuses with `ORIGIN_UNATTESTED` and the app offers Do it in Terminal. A change that only takes away (a tightening)
 applies at once, from anywhere. The check is a speed bump against agents, not a boundary against code running as the
-person, and the docs say so.
+person, and the docs say so. *(0.37.0, desktop design DA18: the same check, with macOS's authentication of the device's
+owner, now also lets the person approve in the app a send, a download's question, a change and a standing approval an
+agent prepared — `approve --app-show|--app-answer`, the code kept in Rust. Off a Mac nothing attests the app, so each
+of these keeps Approve in Terminal.)*
 
 ### B1. Your agents (replaces the Agent screen)
 
@@ -105,7 +108,10 @@ person, and the docs say so.
     limits, uses today and end; End and End all. Making one stays at the terminal, with its code: the store refuses an
     app approval for anything but a change (`approvals.ts` 1470–1476), and a standing reply is sent only on a
     terminal approval (`standing-use.ts` 151–160). The section says "An agent can prepare one; you approve it at your
-    terminal."
+    terminal." *(0.37.0, DA18: on a Mac one an agent prepared is approved in the app once macOS authenticates the device's
+    owner, Rust answering with its code — the store takes
+    `app` for a standing approval, and its use accepts `approvedVia: 'app'` — in Approvals; making one in the app
+    waits for a board. Windows and Linux keep the terminal.)*
   - WhatsApp has no behaviour rules (`behaviour` leaves it out); its account page shows no Agents here section.
 - **Calls:** `behaviourAllow`, `behaviourClear` (exist; a loosening now approved in the app), `standingRevoke`,
   `standingOff` (exist), new `standingNarrow` (a tightening, applies at once), new `labelStyle` (`labelled` loosens,

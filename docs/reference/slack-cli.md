@@ -38,12 +38,14 @@ Scripts should read these rather than parse output.
 | [`app`](#agent-slack-app) | change the Slack app itself with an app configuration token, instead of on the api.slack.com page |
 | [`workspace`](#agent-slack-workspace) | connect, inspect and disconnect Slack workspaces |
 | [`doctor`](#agent-slack-doctor) | check everything that has to work, and say how to fix what does not |
-| [`channels`](#agent-slack-channels) | the channels and conversations this account can see |
+| [`channels`](#agent-slack-channels) | the channels and conversations this account can see, or only the ones named by --ids |
 | [`read`](#agent-slack-read) | a channel’s recent messages, newest first |
 | [`thread`](#agent-slack-thread) | one thread, parent first |
 | [`search`](#agent-slack-search) | Slack’s own search, in Slack’s syntax, over this workspace |
 | [`files`](#agent-slack-files) | files shared in this workspace |
-| [`people`](#agent-slack-people) | the members of this workspace |
+| [`people`](#agent-slack-people) | the members of this workspace, or only the people named by --ids |
+| [`conversation-people`](#agent-slack-conversation-people) | who you talk with: the people in your conversations that had a message lately (a person only) |
+| [`your-threads`](#agent-slack-your-threads) | what you wrote: your messages lately, each with what it answered (a person only) |
 | [`icon`](#agent-slack-icon) | your agent’s emoji: your Slack photo with a robot badge |
 | [`draft`](#agent-slack-draft) | compose and keep messages locally; nothing reaches Slack |
 | [`post`](#agent-slack-post) | take a draft through the approval gate |
@@ -134,7 +136,9 @@ agent-slack workspace add [options] [alias]
 | `--no-browser` | print the link instead of opening it | — |
 | `--client-id <id>` | use your own app’s Client ID; also requires --port | — |
 | `--with-client-secret` | sign in with your own app's client secret rather than PKCE, typed at a hidden prompt: for an app that never enabled PKCE, so the send app's bot token comes too | — |
+| `--secret-stdin` | with --with-client-secret, in the Agent Comms app on a Mac: the secret the person typed there, on stdin (only from the app itself) | — |
 | `--approval <approvalId>` | apply a change a person approved: said yes to in chat, or approved at a terminal with `approve` | — |
+| `--app-approval <approvalId>` | in the Agent Comms app: apply the change the person approved there (on macOS, only from the app itself) | — |
 
 ### `agent-slack workspace list`
 
@@ -167,6 +171,7 @@ agent-slack workspace mode [options] <alias> [mode]
 | `--start` | print the sign-in link and return, instead of waiting | `false` |
 | `--no-browser` | print the link instead of opening it | — |
 | `--approval <approvalId>` | apply a change a person approved: said yes to in chat, or approved at a terminal with `approve` | — |
+| `--app-approval <approvalId>` | in the Agent Comms app: apply the change the person approved there (on macOS, only from the app itself) | — |
 
 ### `agent-slack workspace bot`
 
@@ -187,6 +192,7 @@ agent-slack workspace remove [options] <alias>
 | Option | What it does | Default |
 |---|---|---|
 | `--approval <approvalId>` | apply a change a person approved: said yes to in chat, or approved at a terminal with `approve` | — |
+| `--app-approval <approvalId>` | in the Agent Comms app: apply the change the person approved there (on macOS, only from the app itself) | — |
 
 ### `agent-slack workspace reauth`
 
@@ -206,7 +212,9 @@ agent-slack workspace reauth [options] <alias>
 | `--url <url>` | with --finish, the address-bar URL, pasted back by hand | — |
 | `--no-browser` | print the link instead of opening it | — |
 | `--with-client-secret` | sign in with the app's client secret rather than PKCE, typed at a hidden prompt: for an app that never enabled PKCE, so the send app's bot token comes too | — |
+| `--secret-stdin` | with --with-client-secret, in the Agent Comms app on a Mac: the secret the person typed there, on stdin (only from the app itself) | — |
 | `--approval <approvalId>` | apply a change a person approved: said yes to in chat, or approved at a terminal with `approve` | — |
+| `--app-approval <approvalId>` | in the Agent Comms app: apply the change the person approved there (on macOS, only from the app itself) | — |
 
 ### `agent-slack workspace policy`
 
@@ -221,6 +229,7 @@ agent-slack workspace policy [options] <alias>
 | `--send <policy>` | how a post or reaction is approved: chat, confirm or never | — |
 | `--change <policy>` | how a change that loosens or removes it is approved: chat or confirm | — |
 | `--approval <approvalId>` | apply a change a person approved: said yes to in chat, or approved at a terminal with `approve` | — |
+| `--app-approval <approvalId>` | in the Agent Comms app: apply the change the person approved there (on macOS, only from the app itself) | — |
 
 ### `agent-slack doctor`
 
@@ -237,7 +246,7 @@ agent-slack doctor [options]
 
 ### `agent-slack channels`
 
-the channels and conversations this account can see
+the channels and conversations this account can see, or only the ones named by --ids
 
 ```
 agent-slack channels [options]
@@ -248,6 +257,7 @@ agent-slack channels [options]
 | `--workspace <name>` | which workspace, as `organisation/slack` | — |
 | `--all` | include channels this account is not a member of | `false` |
 | `--limit <n>` | how many to return | `"100"` |
+| `--ids <ids>` | only these conversations, by Slack conversation id: a comma list of 1 to 50; --all and --limit are then not read | — |
 
 ### `agent-slack read`
 
@@ -329,7 +339,7 @@ agent-slack files download [options]
 
 ### `agent-slack people`
 
-the members of this workspace
+the members of this workspace, or only the people named by --ids
 
 ```
 agent-slack people [options]
@@ -339,6 +349,37 @@ agent-slack people [options]
 |---|---|---|
 | `--workspace <name>` | which workspace, as `organisation/slack` | — |
 | `--limit <n>` | how many | `"200"` |
+| `--ids <ids>` | only these people, by Slack user id: a comma list of 1 to 50; --limit is then not read | — |
+
+### `agent-slack conversation-people`
+
+who you talk with: the people in your conversations that had a message lately (a person only)
+
+```
+agent-slack conversation-people [options]
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <name>` | which workspace, as `organisation/slack` | — |
+| `--since <when>` | 7d, 30d, 90d or an ISO time | `"30d"` |
+| `--cursor <cursor>` | continue from the last answer | — |
+| `--limit <n>` | conversations this call: 1 to 50 (default 20) | — |
+
+### `agent-slack your-threads`
+
+what you wrote: your messages lately, each with what it answered (a person only)
+
+```
+agent-slack your-threads [options]
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <name>` | which workspace, as `organisation/slack` | — |
+| `--since <when>` | 7d, 30d, 90d or an ISO time | `"30d"` |
+| `--cursor <cursor>` | continue from the last answer | — |
+| `--limit <n>` | your messages this call: 1 to 100 (default 100) | — |
 
 ### `agent-slack icon`
 
@@ -670,6 +711,11 @@ approve a post, a reaction, an edit, a deletion, a change or a standing approval
 ```
 agent-slack approve [options] <approvalId>
 ```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--app-show` | in the Agent Comms app on a Mac: read the approval back and show it with its code (only from the app itself) | — |
+| `--app-answer <digest>` | in the Agent Comms app on a Mac: the person's answer, on stdin, to the approval shown with this digest (only from the app itself) | — |
 
 ### `agent-slack mcp`
 

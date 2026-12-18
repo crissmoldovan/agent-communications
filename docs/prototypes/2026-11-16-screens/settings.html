@@ -1,0 +1,777 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Settings</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="shared.css">
+<style>
+/* Board kit (workspace + This Mac boards): list | detail, calm rows, plain sections, switches, menus, sheets. */
+.main{min-height:0}
+body{display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.app{flex:1;min-height:0}
+.lst{width:300px;flex:0 0 300px;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:auto}
+.lhd{display:flex;align-items:center;gap:8px;padding:16px 14px 10px;position:sticky;top:0;background:var(--bg);z-index:1}
+.lhd h1,.ph1{margin:0;font-size:17px;font-weight:600;white-space:nowrap}
+.lhd .end,.ph .end{margin-left:auto;display:flex;gap:6px;align-items:center}
+.ib{width:28px;height:28px;flex:0 0 28px;border-radius:8px;border:0;background:var(--s2);color:var(--text2);display:inline-flex;align-items:center;justify-content:center;padding:0;font-size:15px;line-height:1}
+.ib:hover{background:var(--s3);color:var(--text)}
+.btn{white-space:nowrap}
+.btn.dng{background:#DC2626;color:#fff}
+.btn.ghost{background:transparent;color:var(--text2)}
+.btn.ghost:hover{background:var(--s2);color:var(--text)}
+.btn.out-dng{background:transparent;border:1px solid rgba(220,38,38,.45);color:#E5484D}
+.r{display:flex;align-items:center;gap:10px;padding:8px 10px;margin:1px 6px;border-radius:8px;border:0;background:transparent;text-align:left;width:calc(100% - 12px);color:inherit}
+.r:hover{background:var(--s2)}
+.r[aria-current="true"]{background:var(--accentSoft)}
+.r .two{flex:1}
+.r .l1{display:flex;align-items:baseline;gap:8px;min-width:0}
+.r .l1 .a{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.r .l1 .w{font-size:12px;color:var(--text3);white-space:nowrap}
+.r .l2{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--text3)}
+.r .l2 .b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.r.special{border-bottom:1px solid var(--line);border-radius:8px 8px 0 0;margin-bottom:6px}
+.grpcap{font-size:11.5px;font-weight:500;color:var(--text3);padding:10px 16px 4px}
+.dw{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:var(--text2);font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:0 0 7px;background:var(--text3)}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:#E5484D}.dot.off{background:transparent;border:1.5px solid var(--text3)}
+.det{flex:1;min-width:0;padding:16px 24px 32px;display:flex;flex-direction:column;gap:16px;overflow:auto}
+.pg{flex:1;min-width:0;padding:16px 24px 32px;display:flex;flex-direction:column;gap:16px;overflow:auto}
+.pg.read{max-width:760px}
+.dh{display:flex;align-items:flex-start;gap:12px}
+.dh .tt{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.dh h2{margin:0;font-size:19px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.dh .acts{display:flex;gap:6px;align-items:center;flex:0 0 auto}
+.meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--text3);font-size:12.5px}
+.meta .sep{opacity:.6}
+.tabs{gap:4px}
+.tabs button{display:inline-flex;align-items:center;gap:6px}
+.tabs .td{width:6px;height:6px;border-radius:50%;background:var(--warn)}
+.sect{display:flex;flex-direction:column;gap:6px}
+.sect>h3{margin:0;font-size:13px;font-weight:600;color:var(--text)}
+.sect>h3 .end{float:right}
+.sh{display:flex;align-items:center;gap:8px}
+.sh h3{margin:0;font-size:13px;font-weight:600}
+.sh .end{margin-left:auto;display:flex;gap:6px}
+dl.facts{display:grid;grid-template-columns:minmax(120px,170px) minmax(0,1fr);gap:8px 16px;margin:0}
+dl.facts dt{color:var(--text3)}
+dl.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.lr{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line);min-width:0}
+.lr:first-of-type{border-top:0}
+.lr .two{flex:1}
+.lr .nm{flex:1;min-width:0}
+.lr .end{margin-left:auto;display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.rows{display:flex;flex-direction:column}
+.tg{width:34px;height:20px;border-radius:999px;border:0;background:var(--s3);position:relative;padding:0;flex:0 0 34px}
+.tg i{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .12s}
+.tg[aria-checked="true"]{background:var(--accent)}
+.tg[aria-checked="true"] i{left:17px}
+.menu{position:absolute;z-index:20;min-width:200px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:4px;display:flex;flex-direction:column}
+.menu button{border:0;background:transparent;text-align:left;padding:7px 10px;border-radius:7px}
+.menu button:hover{background:var(--s2)}
+.menu .dngt{color:#E5484D}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
+.anchor{position:relative}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;color:var(--text2);padding:40px 20px}
+.empty h2{margin:0;font-size:16px;color:var(--text);font-weight:600}
+.empty .ic{width:44px;height:44px;border-radius:12px;background:var(--s2);display:flex;align-items:center;justify-content:center;font-size:20px;color:var(--text3)}
+.seg2{display:inline-flex;background:var(--s2);border-radius:9px;padding:3px;gap:2px}
+.seg2 button{border:1px solid transparent;background:transparent;border-radius:7px;padding:4px 11px;color:var(--text2);font-weight:500}
+.seg2 button:not([aria-pressed="true"]){border-color:var(--line);background:var(--bg)}
+.seg2 button[aria-pressed="true"]{background:var(--accentSoft);color:var(--accent);border-color:var(--accent)}
+.drop{border:1.5px dashed var(--line);border-radius:12px;padding:14px;text-align:center;color:var(--text3)}
+.statesel{display:inline-flex;align-items:center;gap:6px;color:var(--text2)}
+.statesel select{font:inherit;color:var(--text);background:var(--s2);border:1px solid var(--line);border-radius:8px;padding:4px 8px;max-width:300px}
+.side{position:fixed;top:0;right:0;bottom:0;width:min(440px,100%);background:var(--s1);box-shadow:-10px 0 40px rgba(0,0,0,.3);z-index:11;display:flex;flex-direction:column}
+.side .sh2{padding:18px 20px 10px;display:flex;align-items:flex-start;gap:10px}
+.side .sh2 h2{margin:0;font-size:16px;font-weight:600;flex:1}
+.side .sb{padding:4px 20px;display:flex;flex-direction:column;gap:12px;flex:1;overflow:auto}
+.side .sf{padding:14px 20px;display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line)}
+.wscrim{position:fixed;inset:0;background:var(--scrim);z-index:10}
+.apcard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+.apcard .now{display:grid;grid-template-columns:52px minmax(0,1fr);gap:4px 10px}
+.apcard .now span:nth-child(odd){color:var(--text3)}
+details.exact summary{cursor:pointer;color:var(--text3);font-size:12.5px}
+details.exact pre{white-space:pre-wrap;font-size:11.5px;margin:6px 0 0;color:var(--text2)}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tl{display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);text-align:left}
+.tl:hover{border-color:var(--accent)}
+.tl[aria-checked="true"]{border-color:var(--accent);background:var(--accentSoft)}
+.tl .tile{flex:0 0 32px;width:32px;height:32px}
+.wait{display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--bg);border:1px solid var(--line)}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--s3);border-top-color:var(--accent);animation:sp 1s linear infinite;flex:0 0 16px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.ckl{display:flex;flex-direction:column;gap:6px}
+.ckl label{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.ckl input{accent-color:var(--accent)}
+.jr{max-height:calc(100vh - 96px)}
+.jr .q{overflow:auto}
+.lk{border:0;background:transparent;color:var(--accent);padding:0;font-size:12.5px}
+.pick{display:flex;flex-direction:column;gap:6px}
+.pick input{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg)}
+.bar2{height:6px;border-radius:3px;background:var(--s3);overflow:hidden;width:140px}
+.bar2 i{display:block;height:100%;background:var(--accent)}
+.tip{border-bottom:1px dotted var(--text3);cursor:help}
+a.lk{text-decoration:none;display:inline-block}
+/* S1 revised: the screen's own rail beside the main sidebar; at 1200 px a list part folds it into a menu. */
+#srail{overflow:auto;flex:0 0 210px}
+#srail .it{width:100%;min-width:0}
+#srail .it span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#srail .it[aria-current="page"]{background:var(--accentSoft);color:var(--accent);box-shadow:none}
+.st{width:7px;height:7px;border-radius:50%;flex:0 0 7px;margin-left:auto}
+.cnt{margin-left:auto;font-size:11.5px;color:var(--text3)}
+.cnt.warn{color:var(--warn);font-weight:600}
+.rhead{display:flex;align-items:center;gap:8px;padding:0 8px 4px;min-width:0}
+.rhead .mk{width:22px;height:22px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex:0 0 22px}
+.rhead b{font-size:15px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rcap{font-size:11.5px;font-weight:500;color:var(--text3);padding:0 9px 8px}
+.railmenu .rmb{height:28px;display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:15px;padding:0 10px;max-width:200px}
+.railmenu .rmb span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.railmenu .menu{left:0;top:34px;min-width:230px}
+.railmenu .menu .mh{font-size:11.5px;color:var(--text3);padding:6px 10px 4px}
+.railmenu .menu button{display:flex;align-items:center;gap:8px}
+.railmenu .menu button[aria-current="page"]{color:var(--accent)}
+.wideh1{display:none}
+@media (max-width:1439px){body.listpart #srail{display:none}}
+@media (min-width:1440px){body.listpart .railmenu{display:none}body.listpart .wideh1{display:block}}
+.pop{position:absolute;z-index:20;left:0;top:26px;width:300px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:10px 12px;font-weight:400;color:var(--text2);font-size:12.5px;line-height:1.5;white-space:normal}
+.pop b{color:var(--text)}
+.term{background:#0B0B0D;color:#D4D4D8;border-radius:10px;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.55;min-height:140px;max-height:220px;overflow:auto;border:1px solid rgba(255,255,255,.08);white-space:pre-wrap;word-break:break-all}
+.term .p{color:#8A90F8}.term .ok{color:#4ADE80}.term .dim{color:#8B8B94}
+.term .cur{display:inline-block;width:7px;height:13px;background:#D4D4D8;vertical-align:-2px;animation:bl 1s steps(1) infinite}
+@keyframes bl{50%{opacity:0}}
+.termbar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text3);margin-bottom:6px}
+.secret{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--bg)}
+.secret code{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
+
+.rail{overflow:auto}
+.rail .it{width:100%}
+.rail .it .cnt{margin-left:auto;font-size:11.5px;color:var(--text3)}
+.rail .it .cnt.warn{color:var(--warn);font-weight:600}
+.rail .it .cnt.ok{color:var(--ok)}
+.rail .it[aria-current="page"]{background:var(--accentSoft);color:var(--accent);box-shadow:none}
+.rail .grpcap{padding:12px 9px 4px}
+.themes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.themes button{display:flex;flex-direction:column;gap:8px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--bg);font-weight:500}
+.themes button[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.sw3{display:flex;gap:4px}.sw3 i{width:14px;height:14px;border-radius:4px;display:block;border:1px solid var(--line)}
+.preview{border:1px dashed var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.preview .cap{font-size:11.5px;color:var(--text3)}
+.fieldrow{display:flex;flex-direction:column;gap:6px}
+.fieldrow>span{font-weight:500}
+.err{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:12px;border:1px solid rgba(229,72,77,.35);background:rgba(229,72,77,.06)}
+.chk{display:flex;align-items:center;gap:8px}
+.chk .m{width:16px;text-align:center;font-weight:700}
+.chk .m.ok{color:var(--ok)}.chk .m.warn{color:var(--warn)}
+.sub-rows{padding-left:22px}
+.looks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.lookcard{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;background:var(--bg);min-width:0}
+.lookcard .lab{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text3)}
+.lookcard .lab .lk{margin-left:auto;font-size:12px;white-space:nowrap;flex:0 0 auto}
+.msg{display:flex;gap:10px;min-width:0}
+.msg .av{width:28px;height:28px;border-radius:8px;background:var(--s3);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:11px;flex:0 0 28px}
+.msg .who{font-weight:600}
+.msg .apptag{font-size:10px;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--text3);margin-left:4px}
+.msg .tm{font-size:11px;color:var(--text3);margin-left:6px}
+/* How agents sign, as revised on 2026-11-17: one list of accounts by workspace, and one preview of the chosen one. */
+.signv2{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:20px;align-items:start}
+.acl{display:flex;flex-direction:column;min-width:0}
+.acl .wscap{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:500;color:var(--text3);padding:12px 8px 4px}
+.acl .wscap:first-child{padding-top:2px}
+.acl .wscap .mk{width:16px;height:16px;border-radius:5px;color:#fff;font-size:9.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:0 0 16px}
+.sr{display:flex;align-items:center;gap:8px;border-radius:8px;padding-right:6px;min-width:0}
+.sr:hover{background:var(--s2)}
+.sr[aria-current="true"]{background:var(--accentSoft)}
+.sr .pk{flex:1;min-width:0;display:flex;align-items:center;gap:10px;border:0;background:transparent;text-align:left;padding:6px 4px 6px 8px;color:inherit}
+.sr .pk .tile{width:26px;height:26px;flex:0 0 26px;font-size:11px;border-radius:7px}
+.sr .dw{flex:0 0 auto}
+.sr .btn{flex:0 0 auto;visibility:hidden}
+.sr:hover .btn,.sr:focus-within .btn,.sr[aria-current="true"] .btn{visibility:visible}
+.pv{position:sticky;top:0;display:flex;flex-direction:column;gap:8px;min-width:0}
+.pv .cap{font-size:11.5px;font-weight:500;color:var(--text3);padding:2px 2px 0}
+.pv .lookcard{gap:10px;padding:12px}
+.pv .mailp{display:grid;grid-template-columns:52px minmax(0,1fr);gap:4px 10px;font-size:12.5px}
+.pv .mailp dt{color:var(--text3)}
+.pv .mailp dd{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pv .mailp dd .muted{font-size:12px}
+.pv .mbody{border-top:1px solid var(--line);padding-top:8px}
+/* Tag switches (17 Nov, second pass): the column heads sit on the first workspace's caption, over the switches. */
+.ts-page .wscap .ts-heads{margin-left:auto;margin-right:32px}
+.ts-page .sr .ts-ap .btn,.ts-page .sr .ts-pop .btn{visibility:visible}
+.ts-page .sh h3{margin-right:-2px}
+</style>
+</head>
+<body>
+<div id="journey"></div>
+<script src="shell.js"></script>
+<script src="tag-switches-1117a.js"></script>
+<script src="tag-switches-1117b.js"></script>
+<script src="tag-switches.js"></script>
+<script>
+// Board kit helpers (prototype only).
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const dw = (tone, word, tip) => `<span class="dw"${tip ? ` title="${tip}"` : ''}><i class="dot ${tone}"></i>${word}</span>`;
+const tg = (on, label, key) => `<button class="tg" role="switch" aria-checked="${on}" aria-label="${label}"${key ? ` data-tg="${key}"` : ''}><i></i></button>`;
+const info = (t) => `<button class="info" title="${t || 'What this page is for'}" aria-label="About this page">i</button>`;
+const more = (key, label) => `<button class="ib" data-menu="${key}" aria-label="${label || 'More'}" title="${label || 'More'}">⋯</button>`;
+const ICON = {
+  mac: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>',
+  hook: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>',
+  pen: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  search: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+};
+function stateSelect(states, current) {
+  return `<label class="statesel">State <select id="statesel">${states.map(([k, n]) => `<option value="${k}" ${k === current ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+}
+function bindStates(apply) {
+  const sel = $('#statesel');
+  // The address and the State menu follow each other (2026-11-17): picking a state writes #state, and a new #state in
+  // the address shows that state at once, without reloading the page.
+  if (sel) sel.addEventListener('change', () => { history.replaceState(null, '', `#${sel.value}`); apply(sel.value); });
+  window.addEventListener('hashchange', () => {
+    const k = decodeURIComponent(location.hash.slice(1));
+    if (k && sel && [...sel.options].some((o) => o.value === k)) { sel.value = k; apply(k); }
+  });
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h && sel && [...sel.options].some((o) => o.value === h)) { sel.value = h; apply(h); return true; }
+  return false;
+}
+function setState(k) { const sel = $('#statesel'); if (sel) sel.value = k; }
+// A progress header for a journey: bars, "Step N of M", and the done steps ticked with Change.
+function journeyHead(title, n, m, done) {
+  return `<div class="jh"><h2>${title}</h2><button class="x" data-j="close" aria-label="Close">×</button></div>
+    <div class="prog" aria-hidden="true">${Array.from({ length: m }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="stepn">Step ${n} of ${m}</div>
+    ${done.length ? `<div class="done">${done.map(([t, k]) => `<div><span class="ck">✓</span>${t}${k ? `<button data-j="back:${k}">Change</button>` : ''}</div>`).join('')}</div>` : ''}`;
+}
+
+const STATES = [
+  ['general', 'General'],
+  ['appearance', 'Appearance'],
+  ['agents', 'Your agents · how agents sign'],
+  ['agents-list-gmail', 'How agents sign (17 Nov) · a Gmail account chosen'],
+  ['agents-list-slack', 'How agents sign (17 Nov) · a Slack account chosen'],
+  ['inline', 'Tag rows, edited in place · the defaults and an account'],
+  ['inline-name', 'Edited in place · the default Name'],
+  ['inline-word', 'Edited in place · the default Word (strip)'],
+  ['inline-icon', 'Edited in place · an account’s Icon (strip)'],
+  ['inline-acct-word', 'Edited in place · an account’s Word (strip)'],
+  ['inline-approve', 'Edited in place · ✓ on a new word, approve under the row'],
+  ['inline-off', 'Edited in place · an account’s Icon off, approve under the row'],
+  ['inline-last', 'Edited in place · the last mark off (goes as you)'],
+  ['inline-macos', 'Edited in place · Approve, then macOS asks'],
+  ['sign', 'Tag rows · the defaults and an account (all default)'],
+  ['sign-own', 'Tag rows · an account with its own word'],
+  ['sign-edit-word', 'Tag rows · an account’s Word, Change… (approve)'],
+  ['sign-edit-name', 'Tag rows · the default Name, Change… (approve)'],
+  ['sign-edit-icon', 'Tag rows · the default Icon, Change…'],
+  ['sign-def-off', 'Tag rows · a default’s Word off (approve)'],
+  ['sign-icon-off', 'Tag rows · an account’s Icon off (approve)'],
+  ['sign-last-off', 'Tag rows · an account’s last mark off (goes as you)'],
+  ['sign-macos', 'Tag rows · Approve, then macOS asks'],
+  ['sign-as-you', 'Tag rows · an account that goes as you'],
+  ['sign-slack', 'Tag rows · a Slack account posting as you'],
+  ['sign-slack-app', 'Tag rows · a Slack account posting as the app'],
+  ['tags', 'Tag switches (first pass) · the defaults and every account'],
+  ['tags-word', 'Tag switches (first pass) · the Word’s Change…'],
+  ['tags-def-off', 'Tag switches (first pass) · a default’s Word off (approve)'],
+  ['tags-icon-off', 'Tag switches (first pass) · a row’s Icon off (approve)'],
+  ['tags-last-off', 'Tag switches (first pass) · a row’s last mark off (goes as you)'],
+  ['tags-macos', 'Tag switches (first pass) · Approve, then macOS asks'],
+  ['tags-as-you', 'Tag switches (first pass) · a row that goes as you'],
+  ['tags-slack-pop', 'Tag switches (first pass) · a Slack row’s ⋯'],
+  ['agents-name', 'Your agents · change the name'],
+  ['agents-name-approve', 'Your agents · change the name · approve'],
+  ['agents-sessions', 'Your agents · Sessions'],
+  ['agents-sessions-menu', 'Your agents · Sessions · the settings menu (1200 px)'],
+  ['agents-bind', 'Your agents · bind a lane'],
+  ['agents-bind-approve', 'Your agents · bind a lane · approve'],
+  ['agents-lane-info', 'Your agents · Sessions · ⓘ on Lane'],
+  ['updates', 'Updates'],
+  ['updates-pause', 'Updates · Pause menu open'],
+  ['health', 'Health'],
+  ['health-open', 'Health · one part opened'],
+  ['event-on', 'Event service · on'],
+  ['event-paused', 'Event service · paused'],
+  ['event-off', 'Event service · switching off (approve)'],
+  ['event-stopped', 'Event service · stopped'],
+  ['search', 'Search on this Mac'],
+  ['search-advanced', 'Search on this Mac · Advanced open'],
+  ['integrations', 'Integrations'],
+  ['folders', 'Folders'],
+];
+let S;
+let TM1 = TS1.seed();
+// The tag's rows: the second look (TS2, Change… opens a popover) and the third (TS, edited in place) share this page's
+// layout; a state picks which.
+let LIB = TS;
+let TM = LIB.seed();
+let U = LIB.ui();
+frame({
+  board: 'S2 · S3 · L3 · L5 · J2 · J3 · W2',
+  title: 'Settings',
+  active: 'settings',
+  extra: stateSelect(STATES, 'general'),
+  rail: '',
+  note: '<b>Settings</b> is this Mac’s only: Updates (the app and the tools) and Health (Doctor) are parts here; Your agents is a part here now; Taking messages moved to each account; Search lists every workspace’s accounts. The part title only, no “Settings” above it. S2 · S3 · L3 · J2 · W2.',
+});
+function apply(k) {
+  S = { part: k.split('-')[0], menu: null, watch: 'on', sheet: null, stopped: false, adv: false, openPart: null, theme: 'soft', ag: 'sign', open: 'ac123', dlg: null, bind: null, pop: null, name: 'Ana Example' };
+  S.signv2 = k.startsWith('agents-list'); S.sel = k === 'agents-list-slack' ? 'nw-slack' : 'ana-acme';
+  // Tag switches (17 Nov, second pass): the board's own model, fresh for each state.
+  TM1 = TS1.seed(); S.tags = k.startsWith('tags'); S.pend = null; S.mac = null; S.rowpop = null; S.pick = null; S.pickVal = null;
+  if (S.tags) S.part = 'agents';
+  // Tag rows (17 Nov, second look): one row per part, the same for the defaults and for the chosen account.
+  LIB = k.startsWith('sign') ? TS2 : TS; TM = LIB.seed(); U = LIB.ui(); S.sign = k.startsWith('sign') || k.startsWith('inline');
+  if (S.sign) S.part = 'agents';
+  ({
+    'sign-own': () => { S.sel = 'orders'; },
+    'sign-edit-word': () => { S.sel = 'orders'; U.edit = { scope: 'orders', key: 'word' }; U.pick = 'bot'; U.pend = { scope: 'orders', key: 'word', kind: 'set', val: 'bot' }; },
+    'sign-edit-name': () => { U.edit = { scope: 'def', key: 'name' }; U.pick = 'Ana E.'; U.pend = { scope: 'def', key: 'name', kind: 'set', val: 'Ana E.' }; },
+    'sign-edit-icon': () => { U.edit = { scope: 'def', key: 'icon' }; },
+    'sign-def-off': () => { U.pend = { scope: 'def', key: 'word', kind: 'off' }; },
+    'sign-icon-off': () => { S.sel = 'support'; U.pend = { scope: 'support', key: 'icon', kind: 'off' }; },
+    'sign-last-off': () => { S.sel = 'home'; U.pend = { scope: 'home', key: 'icon', kind: 'off' }; },
+    'sign-macos': () => { S.sel = 'home'; U.mac = { scope: 'home', key: 'icon', kind: 'off' }; },
+    'sign-as-you': () => { S.sel = 'receipts'; },
+    'sign-slack': () => { S.sel = 'nw-slack'; },
+    'sign-slack-app': () => { S.sel = 'acme-slack'; },
+    // Third look: edited in place.
+    'inline-name': () => { U.edit = { scope: 'def', key: 'name' }; U.draft = 'Ana E.'; },
+    'inline-word': () => { U.edit = { scope: 'def', key: 'word' }; U.draft = 'minion'; },
+    'inline-icon': () => { U.edit = { scope: 'ana-acme', key: 'icon' }; U.draft = '🦉'; },
+    'inline-acct-word': () => { S.sel = 'orders'; U.edit = { scope: 'orders', key: 'word' }; U.draft = 'bot'; },
+    'inline-approve': () => { S.sel = 'orders'; U.pend = { scope: 'orders', key: 'word', kind: 'set', val: 'bot' }; },
+    'inline-off': () => { S.sel = 'support'; U.pend = { scope: 'support', key: 'icon', kind: 'off' }; },
+    'inline-last': () => { S.sel = 'home'; U.pend = { scope: 'home', key: 'icon', kind: 'off' }; },
+    'inline-macos': () => { S.sel = 'orders'; U.mac = { scope: 'orders', key: 'word', kind: 'set', val: 'bot' }; },
+  })[k]?.();
+  if (k === 'tags-word') { S.pick = 'word'; S.pickVal = 'assistant'; S.pend = { scope: 'def', key: 'set', field: 'word', val: 'assistant' }; }
+  if (k === 'tags-def-off') S.pend = { scope: 'def', key: 'word' };
+  if (k === 'tags-icon-off') { S.sel = 'support'; S.pend = { scope: 'support', key: 'icon' }; }
+  if (k === 'tags-last-off') { S.sel = 'home'; S.pend = { scope: 'home', key: 'icon' }; }
+  if (k === 'tags-macos') { S.sel = 'home'; S.mac = { scope: 'home', key: 'icon' }; }
+  if (k === 'tags-as-you') S.sel = 'receipts';
+  if (k === 'tags-slack-pop') { S.sel = 'nw-slack'; S.rowpop = 'nw-slack'; }
+  if (k === 'agents-name') S.dlg = { step: 1, draft: 'Ana E.' };
+  if (k === 'agents-name-approve') S.dlg = { step: 2, draft: 'Ana E.' };
+  if (k.startsWith('agents-sessions') || k.startsWith('agents-bind') || k === 'agents-lane-info') S.ag = 'sessions';
+  if (k === 'agents-sessions-menu') S.menu = 'rail';
+  if (k === 'agents-bind') { S.open = 'bill'; S.bind = { step: 1, pick: null }; }
+  if (k === 'agents-bind-approve') { S.open = 'bill'; S.bind = { step: 2, pick: 'bill' }; }
+  if (k === 'agents-lane-info') S.pop = 'lane';
+  if (k === 'updates-pause') S.menu = 'pause';
+  if (k === 'health-open') S.openPart = 'core';
+  if (k === 'event-on') S.part = 'event';
+  if (k === 'event-paused') { S.part = 'event'; S.watch = 'paused'; }
+  if (k === 'event-off') { S.part = 'event'; S.sheet = 'off'; }
+  if (k === 'event-stopped') { S.part = 'event'; S.stopped = true; }
+  if (k === 'search-advanced') S.adv = true;
+  render();
+  // A state that opens a popover low on the page scrolls it into view.
+  const pop = $('.ts-ap,.ts-pop,.ts-item.editing') || ((S.tags || S.sign) && $('.sr[aria-current="true"]')); if (pop) pop.scrollIntoView({ block: 'nearest' });
+}
+const PARTS = () => {
+  const ev = S.stopped ? '<span class="cnt warn">Stopped</span>' : S.watch === 'paused' ? '<span class="cnt warn">Paused</span>' : '<span class="cnt">On</span>';
+  return [['general', 'General', ''], ['appearance', 'Appearance', '<span class="cnt">Soft</span>'], ['agents', 'Your agents', ''], ['updates', 'Updates', '<span class="cnt warn">1</span>'], ['health', 'Health', '<span class="cnt warn">1</span>'],
+    ['cap', 'Automations'], ['event', 'Event service', ev], ['search', 'Search on this Mac', '<span class="cnt">On</span>'], ['integrations', 'Integrations', '<span class="cnt">Ready</span>'],
+    ['cap', 'Advanced'], ['folders', 'Folders', '']];
+};
+function rail() {
+  const it = ([k, n, end]) => k === 'cap' ? `<div class="grpcap">${n}</div>` : `<button class="it" data-part="${k}" ${S.part === k ? 'aria-current="page"' : ''}><span>${n}</span>${end}</button>`;
+  $('#srail').innerHTML = `<div class="ph" style="padding:0 8px 10px"><h1 class="ph1" style="font-size:15px">Settings</h1>${info()}</div>${PARTS().map(it).join('')}`;
+  document.body.classList.toggle('listpart', S.part === 'agents' && S.ag === 'sessions');
+}
+// The rail folded into the list's title at 1200 px (S1), for a part that is a list beside its detail.
+function railMenu(name) {
+  return `<span class="anchor railmenu"><button class="btn sm rmb" data-menu="rail"><span>${name}</span>▾</button>${S.menu === 'rail'
+    ? `<div class="menu"><div class="mh">Settings</div>${PARTS().filter(([k]) => k !== 'cap').map(([k, n, end]) => `<button data-part="${k}" ${S.part === k ? 'aria-current="page"' : ''}><span style="flex:1">${n}</span>${end}</button>`).join('')}</div>` : ''}</span><h1 class="wideh1">${name}</h1>`;
+}
+function menuBtn(key, label, items, cls = 'ib') {
+  return `<span class="anchor"><button class="${cls === 'ib' ? 'ib' : cls}" data-menu="${key}" aria-label="${label}" title="${label}">${cls === 'ib' ? '⋯' : label}</button>${S.menu === key ? `<div class="menu" style="right:0;top:32px">${items}</div>` : ''}</span>`;
+}
+function head(t, meta, acts = '') {
+  return `<div class="dh"><div class="tt"><h2>${t}</h2>${meta ? `<div class="meta">${meta}</div>` : ''}</div>${acts ? `<div class="acts">${acts}</div>` : ''}</div>`;
+}
+const ACCTS = [
+  { kind: 'slack', name: 'Acme', where: 'Slack · Acme Studio', look: 'app' },
+  { kind: 'slack', name: 'Northwind', where: 'Slack · Northwind', look: 'you' },
+  { kind: 'mail', name: 'ana@acme.example', where: 'Gmail · Acme Studio' },
+];
+const SESS = [
+  { id: 'ac123', title: 'acme-site · ac-acme-123', app: 'Claude Code', via: 'Work', folder: '~/work/acme-site-wt/ac-acme-123', state: 'Working', when: '3 min', lane: 'david' },
+  { id: 'acme', title: 'acme-site', app: 'Claude Code', via: 'Work', folder: '~/work/acme-site', state: 'Idle', when: '50 min', lane: null },
+  { id: 'bill', title: 'billing-tool', app: 'Codex', via: 'Reviews', folder: '~/code/billing-tool', state: 'Idle', when: '3 h', lane: null },
+  { id: 'notes', title: 'notes', app: 'Cursor', via: 'Cursor', folder: '~/notes', state: 'Idle', when: '20 h', lane: 'support' },
+];
+const LANES = { david: { open: 1, from: 'David Example on Slack' }, support: { open: 0, from: 'support@acme.example' } };
+const said = 'Thanks, I’ll look at this today.';
+function look(a, name) {
+  const tagged = `${name} (agent)`;
+  let body;
+  if (a.kind === 'slack' && a.look === 'app') body = `<div class="msg"><span class="av">AC</span><div><div><span class="who">${tagged}</span><span class="apptag">APP</span><span class="tm">10:42</span></div><div>${said}</div></div></div>`;
+  else if (a.kind === 'slack') body = `<div class="msg"><span class="av">AE</span><div><div><span class="who">${name}</span><span class="tm">10:42</span></div><div><b>${tagged}:</b> ${said}</div></div></div>`;
+  else body = `<dl class="facts" style="grid-template-columns:60px 1fr;gap:2px 10px;font-size:12.5px"><dt>From</dt><dd>“${tagged}” &lt;${a.name}&gt;</dd><dt>Subject</dt><dd>Re: Thursday’s review</dd></dl><div style="margin-top:4px">${said}</div>`;
+  return `<div class="lookcard"><div class="lab"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${a.where}</span>${a.kind === 'slack' ? '<a class="lk" href="workspace-settings.html#slack-look">Change look ›</a>' : ''}</div>${a.kind === 'slack' ? `<span class="muted" style="font-size:12px;margin-top:-4px">${a.look === 'app' ? 'As the app' : 'As you, tagged'}</span>` : ''}${body}</div>`;
+}
+function agSeg() {
+  return `<div class="seg2" role="group" aria-label="Part"><button aria-pressed="${S.ag === 'sign'}" data-ag="sign">How agents sign</button><button aria-pressed="${S.ag === 'sessions'}" data-ag="sessions">Sessions · ${SESS.length}</button></div>`;
+}
+function popLane() {
+  return `<span class="anchor" style="display:inline-flex;margin-left:6px;vertical-align:-3px"><button class="info" data-pop="lane" aria-label="What is a lane?">i</button>${S.pop === 'lane' ? '<div class="pop" role="dialog"><b>A lane</b> is a queue with a name, like “billing”. The session bound to it is woken for each new item, and only that session may read its items.</div>' : ''}</span>`;
+}
+function agentsSign() {
+  return `<div class="pg read" style="max-width:860px">${head('Your agents', '', agSeg())}
+    <div class="sect"><h3>How agents sign</h3><div class="looks">${ACCTS.map((a) => look(a, S.name)).join('')}</div></div>
+    <div class="sect"><h3>The tag</h3><div class="rows">
+      <div class="lr"><span class="two" style="flex:1"><span class="b">Name</span><span class="a">${S.name}</span></span><span class="end"><button class="btn sm" data-dlg="name">Change…</button></span></div>
+      <div class="lr"><span class="two" style="flex:1"><span class="b">Word</span><span class="a">agent</span></span><span class="end"><button class="btn sm">Change…</button></span></div>
+      <div class="lr"><span class="two" style="flex:1"><span class="b">Without the tag</span><span class="a">Reactions in Slack · Acme</span></span><span class="end"><a class="btn sm ghost" href="workspace-settings.html#slack-agents">Open ›</a></span></div></div></div></div>`;
+}
+// How agents sign (17 Nov): every account in one compact list, by workspace (how it signs, tagged or not, Change…),
+// and one preview: the chosen account's, in its own look. Made-up accounts.
+const SIGN = [
+  ['Acme Studio', 'A', 'var(--ok)', [
+    { id: 'ana-acme', kind: 'mail', name: 'ana@acme.example', tagged: true },
+    { id: 'billing', kind: 'mail', name: 'billing-and-accounts-receivable@acme.example', tagged: true },
+    { id: 'support', kind: 'mail', name: 'support@acme.example', tagged: true },
+    { id: 'acme-slack', kind: 'slack', name: 'Acme', look: 'app', tagged: true },
+  ]],
+  ['Northwind', 'N', '#3B82F6', [
+    { id: 'orders', kind: 'mail', name: 'orders@northwind.example', tagged: true },
+    { id: 'ana-nw', kind: 'mail', name: 'ana@northwind.example', tagged: true },
+    { id: 'nw-slack', kind: 'slack', name: 'Northwind', look: 'you', tagged: true },
+  ]],
+  ['Personal', 'P', 'var(--accent)', [
+    { id: 'home', kind: 'mail', name: 'ana@home.example', tagged: true },
+    { id: 'receipts', kind: 'mail', name: 'receipts@home.example', tagged: false },
+  ]],
+];
+const howSigns = (a) => (a.kind === 'mail' ? 'Gmail · your name' : a.look === 'app' ? 'Slack · as the app' : 'Slack · as you');
+function signPreview(a) {
+  const shown = a.tagged ? `${S.name} (agent)` : S.name;
+  if (a.kind === 'mail') {
+    return `<div class="lookcard"><dl class="mailp"><dt>From</dt><dd><b>${shown}</b><br><span class="muted" title="${a.name}">${a.name}</span></dd>
+      <dt>To</dt><dd>David Example</dd><dt>Subject</dt><dd>Re: Thursday’s review</dd></dl><div class="mbody">${said}</div></div>`;
+  }
+  const body = a.look === 'app'
+    ? `<div class="msg"><span class="av">AC</span><div><div><span class="who">${shown}</span><span class="apptag">APP</span><span class="tm">10:42</span></div><div>${said}</div></div></div>`
+    : `<div class="msg"><span class="av">AE</span><div><div><span class="who">${S.name}</span><span class="tm">10:42</span></div><div>${a.tagged ? `<b>${shown}:</b> ` : ''}${said}</div></div></div>`;
+  return `<div class="lookcard">${body}</div>`;
+}
+function agentsSignList() {
+  const all = SIGN.flatMap(([, , , accts]) => accts);
+  const cur = all.find((a) => a.id === S.sel) || all[0];
+  const list = SIGN.map(([ws, mk, tone, accts]) => `<div class="wscap"><span class="mk" style="background:${tone}">${mk}</span>${ws}</div>
+    ${accts.map((a) => `<div class="sr" ${a.id === cur.id ? 'aria-current="true"' : ''}><button class="pk" data-sel="${a.id}" aria-label="Preview ${a.name}"><span class="tile">${a.kind === 'mail' ? 'G' : 'S'}</span>
+      <span class="two"><span class="a" title="${a.name}">${a.name}</span><span class="b">${howSigns(a)}</span></span></button>
+      ${a.tagged ? dw('ok', 'Tagged') : dw('off', 'Not tagged')}<a class="btn sm ghost" href="workspace-settings.html#${a.kind === 'mail' ? 'acc-agents' : 'slack-look'}">Change…</a></div>`).join('')}`).join('');
+  return `<div class="pg read" style="max-width:860px">${head('Your agents', '', agSeg())}
+    <div class="sect"><h3>How agents sign</h3><div class="signv2"><div class="acl" role="list">${list}</div>
+      <div class="pv"><span class="cap">Preview</span>${signPreview(cur)}</div></div></div>
+    <div class="sect"><h3>The tag</h3><div class="rows">
+      <div class="lr"><span class="two" style="flex:1"><span class="b">Name</span><span class="a">${S.name}</span></span><span class="end"><button class="btn sm" data-dlg="name">Change…</button></span></div>
+      <div class="lr"><span class="two" style="flex:1"><span class="b">Word</span><span class="a">agent</span></span><span class="end"><button class="btn sm">Change…</button></span></div>
+      <div class="lr"><span class="two" style="flex:1"><span class="b">Without the tag</span><span class="a">Reactions in Slack · Acme</span></span><span class="end"><a class="btn sm ghost" href="workspace-settings.html#slack-agents">Open ›</a></span></div></div></div></div>`;
+}
+// Tag switches (17 Nov, second pass; the owner: "the master one should have three switches, and every single account
+// should have the same thing"): the tag's defaults first, each with its switch in front; then every account with the
+// same three, following the defaults unless changed; its ⋯ opens the rest of its settings here. No navigation.
+const samePend = (scope, key) => S.pend && S.pend.scope === scope && S.pend.key === key;
+function tagInfo() {
+  return `<span class="anchor" style="display:inline-flex"><button class="info" data-pop="tag" aria-label="About the tag">i</button>${S.pop === 'tag'
+    ? `<div class="pop" role="dialog"><b>The tag</b> leads what agents send: ${TS1.tagOf(TM1, 'def') ?? TM1.def.name.val}. Each account follows these switches unless its own differ. A tag keeps the word or the icon; with neither, the account goes as you, once you approve.</div>` : ''}</span>`;
+}
+function pickPop(f) {
+  const cur = TM1.def[f].val, pick = S.pickVal ?? cur;
+  const opts = f === 'word'
+    ? `<div class="ts-words" role="radiogroup" aria-label="Word">${TS1.WORDS.map((w) => `<button class="o" role="radio" aria-checked="${w === pick}" data-tspickv="${w}">${w}${w === cur ? '<span class="b">Now</span>' : ''}</button>`).join('')}</div>`
+    : `<div class="ts-icons" role="radiogroup" aria-label="Icon">${TS1.ICONS.map((i) => `<button role="radio" aria-checked="${i === pick}" data-tspickv="${i}" aria-label="${i}">${i}</button>`).join('')}</div><input aria-label="Another emoji" placeholder="Another emoji">`;
+  return `<div class="ts-pop ts-pick" role="dialog" aria-label="${f === 'word' ? 'Word' : 'Icon'}">${opts}${samePend('def', 'set') ? TS1.approve(TM1, S.pend, 'in') : ''}</div>`;
+}
+function tagDefaults() {
+  const t = TS1.tagOf(TM1, 'def');
+  const row = (k, n, val, change) => `<div class="lr">${TS1.cell(TM1, 'def', k, S.pend, { md: true, side: 'l' })}<span class="ts-k">${n}</span><span class="ts-v${TM1.def[k].on ? '' : ' muted'}">${val}</span><span class="end anchor">${change}</span></div>`;
+  const chg = (f) => `<button class="btn sm" data-tspick="${f}" aria-expanded="${S.pick === f}">Change…</button>${S.pick === f ? pickPop(f) : ''}`;
+  return `<div class="sect"><div class="sh"><h3>The tag</h3>${tagInfo()}<span class="end"><span class="ts-chip${t ? '' : ' as-you'}">${t ?? 'Goes as you'}</span></span></div><div class="rows">
+    ${row('name', 'Name', TM1.def.name.val, '<button class="btn sm" data-dlg="name">Change…</button>')}
+    ${row('word', 'Word', TM1.def.word.val, chg('word'))}
+    ${row('icon', 'Icon', TM1.def.icon.val, chg('icon'))}</div></div>`;
+}
+function tagRowPop(a) {
+  const goes = TS1.tagOf(TM1, a.id) === null;
+  const posts = a.kind === 'slack'
+    ? `<span>Posts</span><span><span class="seg2" role="group" aria-label="Posts"><button aria-pressed="${a.look === 'app'}" data-tslook="${a.id}:app">As the app</button><button aria-pressed="${a.look === 'you'}" data-tslook="${a.id}:you">As you</button></span>${samePend(a.id, 'look') ? TS1.approve(TM1, S.pend, 'in') : ''}</span>` : '';
+  const ex = goes ? '<ul><li>Everything</li></ul>' : a.asYou.length ? `<ul>${a.asYou.map((x) => `<li>${x}</li>`).join('')}</ul>` : '<ul><li class="muted">Nothing</li></ul>';
+  return `<div class="ts-pop" role="dialog" aria-label="${a.name}"><div class="hd"><span class="two"><span class="a" title="${a.name}">${a.name}</span><span class="b">${a.via} · ${TM1.ws[a.ws][0]}</span></span><button class="x" data-tsrow="${a.id}" aria-label="Close">×</button></div>
+    <div class="kv">${posts}<span>Goes as you</span>${ex}</div>
+    ${TS1.differs(TM1, a) ? `<div class="ft"><button class="lk" data-tsreset="${a.id}">Reset to defaults</button>${samePend(a.id, 'reset') ? TS1.approve(TM1, S.pend, 'in') : ''}</div>` : ''}</div>`;
+}
+function tagRow(a, cur) {
+  const t = TS1.tagOf(TM1, a.id);
+  const kind = a.kind === 'slack' ? `Slack · ${a.look === 'app' ? 'as the app' : 'as you'}` : a.via;
+  const mark = t === null ? `<span style="margin-left:8px">${dw('warn', 'Goes as you')}</span>` : TS1.differs(TM1, a) ? '<span class="ts-chg">Changed</span>' : '';
+  return `<div class="sr" ${a.id === cur.id ? 'aria-current="true"' : ''}><button class="pk" data-sel="${a.id}" aria-label="Preview ${a.name}"><span class="tile">${a.via[0]}</span>
+      <span class="two"><span class="a" title="${a.name}">${a.name}</span><span class="b">${kind}${mark}</span></span></button>
+    ${TS1.trio(TM1, a.id, S.pend)}
+    <span class="anchor"><button class="ts-more" data-tsrow="${a.id}" aria-label="More for ${a.name}" title="More for ${a.name}" aria-expanded="${S.rowpop === a.id}">⋯</button>${S.rowpop === a.id ? tagRowPop(a) : ''}</span></div>`;
+}
+function tagPreview(a) {
+  const t = TS1.tagOf(TM1, a.id), nm = TM1.def.name.val;
+  if (a.kind === 'mail') {
+    return `<div class="lookcard"><dl class="mailp"><dt>From</dt><dd><b>${t ?? nm}</b><br><span class="muted" title="${a.name}">${a.name}</span></dd>
+      <dt>To</dt><dd>David Example</dd><dt>Subject</dt><dd>Re: Thursday’s review</dd></dl><div class="mbody">${said}</div></div>`;
+  }
+  const body = t !== null && a.look === 'app'
+    ? `<div class="msg"><span class="av">AC</span><div><div><span class="who">${t}</span><span class="apptag">APP</span><span class="tm">10:42</span></div><div>${said}</div></div></div>`
+    : `<div class="msg"><span class="av">AE</span><div><div><span class="who">${nm}</span><span class="tm">10:42</span></div><div>${t !== null ? `<b>${t}:</b> ` : ''}${said}</div></div></div>`;
+  return `<div class="lookcard">${body}</div>`;
+}
+function agentsTag() {
+  const cur = TS1.acct(TM1, S.sel) || TM1.accts[0];
+  const list = TM1.ws.map(([ws, mk, tone], i) => `<div class="wscap"><span class="mk" style="background:${tone}">${mk}</span>${ws}${i === 0 ? TS1.heads() : ''}</div>
+    ${TM1.accts.filter((a) => a.ws === i).map((a) => tagRow(a, cur)).join('')}`).join('');
+  return `<div class="pg read ts-page" style="max-width:860px">${head('Your agents', '', agSeg())}
+    ${tagDefaults()}
+    <div class="sect"><h3>Each account</h3><div class="signv2"><div class="acl" role="list">${list}</div>
+      <div class="pv"><span class="cap">Preview</span>${tagPreview(cur)}</div></div></div></div>
+    ${S.mac ? TS1.mac(TM1, S.mac) : ''}`;
+}
+// Tag rows (17 Nov, second look; the owner: "both in general and per account should look exactly the same: a row for
+// each: name, word and icon … each to have a switch on/off at the left side", and "override even the value"). The tag's
+// rows on top; below, the accounts by workspace, and beside them the chosen account's own rows above its preview. Both
+// sets of rows sit in the same column, so they line up. Change… edits in a popover here; nothing navigates.
+function signInfo() {
+  return `<span class="anchor" style="display:inline-flex"><button class="info" data-pop="tag2" aria-label="About the tag">i</button>${S.pop === 'tag2'
+    ? `<div class="pop" role="dialog"><b>The tag</b> leads what agents send: ${LIB.tagOf(TM, 'def') ?? LIB.nameOf(TM, 'def')}. Every account follows these rows (marked Default) until you give it its own. A tag keeps the word or the icon; with neither, the account goes as you, once you approve.</div>` : ''}</span>`;
+}
+function rowsPreview(a) {
+  const t = LIB.tagOf(TM, a.id), nm = LIB.nameOf(TM, a.id);
+  if (a.kind === 'mail') {
+    return `<div class="lookcard"><dl class="mailp"><dt>From</dt><dd><b>${t ?? nm}</b><br><span class="muted" title="${a.name}">${a.name}</span></dd>
+      <dt>To</dt><dd>David Example</dd><dt>Subject</dt><dd>Re: Thursday’s review</dd></dl><div class="mbody">${said}</div></div>`;
+  }
+  const body = t !== null && a.look === 'app'
+    ? `<div class="msg"><span class="av">AC</span><div><div><span class="who">${t}</span><span class="apptag">APP</span><span class="tm">10:42</span></div><div>${said}</div></div></div>`
+    : `<div class="msg"><span class="av">AE</span><div><div><span class="who">${nm}</span><span class="tm">10:42</span></div><div>${t !== null ? `<b>${t}:</b> ` : ''}${said}</div></div></div>`;
+  return `<div class="lookcard">${body}</div>`;
+}
+function signListRow(a, cur) {
+  const t = LIB.tagOf(TM, a.id);
+  const kind = a.kind === 'slack' ? `Slack · ${a.look === 'app' ? 'as the app' : 'as you'}` : a.via;
+  const mark = t === null ? `<span style="margin-left:8px">${dw('warn', 'Goes as you')}</span>` : LIB.differs(TM, a) ? '<span class="ts-chg">Own</span>' : '';
+  return `<div class="sr" ${a.id === cur.id ? 'aria-current="true"' : ''}><button class="pk" data-sel="${a.id}" aria-label="${a.name}"><span class="tile">${a.via[0]}</span>
+    <span class="two"><span class="a" title="${a.name}">${a.name}</span><span class="b">${kind}${mark}</span></span></button></div>`;
+}
+function signPanel(a) {
+  const goes = LIB.tagOf(TM, a.id) === null;
+  const resetPend = LIB.at(U.pend, a.id, 'all');
+  const reset = LIB.differs(TM, a) ? `<span class="anchor"><button class="btn sm ghost" data-tsreset="${a.id}">Reset to defaults</button>${resetPend && !LIB.INLINE ? LIB.approve(TM, U.pend, 'r') : ''}</span>` : '';
+  const posts = a.kind === 'slack'
+    ? `<span>Posts</span><span><span class="seg2" role="group" aria-label="Posts"><button aria-pressed="${a.look === 'app'}" data-tslook="${a.id}:app">As the app</button><button aria-pressed="${a.look === 'you'}" data-tslook="${a.id}:you">As you</button></span>${LIB.at(U.pend, a.id, 'look') ? LIB.approve(TM, U.pend, 'in') : ''}</span>` : '';
+  const ex = goes ? '<ul><li>Everything</li></ul>' : a.asYou.length ? `<ul>${a.asYou.map((x) => `<li>${x}</li>`).join('')}</ul>` : '<ul><li class="muted">Nothing</li></ul>';
+  return `<div class="ts-panel"><div class="ts-ph"><span class="two"><span class="a" title="${a.name}">${a.name}</span><span class="b">${a.via} · ${TM.ws[a.ws][0]}</span></span>${reset}</div>
+    ${resetPend && LIB.INLINE ? LIB.approve(TM, U.pend, 'in') : ''}
+    ${LIB.rows(TM, a.id, U)}
+    <div class="ts-kv">${posts}<span>Goes as you</span>${ex}</div>
+    <div class="pv" style="position:static"><span class="cap">Preview</span>${rowsPreview(a)}</div></div>`;
+}
+function agentsSignRows() {
+  const cur = LIB.acct(TM, S.sel) || TM.accts[0];
+  const t = LIB.tagOf(TM, 'def');
+  const list = TM.ws.map(([ws, mk, tone], i) => `<div class="wscap"><span class="mk" style="background:${tone}">${mk}</span>${ws}</div>
+    ${TM.accts.filter((a) => a.ws === i).map((a) => signListRow(a, cur)).join('')}`).join('');
+  return `<div class="pg read ts-page" style="max-width:860px">${head('Your agents', '', agSeg())}
+    <div class="ts-split"><div class="ts-lead"><div class="sh"><h3>The tag</h3>${signInfo()}</div><span class="ts-chip${t ? '' : ' as-you'}" style="align-self:flex-start">${t ?? 'Goes as you'}</span></div>
+      ${LIB.rows(TM, 'def', U)}</div>
+    <div class="ts-split"><div class="ts-lead"><div class="sh"><h3>Each account</h3></div><div class="acl" role="list">${list}</div></div>
+      ${signPanel(cur)}</div></div>
+    ${U.mac ? LIB.mac(TM, U.mac) : ''}`;
+}
+function agentsSessions() {
+  const s = SESS.find((x) => x.id === S.open);
+  const lane = s.lane ? LANES[s.lane] : null;
+  const list = `<section class="lst" aria-label="Sessions"><div class="lhd">${railMenu('Your agents')}${info()}</div>
+    <div style="padding:0 14px 8px">${agSeg()}</div>
+    <div class="lr" style="margin:0 14px 6px;padding:8px 10px;border-radius:10px;background:var(--s2);border:0">${dw('warn', '<b>billing</b>&nbsp;has no session')}<span class="end"><button class="btn sm" data-bind="start">Bind…</button></span></div>
+    ${SESS.map((x) => `<button class="r" data-open="${x.id}" ${x.id === S.open ? 'aria-current="true"' : ''}><span class="two"><span class="l1"><span class="a">${x.title}</span><span class="w">${x.when}</span></span>
+      <span class="l2"><span class="b">${x.app} · ${x.state}</span>${x.lane ? dw('ok', `Lane ${x.lane}`) : dw('off', 'No lane')}</span></span></button>`).join('')}</section>`;
+  const det = `<div class="det"><div class="dh"><div class="tt"><h2>${s.title}</h2><div class="meta">${s.app}<span class="sep">·</span>${s.via}<span class="sep">·</span><span class="mono" style="font-size:12px">${s.folder}</span><span class="sep">·</span>${dw(s.state === 'Working' ? 'ok' : 'off', s.state)}<span class="sep">·</span>${s.when} ago</div></div>
+      <div class="acts"><a class="btn sm" href="activity.html">See in Activity</a>${menuBtn('sess', 'More', '<button>Copy session id</button><button>Open its folder</button>')}</div></div>
+    <div class="sect"><h3>Lane${popLane()}</h3><div class="rows">${lane
+      ? `<div class="lr"><span class="two" style="flex:1"><span class="a">${s.lane}</span><span class="b">${lane.open} open · ${lane.from}</span></span><span class="end"><button class="btn sm">Unbind…</button></span></div>`
+      : `<div class="lr"><span class="nm muted">No lane wakes this session</span><span class="end"><button class="btn sm" data-bind="start">Bind a lane…</button></span></div>`}</div></div>
+    <div class="sect"><h3>Today</h3><dl class="facts"><dt>Calls</dt><dd>Read 14 · wrote 2 · 1 approval asked</dd><dt>Started</dt><dd>2:16 AM</dd></dl></div></div>`;
+  return list + det;
+}
+function agentsDialogs() {
+  if (S.dlg) {
+    const now = S.tags ? TS1.tagOf(TM1, 'def') ?? S.name : `${S.name} (agent)`;
+    const after = S.tags ? TS1.tag({ ...TS1.vals(TM1), name: S.dlg.draft }, TS1.defOn(TM1)) ?? S.dlg.draft : `${S.dlg.draft} (agent)`;
+    const body = S.dlg.step === 1
+      ? `<div class="q"><h3>What name should agents sign with?</h3><div class="pick"><input aria-label="Name" value="${S.dlg.draft}"></div>
+          <div class="apcard" style="margin-top:12px"><div class="now"><span>Now</span><span><b>${now}:</b> ${said}</span><span>After</span><span><b>${after}:</b> ${said}</span></div></div></div>
+          <div class="jf"><button class="btn" data-dlg="close">Cancel</button><button class="btn pri" data-dlg="next">Continue</button></div>`
+      : `<div class="done"><div><span class="ck">✓</span>Name: ${S.dlg.draft}<button data-dlg="back">Change</button></div></div>
+          <div class="q"><div class="apcard"><b>Approve: agents sign as “${after}”</b><div class="now"><span>Now</span><span>${now}: ${said}</span><span>After</span><span>${after}: ${said}</span></div>
+          <span class="muted" style="font-size:12.5px">In every account: Acme and Northwind on Slack, ana@acme.example</span>
+          <details class="exact"><summary>Exact change</summary><pre>label name "${S.dlg.draft}"  (acme/slack, northwind/slack, acme/gmail)</pre></details></div></div>
+          <div class="jf"><button class="btn" data-dlg="close">Cancel</button><button class="btn pri" data-dlg="ok" title="Off macOS this opens Terminal">Approve</button></div>`;
+    return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true"><div class="jh"><h2>Change the name agents sign with</h2><button class="x" data-dlg="close" aria-label="Close">×</button></div>
+      <div class="prog" aria-hidden="true"><i class="on"></i><i class="${S.dlg.step === 2 ? 'on' : ''}"></i></div><div class="stepn">Step ${S.dlg.step} of 2</div>${body}</div></div>`;
+  }
+  if (S.bind) {
+    const sess = SESS.find((x) => x.id === S.bind.pick);
+    const body = S.bind.step === 1
+      ? `<div class="q"><h3>Which session should billing wake?</h3><div class="opts" role="radiogroup">${SESS.map((x) => `<button class="opt" role="radio" aria-checked="${S.bind.pick === x.id}" ${x.lane ? 'disabled style="opacity:.55"' : `data-pick="${x.id}"`}><span class="rad"></span><span class="two"><span class="a">${x.title}</span><span class="b">${x.app} · ${x.state} · ${x.when} ago</span></span>${x.lane ? `<span class="tag">Lane ${x.lane}</span>` : x.id === 'bill' ? '<span class="tag rec">Same project</span>' : ''}</button>`).join('')}</div></div>
+          <div class="jf"><button class="btn" data-bind="close">Cancel</button><button class="btn pri" data-bind="next" ${S.bind.pick ? '' : 'disabled style="opacity:.5"'}>Continue</button></div>`
+      : `<div class="done"><div><span class="ck">✓</span>${sess.title} · ${sess.app}<button data-bind="back">Change</button></div></div>
+          <div class="q"><div class="apcard"><b>Approve: billing wakes ${sess.title}</b><div class="now"><span>Now</span><span>No session is woken for billing</span><span>After</span><span>${sess.title} is woken for each new billing item (2 open) and only it may read them</span></div>
+          <details class="exact"><summary>Exact change</summary><pre>lane bind billing --session ${sess.folder} (${sess.app})</pre></details></div></div>
+          <div class="jf"><button class="btn" data-bind="close">Cancel</button><button class="btn pri" data-bind="ok" title="Off macOS this opens Terminal">Approve</button></div>`;
+    return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true"><div class="jh"><h2>Bind a session to billing</h2><button class="x" data-bind="close" aria-label="Close">×</button></div>
+      <div class="prog" aria-hidden="true"><i class="on"></i><i class="${S.bind.step === 2 ? 'on' : ''}"></i></div><div class="stepn">Step ${S.bind.step} of 2</div>${body}</div></div>`;
+  }
+  return '';
+}
+const P = {
+  general: () => `${head('General')}<div class="rows">
+    <div class="lr"><span class="nm">Start at login</span><span class="end">${tg(true, 'Start at login')}</span></div></div>`,
+  appearance: () => `${head('Appearance')}
+    <div class="sect"><h3>Theme</h3><div class="themes">${[['soft', 'Soft', ['#F3F3F5', '#4C52D3', '#E8E8EC']], ['bw', 'Black and white', ['#000', '#fff', '#28282D']], ['term', 'Terminal', ['#0E0E10', '#22D3EE', '#1F1F23']]].map(([k, n, c]) => `<button aria-pressed="${S.theme === k}" data-theme-pick="${k}"><span class="sw3">${c.map((x) => `<i style="background:${x}"></i>`).join('')}</span>${n}</button>`).join('')}</div></div>
+    <div class="sect"><h3>Light or dark</h3><div class="seg2"><button aria-pressed="false">Light</button><button aria-pressed="false">Dark</button><button aria-pressed="true">Same as this Mac</button></div></div>
+    <div class="sect"><h3>Typeface</h3><div class="seg2"><button aria-pressed="true">Inter</button><button aria-pressed="false">SF Pro</button></div></div>
+    <div class="sect"><h3>Density</h3><div class="seg2"><button aria-pressed="false">Smallest</button><button aria-pressed="false">Compact</button><button aria-pressed="true">Normal</button><button aria-pressed="false">Large</button><button aria-pressed="false">Largest</button></div></div>
+    <div class="preview" aria-hidden="true"><span class="cap">Preview</span>
+      <div class="lr"><span class="tile">G</span><span class="two" style="flex:1"><span class="a">ana@acme.example</span><span class="b">Gmail</span></span>${dw('ok', 'Working')}</div>
+      <div class="lr"><span class="tile">S</span><span class="two" style="flex:1"><span class="a">Acme</span><span class="b">Slack team</span></span>${dw('warn', 'Sign in again')}</div></div>`,
+  updates: () => `${head('Updates', `Last checked today 03:00`, menuBtn('upd', 'More', '<button>Check now</button><hr><button>Roll back to the release before…</button>'))}
+    <div class="rows">
+      <div class="lr"><span class="two" style="flex:1"><span class="a">This app</span><span class="b">0.37.0</span></span><span class="end">${dw('ok', 'Up to date')}<button class="btn sm">Check</button></span></div>
+      <div class="lr"><span class="two" style="flex:1"><span class="a">Agent Comms tools</span><span class="b">0.37.0 → 0.37.1</span></span><span class="end">${dw('warn', 'Update ready')}<button class="btn sm pri">Update</button></span></div>
+      <div class="lr"><span class="nm">Check for updates</span><span class="end"><div class="seg2"><button aria-pressed="false">Auto</button><button aria-pressed="true">Every 14 days</button><button aria-pressed="false">Never</button></div></span></div>
+      <div class="lr"><span class="two" style="flex:1"><span class="a">Update notices</span><span class="b">On</span></span><span class="end">${menuBtn('pause', 'Pause ▾', '<button>For 1 day</button><button>For 7 days</button><button>For 14 days</button>', 'btn sm')}</span></div>
+      <div class="lr"><span class="two" style="flex:1"><span class="a">Install in the background</span><span class="b" title="launchd: com.example.agentcomms.update">Last ran 19 Oct</span></span><span class="end">${dw('ok', 'Set up')}${menuBtn('job', 'More for background updates', '<button class="dngt">Remove</button>')}</span></div>
+    </div>`,
+  health: () => {
+    const parts = [['core', 'Agent Comms', 'warn', '1 to look at'], ['gmail', 'Gmail', 'off', 'Not checked'], ['slack', 'Slack', 'ok', 'All good'], ['resend', 'Resend', 'ok', 'All good'], ['whatsapp', 'WhatsApp', 'ok', 'All good'], ['event', 'Event service', 'ok', 'All good']];
+    return `${head('Health', `10 checks pass<span class="sep">·</span>1 to look at<span class="sep">·</span>checked 03:27`, '<button class="btn sm pri">Refresh</button>')}
+      <div class="sect"><h3>To look at</h3><div class="rows"><div class="lr"><span class="two" style="flex:1"><span class="a">Gmail isn’t connected to an agent app</span><span class="b">Agent Comms</span></span><span class="end"><a class="btn sm" href="tools.html">Connect…</a></span></div></div></div>
+      <div class="sect"><h3>Each part</h3><div class="rows">${parts.map(([k, n, d, w]) => `<div class="lr"><button class="lk" data-open="${k}" style="color:var(--text);font-size:13px;flex:1;text-align:left"><span style="display:inline-block;width:12px;color:var(--text3)">${S.openPart === k ? '⌄' : '›'}</span> ${n}</button><span class="end">${dw(d, w)}${k === 'gmail' ? '<button class="btn sm">Check (asks Google)</button>' : ''}</span></div>
+        ${S.openPart === k ? `<div class="sub-rows rows">${[['ok', 'Node', '22.18.0'], ['ok', 'Folders', 'Private to you'], ['ok', 'Keychain', 'Answers'], ['warn', 'Gmail in an agent app', 'No agent app starts it']].map(([t, a, b]) => `<div class="lr chk"><span class="m ${t}">${t === 'ok' ? '✓' : '!'}</span><span class="two" style="flex:1"><span class="a">${a}</span><span class="b">${b}</span></span></div>`).join('')}</div>` : ''}`).join('')}</div></div>`;
+  },
+  event: () => {
+    if (S.stopped) {
+      return `${head('Event service', dw('bad', 'Stopped') + '<span class="sep">·</span>stopped 10:04')}
+        <div class="err"><b>The event service stopped</b><div style="display:flex;gap:8px"><button class="btn sm pri">Start it</button></div>
+        <details class="exact"><summary>Its last lines</summary><pre>10:09:31 opening the event database
+Error: Cannot find module …/runtime/owner.mjs</pre></details></div>`;
+    }
+    const meta = S.watch === 'paused' ? `${dw('warn', 'Paused')}<span class="sep">·</span>since 09:12<span class="sep">·</span>0.37.0` : S.watch === 'off' ? `${dw('off', 'Off')}<span class="sep">·</span>0.37.0` : `${dw('ok', 'Watching')}<span class="sep">·</span>running since 03:00<span class="sep">·</span>0.37.0`;
+    return `${head('Event service', meta)}<div class="rows">
+      <div class="lr"><span class="nm">Watching your accounts</span><span class="end"><div class="seg2">${['on', 'paused', 'off'].map((w) => `<button aria-pressed="${S.watch === w}" data-watch="${w}">${{ on: 'On', paused: 'Paused', off: 'Off' }[w]}</button>`).join('')}</div></span></div>
+      <div class="lr"><span class="two" style="flex:1"><span class="a">Accounts watched</span><span class="b">ana@acme.example, Acme, orders@northwind.example</span></span><span class="end"><span class="muted">4 workflows</span></span></div></div>`;
+  },
+  search: () => {
+    const grp = (w, rows) => `<div class="grpcap" style="padding:8px 0 2px">${w}</div><div class="rows">${rows.length ? rows.map(([a, b, on]) => `<div class="lr"><span class="two" style="flex:1"><span class="a">${a}</span><span class="b">${b}</span></span><span class="end">${tg(on, a)}</span></div>`).join('') : '<div class="lr"><span class="nm muted">No accounts</span></div>'}</div>`;
+    return `${head('Search on this Mac', `4,210 messages<span class="sep">·</span>132 MB<span class="sep">·</span>since 24 Oct`, tg(true, 'Search on this Mac'))}
+      <div class="sect"><h3>Accounts it keeps</h3>
+        ${grp('Acme Studio', [['ana@acme.example', 'Gmail', true], ['billing-and-accounts-receivable@acme.example', 'Gmail', false], ['Acme', 'Slack team', true]])}
+        ${grp('Northwind Traders and Logistics International', [['orders@northwind.example', 'Gmail', true]])}
+        ${grp('Personal', [])}</div>
+      <div class="rows"><div class="lr"><span class="nm">Kept for</span><span class="end">30 days</span></div></div>
+      <details class="exact" ${S.adv ? 'open' : ''}><summary style="font-size:13px;color:var(--text2)">Advanced</summary>
+        <div style="display:flex;flex-direction:column;gap:14px;margin-top:10px">
+        <dl class="facts"><dt>Model</dt><dd>qwen3-embedding 0.6b on Ollama · <a href="ai-accounts.html#ollama" style="color:var(--accent)">AI accounts ›</a></dd>
+          <dt>Where it’s kept</dt><dd><span class="mono">~/.config/agent-communications/state/search</span></dd>
+          <dt>Backups</dt><dd>Left out of Time Machine</dd><dt>Disk</dt><dd>FileVault on</dd></dl>
+        <div class="rows"><div class="lr"><span class="nm">Rebuild what it found</span><span class="end"><button class="btn sm">Rebuild</button></span></div>
+          <div class="lr"><span class="nm">Delete everything it kept</span><span class="end"><button class="btn sm out-dng">Delete everything…</button></span></div></div></div></details>`;
+  },
+  integrations: () => `${head('Integrations')}<div class="rows">
+      <div class="lr"><span class="tile">CS</span><span class="two" style="flex:1"><span class="a">Claude Stream</span><span class="b">0.2.20 · 2 sessions busy</span></span><span class="end">${dw('ok', 'Ready')}</span></div></div>
+    <details class="exact"><summary style="font-size:13px;color:var(--text2)">Advanced</summary><div class="rows" style="margin-top:8px">
+      <div class="lr"><span class="two" style="flex:1"><span class="a">Where it is</span><span class="b">Found by itself</span></span><span class="end"><button class="btn sm">Choose folder…</button></span></div></div></details>`,
+  folders: () => `${head('Folders')}<div class="rows">
+    ${[['Config', '~/.config/agent-communications', true], ['State', '~/.config/agent-communications/state', true], ['Data', '~/.local/share/agent-communications', true], ['Secrets', '~/.config/agent-communications/secrets', false], ['Launcher', '~/.local/share/agent-communications/launch/core', false]]
+      .map(([n, p, ch]) => `<div class="lr"><span class="two" style="flex:1"><span class="a">${n}</span><span class="b mono">${p}</span></span><span class="end">${ch ? '<button class="btn sm">Choose…</button>' : ''}</span></div>`).join('')}</div>`,
+};
+function sheet() {
+  if (S.sheet !== 'off') return '';
+  return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true"><div class="jh"><h2>Approve: stop watching your accounts</h2><button class="x" data-sheet="close" aria-label="Close">×</button></div>
+    <div class="q"><div class="apcard"><div class="now"><span>Now</span><span>4 workflows watch 3 accounts</span><span>After</span><span>No workflow acts until you switch on again</span></div>
+      <div class="rows"><div class="lr"><span class="nm">5 deliveries not yet sent · cleared</span></div><div class="lr"><span class="nm">2 Queue items · cleared</span></div><div class="lr"><span class="nm">Billing lane · its session is unbound</span></div></div>
+      <details class="exact"><summary>Exact change</summary><pre>events disable-all</pre></details></div></div>
+    <div class="jf"><button class="btn" data-sheet="close">Cancel</button><button class="btn dng" data-sheet="close" title="Off macOS this opens Terminal">Switch off</button></div></div></div>`;
+}
+function render() {
+  rail();
+  const body = S.part === 'agents' ? (S.ag === 'sessions' ? agentsSessions() : S.sign ? agentsSignRows() : S.tags ? agentsTag() : S.signv2 ? agentsSignList() : agentsSign()) : `<div class="pg read">${P[S.part]()}</div>`;
+  $('#main').innerHTML = body + sheet() + agentsDialogs();
+  if (S.sign && LIB.settle) LIB.settle();
+}
+document.addEventListener('click', (e) => {
+  const inPop = e.target.closest('.ts-ap,.ts-pop,.ts-mac,.pop');
+  const t = e.target.closest('button');
+  if (S.sign) {
+    if (!t) { if (!inPop && !LIB.INLINE && LIB.close(U)) render(); return; }
+    if (LIB.handle(TM, U, t.dataset, t)) { render(); return; }
+    if (!LIB.inside(t)) LIB.close(U);
+  }
+  if (!t) {
+    if (inPop) return;
+    if (S.menu || S.pend || S.rowpop || S.pick) { S.menu = null; S.pend = null; S.rowpop = null; S.pick = null; S.pickVal = null; render(); }
+    return;
+  }
+  const d = t.dataset;
+  // Tag switches: a switch, the approve popover, macOS's prompt, a row's ⋯, Reset, Posts, the Word and Icon pickers.
+  if (d.ts) { const [scope, k] = d.ts.split(':'); if (scope !== 'def') S.sel = scope; S.rowpop = null; S.pick = null; S.pickVal = null; S.pend = TS1.toggle(TM1, scope, k); render(); return; }
+  if (d.tsa) { if (d.tsa === 'ok') { S.mac = S.pend; S.pick = null; } S.pend = null; S.pickVal = null; render(); return; }
+  if (d.tsm) { if (d.tsm === 'ok') TS1.commit(TM1, S.mac); S.mac = null; render(); return; }
+  if (d.tsrow) { S.rowpop = S.rowpop === d.tsrow ? null : d.tsrow; S.sel = d.tsrow; S.pend = null; S.pick = null; render(); return; }
+  if (d.tsreset) { S.pend = TS1.reset(TM1, d.tsreset); render(); return; }
+  if (d.tslook) { const [id, to] = d.tslook.split(':'); S.pend = TS1.look(TM1, id, to); render(); return; }
+  if (d.tspick) { S.pick = S.pick === d.tspick ? null : d.tspick; S.pickVal = null; S.pend = null; S.rowpop = null; render(); return; }
+  if (d.tspickv) { S.pickVal = d.tspickv; S.pend = d.tspickv !== TM1.def[S.pick].val ? { scope: 'def', key: 'set', field: S.pick, val: d.tspickv } : null; render(); return; }
+  if (!inPop && (S.pend || S.rowpop || S.pick)) { S.pend = null; S.rowpop = null; S.pick = null; S.pickVal = null; }
+  if (d.menu) { S.menu = S.menu === d.menu ? null : d.menu; render(); return; }
+  if (S.menu) S.menu = null;
+  if (d.pop) { S.pop = S.pop === d.pop ? null : d.pop; render(); return; }
+  if (S.pop) S.pop = null;
+  if (d.part) { S.part = d.part; S.menu = null; render(); return; }
+  if (d.ag) { S.ag = d.ag; render(); return; }
+  if (d.open) { S.open = d.open; render(); return; }
+  if (d.sel) { S.sel = d.sel; render(); return; }
+  if (d.pick) { S.bind.pick = d.pick; render(); return; }
+  if (d.dlg) {
+    if (d.dlg === 'name') S.dlg = { step: 1, draft: 'Ana E.' };
+    else if (d.dlg === 'next') S.dlg.step = 2;
+    else if (d.dlg === 'back') S.dlg.step = 1;
+    else if (d.dlg === 'ok') { S.name = S.dlg.draft; TM1.def.name.val = S.dlg.draft; S.dlg = null; }
+    else S.dlg = null;
+    render(); return;
+  }
+  if (d.bind) {
+    if (d.bind === 'start') S.bind = { step: 1, pick: null };
+    else if (d.bind === 'next') S.bind.step = 2;
+    else if (d.bind === 'back') S.bind.step = 1;
+    else if (d.bind === 'ok') { SESS.find((x) => x.id === S.bind.pick).lane = 'billing'; LANES.billing = { open: 2, from: 'Invoices and receipts, by mail' }; S.open = S.bind.pick; S.bind = null; }
+    else S.bind = null;
+    render(); return;
+  }
+  if (d.watch) { if (d.watch === 'off') S.sheet = 'off'; else S.watch = d.watch; render(); return; }
+  if (d.sheet) { S.sheet = null; render(); return; }
+  if (d.open) { S.openPart = S.openPart === d.open ? null : d.open; render(); return; }
+  if (d.themePick) { S.theme = d.themePick; render(); return; }
+  if (t.classList.contains('tg')) { t.setAttribute('aria-checked', String(t.getAttribute('aria-checked') !== 'true')); return; }
+  render();
+});
+document.addEventListener('input', (e) => { if (S.sign && LIB.input) LIB.input(U, e); });
+document.addEventListener('keydown', (e) => { if (S.sign && LIB.key && LIB.key(TM, U, e)) { render(); return; } if (e.key === 'Escape') { S.sheet = null; S.menu = null; S.dlg = null; S.bind = null; S.pop = null; S.pend = null; S.mac = null; S.rowpop = null; S.pick = null; S.pickVal = null; LIB.close(U); U.mac = null; render(); } });
+if (!bindStates(apply)) apply('general');
+</script>
+</body>
+</html>

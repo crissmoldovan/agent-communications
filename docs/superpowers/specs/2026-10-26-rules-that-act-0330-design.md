@@ -205,7 +205,10 @@ Sender material sits in the envelope, and the frame ends with the rule's instruc
   server to an app from Connections, is refused the same way, and Connections offers Approve in Terminal, as it does
   for a core before 0.32.0. `approvedVia: app` therefore means the attested app. Analyse changes nothing and keeps its rule: the attested app, an interactive terminal, or, there, the app
   unattested. The owner still takes the origin label as a same-user control client declares it (a speed bump against
-  agents, not a boundary).
+  agents, not a boundary). From 0.37.0 (screens rework §8, desktop design DA18) the same holds for a subscriber's or
+  target's secret, binding a lane, turning Laya on and sending again a delivery that gave up: on a Mac the attested app
+  does them as the person's act, once macOS has confirmed the device's owner, and on Windows and Linux they are refused
+  from the app as unattested and done at an interactive terminal.
 
 - **A window the person opened** (not one claude-stream runs) can't be started or sent a prompt by the relay. It is
   reached through a lane wake (0.31), and the target says so.

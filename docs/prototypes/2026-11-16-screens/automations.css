@@ -1,0 +1,232 @@
+/* The Automations boards (workflows, a run, the designer, Describe it, its tools, the review, deliveries, the AI part's
+   journeys, judges). Prototype only, nothing here is built; names are made up. Loaded after shared.css; every class
+   here starts with au- so it never changes a shared one. */
+:root{--au-bad:#B42318;--au-badSoft:rgba(180,35,24,.08)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--au-bad:#F87171;--au-badSoft:rgba(248,113,113,.12)}}
+:root[data-theme="dark"]{--au-bad:#F87171;--au-badSoft:rgba(248,113,113,.12)}
+
+/* The board fills the window; its panes scroll on their own. */
+body.au-fixed{height:100vh;display:flex;flex-direction:column;overflow:hidden}
+body.au-fixed .app{flex:1;min-height:0}
+body.au-fixed .main{min-height:0}
+.au-statepick{display:flex;align-items:center;gap:6px;color:var(--text3)}
+.au-statepick select{border:1px solid var(--line);background:var(--s2);border-radius:8px;padding:5px 8px;color:var(--text);font:inherit}
+a.au-plain{color:inherit;text-decoration:none}
+
+/* Dots and words, the only way a row or a header says how something stands (L3, L4). */
+.au-d{width:7px;height:7px;border-radius:50%;display:inline-block;background:var(--text3);flex:0 0 7px}
+.au-d.ok{background:var(--ok)}.au-d.warn{background:var(--warn)}.au-d.bad{background:var(--au-bad)}.au-d.acc{background:var(--accent)}
+.au-s{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);white-space:nowrap}
+
+/* Buttons the boards need beside shared.css' .btn. */
+.au-ib{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);background:var(--s1);color:var(--text2);display:inline-flex;align-items:center;justify-content:center;padding:0;flex:0 0 28px}
+.au-mb{height:28px;border-radius:8px;border:1px solid var(--line);background:var(--s1);color:var(--text);display:inline-flex;align-items:center;gap:6px;padding:0 9px;font-size:12.5px;white-space:nowrap;max-width:180px;overflow:hidden}
+.au-mb .c{color:var(--text3)}
+.au-mb.on{border-color:var(--accent)}
+.au-tool{height:28px;border:1px solid var(--line);background:var(--s1);border-radius:8px;padding:0 10px;font-size:12.5px;display:inline-flex;align-items:center;gap:6px;color:var(--text);white-space:nowrap}
+.au-tool[aria-pressed="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+.au-tool:disabled,.btn:disabled{opacity:.45;cursor:default}
+.au-tool.warn{border-color:var(--warn);color:var(--warn);background:var(--warnSoft)}
+.au-danger{color:var(--au-bad)}
+.btn.au-danger{border-color:transparent;background:transparent}
+.btn.au-danger:hover{background:var(--au-badSoft)}
+.au-link{border:0;background:none;padding:0;color:var(--accent);font:inherit;cursor:pointer;text-decoration:none}
+.au-tg{display:inline-flex;gap:2px;padding:2px;background:var(--s2);border:1px solid var(--line);border-radius:9px}
+.au-tg button{border:0;background:transparent;border-radius:6px;padding:0 9px;height:22px;font-size:12px;color:var(--text2);white-space:nowrap}
+.au-tg button[aria-pressed="true"]{background:var(--s1);color:var(--text);box-shadow:var(--shadow)}
+
+/* A list beside its detail (L1, L2, L4). */
+.au-list{width:320px;flex:0 0 320px;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.au-lh{display:flex;align-items:center;gap:8px;padding:14px 12px 12px 14px;border-bottom:1px solid var(--line);min-height:57px}
+.au-lh h1{margin:0;font-size:17px;font-weight:600;white-space:nowrap}
+.au-lh .sp{flex:1}
+.au-rows{flex:1;min-height:0;overflow:auto;padding:6px 0}
+.au-r{display:flex;flex-direction:column;gap:2px;padding:8px 10px;margin:1px 6px;border-radius:8px;border:0;background:transparent;text-align:left;width:calc(100% - 12px);color:inherit;font:inherit}
+.au-r:hover{background:var(--s2)}
+.au-r[aria-current="true"]{background:var(--accentSoft)}
+.au-r .l1,.au-r .l2{display:flex;gap:10px;align-items:center;min-width:0}
+.au-r .n{font-weight:500;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.au-r .w{color:var(--text3);font-size:12px;white-space:nowrap}
+.au-r .m{color:var(--text3);font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.au-r .x{display:flex;gap:6px;margin-top:6px}
+
+/* The item beside the list: its own header only (L3), tabs, and plain sections (L5). */
+.au-detail{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.au-dh{display:flex;align-items:flex-start;gap:12px;padding:16px 24px 0}
+.au-dh h2{margin:0;font-size:20px;font-weight:600;line-height:1.3;flex:1;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:normal}
+.au-dh .act{display:flex;gap:8px;flex:0 0 auto;align-items:center;padding-top:1px}
+.au-meta{padding:4px 24px 0;color:var(--text3);font-size:12.5px;display:flex;gap:6px 10px;align-items:center;flex-wrap:wrap}
+.au-meta .au-s{font-size:12.5px}
+.au-tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:12px 24px 0;align-items:flex-end}
+.au-tabs>button{border:0;background:transparent;padding:8px 10px;color:var(--text2);border-bottom:2px solid transparent;display:inline-flex;align-items:center;gap:6px}
+.au-tabs>button[aria-selected="true"]{color:var(--text);border-color:var(--accent)}
+.au-tabs .sp{margin-left:auto;padding-bottom:6px;display:flex;gap:6px}
+.au-body{flex:1;min-height:0;overflow:auto;padding:14px 24px 24px;display:flex;flex-direction:column;gap:18px}
+.au-sec{display:flex;flex-direction:column;gap:4px}
+.au-sec h4{margin:0 0 2px;font-size:12px;font-weight:500;color:var(--text3)}
+.au-sec p{margin:0}
+.au-sec .q2{color:var(--text3);font-size:12.5px}
+.au-strip{color:var(--text2);font-size:12.5px;display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center}
+.au-rowsplain{display:flex;flex-direction:column;margin:0 -10px}
+
+/* One empty or error state for the whole page (L6). */
+.au-empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px}
+.au-empty .ic{width:44px;height:44px;border-radius:12px;background:var(--s2);display:flex;align-items:center;justify-content:center;color:var(--text2);font-size:18px}
+.au-empty h3{margin:4px 0 0;font-size:16px;font-weight:600}
+.au-empty .x{display:flex;gap:8px;margin-top:6px}
+
+/* Read-only and editable canvases, at a readable zoom (L7). */
+.au-cwrap{position:relative;flex:1;min-height:0}
+.au-canvas{position:absolute;inset:0;overflow:auto;border-radius:12px;border:1px solid var(--line);background-color:var(--bg);background-image:radial-gradient(var(--line) 1px,transparent 1px);background-size:16px 16px}
+.au-flow{position:relative}
+.au-flow svg{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
+.au-flow path{fill:none;stroke:var(--text3);stroke-width:1.4;opacity:.6}
+.au-flow path.lit{stroke:var(--accent);stroke-width:2;opacity:1}
+.au-flow path.dim{opacity:.18}
+.au-n{position:absolute;width:200px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:8px 10px 0;cursor:pointer;text-align:left;color:inherit;font:inherit}
+.au-n .t{font-weight:600;font-size:12.5px;display:flex;align-items:center;gap:7px;white-space:nowrap;overflow:hidden}
+.au-n .t i{font-style:normal;width:18px;height:18px;border-radius:5px;background:var(--s3);color:var(--text2);display:inline-flex;align-items:center;justify-content:center;font-size:11px;flex:0 0 18px}
+.au-n .sb{color:var(--text2);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:3px 0 8px}
+.au-n .o{display:flex;margin:0 -10px;border-top:1px solid var(--line)}
+.au-n .o span{flex:1;text-align:center;font-size:10.5px;color:var(--text3);padding:3px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.au-n .o span+span{border-left:1px solid var(--line)}
+.au-n .o span.lit{color:var(--accent);font-weight:600}
+.au-n .bdg{position:absolute;top:-9px;right:8px;font-size:10.5px;padding:1px 7px;border-radius:999px;background:var(--s1);border:1px solid var(--line);color:var(--text2);white-space:nowrap}
+.au-n.lit{border-color:var(--accent)}
+.au-n.dim{opacity:.4}
+.au-n.cur{border-color:var(--warn);box-shadow:0 0 0 3px var(--warnSoft)}
+.au-n.cur .bdg{border-color:var(--warn);color:var(--warn)}
+.au-n.fail{border-color:var(--au-bad);box-shadow:0 0 0 3px var(--au-badSoft)}
+.au-n.fail .bdg{border-color:var(--au-bad);color:var(--au-bad)}
+.au-n.chg{border-style:dashed;border-color:var(--accent)}
+.au-n.chg .bdg,.au-n.new .bdg{border-color:var(--accent);color:var(--accent)}
+.au-n.warnring{box-shadow:0 0 0 3px var(--warnSoft);border-color:var(--warn)}
+.au-n.sel{box-shadow:0 0 0 2px var(--accent)}
+.au-cc{position:absolute;left:12px;bottom:12px;display:flex;flex-direction:column;gap:4px;z-index:2}
+.au-mini{position:absolute;right:12px;bottom:12px;width:96px;height:120px;border-radius:8px;border:1px solid var(--line);background:var(--s1);box-shadow:var(--shadow);z-index:2;overflow:hidden}
+.au-mini i{position:absolute;border-radius:2px;background:var(--s3)}
+.au-mini i.lit{background:var(--accent);opacity:.7}
+.au-mini b{position:absolute;border:1.5px solid var(--accent);border-radius:3px}
+.au-pop{position:absolute;z-index:4;width:260px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:10px 12px;font-size:12.5px;display:flex;flex-direction:column;gap:6px}
+.au-pop .h{font-weight:600}
+
+/* The editor's frame: a toolbar, then left | canvas | right (the owner, 2026-10-29; L7). */
+.au-ed{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.au-tb{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--s1);flex-wrap:wrap;row-gap:8px}
+.au-tb h1{font-size:15px;margin:0;font-weight:600;white-space:nowrap}
+.au-tb .sp{flex:1}
+.au-tb .q{color:var(--text3);font-size:12.5px;white-space:nowrap;display:inline-flex;gap:6px;align-items:center}
+.au-tb .sep{width:1px;height:20px;background:var(--line);margin:0 2px}
+.au-tb .rowbreak{flex-basis:100%;height:0}
+.au-panes{flex:1;min-height:0;display:flex}
+.au-left{width:250px;flex:0 0 250px;border-right:1px solid var(--line);overflow:auto;background:var(--bg);display:flex;flex-direction:column}
+.au-center{flex:1;min-width:0;display:flex;flex-direction:column;padding:10px;min-height:0;gap:8px}
+.au-right{width:310px;flex:0 0 310px;border-left:1px solid var(--line);overflow:auto;padding:14px 16px 20px;display:flex;flex-direction:column;gap:14px;background:var(--bg)}
+.au-right.wide{width:340px;flex-basis:340px}
+.au-pane-h{display:flex;align-items:center;gap:8px}
+.au-pane-h h3{margin:0;font-size:14px;font-weight:600}
+.au-pane-h .sp{flex:1}
+
+/* The steps palette. */
+.au-pal{padding:6px 0 16px}
+.au-pal .ph5{display:flex;align-items:center;padding:10px 12px 4px}
+.au-pal h5{margin:0;font-size:11.5px;color:var(--text3);font-weight:500}
+.au-pal button{display:flex;align-items:center;gap:8px;width:calc(100% - 12px);margin:0 6px;height:29px;padding:0 8px;border:0;background:transparent;border-radius:7px;color:var(--text2);text-align:left;font-size:12.5px}
+.au-pal button:hover{background:var(--s2)}
+.au-pal button i{font-style:normal;width:18px;height:18px;border-radius:5px;background:var(--s3);display:inline-flex;align-items:center;justify-content:center;font-size:11px}
+
+/* Properties: the step's own header, then each field with its label above it. */
+.au-ph{display:flex;gap:10px;align-items:flex-start}
+.au-ico{width:30px;height:30px;border-radius:8px;background:var(--accentSoft);color:var(--accent);display:flex;align-items:center;justify-content:center;font-size:13px;flex:0 0 30px;font-weight:600}
+.au-ph .tt{font-size:15px;font-weight:600;line-height:1.3}
+.au-ph .q2{color:var(--text3);font-size:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:2px}
+.au-f{display:flex;flex-direction:column;gap:5px}
+.au-f>label,.au-f>.lb{font-size:12px;font-weight:500;color:var(--text2)}
+.au-in{border:1px solid var(--line);border-radius:8px;padding:5px 9px;background:var(--s1);min-height:30px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;color:var(--text)}
+.au-in.area{align-items:flex-start;min-height:56px}
+.au-in.sel::after{content:"▾";margin-left:auto;color:var(--text3);font-size:11px}
+.au-in .au-ph0{color:var(--text3)}
+.au-in input{border:0;background:transparent;outline:0;flex:1;min-width:60px;padding:0}
+.au-tok{background:var(--accentSoft);color:var(--accent);border-radius:5px;padding:0 6px;font-size:12px;white-space:nowrap}
+.au-swt{width:30px;height:18px;border-radius:9px;background:var(--s3);position:relative;display:inline-block;flex:0 0 30px;border:0;padding:0}
+.au-swt::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--s1);box-shadow:var(--shadow)}
+.au-swt.on{background:var(--accent)}
+.au-swt.on::after{left:14px}
+.au-hr{height:1px;background:var(--line);margin:2px 0}
+.au-fold{display:flex;align-items:center;gap:6px;border:0;background:none;padding:0;color:var(--text2);font:inherit;font-size:12.5px;text-align:left}
+.au-fold::before{content:"›";color:var(--text3);display:inline-block;width:10px}
+.au-fold[aria-expanded="true"]::before{content:"⌄"}
+.au-num{color:var(--text3);font-size:12px;margin-right:6px}
+.au-h5{display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px}
+.au-h5 .sp{flex:1}
+
+/* A run's steps, oldest first. */
+.au-tl{display:flex;flex-direction:column;padding:6px 6px 16px}
+.au-ti{display:grid;grid-template-columns:14px 1fr auto;gap:2px 10px;padding:7px 8px;border:0;background:transparent;width:100%;text-align:left;color:inherit;border-radius:8px;font:inherit}
+.au-ti:hover{background:var(--s2)}
+.au-ti[aria-current="true"]{background:var(--accentSoft)}
+.au-ti .au-d{margin-top:5px}
+.au-ti .nm{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.au-ti .tm{color:var(--text3);font-size:11.5px}
+.au-ti .oc{grid-column:2/4;color:var(--text3);font-size:12px}
+.au-ti.dim{opacity:.45}
+
+/* Describe it: the transcript, plain lines, and the one card that waits on the person. */
+.au-convwrap{flex:1;min-height:0;display:flex;flex-direction:column}
+.au-conv{flex:1;min-height:0;overflow:auto;padding:18px 0 12px}
+.au-col{width:min(660px,100% - 32px);margin:0 auto;display:flex;flex-direction:column;gap:12px}
+.au-you{align-self:flex-end;max-width:85%;background:var(--s2);border-radius:12px;padding:9px 12px}
+.au-tline{display:flex;gap:8px;color:var(--text2);font-size:12.5px;align-items:center}
+.au-tline .ok{color:var(--ok)}
+.au-spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--s3);border-top-color:var(--accent);display:inline-block;animation:au-spin 1s linear infinite;flex:0 0 12px}
+@keyframes au-spin{to{transform:rotate(360deg)}}
+.au-qc{border:1px solid var(--line);background:var(--s1);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:10px;box-shadow:var(--shadow)}
+.au-qc h3{margin:0;font-size:14px;font-weight:600}
+.au-qc .opt{padding:9px 12px}
+.au-comp{border:1px solid var(--line);border-radius:12px;background:var(--s1);padding:8px 8px 8px 12px;display:flex;align-items:flex-end;gap:8px;box-shadow:var(--shadow)}
+.au-comp .au-ph0{flex:1;color:var(--text3);padding:4px 0}
+.au-compwrap{padding:0 0 14px}
+.au-ta{border:1px solid var(--line);border-radius:12px;background:var(--s1);padding:12px;min-height:120px;color:var(--text)}
+.au-ta.au-ph0{color:var(--text3)}
+
+/* Menus and popovers. */
+.au-rel{position:relative;display:inline-flex}
+.au-menu{position:absolute;top:calc(100% + 6px);z-index:6;min-width:210px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:4px;display:flex;flex-direction:column}
+.au-menu.r{right:0}.au-menu.l{left:0}
+.au-menu button,.au-menu a{display:flex;align-items:center;gap:8px;border:0;background:transparent;text-align:left;padding:7px 10px;border-radius:7px;font:inherit;font-size:12.5px;color:var(--text);text-decoration:none;white-space:nowrap}
+.au-menu button:hover,.au-menu a:hover{background:var(--s2)}
+.au-menu .c{margin-left:auto;color:var(--text3)}
+.au-menu .ck{width:12px;color:var(--accent)}
+.au-menu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
+.au-menu .hd{padding:6px 10px 2px;color:var(--text3);font-size:11.5px}
+.au-chipx{height:28px;border-radius:8px;background:var(--accentSoft);color:var(--accent);display:inline-flex;align-items:center;gap:6px;padding:0 6px 0 9px;font-size:12.5px;border:0;white-space:nowrap}
+
+/* Plain list rows inside a detail or a pane (not the main list). */
+.au-pr{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border-radius:8px;border:0;background:transparent;text-align:left;width:100%;color:inherit;font:inherit}
+.au-pr:hover{background:var(--s2)}
+.au-pr[aria-current="true"]{background:var(--accentSoft)}
+.au-pr .l1,.au-pr .l2{display:flex;gap:10px;align-items:center;min-width:0}
+.au-pr .n{font-weight:500;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.au-pr .w{color:var(--text3);font-size:12px;white-space:nowrap}
+.au-pr .m{color:var(--text3);font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.au-ba{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:12.5px;padding:8px 10px;border-radius:8px;background:var(--s2)}
+.au-ba .k{color:var(--text3)}
+.au-ba del{color:var(--text3)}
+.au-ba ins{text-decoration:none;color:var(--text)}
+
+/* A short word at the window's foot after something is done. */
+.au-toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--s1);box-shadow:0 10px 30px rgba(0,0,0,.25);border-radius:10px;padding:9px 14px;display:flex;align-items:center;gap:8px;z-index:8}
+.au-toast .ok{color:var(--ok)}
+/* A journey's problem in place of an answer (Ollama not answering). */
+.au-prob{border:1px solid var(--warn);background:var(--warnSoft);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.au-prob b{font-weight:600}
+.au-menu .au-danger{color:var(--au-bad)}
+.au-pane-h h3,.au-pane-h .btn{white-space:nowrap}
+/* A term's ⓘ and its popover (I1): what it is, what it runs on, one example. */
+.au-tip{position:absolute;top:calc(100% + 6px);left:-8px;z-index:9;width:300px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:12px 14px;font-size:12.5px;font-weight:400;color:var(--text2);display:flex;flex-direction:column;gap:6px;white-space:normal;text-align:left;line-height:1.45}
+.au-tip b{color:var(--text);font-weight:600}
+.au-tipbtn{margin-left:6px;vertical-align:1px}
+/* A screen's own rail beside the main sidebar (S1 revised): the workspace's settings. */
+.rail.au-rail{min-height:0;overflow:auto}
+.au-rail .cnt{margin-left:auto;font-size:11.5px;color:var(--text3)}
+.au-rail .cnt.warn{color:var(--warn);font-weight:600}

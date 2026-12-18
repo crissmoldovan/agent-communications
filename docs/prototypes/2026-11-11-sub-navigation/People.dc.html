@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>People, found and filtered</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:inherit}a:hover{color:inherit}
+.t-light{--bg:#F7F7F8;--side:#EFEFF1;--s1:#FFFFFF;--s2:#F3F3F5;--s3:#E8E8EC;--text:#18181B;--text2:#52525B;--text3:#686871;--accent:#4C52D3;--accentSoft:rgba(76,82,211,.10);--accentText:#FFFFFF;--ok:#15803D;--okSoft:rgba(21,128,61,.09);--warn:#9A5806;--warnSoft:rgba(161,92,7,.10);--danger:#B93E0B;--dangerSoft:rgba(194,65,12,.09);--shadow:0 1px 2px rgba(0,0,0,.06);--ring:rgba(76,82,211,.45);--scrim:rgba(24,24,27,.32)}
+.t-dark{--bg:#0E0E10;--side:#121214;--s1:#18181B;--s2:#1F1F23;--s3:#28282D;--text:#EDEDF0;--text2:#A1A1AA;--text3:#8B8B94;--accent:#8A90F8;--accentSoft:rgba(138,144,248,.16);--accentText:#0E0E10;--ok:#4ADE80;--okSoft:rgba(74,222,128,.12);--warn:#F5B454;--warnSoft:rgba(245,180,84,.12);--danger:#F87171;--dangerSoft:rgba(248,113,113,.12);--shadow:0 1px 2px rgba(0,0,0,.4);--ring:rgba(138,144,248,.55);--scrim:rgba(0,0,0,.55)}
+.app{font-family:Inter,-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-size:13px;line-height:1.45;background:var(--bg);color:var(--text);display:flex;flex-wrap:wrap;min-height:900px;position:relative}
+.app button,.app input{font:inherit;color:inherit}
+.nav{flex:1 1 220px;max-width:232px;min-width:200px;background:var(--side);padding:14px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;position:relative}
+.brand{display:flex;align-items:center;gap:10px;padding:6px 8px 0}
+.mark{width:24px;height:24px;border-radius:7px;background:var(--accent);color:var(--accentText);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12px}
+.swr{position:relative}
+.sw{width:100%;box-sizing:border-box;height:40px;display:flex;align-items:center;gap:9px;padding:0 10px;border-radius:10px;border:0;background:var(--s1);box-shadow:var(--shadow);cursor:pointer;text-decoration:none;font-weight:500;text-align:left}
+.sw:hover{background:var(--s2)}
+.swm{position:absolute;top:46px;left:0;right:0;z-index:20;background:var(--s1);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;gap:1px}
+.wt{width:22px;height:22px;border-radius:6px;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none}
+.w-acme{background:var(--accent);color:var(--accentText)}
+.w-northwind{background:var(--ok);color:var(--accentText)}
+.w-per,.w-all,.w-add{background:var(--s3);color:var(--text2)}
+.tile.w-acme{background:var(--accent);color:var(--accentText)}
+.tile.w-northwind{background:var(--ok);color:var(--accentText)}
+.ng{display:flex;flex-direction:column;gap:1px}
+.ncap{font-size:11px;font-weight:500;color:var(--text3);padding:6px 10px 2px}
+.ni{height:30px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:8px;text-decoration:none;color:var(--text2)}
+.ni:hover{color:var(--text)}
+.ni.on{background:var(--s3);color:var(--text)}
+.new{margin-left:auto;font-size:10.5px;font-weight:600;color:var(--accent);background:var(--accentSoft);border-radius:6px;padding:1px 6px}
+.cnt{min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:var(--warnSoft);color:var(--warn);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.main{flex:999 1 560px;min-width:0;box-sizing:border-box;padding:14px 32px 48px}
+.proto{display:flex;justify-content:flex-end;margin-bottom:10px}
+.ptag{font-size:11.5px;font-weight:600;color:var(--warn);background:var(--warnSoft);border-radius:7px;padding:3px 8px;white-space:nowrap}
+.pg{display:flex;flex-direction:column;gap:18px}
+.col{max-width:880px;display:flex;flex-direction:column;gap:18px}
+.hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-0.015em}
+.h2{margin:0;font-size:15px;font-weight:600}
+.h3{margin:0;font-size:13px;font-weight:600}
+.grow{flex:1;min-width:0}
+.info{width:26px;height:26px;border-radius:13px;border:0;background:var(--s2);color:var(--text2);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.info:hover{background:var(--s3);color:var(--text)}
+.gh{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:0 4px 6px}
+.gt{margin:0;font-size:13px;font-weight:600}
+.list{background:var(--s1);border-radius:14px;padding:6px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:2px}
+.rw{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:9px 10px;border-radius:10px;position:relative}
+.rw:hover{background:var(--s2)}
+.tile{width:30px;height:30px;border-radius:9px;background:var(--s3);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:var(--text2);flex:none}
+.who{flex:1 1 210px;min-width:0;display:flex;flex-direction:column}
+.nm{font-weight:500}
+.st{flex:0 0 176px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.say{flex:3 1 260px;min-width:0;color:var(--text2)}
+.act{flex:none;min-width:196px;display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-left:auto}
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:7px;font-size:12px;font-weight:500;white-space:nowrap;text-decoration:none}
+.c-ok{background:var(--okSoft);color:var(--ok)}
+.c-warn{background:var(--warnSoft);color:var(--warn)}
+.c-bad{background:var(--dangerSoft);color:var(--danger)}
+.c-n{background:var(--s2);color:var(--text2)}
+.c-acc{background:var(--accentSoft);color:var(--accent)}
+.rw:hover .c-n{background:var(--s3)}
+.btn{height:30px;padding:0 12px;border-radius:8px;border:0;background:var(--s2);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none;white-space:nowrap;box-sizing:border-box;transition:background-color 160ms ease}
+.btn:hover{background:var(--s3)}
+.rw:hover .btn{background:var(--s3)}
+.rw .btn.p,.btn.p{background:var(--accent);color:var(--accentText)}
+.btn.p:hover{filter:brightness(1.08)}
+.btn.q,.rw:hover .btn.q{background:transparent}
+.btn.q:hover{background:var(--s2)}
+.btn.d{background:transparent;color:var(--danger)}
+.btn.d:hover{background:var(--dangerSoft)}
+.btn[disabled]{opacity:.55;cursor:not-allowed}
+.more{width:30px;height:30px;border:0;border-radius:8px;background:transparent;cursor:pointer;opacity:0;font-weight:600;color:var(--text2);flex:none}
+.more:hover{background:var(--s3)}
+.rw:hover .more,.more:focus-visible,.more[aria-expanded="true"]{opacity:1}
+@media (hover:none){.more{opacity:1}}
+.menu{position:absolute;right:10px;top:44px;z-index:5;background:var(--s1);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;min-width:230px}
+.mi{min-height:32px;width:100%;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 10px;border:0;background:transparent;border-radius:8px;text-decoration:none;cursor:pointer;text-align:left}
+.mi:hover{background:var(--s2)}
+.mi.cur{background:var(--s2);font-weight:500}
+.mi.dg{color:var(--danger)}
+.sep{height:1px;background:var(--s2);margin:4px 6px}
+.muted{color:var(--text2)}
+.faint{color:var(--text3);font-size:12px}
+.m0{margin:0}
+.row{display:flex;align-items:center;gap:10px}
+.wrap{flex-wrap:wrap}
+.lnk{color:var(--accent);font-weight:500;text-decoration:none}
+.lnk:hover{color:var(--accent);text-decoration:underline}
+.said{margin:0;padding:8px 12px;border-radius:10px;background:var(--accentSoft)}
+.note{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;border-radius:12px;background:var(--accentSoft)}
+.card{background:var(--s1);border-radius:14px;padding:16px 18px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
+.kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px 14px;margin:0}
+.kv dt{color:var(--text3)}
+.kv dd{margin:0;min-width:0}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.field{height:34px;flex:1 1 220px;min-width:0;box-sizing:border-box;border-radius:8px;border:0;background:var(--s2);padding:0 10px}
+.hide{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.paste{flex:1 1 100%;display:flex;gap:8px;flex-wrap:wrap;padding:4px 0 6px 42px;box-sizing:border-box}
+.opt{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:12px;background:var(--s2);border:2px solid transparent;cursor:pointer;text-align:left;box-sizing:border-box}
+.opt.sel{border-color:var(--accent);background:var(--accentSoft)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:10px}
+.ck{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;background:var(--s2);cursor:pointer}
+.ck input{accent-color:var(--accent);margin:0}
+.ck.off{cursor:not-allowed;color:var(--text3)}
+.checks{display:flex;flex-direction:column;gap:6px}
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:30}
+.sheet{position:absolute;top:0;right:0;bottom:0;width:420px;max-width:100%;background:var(--s1);box-shadow:0 12px 40px rgba(0,0,0,.18);padding:20px 22px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;overflow-y:auto}
+.sheet ol{margin:0;padding-left:18px;color:var(--text2);display:flex;flex-direction:column;gap:6px}
+.sheet p{margin:0}
+.dlgw{position:absolute;inset:0;display:flex;justify-content:center;align-items:flex-start;padding:64px 16px;box-sizing:border-box}
+.dialog{width:100%;max-width:520px;background:var(--s1);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.18);padding:22px 24px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px}
+.dt{margin:0;font-size:17px;font-weight:600}
+.drop{border:1.5px dashed var(--text3);border-radius:14px;padding:26px 18px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;background:var(--s1)}
+.drop.over{border-color:var(--accent);background:var(--accentSoft)}
+.fld{display:flex;flex-direction:column;gap:6px}
+.avc{flex:0 0 160px;min-width:0}
+.av{width:100%;box-sizing:border-box;min-height:30px;padding:4px 8px;border:0;border-radius:8px;background:var(--s2);display:flex;align-items:center;gap:6px;cursor:pointer;text-align:left;font-weight:500}
+.av:hover,.rw:hover .av{background:var(--s3)}
+.av.none,.rw:hover .av.none{background:var(--warnSoft);color:var(--warn)}
+.avw{flex:1 1 100%;padding:4px 0 6px 42px;box-sizing:border-box}
+.avp{background:var(--s2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.rw:hover .avp{background:var(--s3)}
+.avr{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.avr input{accent-color:var(--accent);margin:2px 0 0}
+.avl{display:flex;flex-direction:column;min-width:0}
+.avt{display:flex;flex-wrap:wrap;gap:6px;padding-left:22px}
+.avt .ck{background:var(--s1);padding:5px 10px}
+.chg{display:flex;gap:10px;align-items:flex-start}
+.chg .chip{flex:0 0 66px;box-sizing:border-box;justify-content:center}
+.warnn{background:var(--warnSoft)}
+.pl{height:30px;padding:0 12px;border-radius:15px;border:0;background:var(--s2);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.pl:hover{background:var(--s3)}
+.pl.on,.pl.on:hover{background:var(--accentSoft);color:var(--accent);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.pl[disabled],.pl[disabled]:hover{background:transparent;color:var(--text3);box-shadow:inset 0 0 0 1px var(--s3);cursor:not-allowed}
+.wd{font-weight:400;font-size:11.5px;color:var(--text3)}
+.tabs{display:inline-flex;flex-wrap:wrap;background:var(--s2);border-radius:10px;padding:3px;gap:2px;align-self:flex-start}
+.tab{height:30px;padding:0 12px;border-radius:8px;border:0;background:transparent;cursor:pointer;display:flex;align-items:center;gap:6px;font-weight:500;color:var(--text2);text-decoration:none}
+.tab:hover{color:var(--text)}
+.tab.on,.tab.on:hover{background:var(--s1);color:var(--text);box-shadow:var(--shadow)}
+.tc{font-size:11.5px;font-weight:500;color:var(--text3)}
+.dd{height:30px;border:0;border-radius:8px;background:var(--s2);padding:0 8px;font:inherit;color:inherit;max-width:100%}
+.ni .cnt{margin-left:auto}
+.today{font-size:11.5px;color:var(--text3);align-self:center;margin-right:8px}
+.app :focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:8px}
+@media (max-width:560px){.kv{grid-template-columns:minmax(0,1fr)}.act{min-width:0}.paste{padding-left:0}.st{flex-basis:auto}}
+/* The screen's own rail: a second column inside the page, under its title. It sits on the page's ground, not the
+   sidebar's, and marks the chosen section in the accent, so it never reads as a second main sidebar. */
+.sub{display:flex;gap:28px;align-items:flex-start}
+.railw{flex:0 0 212px;align-self:stretch;border-right:1px solid var(--s3);box-sizing:border-box}
+.rail{position:sticky;top:12px;display:flex;flex-direction:column;gap:10px;padding-right:12px}
+.rg{display:flex;flex-direction:column;gap:1px}
+.rcap{font-size:11px;font-weight:500;color:var(--text3);padding:4px 10px 3px}
+.ri{min-height:32px;width:100%;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:8px;border:0;background:transparent;color:var(--text2);cursor:pointer;text-align:left;font:inherit;text-decoration:none}
+.ri:hover{color:var(--text);background:var(--s2)}
+.ri.on,.ri.on:hover{background:var(--accentSoft);color:var(--accent);font-weight:500}
+.rh{margin-left:auto;font-size:11.5px;font-weight:500;color:var(--text3);white-space:nowrap}
+.ri.on .rh{color:inherit;opacity:.85}
+.rh.ok{color:var(--ok)}.rh.warn{color:var(--warn)}.rh.bad{color:var(--danger)}
+.rnum{margin-left:auto;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:var(--s2);color:var(--text2);font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center}
+.rnum.warn{background:var(--warnSoft);color:var(--warn)}
+.ri.on .rnum{background:var(--s1);color:var(--accent)}
+.rdot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--text3)}
+.rdot.ok{background:var(--ok)}.rdot.warn{background:var(--warn)}.rdot.bad{background:var(--danger)}
+.rkids{display:flex;flex-direction:column;gap:1px;margin:2px 0 4px 16px;border-left:1px solid var(--s3);padding-left:6px}
+.rk{min-height:26px;font-size:12.5px;display:flex;align-items:center;padding:0 8px;border-radius:6px;color:var(--text3);text-decoration:none}
+.rk:hover{color:var(--text);background:var(--s2)}
+.rsep{height:1px;background:var(--s3);margin:2px 10px}
+.rfoot{font-size:11.5px;color:var(--text3);padding:6px 10px 0;line-height:1.4}
+.pane{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:16px}
+.pane.read{max-width:760px}
+.sh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:30px}
+.sh .h2{font-size:16px}
+.anch{scroll-margin-top:12px;display:flex;flex-direction:column;gap:8px}
+/* A narrow window: the rail folds into one button under the title, which lists the same sections. */
+.railbtnw{display:none;position:relative}
+.narrow .railw{display:none}
+.narrow .railbtnw{display:block}
+.app.narrow{max-width:960px}
+.railbtn{height:34px;padding:0 12px;border-radius:9px;border:0;background:var(--s2);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.railbtn:hover{background:var(--s3)}
+.rmenu{position:absolute;left:0;top:40px;z-index:6;background:var(--s1);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;min-width:260px}
+/* A switch, for rows that turn one thing on or off. */
+.tg{width:34px;height:20px;border-radius:10px;border:0;background:var(--s3);position:relative;cursor:pointer;flex:none;padding:0}
+.tg span{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left 140ms ease}
+.tg.on{background:var(--accent)}
+.tg.on span{left:16px}
+/* Filter rails on list screens: counts on the right, a channel line above its accounts. */
+.fsearch{height:34px;flex:1 1 260px;min-width:0;box-sizing:border-box;border-radius:9px;border:0;background:var(--s2);padding:0 12px}
+.thread{display:flex;flex-direction:column;gap:2px}
+.tmsg{display:flex;gap:10px;align-items:flex-start;padding:7px 10px 7px 52px;border-radius:10px;cursor:pointer}
+.tmsg:hover{background:var(--s2)}
+.tline{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
+.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--text2)}
+.cnts{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;box-sizing:border-box;border-radius:10px;background:var(--s2);font-size:11.5px;font-weight:600;color:var(--text2)}
+.th{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:10px;border-radius:10px;cursor:pointer;border:0;background:transparent;text-align:left;font:inherit;color:inherit;width:100%;box-sizing:border-box}
+.th:hover{background:var(--s2)}
+.facets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:10px}
+.facet{background:var(--s1);border-radius:12px;padding:12px 14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:4px}
+.danger{background:var(--dangerSoft)}
+.sample{display:flex;flex-direction:column;gap:2px;background:var(--s2);border-radius:12px;padding:6px}
+.sw3{display:flex;gap:4px}
+.sw3 i{width:16px;height:16px;border-radius:5px;display:block}
+.pv-soft i:nth-child(1){background:#F7F7F8}.pv-soft i:nth-child(2){background:#4C52D3}.pv-soft i:nth-child(3){background:#E8E8EC}
+.pv-cue i:nth-child(1){background:#101317;border-radius:2px}.pv-cue i:nth-child(2){background:#F59E0B;border-radius:2px}.pv-cue i:nth-child(3){background:#2A2F37;border-radius:2px}
+.pv-terminal i:nth-child(1){background:#050805;border-radius:0}.pv-terminal i:nth-child(2){background:#4ADE80;border-radius:0}.pv-terminal i:nth-child(3){background:#1C261C;border-radius:0}
+/* What Appearance changes, applied to these boards so a choice can be seen at once (an approximation of the kit). */
+.app.lk-cue{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+.lk-cue .list,.lk-cue .card,.lk-cue .facet{border-radius:6px}
+.lk-cue .btn,.lk-cue .ri,.lk-cue .ni,.lk-cue .rw,.lk-cue .tab,.lk-cue .tabs{border-radius:4px}
+.lk-cue.t-dark{--bg:#0B0D10;--side:#0F1216;--s1:#14181D;--s2:#1B2027;--s3:#252B33;--accent:#F59E0B;--accentSoft:rgba(245,158,11,.14);--accentText:#0B0D10}
+.lk-cue.t-light{--accent:#B45309;--accentSoft:rgba(180,83,9,.10)}
+.app.lk-terminal{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.lk-terminal .list,.lk-terminal .card,.lk-terminal .facet,.lk-terminal .btn,.lk-terminal .ri,.lk-terminal .ni,.lk-terminal .rw,.lk-terminal .tab,.lk-terminal .tabs,.lk-terminal .chip{border-radius:0}
+.lk-terminal.t-dark{--bg:#050805;--side:#080C08;--s1:#0C120C;--s2:#132013;--s3:#1C2C1C;--text:#C8F5D0;--text2:#8FD19B;--text3:#6AA676;--accent:#4ADE80;--accentSoft:rgba(74,222,128,.14);--accentText:#050805}
+.lk-terminal.t-light{--accent:#15803D;--accentSoft:rgba(21,128,61,.10)}
+.app.lk-soft.fc-apple{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+.app.dn-ultra-compact{font-size:11.5px}
+.app.dn-compact{font-size:12.5px}
+.app.dn-large{font-size:14px}
+.app.dn-ultra-large{font-size:15.5px}
+.dn-ultra-compact .rw{padding:3px 8px}.dn-compact .rw{padding:6px 10px}.dn-large .rw{padding:12px 12px}.dn-ultra-large .rw{padding:15px 14px}
+.dn-ultra-compact .btn{height:24px;padding:0 8px}.dn-compact .btn{height:27px}.dn-large .btn{height:34px}.dn-ultra-large .btn{height:38px;padding:0 15px}
+.dn-ultra-compact .ni,.dn-ultra-compact .ri{min-height:24px;height:auto}.dn-compact .ni,.dn-compact .ri{min-height:28px}.dn-large .ni,.dn-large .ri{min-height:36px;height:auto}.dn-ultra-large .ni,.dn-ultra-large .ri{min-height:40px;height:auto}
+.dn-ultra-compact .pane,.dn-ultra-compact .pg{gap:10px}.dn-ultra-large .pane,.dn-ultra-large .pg{gap:22px}
+@media (max-width:760px){.sub{flex-direction:column}.railw{display:none}.railbtnw{display:block}}
+.card .opts{grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))}
+/* Rows size by their own box, never the window (owner, 2026-11-11: a button must never drop to a line of its own).
+   The status and the buttons stay on the row's first line; when the box is narrow, the explaining sentence moves
+   under the name, and a wide control (a choice of several) sits under its label, lined up with it. */
+.list,.sample,.card,.avp{container-type:inline-size}
+.rw .who{flex:1 1 180px}
+.rw .act{min-width:0;flex:0 0 auto}
+@container (max-width: 760px){
+  .rw .st{flex:0 1 auto}
+  .rw .say{order:8;flex:1 1 100%}
+  .rw:has(> .tile) .say{padding-left:42px}
+}
+@container (max-width: 880px){
+  .rw .act:has(.tabs){order:9;flex:1 1 100%;justify-content:flex-start;margin-left:0}
+  .rw:has(> .tile) .act:has(.tabs){padding-left:42px}
+}
+/* The rail folds into the Section button when the page itself is narrow, whatever the window. */
+.main{container-type:inline-size;container-name:page}
+@container page (max-width: 820px){.railw{display:none}.railbtnw{display:block}.sub{display:block}}
+.rw .who{flex-basis:150px}
+.sh > .faint{flex:1 1 160px;min-width:0}
+
+</style>
+</helmet>
+<div class="app {{themeClass}} {{lookClass}}">
+<nav aria-label="Sections" class="nav">
+<div class="brand"><span aria-hidden="true" class="mark">A</span><span style="font-weight: 600; font-size: 14px; letter-spacing: -0.01em">Agent Comms</span></div>
+<div class="swr"><button type="button" class="sw" aria-haspopup="menu" aria-expanded="{{swOpen}}" aria-label="Workspace: {{curName}}. Change workspace" onClick="{{toggleSw}}"><span class="wt {{curTone}}" aria-hidden="true">{{curIni}}</span><span class="grow">{{curName}}</span><span aria-hidden="true" class="faint">▾</span></button>
+<sc-if value="{{swOpen}}"><div class="swm" role="menu" aria-label="Workspaces"><sc-for list="{{wsList}}" as="w"><button type="button" role="menuitem" class="mi {{w.cls}}" onClick="{{w.pick}}"><span class="wt {{w.tone}}" aria-hidden="true">{{w.ini}}</span><span class="grow">{{w.name}}</span><sc-if value="{{w.warn}}"><span class="cnt">{{w.warn}}</span></sc-if></button></sc-for></div></sc-if></div>
+<div class="ng">
+<a class="ni" href="Workspace.dc.html">Workspace<span class="new">board</span></a>
+<a class="ni" href="Account.dc.html">Accounts<span class="new">board</span></a>
+</div>
+<div class="ng"><div class="ncap">Today</div>
+<a class="ni" href="index.html#overview">Overview</a>
+<a class="ni" href="index.html#queue">Queue<sc-if value="{{navQ}}"><span class="cnt">{{navQ}}</span></sc-if></a>
+<a class="ni" href="index.html#approvals">Approvals</a>
+</div>
+<div class="ng"><div class="ncap">Conversations</div>
+<a class="ni" href="Messages.dc.html">Messages<span class="new">board</span></a>
+<a class="ni on" href="People.dc.html" aria-current="page">People</a>
+</div>
+<div class="ng"><div class="ncap">Automations</div>
+<a class="ni" href="Workflow.dc.html">Workflows<span class="new">board</span></a>
+<a class="ni" href="index.html#judges">Judges</a>
+<a class="ni" href="index.html#deliveries">Deliveries</a>
+</div>
+<div class="ng"><div class="ncap">Agents</div>
+<a class="ni" href="index.html#agent">Your agents</a>
+<a class="ni" href="index.html#projects">Projects</a>
+<a class="ni" href="index.html#connections">Tools for agents</a>
+<a class="ni" href="index.html#activity">Activity</a>
+</div>
+<div class="ng"><div class="ncap">This Mac</div>
+<a class="ni" href="index.html#ai-accounts">AI accounts</a>
+<a class="ni" href="index.html#updates">Updates</a>
+<a class="ni" href="Doctor.dc.html">Doctor<span class="new">board</span></a>
+<a class="ni" href="Settings.dc.html">Settings<span class="new">board</span></a>
+</div>
+<div class="ng" style="margin-top:auto"><a class="ni" href="Settings.dc.html?sec=look">Appearance</a></div>
+</nav>
+<main class="main">
+<div class="proto"><a class="today lnk" href="index.html">‹ All boards and the audit</a><button type="button" class="btn q" style="height:24px;font-size:11.5px;margin-right:8px" onClick="{{flipNarrow}}">{{narrowWord}}</button><span class="ptag">Prototype only, not built</span></div>
+<div class="pg">
+  <div class="hd"><h1 class="h1">People</h1><button type="button" class="info" aria-label="About this page" onClick="{{openInfo}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5"></path><path d="M12 7.6v.2"></path></svg></button></div>
+  <div class="railbtnw"><button type="button" class="railbtn" aria-haspopup="menu" aria-expanded="{{railOpen}}" onClick="{{toggleRail}}"><span class="faint">Section</span><span>{{railCurName}}</span><span aria-hidden="true" class="faint">▾</span></button>
+<sc-if value="{{railOpen}}"><div class="rmenu" role="menu"><sc-for list="{{railFlat}}" as="m"><button type="button" role="menuitem" class="mi {{m.cls}}" onClick="{{m.pick}}"><span class="grow">{{m.name}}</span><span class="faint">{{m.hint}}</span></button></sc-for></div></sc-if></div>
+  <sc-if value="{{said}}"><p role="status" class="said">{{said}}</p></sc-if>
+  <div class="sub">
+    <div class="railw"><nav aria-label="Where people wrote" class="rail">
+<sc-for list="{{railGroups}}" as="g"><div class="rg"><sc-if value="{{g.sep}}"><div class="rsep" aria-hidden="true"></div></sc-if><sc-if value="{{g.cap}}"><div class="rcap">{{g.cap}}</div></sc-if>
+<sc-for list="{{g.items}}" as="i"><button type="button" class="ri {{i.cls}}" aria-current="{{i.cur}}" onClick="{{i.pick}}"><sc-if value="{{i.dot}}"><span class="rdot {{i.dot}}" aria-hidden="true"></span></sc-if><span class="grow">{{i.name}}</span><sc-if value="{{i.hint}}"><span class="rh {{i.hintCls}}">{{i.hint}}</span></sc-if><sc-if value="{{i.num}}"><span class="rnum {{i.numCls}}">{{i.num}}</span></sc-if></button>
+<sc-if value="{{i.hasKids}}"><div class="rkids"><sc-for list="{{i.kids}}" as="k"><a class="rk" href="#{{k.id}}">{{k.name}}</a></sc-for></div></sc-if></sc-for></div></sc-for>
+<sc-if value="{{railFoot}}"><p class="rfoot">{{railFoot}}</p></sc-if>
+</nav></div>
+    <div class="pane">
+      <div class="note"><span class="grow">{{keptWords}}</span><button type="button" class="btn q" onClick="{{whyFew}}">Why so few?</button><sc-if value="{{notFilled}}"><button type="button" class="btn" onClick="{{fill}}">{{fillWord}}</button></sc-if></div>
+      <div class="row wrap">
+        <input class="fsearch" type="search" placeholder="Find someone: a name, an address or a Slack name (press Return)" aria-label="Find someone" value="{{q}}" onChange="{{setQ}}">
+        <select class="dd" aria-label="Sort" onChange="{{setSort}}"><sc-for list="{{sorts}}" as="o"><option value="{{o.id}}" selected="{{o.on}}">{{o.name}}</option></sc-for></select>
+      </div>
+      <div class="tabs" role="radiogroup" aria-label="Show">
+        <sc-for list="{{shows}}" as="t"><button type="button" class="tab {{t.cls}}" role="radio" aria-checked="{{t.on}}" onClick="{{t.pick}}">{{t.name}}<span class="tc">{{t.n}}</span></button></sc-for>
+      </div>
+      <sc-if value="{{none}}"><div class="card"><span class="muted">{{noneWords}}</span></div></sc-if>
+      <sc-if value="{{some}}">
+        <div class="list">
+          <sc-for list="{{rows}}" as="p">
+            <div class="rw" role="button" tabindex="0" onClick="{{p.open}}" style="cursor:pointer"><span class="tile" aria-hidden="true">{{p.ini}}</span><div class="who"><span><span class="nm">{{p.name}}</span><sc-if value="{{p.outside}}"> <span class="chip c-n" style="height:18px;font-size:11px">From outside</span></sc-if></span><span class="faint">{{p.handles}}</span></div><div class="st"><sc-for list="{{p.where}}" as="w"><span class="chip c-n">{{w}}</span></sc-for></div><div class="say faint" style="flex:0 1 220px;text-align:right">{{p.facts}}</div></div>
+          </sc-for>
+        </div>
+      </sc-if>
+    </div>
+  </div>
+</div>
+<sc-if value="{{info}}">
+<div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="inf">
+  <div class="row"><h2 id="inf" class="h2 grow">People</h2><button type="button" class="btn q" onClick="{{closeInfo}}">Close</button></div>
+  <h3 class="h3">What this page is for</h3>
+  <p class="muted">Everyone who wrote a message that Search on this Mac kept, with what they asked and what happened.</p>
+  <h3 class="h3">Why the list is short</h3>
+  <p class="muted">Search keeps only messages an agent read through Agent Comms, from the accounts you switched on, and only from the moment you switched them on. It never copies a whole inbox or a whole Slack. So People starts empty and grows as agents work.</p>
+  <p class="muted">Fill from the past 30 days adds, once, the messages agents already read in the last 30 days: the activity record names them, and each is read again from Gmail or Slack and kept. It asks you first.</p>
+  <h3 class="h3">How to use it</h3>
+  <ol><li>On the left, pick where they wrote: a channel or one account.</li><li>Find someone by name, address or Slack name; sort by who wrote last, most, or by name.</li><li>Open a person to see their messages, join two entries that are the same person, or give them your own name for them.</li></ol>
+</aside></div>
+</sc-if>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme": {"editor": "enum", "options": ["light", "dark"], "default": "light"}, "sec": {"editor": "enum", "options": ["all", "ch:Gmail", "ch:Slack", "acc:acme/gmail", "acc:acme/slack"], "default": "all"}, "filled": {"editor": "boolean", "default": false}, "$preview": {"width": 1280, "height": 900}}'>
+class Component extends DCLogic {
+constructor(props) { super(props); this.state = Object.assign({ info: false, swOpen: false, said: '', narrow: false, railOpen: false, curWs: this.startWs() }, this.lookRead(), this.init(props || {})); }
+startWs() { const want = this.props && this.props.ws; if (want) { this.wsKeep(want); return want; } try { return window.localStorage.getItem('agentcomms-proto-ws') || 'acme'; } catch (e) { return 'acme'; } }
+wsKeep(id) { try { window.localStorage.setItem('agentcomms-proto-ws', id); } catch (e) { return; } }
+spaces() { return [{ id: 'acme', name: 'acme', ini: 'a', tone: 'w-acme' }, { id: 'northwind', name: 'northwind', ini: 'n', tone: 'w-northwind' }, { id: 'personal', name: 'Personal', ini: 'P', tone: 'w-per' }]; }
+wsMeta(id) { return this.spaces().find((w) => w.id === id) || { id: 'all', name: 'All workspaces', ini: '∗', tone: 'w-all' }; }
+isIn(ws) { return this.state.curWs === 'all' || this.state.curWs === ws; }
+goWs(id) { this.wsKeep(id); this.setState({ curWs: id, swOpen: false }); }
+accounts() { return [
+{ id: 'acme/gmail', ws: 'acme', ch: 'Gmail', who: 'team@acme.example' },
+{ id: 'acme/slack', ws: 'acme', ch: 'Slack', who: 'Acme · as Sam' },
+{ id: 'northwind/gmail', ws: 'northwind', ch: 'Gmail', who: 'ops@northwind.example' },
+{ id: 'northwind/slack', ws: 'northwind', ch: 'Slack', who: 'Northwind · as Sam' },
+{ id: 'personal/gmail', ws: 'personal', ch: 'Gmail', who: 'sam@example.com' }
+]; }
+lookRead() { let l = {}; try { l = JSON.parse(window.localStorage.getItem('agentcomms-proto-look') || '{}') || {}; } catch (e) { l = {}; } return { lkTheme: l.theme || 'soft', lkMode: (this.props && this.props.theme) || l.mode || 'light', lkFace: l.face || 'inter', lkDensity: l.density || 'normal' }; }
+lookSet(patch) { const next = Object.assign({ theme: this.state.lkTheme, mode: this.state.lkMode, face: this.state.lkFace, density: this.state.lkDensity }, patch); try { window.localStorage.setItem('agentcomms-proto-look', JSON.stringify(next)); } catch (e) { /* the choice still shows on this board */ } this.setState({ lkTheme: next.theme, lkMode: next.mode, lkFace: next.face, lkDensity: next.density }); }
+isDark() { const m = this.state.lkMode; if (m === 'system') { try { return window.matchMedia('(prefers-color-scheme: dark)').matches; } catch (e) { return false; } } return m === 'dark'; }
+say(words) { return () => this.setState({ said: words }); }
+// A screen's rail: groups of items, each with an optional hint, dot or count, and anchors shown under the chosen one.
+railOf(groups, cur, pick) {
+return groups.map((g, gi) => ({ cap: g.cap || '', sep: !g.cap && gi > 0, items: g.items.map((i) => {
+const on = i.id === cur; const kids = on && i.kids ? i.kids : [];
+return Object.assign({ hint: '', hintCls: '', dot: '', num: '', numCls: '' }, i, { cls: on ? 'on' : '', cur: on ? 'page' : false, pick: () => pick(i.id), hasKids: kids.length > 0, kids: kids });
+}) }));
+}
+railMenu(groups, cur, pick) {
+const flat = []; groups.forEach((g) => g.items.forEach((i) => flat.push(i)));
+const here = flat.find((i) => i.id === cur) || flat[0];
+return { railCurName: here.name, railOpen: !!this.state.railOpen, toggleRail: () => this.setState({ railOpen: !this.state.railOpen }),
+railFlat: flat.map((i) => ({ name: i.name, hint: i.hint || (i.num !== undefined && i.num !== '' ? String(i.num) : ''), cls: i.id === cur ? 'cur' : '', pick: () => { this.setState({ railOpen: false }); pick(i.id); } })) };
+}
+shell() {
+const cur = this.wsMeta(this.state.curWs);
+const WARN = { all: 0, acme: 2, northwind: 1, personal: 0 };
+const OPEN = { all: 3, acme: 2, northwind: 1, personal: 0 };
+const s = this.state;
+return { themeClass: this.isDark() ? 't-dark' : 't-light', lookClass: 'lk-' + s.lkTheme + ' fc-' + s.lkFace + ' dn-' + s.lkDensity + (s.narrow ? ' narrow' : ''),
+info: s.info, openInfo: () => this.setState({ info: true }), closeInfo: () => this.setState({ info: false }), said: s.said,
+narrowWord: s.narrow ? 'See it in a wide window' : 'See it in a narrow window', flipNarrow: () => this.setState({ narrow: !s.narrow, railOpen: false }),
+curName: cur.name, curIni: cur.ini, curTone: cur.tone, swOpen: !!s.swOpen, toggleSw: () => this.setState({ swOpen: !s.swOpen }), navQ: OPEN[s.curWs],
+wsList: [this.wsMeta('all')].concat(this.spaces()).map((w) => Object.assign({}, w, { warn: WARN[w.id], cls: w.id === cur.id ? 'cur' : '', pick: () => this.goWs(w.id) })) };
+}
+renderVals() { return Object.assign(this.shell(), this.vals()); }
+
+init(props) {
+return { sec: props.sec || 'all', show: 'all', q: '', sort: 'last', filled: props.filled === true };
+}
+people() {
+// Every name, address and handle is made up. `filled` people appear once the past 30 days are filled in.
+return [
+{ name: 'Mira Stone', ini: 'MS', handles: 'mira@stone.example', accts: ['acme/gmail'], n: 3, last: '09:41', order: 1, outside: true, waiting: true },
+{ name: 'Tom Reed', ini: 'TR', handles: 'tom@acme.example · @tom on Slack', accts: ['acme/gmail', 'acme/slack'], n: 4, last: '09:12', order: 2, outside: false, waiting: true },
+{ name: 'Ana Field', ini: 'AF', handles: 'ana@field.example', accts: ['northwind/gmail'], n: 2, last: '08:55', order: 3, outside: true, waiting: true },
+{ name: 'Ben Lowe', ini: 'BL', handles: '@ben on Slack', accts: ['northwind/slack'], n: 1, last: 'Monday', order: 6, outside: false, waiting: false },
+{ name: 'Jo Park', ini: 'JP', handles: '@jo on Slack', accts: ['acme/slack'], n: 2, last: '09:20', order: 4, outside: false, waiting: false, filled: true },
+{ name: 'Lena Moss', ini: 'LM', handles: 'lena@moss.example', accts: ['acme/gmail'], n: 2, last: 'Monday', order: 5, outside: true, waiting: false, filled: true },
+{ name: 'Noor Hale', ini: 'NH', handles: 'noor@hale.example', accts: ['personal/gmail'], n: 1, last: 'Tuesday', order: 7, outside: true, waiting: false, filled: true },
+{ name: 'Sam Holt', ini: 'SH', handles: 'sam.holt@holt.example', accts: ['northwind/gmail'], n: 5, last: 'Last week', order: 8, outside: true, waiting: false, filled: true }
+];
+}
+vals() {
+const s = this.state;
+const wsOf = (id) => id.split('/')[0];
+const everyone = this.people().filter((p) => s.filled || !p.filled);
+const inWs = everyone.filter((p) => p.accts.some((a) => this.isIn(wsOf(a))));
+const acc = this.accounts().filter((a) => this.isIn(a.ws));
+const chOf = (id) => (id.endsWith('/slack') ? 'Slack' : 'Gmail');
+const count = (f) => inWs.filter(f).length;
+const chans = ['Gmail', 'Slack'].filter((c) => acc.some((a) => a.ch === c));
+const groups = [
+{ items: [{ id: 'all', name: 'Everyone', num: inWs.length }] },
+{ cap: 'Channel', items: chans.map((c) => ({ id: 'ch:' + c, name: c, num: count((p) => p.accts.some((a) => chOf(a) === c && this.isIn(wsOf(a)))) })) },
+{ cap: 'Account', items: acc.map((a) => ({ id: 'acc:' + a.id, name: a.id, num: count((p) => p.accts.includes(a.id)) })) }];
+const go = (id) => this.setState({ sec: id, said: '' });
+const bySec = (p) => s.sec === 'all' || (s.sec.startsWith('ch:') && p.accts.some((a) => chOf(a) === s.sec.slice(3) && this.isIn(wsOf(a)))) || (s.sec.startsWith('acc:') && p.accts.includes(s.sec.slice(4)));
+const q = (s.q || '').trim().toLowerCase();
+const byQ = (p) => !q || (p.name + ' ' + p.handles).toLowerCase().includes(q);
+const base = inWs.filter(bySec).filter(byQ);
+const SHOWS = [['all', 'All'], ['waiting', 'Waiting for you'], ['outside', 'From outside']];
+const shown = base.filter((p) => s.show === 'all' || (s.show === 'waiting' ? p.waiting : p.outside));
+const SORT = { last: (a, b) => a.order - b.order, most: (a, b) => b.n - a.n, name: (a, b) => a.name.localeCompare(b.name) };
+const rows = shown.slice().sort(SORT[s.sort]);
+return Object.assign({
+railGroups: this.railOf(groups, s.sec, go), railFoot: s.curWs === 'all' ? 'Every workspace' : 'Only people who wrote to ' + this.wsMeta(s.curWs).name + '’s accounts.',
+keptWords: inWs.length + (inWs.length === 1 ? ' person' : ' people') + (s.curWs === 'all' ? '' : ' in ' + this.wsMeta(s.curWs).name) + ', from ' + (s.filled ? 'the messages Search has kept, including the past 30 days.' : 'the 10 messages Search has kept since you switched it on, on 11 Nov.'),
+whyFew: () => this.setState({ info: true }), fillWord: s.filled ? 'Filled from the past 30 days' : 'Fill from the past 30 days…', notFilled: !s.filled,
+fill: () => this.setState(s.filled ? { said: 'Already filled from the past 30 days.' } : { filled: true, said: 'Here it would first show the change and ask you: each message agents read in the past 30 days, read again from Gmail or Slack and kept. Shown as if you said yes.' }),
+q: s.q, setQ: (e) => this.setState({ q: e.target.value }),
+sorts: [['last', 'Wrote last'], ['most', 'Most messages'], ['name', 'Name, A to Z']].map((o) => ({ id: o[0], name: o[1], on: s.sort === o[0] })),
+setSort: (e) => this.setState({ sort: e.target.value }),
+shows: SHOWS.map((t) => ({ name: t[1], n: base.filter((p) => t[0] === 'all' || (t[0] === 'waiting' ? p.waiting : p.outside)).length, on: s.show === t[0], cls: s.show === t[0] ? 'on' : '', pick: () => this.setState({ show: t[0] }) })),
+none: rows.length === 0, some: rows.length > 0,
+noneWords: q ? 'Nobody here matches “' + s.q.trim() + '”.' : 'Nobody here yet. People show up once an agent reads a message from them.',
+rows: rows.map((p) => ({ name: p.name, ini: p.ini, handles: p.handles, outside: p.outside, where: p.accts.filter((a) => this.isIn(wsOf(a))), facts: p.n + (p.n === 1 ? ' message' : ' messages') + ' · last wrote ' + p.last,
+open: this.say('Here ' + p.name + '’s page opens: what they asked, what was done, and Join or Separate.') }))
+}, this.railMenu(groups, s.sec, go));
+}
+
+}
+</script>
+</body>
+</html>

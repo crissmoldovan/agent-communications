@@ -57,14 +57,20 @@ Scripts should read these rather than parse output.
 | [`judges`](#agent-events-judges) | inspect immutable content-free judge metadata |
 | [`judge`](#agent-events-judge) | manage immutable judges and run fixed synthetic tests |
 | [`budget`](#agent-events-budget) | inspect or prepare the immutable global judge budget |
-| [`provider`](#agent-events-provider) | the providers whose keys the event service keeps — TypeSafe, OpenRouter and Anthropic for Jev and Analyse, Linear for a Linear target — and whether each has a key |
+| [`provider`](#agent-events-provider) | the providers whose keys the event service keeps — TypeSafe, OpenRouter, Vercel AI Gateway, OpenAI and Anthropic for judges and Analyse, Linear for a Linear target — and whether each has a key |
+| [`ai`](#agent-events-ai) | the AI accounts on this Mac, and the workspaces each may be used in |
+| [`linear`](#agent-events-linear) | the Linear workspaces connected in each workspace, each with a key of its own |
+| [`people`](#agent-events-people) | who is who, among the people a workspace talks with (a person) |
+| [`workspace`](#agent-events-workspace) | what this event service has to do with workspaces |
 | [`collection`](#agent-events-collection) | the event service watching your accounts: switched on by the approval enable-all prepares, off at once with disable-all |
 | [`integration`](#agent-events-integration) | the services a workflow can act in — Linear, and agent-sessions (your claude-stream relay) — and what each can see (a person only) |
 | [`projects`](#agent-events-projects) | the GitHub repositories on this Mac a workflow can route to (a person only) |
 | [`project`](#agent-events-project) | add, show, change, remove or find a project: a GitHub repository, its folders on this Mac, a profile and hints (a person only) |
+| [`sessions`](#agent-events-sessions) | the agent sessions in your claude-stream relay, and those Agent Comms started (a person only) |
+| [`session`](#agent-events-session) | one agent session: one Agent Comms started, or one in your claude-stream relay (a person only) |
 | [`session-queue`](#agent-events-session-queue) | the matches waiting for a busy agent session, each passed on when the session’s run ends |
 | [`deliveries`](#agent-events-deliveries) | inspect content-free delivery metadata |
-| [`delivery`](#agent-events-delivery) | show, retry or drop one exact delivery |
+| [`delivery`](#agent-events-delivery) | show, retry, send again or drop one exact delivery |
 | [`held`](#agent-events-held) | inspect typed held decisions |
 | [`dryrun`](#agent-events-dryrun) | read the dry-run log: what a dry-run target would have delivered, kept 24 hours at most |
 | [`queue`](#agent-events-queue) | work through the action queue: what your workflows sent to it, and what you have done with it |
@@ -98,6 +104,10 @@ ask the foreground owner to stop cleanly
 ```
 agent-events stop [options]
 ```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--for <why>` | restore: a stop for `agentcomms backup restore`, which keeps the app’s switch on | — |
 
 ### `agent-events pause`
 
@@ -219,6 +229,10 @@ agent-events workflows|rules [options] [command]
 agent-events workflows list [options]
 ```
 
+| Option | What it does | Default |
+|---|---|---|
+| `--removed` | list removed workflows too, each row saying whether its workflow was removed | — |
+
 ### `agent-events workflow`
 
 create, inspect and control immutable workflows
@@ -298,6 +312,204 @@ check a workflow document as the event service reads it, every problem named; - 
 agent-events workflow check [options] <document>
 ```
 
+### `agent-events workflow simplify`
+
+propose a simpler workflow that does the same: steps nothing reaches, checks that decide nothing, a repeated check, a one-branch split — each change alone and all together; - reads the document from stdin; nothing is saved
+
+```
+agent-events workflow simplify [options] <document>
+```
+
+### `agent-events workflow cases`
+
+a workflow's test cases: messages run through it with nothing sent (a person only)
+
+```
+agent-events workflow cases [options] [command]
+```
+
+### `agent-events workflow cases list`
+
+list a workflow's test cases, oldest first, each with its last result (a person only)
+
+```
+agent-events workflow cases list [options] <workflow-id>
+```
+
+### `agent-events workflow cases show`
+
+show one test case: its message, answers, what should happen and its last result (a person only)
+
+```
+agent-events workflow cases show [options] <case-id>
+```
+
+### `agent-events workflow cases add`
+
+add a test case to a workflow, at most 200 a workflow; - reads it from stdin as JSON (a person only)
+
+```
+agent-events workflow cases add [options] <workflow-id> <case>
+```
+
+### `agent-events workflow cases update`
+
+replace a test case's fields; - reads them from stdin as JSON (a person only)
+
+```
+agent-events workflow cases update [options] <case-id> <case>
+```
+
+### `agent-events workflow cases remove`
+
+remove one test case (a person only)
+
+```
+agent-events workflow cases remove [options] <case-id>
+```
+
+### `agent-events workflow cases forget-real`
+
+remove every test case of a workflow copied from a real message (a person only)
+
+```
+agent-events workflow cases forget-real [options] <workflow-id>
+```
+
+### `agent-events workflow cases run`
+
+run test cases with nothing sent; - reads { document, caseIds, cases, realJudges, keep } from stdin — a null document is the workflow's latest version, null caseIds all its cases, and realJudges false: in this release a test answers for the judges, and never asks them (a person only)
+
+```
+agent-events workflow cases run [options] <request>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workflow <workflow-id>` | the workflow whose kept cases run, and whose latest version they run on | — |
+
+### `agent-events workflow examples`
+
+find real messages that might be examples of a workflow: - reads { document, words, since, limit, hits } from stdin; hits null looks through what the event service still holds for the trigger's accounts, else classifies the hits given; nothing is sent (a person only)
+
+```
+agent-events workflow examples [options] <request>
+```
+
+### `agent-events workflow discover`
+
+what came again and again in one group, asked of the workspace's Analyse AI account with no tools: - reads { workspace, provider?, group, authors, items, facts } from stdin, every name and text sent inside one envelope and each item's ref kept, never sent; it answers at most 3 findings, each with its fingerprint, its texts enveloped and where it is kept, keeps them sealed, and makes no workflow (a person only)
+
+```
+agent-events workflow discover [options] [command] <request>
+```
+
+### `agent-events workflow discover writeup`
+
+what was seen in one finding, written up by the AI that found it with no tools: - reads { workspace, provider?, finding, group, authors, items, facts } from stdin, every name and text sent inside one envelope; it answers seven parts of short lines, each counted from the ids it sent, and the examples, every text enveloped, and makes nothing (a person only)
+
+```
+agent-events workflow discover writeup [options] <request>
+```
+
+### `agent-events workflow findings`
+
+Discover's kept findings (a person only)
+
+```
+agent-events workflow findings [options] [command]
+```
+
+### `agent-events workflow findings list`
+
+list a workspace's kept findings, found most recently first, each its title and place enveloped, its count, mark and the workflow made from it (a person only)
+
+```
+agent-events workflow findings list [options]
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <word>` | the workspace (required) | — |
+
+### `agent-events workflow finding`
+
+one of Discover's kept findings (a person only)
+
+```
+agent-events workflow finding [options] [command]
+```
+
+### `agent-events workflow finding show`
+
+show one kept finding, every text enveloped, with its write-up and examples, and clear its mark (a person only)
+
+```
+agent-events workflow finding show [options] <id>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <word>` | the workspace the finding was found in (required) | — |
+
+### `agent-events workflow finding writeup`
+
+what was seen in a kept finding: the kept write-up, or one asked once of the AI that found it, or the workspace's Analyse AI account, with no tools, and kept (a person only)
+
+```
+agent-events workflow finding writeup [options] <id>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <word>` | the workspace the finding was found in (required) | — |
+| `--provider <provider>` | Run on: the AI account to ask, when one was picked | — |
+
+### `agent-events workflow finding remove`
+
+Not useful: hide a kept finding at once; it is deleted 30 seconds later (a person only)
+
+```
+agent-events workflow finding remove [options] <id>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <word>` | the workspace the finding was found in (required) | — |
+
+### `agent-events workflow finding restore`
+
+Undo a Not useful within 30 seconds (a person only)
+
+```
+agent-events workflow finding restore [options] <id>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <word>` | the workspace the finding was found in (required) | — |
+
+### `agent-events workflow finding made`
+
+say a workflow was made from a kept finding: it leaves the list and find, and stays for its examples (a person only)
+
+```
+agent-events workflow finding made [options] <id>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--rule <workflow-id>` | the workflow made from it (required) | — |
+| `--workspace <word>` | the workspace the finding was found in (required) | — |
+
+### `agent-events workflow find`
+
+find a workspace's workflows and Discover's kept findings by words, or by meaning on this Mac's own model: - reads { workspace, words } from stdin, words at most 500 characters; it answers each group closest first (a person only)
+
+```
+agent-events workflow find [options] <request>
+```
+
 ### `agent-events workflow analyse`
 
 suggest improvements to a workflow, or to a draft of it, from its own text and its last 30 days' content-free counts (a person)
@@ -309,11 +521,12 @@ agent-events workflow analyse [options] <workflow-id>
 | Option | What it does | Default |
 |---|---|---|
 | `--draft <source>` | analyse a draft workflow document instead of the stored version: - reads it from stdin | — |
-| `--provider <provider>` | the provider Analyse's model runs on: openrouter or anthropic | — |
+| `--tenant <word>` | the workspace a draft with no accounts yet is for | — |
+| `--provider <provider>` | what Analyse's model runs on: claude, codex, openrouter or anthropic (claude and codex: your own signed-in subscription) | — |
 
 ### `agent-events workflow describe`
 
-draft a workflow from your words on stdin — { words, example?, answers?, draft? } as JSON, or the words alone — by your Claude, OpenRouter or Anthropic; nothing is saved (a person)
+draft a workflow from your words on stdin — { words, example?, answers?, draft? } as JSON, a conversation’s turn { v: 2, words, turns, draft, session }, or the words alone — by your Claude, OpenRouter or Anthropic; nothing is saved (a person)
 
 ```
 agent-events workflow describe [options]
@@ -322,6 +535,9 @@ agent-events workflow describe [options]
 | Option | What it does | Default |
 |---|---|---|
 | `--provider <provider>` | who drafts it: claude-cli, openrouter, anthropic; your Claude first when it is found | — |
+| `--tenant <word>` | the workspace this draft is for; with none, the one its accounts belong to | — |
+| `--progress <format>` | write what it is doing as it works, one JSON frame a line: ndjson | — |
+| `--forget <session>` | remove one Describe it conversation, and what it read, from Claude’s history on this Mac, by its session id | — |
 
 ### `agent-events workflow approve`
 
@@ -403,6 +619,10 @@ agent-events target [options] [command]
 ```
 agent-events target add [options] <document>
 ```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <word>` | the workspace it belongs to; left out, the only one there is, refused with several unless it is a dry-run target. A Linear target that names no connection takes the only one in this workspace; refused with several or none | — |
 
 ### `agent-events target update`
 
@@ -494,6 +714,8 @@ agent-events subscribers [options] [command]
 
 ### `agent-events subscribers list`
 
+list every subscriber version, with the workspace its subscriber is in, or null for one in none
+
 ```
 agent-events subscribers list [options]
 ```
@@ -511,6 +733,10 @@ agent-events subscriber [options] [command]
 ```
 agent-events subscriber add [options] <document>
 ```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <word>` | the workspace it belongs to; left out, the only one there is, refused with several | — |
 
 ### `agent-events subscriber update`
 
@@ -754,6 +980,41 @@ agent-events judge model status [options]
 agent-events judge model remove [options]
 ```
 
+### `agent-events judge routes`
+
+list the models a judge can use, each hosted route that serves one, where it sends and what is kept, and this Mac's
+
+```
+agent-events judge routes [options]
+```
+
+### `agent-events judge local-status`
+
+say whether a local model server answers at an address on this machine, its version, and whether it has the model; sends no message
+
+```
+agent-events judge local-status [options]
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--url <url>` | the server, as http://127.0.0.1:<port> or http://[::1]:<port> | — |
+| `--model <name>` | the model to look for; nimble if none is named | — |
+
+### `agent-events judge local-pull`
+
+get a model onto the local model server at an address on this machine, as `ollama pull` does, and say how far it has got; sends only the model’s name
+
+```
+agent-events judge local-pull [options]
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--url <url>` | the server, as http://127.0.0.1:<port> or http://[::1]:<port> | — |
+| `--model <name>` | the model to get; nimble if none is named | — |
+| `--progress <format>` | write each step as it goes, one JSON frame a line: ndjson | — |
+
 ### `agent-events judge key`
 
 set or rotate a terminal-only hosted judge credential
@@ -784,7 +1045,7 @@ agent-events judge key rotate [options] <judge-id>
 
 ### `agent-events judge setup`
 
-set up and turn on Jev (typesafe) or a model server on this machine (local-endpoint) in one step, as the person
+set up and turn on Jev (typesafe), another hosted decision model (decision-model), a model server on this machine (local-endpoint) or Laya (laya) in one step, as the person
 
 ```
 agent-events judge setup [options] <kind>
@@ -792,7 +1053,8 @@ agent-events judge setup [options] <kind>
 
 | Option | What it does | Default |
 |---|---|---|
-| `--provider <provider>` | Jev's provider: typesafe (the default) or openrouter | — |
+| `--provider <provider>` | Jev's provider: typesafe, openrouter, vercel; typesafe if none is named | — |
+| `--route <id>` | the route a hosted judge uses, from judge routes; a decision model needs one | — |
 | `--url <url>` | the local model server's URL: http://127.0.0.1:<port> or http://[::1]:<port> | — |
 | `--model <name>` | the local model server's model (default nimble) | — |
 
@@ -818,7 +1080,7 @@ agent-events budget update [options] <document>
 
 ### `agent-events provider`
 
-the providers whose keys the event service keeps — TypeSafe, OpenRouter and Anthropic for Jev and Analyse, Linear for a Linear target — and whether each has a key
+the providers whose keys the event service keeps — TypeSafe, OpenRouter, Vercel AI Gateway, OpenAI and Anthropic for judges and Analyse, Linear for a Linear target — and whether each has a key
 
 ```
 agent-events provider [options] [command]
@@ -850,11 +1112,231 @@ agent-events provider key set [options] <provider>
 
 ### `agent-events provider key remove`
 
-remove a provider key, and the copy its Jev judges hold; a Linear target then adds no issue
+remove a provider key, and the copy its Jev judges hold. For linear: a Linear connection keeps its own key, so its targets go on adding issues; only with no connection on this Mac does a Linear target then add no issue
 
 ```
 agent-events provider key remove [options] <provider>
 ```
+
+### `agent-events ai`
+
+the AI accounts on this Mac, and the workspaces each may be used in
+
+```
+agent-events ai [options] [command]
+```
+
+### `agent-events ai list`
+
+each AI account, whether it has a key, and where it is enabled
+
+```
+agent-events ai list [options]
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--check` | also ask each program here whether it is signed in, and the local model server if it answers; for you, at your terminal or in the app, also who each subscription is signed in as | — |
+
+### `agent-events ai enable`
+
+enable an AI account, as the person: in all workspaces, those added later too, or in the ones named
+
+```
+agent-events ai enable [options] <account>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--all` | every workspace, and any added later | — |
+| `--workspace <word...>` | only these workspaces | — |
+
+### `agent-events ai disable`
+
+take an AI account out, as the person, of every workspace or the ones named; it applies at once
+
+```
+agent-events ai disable [options] <account>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--all` | every workspace | — |
+| `--workspace <word...>` | only these workspaces | — |
+
+### `agent-events ai uses`
+
+the active workflows that stop if this AI account is taken out, as the person
+
+```
+agent-events ai uses [options] <account>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <word>` | only those in this workspace | — |
+
+### `agent-events linear`
+
+the Linear workspaces connected in each workspace, each with a key of its own
+
+```
+agent-events linear [options] [command]
+```
+
+### `agent-events linear list`
+
+each connection: its id and name, its workspace, and the Linear workspace’s name; never a key
+
+```
+agent-events linear list [options]
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--teams` | also each one’s teams, and whose key it holds (a person only) | — |
+
+### `agent-events linear add`
+
+connect a Linear workspace in a workspace, as the person: the key comes from your hidden input or the app’s stdin, never from argv
+
+```
+agent-events linear add [options]
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <word>` | the workspace it belongs to | — |
+| `--check` | only say what the key sees, and whose key it is, and store nothing | — |
+| `--name <name>` | what to call this connection | — |
+| `--teams <ids>` | the teams workflows may use, by their ids, separated by commas | — |
+| `--flow <flow>` | connect with the approval linear connect started, approved in Linear: no key is asked for | — |
+| `--me <user>` | with --flow: who you are in that Linear workspace, by the id linear connect --wait listed | — |
+
+### `agent-events linear connect`
+
+connect a Linear workspace with the organisation’s Linear app, as the person: you approve it in your browser, and no key is asked for
+
+```
+agent-events linear connect [options]
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <word>` | the workspace it belongs to, whose organisation profile names the app | — |
+| `--again <connection>` | approve an app connection again, keeping its teams, name and workflows | — |
+| `--wait <flow>` | wait for the approval linear connect started, and say what it sees | — |
+| `--cancel <flow>` | end the approval linear connect started | — |
+
+### `agent-events linear approve`
+
+approve an app connection again, as the person, with the approval linear connect --again started: its teams, name and workflows stay
+
+```
+agent-events linear approve [options] <connection>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--flow <flow>` | the approval linear connect --again started, approved in Linear | — |
+
+### `agent-events linear key`
+
+replace a connection’s key, as the person: from your hidden input or the app’s stdin, never from argv; one that sees another Linear workspace is refused
+
+```
+agent-events linear key [options] <connection>
+```
+
+### `agent-events linear teams`
+
+the teams workflows may use, as the person; taking one out applies at once
+
+```
+agent-events linear teams [options] <connection>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--teams <ids>` | every team workflows may use from now, by their ids, separated by commas | — |
+
+### `agent-events linear remove`
+
+disconnect a Linear workspace, as the person; its key goes, and the workflows using it stop, at once
+
+```
+agent-events linear remove [options] <connection>
+```
+
+### `agent-events linear uses`
+
+the active workflows that stop if this is disconnected, or some of its teams taken out, as the person
+
+```
+agent-events linear uses [options] <connection>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--team <id...>` | only those that use these teams | — |
+
+### `agent-events linear people`
+
+who a Linear connection’s workspace holds, and who is on issues updated lately, a batch at a time, as the person
+
+```
+agent-events linear people [options] <connection>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--since <when>` | 7d, 30d, 90d or an ISO time | `"30d"` |
+| `--cursor <cursor>` | continue from the last answer | — |
+
+### `agent-events people`
+
+who is who, among the people a workspace talks with (a person)
+
+```
+agent-events people [options] [command]
+```
+
+### `agent-events people match`
+
+which rows are probably the same person, asked of the workspace's Analyse AI account with no tools: - reads { workspace, provider?, rows, apart } from stdin; each row's names, handle words and counts only; it answers groups of row ids, a reason and a confidence, and writes nothing (a person only)
+
+```
+agent-events people match [options] <request>
+```
+
+### `agent-events workspace`
+
+what this event service has to do with workspaces
+
+```
+agent-events workspace [options] [command]
+```
+
+### `agent-events workspace uses`
+
+how many projects, targets, subscribers, Linear connections and workflows belong to a workspace: counts, and no names
+
+```
+agent-events workspace uses [options] <word>
+```
+
+### `agent-events workspace adopt`
+
+finish moving this Mac over to workspaces, as the person: where its projects, targets and subscribers belong, which AI accounts its workflows use, the one Linear key as a connection, and any workflow that crosses; what did not finish is listed, and it runs again safely
+
+```
+agent-events workspace adopt [options]
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--dry-run` | say what it would do, and write nothing | — |
+| `--linear-workspace <word>` | where the one Linear key is connected, when its workflows do not say | — |
 
 ### `agent-events collection`
 
@@ -886,7 +1368,7 @@ agent-events integration [options] [command]
 
 ### `agent-events integration show`
 
-linear: whether a key is kept, its workspace and teams (with --team, that team’s labels); agent-sessions: where the relay is and whether it is ready
+linear: whether a key is kept, its workspace and teams (with --team, that team’s labels); agent-sessions: Claude Code’s version and sign-in, Start sessions, the limits, the folders, and where the relay is
 
 ```
 agent-events integration show [options] <integration>
@@ -895,6 +1377,7 @@ agent-events integration show [options] <integration>
 | Option | What it does | Default |
 |---|---|---|
 | `--team <key>` | linear: a team, by its key (such as CUE) or its id, whose labels to list | — |
+| `--connection <id>` | linear: what this one Linear connection’s key sees, by its lnc_ id | — |
 
 ### `agent-events integration set`
 
@@ -910,6 +1393,21 @@ agent-events integration set [options] <integration>
 | `--relay-port <port>` | the relay's port; default for the Pilot app's record, else 4318 | — |
 | `--allow-folder <path>` | a folder a session’s file parts may be read from (repeat for more) | `[]` |
 | `--remove-folder <path>` | a folder to take off that list (repeat for more) | `[]` |
+| `--start-sessions <on\|off>` | let workflows start Claude Code sessions, or stop them at once | — |
+| `--turns-per-workflow-hour <n>` | the most turns one workflow’s sessions take an hour (0 to 20) | — |
+| `--turns-per-hour <n>` | the most turns all sessions take an hour on this Mac (0 to 60) | — |
+| `--turns-at-once <n>` | the most turns running at once (0 to 3) | — |
+| `--turns-per-sender-hour <n>` | the most turns one sender’s messages start an hour (0 to 10) | — |
+| `--waiting-max <n>` | the most items waiting for one session (0 to 5) | — |
+| `--turn-minutes <n>` | how long one turn may run, in minutes (1 to 60) | — |
+
+### `agent-events integration folders-ticket`
+
+a single-use ticket for Claude Stream's link to add working folders, and the link (a person, at a terminal or in the app)
+
+```
+agent-events integration folders-ticket [options] <integration>
+```
 
 ### `agent-events projects`
 
@@ -945,11 +1443,15 @@ agent-events project show [options] <project-id>
 
 ### `agent-events project add`
 
-add a project from its JSON document { projectId, name, repo, profile, hints, folders }, or - to read it from stdin (a person only)
+add a project from its JSON document { projectId, name, repo, profile, hints, folders }, or - to read it from stdin; repo is a GitHub repository, or null for any folder (a person only)
 
 ```
 agent-events project add [options] <document>
 ```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <word>` | the workspace it belongs to; left out, the only one there is, refused with several | — |
 
 ### `agent-events project update`
 
@@ -957,6 +1459,30 @@ change a project from its JSON document { projectId, name, repo, profile, hints,
 
 ```
 agent-events project update [options] <document>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <word>` | move it to this workspace instead, at once: the document is then { projectId } alone, and the workflows in the old one that use it stop | — |
+
+### `agent-events project folder`
+
+what this folder is to a workspace: in a project, in another workspace’s, a checkout, a plain folder, or not allowed, and so what can be made from it (a person only)
+
+```
+agent-events project folder [options] <path>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--workspace <word>` | the workspace asked about; left out, the only one there is, refused with several | — |
+
+### `agent-events project uses`
+
+the active workflows that name this project or a folder of it, which stop if it moves (a person only)
+
+```
+agent-events project uses [options] <project-id>
 ```
 
 ### `agent-events project remove`
@@ -969,7 +1495,7 @@ agent-events project remove [options] <project-id>
 
 ### `agent-events project scan`
 
-find the GitHub checkouts under the relay's allowed roots, else ~/work and ~/code, to 4 folders down; reads no file (a person only)
+find the GitHub checkouts under the folders sessions may work in, else ~/work and ~/code, to 4 folders down; reads no file (a person only)
 
 ```
 agent-events project scan [options]
@@ -978,6 +1504,82 @@ agent-events project scan [options]
 | Option | What it does | Default |
 |---|---|---|
 | `--root <path>` | a folder to look under instead (repeat for more, at most 8) | `[]` |
+
+### `agent-events sessions`
+
+the agent sessions in your claude-stream relay, and those Agent Comms started (a person only)
+
+```
+agent-events sessions [options] [command]
+```
+
+### `agent-events sessions list`
+
+list your relay's sessions, newest first: each one's state, folder, provider and own session id; its title enveloped (a person only)
+
+```
+agent-events sessions list [options]
+```
+
+### `agent-events sessions started`
+
+list the sessions Agent Comms started, newest first: each one’s workflow, worktree, mode, state and turns (a person only)
+
+```
+agent-events sessions started [options]
+```
+
+### `agent-events session`
+
+one agent session: one Agent Comms started, or one in your claude-stream relay (a person only)
+
+```
+agent-events session [options] [command]
+```
+
+### `agent-events session show`
+
+show one session: for one Agent Comms started (its id), its record, each turn's outcome, the files its last turn changed and what it was refused, its summary and its transcript's last lines; for a relay session (sess_…), its snapshot (a person only)
+
+```
+agent-events session show [options] <session-id>
+```
+
+### `agent-events session events`
+
+show what one relay session's latest turn did last: what it was asked, what it said and ran, every text enveloped; read for you, stored nowhere (a person only)
+
+```
+agent-events session events [options] <session-id>
+```
+
+### `agent-events session stop`
+
+stop the turn a started session is running (a person only)
+
+```
+agent-events session stop [options] <session-id>
+```
+
+### `agent-events session hand-over`
+
+hand a started session to you between turns: Agent Comms gives it no more work, and you open it in Plan mode (a person only)
+
+```
+agent-events session hand-over [options] <session-id>
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--check` | say what it would open with, and hand over nothing | — |
+
+### `agent-events session summary`
+
+release a held summary (it goes as it is) or drop it (it goes empty) (a person only)
+
+```
+agent-events session summary [options] <answer> <run> <step>
+```
 
 ### `agent-events session-queue`
 
@@ -1019,7 +1621,7 @@ agent-events deliveries list [options]
 
 ### `agent-events delivery`
 
-show, retry or drop one exact delivery
+show, retry, send again or drop one exact delivery
 
 ```
 agent-events delivery [options] [command]
@@ -1037,6 +1639,14 @@ agent-events delivery show [options] <delivery-id>
 
 ```
 agent-events delivery retry [options] <delivery-id>
+```
+
+### `agent-events delivery resend`
+
+send again a webhook delivery that gave up, once, now (a person only)
+
+```
+agent-events delivery resend [options] <delivery-id>
 ```
 
 ### `agent-events delivery drop`
@@ -1194,7 +1804,7 @@ agent-events lane list [options]
 
 ### `agent-events lane bind`
 
-bind a lane to one agent window, by the id events_lane_whoami gives (a person at a terminal)
+bind a lane to one agent window, by the id events_lane_whoami gives (a person, at a terminal or in the app)
 
 ```
 agent-events lane bind [options] <lane>
@@ -1265,6 +1875,10 @@ serve the MCP interface over standard input and output
 ```
 agent-events mcp [options]
 ```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--session` | serve a started session its own item tools only, with the token in its env (native sessions) | — |
 
 ### `agent-events secrets`
 

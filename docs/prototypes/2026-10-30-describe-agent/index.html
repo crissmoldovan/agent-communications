@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Comms 0.37 prototype: Describe it as an agent</title>
+<style>
+:root{--bg:#F7F7F8;--s1:#FFFFFF;--text:#18181B;--text2:#52525B;--text3:#686871;--accent:#4C52D3}
+@media (prefers-color-scheme: dark){:root{--bg:#0E0E10;--s1:#18181B;--text:#EDEDF0;--text2:#A1A1AA;--text3:#8B8B94;--accent:#8A90F8}}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,system-ui,sans-serif}
+main{max-width:860px;margin:0 auto;padding:32px 16px 64px}
+h1{font-size:22px;margin:0 0 6px}
+h2{font-size:15px;margin:28px 0 8px}
+p{color:var(--text2);margin:0 0 8px}
+ul{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+li a{display:block;background:var(--s1);border-radius:10px;padding:10px 14px;text-decoration:none;color:var(--text)}
+li a:hover{color:var(--accent)}
+.later{color:var(--text3);font-weight:400;font-size:12px}
+code{font-size:12.5px}
+</style>
+</head>
+<body>
+<main>
+<h1>Agent Comms 0.37 prototype: Describe it as an agent</h1>
+<p>A new workflow, described to an agent that works like a Claude session: start, working (it looks things up), ready (conversation, graph and inspector). Its look-ups, the draft it made and the cases it suggests are lines in the conversation, with no box round them (owner feedback 2026-11-04).</p>
+<p>The spec is <code>docs/superpowers/specs/2026-10-30-describe-agent-design.md</code>.</p>
+
+<ul>
+<li><a href="Main.dc.html">1 · Start: describe your workflow</a></li>
+<li><a href="Working.dc.html">2 · Working: the agent looks things up, like a Claude session</a></li>
+<li><a href="Ready.dc.html">3 · Ready: conversation | graph | inspector, resizable</a></li>
+</ul>
+</main>
+</body>
+</html>

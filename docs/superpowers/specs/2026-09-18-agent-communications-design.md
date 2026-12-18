@@ -320,7 +320,7 @@ per-process memory.
 | `client add <path> [--name default] [--store keychain\|file] [--move]` (`--store` only on the first secret write) | Accepts a Desktop (`installed`) client JSON only; rejects `web` with the `redirect_uri_mismatch` explanation. Stores `client_id` in config and the secret in the store. `--move` deletes the source file after a verified store. Prints only non-secret fields |
 | `client list`, `client remove <name>` | Remove refuses while inboxes reference the client |
 | `inbox add <alias> [--email] [--tier] [--no-contacts] [--client] [--port N] [--no-browser]` | Interactive loopback flow on a human terminal. The pending flow is persisted like `--start`'s |
-| `inbox add <alias> [options] --start` · `inbox add --finish <flowId> [--url <pasted-url>] [--wait 60]` | **The agent-driven flow** (agent shells time out long before a 10-minute loopback wait; Claude Code's Bash tool defaults to 120 s). `--start` fixes alias, tier, contacts, client and expected email in a 0600 flow file (`flowId` = 128 random bits, validated against `^fl_[A-Za-z0-9]{22}$` before it names a file; 10-minute TTL), starts a **detached** loopback listener on `127.0.0.1:<random port>` that completes the flow when the browser redirect arrives, and returns `{flowId, authUrl}`. The agent shows the link; `--finish` waits up to `--wait` seconds for the listener's result, or accepts the address-bar URL pasted back on a headless machine. `--finish` claims the flow atomically (single use), enforces the TTL, checks `state`, maps `error=access_denied` and the other OAuth errors to the setup error table, and runs the post-consent checks before anything is stored |
+| `inbox add <alias> [options] --start` · `inbox add --finish <flowId> [--url <pasted-url>] [--wait 60]` | **The agent-driven flow** (agent shells time out long before a 10-minute loopback wait; Claude Code's Bash tool defaults to 120 s). `--start` fixes alias, tier, contacts, client and expected email in a 0600 flow file (`flowId` = 128 random bits, validated against `^fl_[A-Za-z0-9]{22}$` before it names a file; 10-minute TTL), starts a **detached** loopback listener on `127.0.0.1:<random port>` that completes the flow when the browser redirect arrives, and returns `{flowId, authUrl}`. The agent shows the link; `--finish` waits up to `--wait` seconds for the listener's result, or accepts the address-bar URL pasted back on a headless machine. `--finish` claims the flow atomically (single use), enforces the TTL, checks `state`, maps `error=access_denied` and the other OAuth errors to the setup error table, and runs the post-consent checks before anything is stored. The listener ends itself, and is never sent a signal (the owner's decision, 2026-11-28): once the browser has come back, at the flow's end, or when asked, through its flow's stop file (`<flowId>.stop` beside the flow, core's `askToStop`) or by the flow being discarded. A finish, a refusal and a discard ask, and its port is free within a second. Slack's `workspace add|reauth --start` listener ends the same way |
 | `inbox list`, `inbox show <alias>` | Alias, id, email, tier, scopes, send policy, last refresh, health (and the config's secret backend) |
 | `inbox reauth <alias> [--tier] [--contacts/--no-contacts] [--start]` · `inbox reauth --finish <flowId> [--url] [--wait]` (plus `--port`, `--no-browser`) | Mirrors the two-step add; its flow file also records `mode: reauth`, the inbox id and the stored `sub` or email. Fresh full consent with `login_hint` = the stored email. **The new grant must be the same account:** its `sub` must equal the stored `sub` — or, for a legacy inbox, its normalised `getProfile` email must equal the stored email, after which `sub` is recorded and `identity` becomes `oidc`. On a mismatch nothing is written (exit 77); a `sub` already bound to another alias is refused. Replaces the stored token; does **not** revoke the old one (revocation may kill the new grant **[I, to be tested]**); warns on a tier downgrade that the old, broader grant stays valid until revoked in the Google account |
 | `inbox rename <old> <new>`, `inbox policy <alias> --send chat\|confirm\|never` | Loosening a policy (never→confirm→chat) requires an interactive TTY, a typed challenge and no agent marker, and is audited; tightening does not (§8.4) |
@@ -649,12 +649,21 @@ TTL); execution requires that token. Trash always requires a plan token. Every w
      record's**, renders the preview under §8.5, and requires the challenge typed back. Challenges are issued per
      attempt, stored **only as a hash** (never returned by any tool, listing or `requestState`), compared
      case-insensitively in constant time, and three wrong answers void the record. The record stores
-     `approvedDigest`, the digest actually shown to the human;
+     `approvedDigest`, the digest actually shown to the human. *(Amended 2026-11-16, desktop design DA18, and after phase 7a's
+     security review: on a Mac the same approval may be given in the Agent Comms app instead of a TTY. `approve
+     <approvalId> --app-show` runs only in a process the app started — its running code checked by codesign, refused
+     under an agent marker and inside an MCP server's process — re-fetches the draft as above, renders the same preview
+     inside the untrusted-content envelope, and issues the challenge, which the app keeps in Rust and never gives its
+     window. The person presses Approve; macOS authenticates the device's owner (Touch ID or the login password), and
+     only then does the app run `approve <approvalId> --app-answer <digest>` with the challenge on stdin, which approves
+     only when the digest is the record's, re-fetching the draft again and voiding the record as above, recorded
+     `approvedVia: 'app'`. The CLI checks who called before it reads stdin. No tool, and no script in the window,
+     receives the challenge. Windows and Linux keep (b) at a TTY.)*
      (c) **Gmail UI**: the agent tells the user the draft is ready in Gmail Drafts and to send it from there.
    - **`never`:** prepare and execute refuse with `POLICY_NEVER` (exit 10). Tools may still be registered for
      other inboxes; registration is never the enforcement (§11).
    - Under `confirm`, **no argument or flag the agent can supply authorises a send**: only a record moved to
-     `approved` by (a) or (b). A user-installed `Elicitation` hook that answers the challenge defeats (a); that is
+     `approved` by (a) or (b) — (b) at a TTY or, on a Mac, in the attested app (DA18). A user-installed `Elicitation` hook that answers the challenge defeats (a); that is
      a deliberate local configuration (T2) and is documented, not designed around.
 3. **Execute** (`send` / `gmail_draft_send`), in this order:
    0. Under an effective `confirm`, channel (a) runs here, **inside `gmail_draft_send` and before step 1**: re-fetch
@@ -879,7 +888,7 @@ agent-gmail draft create|reply|forward|update|get|list|delete
 agent-gmail sendas list --inbox <a>
 agent-gmail send prepare <draftId> --inbox <a>
 agent-gmail send <draftId> --inbox <a> --approval <id> --expect-to … --expect-cc … --expect-bcc … --expect-subject …
-agent-gmail approve <approvalId>                    human, interactive terminal only
+agent-gmail approve <approvalId>                    human, interactive terminal only (on a Mac also the app's --app-show|--app-answer, DA18)
 agent-gmail mcp [--inbox <a>] [--read-only]         stdio MCP server
 agent-gmail mcp install --client claude-code|claude-desktop|codex|cursor|gemini|vscode|json [--name gmail] [--inbox <a>] [--launcher managed|npx]
 ```

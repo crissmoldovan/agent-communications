@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Button looks board</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+/* Prototype only. The owner, 2026-11-23: "The filled primary things are really annoying." Heads already lost theirs
+   (e178379e: + icons). This board shows the rest of the app's main buttons — empty pages, dialogs, approvals, Describe's
+   questions — in five looks; the one picked would apply everywhere at once. */
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 -apple-system,BlinkMacSystemFont,"Inter",system-ui,sans-serif}
+main{max-width:1240px;margin:0 auto;padding:20px 16px 48px}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:16px}
+.top h1{margin:0;font-size:18px}
+.sw{margin-left:auto;display:flex;gap:6px;flex:0 0 auto}
+.sw button{height:28px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--s1);color:var(--text);font:inherit}
+.sw button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
+.tag{font-size:11.5px;color:var(--accent);background:var(--accentSoft);padding:2px 8px;border-radius:99px}
+.look{background:var(--s1);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:14px}
+.look h2{margin:0 0 10px;font-size:14px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.row{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(270px,100%),1fr));gap:10px}
+.ex{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+.ex .cap{font-size:11.5px;color:var(--text3)}
+.ex h3{margin:0;font-size:14px;font-weight:600}
+.ex p{margin:0;color:var(--text2)}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.ex.center{align-items:center;text-align:center}
+.ex.center .btns{justify-content:center}
+.ex.end .btns{justify-content:flex-end}
+.field{height:30px;justify-content:flex-start;text-align:left;border:1px solid var(--line);border-radius:8px;background:var(--s1);display:flex;align-items:center;padding:0 10px;color:var(--text)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{height:26px;display:inline-flex;align-items:center;padding:0 10px;border:1px solid var(--line);border-radius:99px;background:var(--s1);font-size:12.5px}
+.chip.on{border-color:var(--accent);color:var(--accent)}
+.b{height:30px;display:inline-flex;align-items:center;gap:6px;padding:0 12px;border-radius:8px;font:500 12.5px/1 inherit;font-family:inherit;white-space:nowrap;cursor:pointer}
+.b.sec{border:1px solid var(--line);background:var(--s1);color:var(--text)}
+.b.gh{border:0;background:transparent;color:var(--text2)}
+/* The five looks of a main button */
+.l1 .b.pri{border:1px solid transparent;background:var(--accent);color:var(--accentText)}
+.l2 .b.pri{border:1px solid transparent;background:var(--accentSoft);color:var(--accent)}
+.l3 .b.pri{border:1px solid var(--accent);background:transparent;color:var(--accent)}
+.l4 .b.pri{border:1px solid var(--line);background:var(--s1);color:var(--text);font-weight:600}
+.l5 .b.pri{border:0;background:transparent;color:var(--accent);padding:0 6px}
+.l2 .b.pri:hover{background:color-mix(in srgb,var(--accent) 20%,transparent)}
+.l3 .b.pri:hover,.l5 .b.pri:hover{background:var(--accentSoft)}
+.l4 .b.pri:hover{background:var(--s2)}
+.ic{width:28px;height:28px;color:var(--text3)}
+</style>
+</head>
+<body>
+<main>
+  <div class="top"><h1>Main buttons</h1><span class="tag">pick one by its number</span>
+    <span class="sw"><button data-t="light">Light</button><button data-t="dark">Dark</button></span></div>
+  <div id="looks"></div>
+</main>
+<script>
+const looks = [
+  ['l1', '1. Filled', 'as now'],
+  ['l2', '2. Tinted', 'a soft wash of the accent'],
+  ['l3', '3. Outlined', 'the accent as a line'],
+  ['l4', '4. Plain', 'like every other button, a little bolder'],
+  ['l5', '5. Words only', 'accent words, no box'],
+];
+const wf = '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="8" height="8" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>';
+const examples = `
+  <div class="ex center"><span class="cap">An empty page</span>${wf}<h3>No workflows yet</h3>
+    <div class="btns"><button class="b pri">Discover from your messages…</button><button class="b sec">Describe it…</button><button class="b sec">Start from scratch</button></div></div>
+  <div class="ex end"><span class="cap">A dialog</span><h3>Name this workflow</h3><div class="field">invoices-to-linear</div>
+    <div class="btns"><button class="b gh">Cancel</button><button class="b pri">Save</button></div></div>
+  <div class="ex end"><span class="cap">An approval</span><h3>Switch on invoices-to-linear?</h3><p>It watches cue/gmail and makes a Linear issue in Finance.</p>
+    <div class="btns"><button class="b sec">Deny</button><button class="b pri">Approve</button></div></div>
+  <div class="ex end"><span class="cap">A question in Describe it</span><h3>Which team should get the issue?</h3>
+    <div class="chips"><span class="chip on">Finance</span><span class="chip">Ops</span><span class="chip">The one that fits</span></div>
+    <div class="btns"><button class="b pri">Send</button></div></div>`;
+document.getElementById('looks').innerHTML = looks.map(([cls, name, note]) =>
+  `<section class="look ${cls}"><h2>${name}<span class="tag">${note}</span></h2><div class="row">${examples}</div></section>`).join('');
+document.querySelectorAll('.sw button').forEach((b) => b.addEventListener('click', () => {
+  document.documentElement.dataset.theme = b.dataset.t;
+  document.querySelectorAll('.sw button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+}));
+</script>
+</body>
+</html>

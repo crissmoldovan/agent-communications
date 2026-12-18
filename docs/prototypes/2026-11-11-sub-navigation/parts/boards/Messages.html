@@ -1,0 +1,62 @@
+<div class="pg">
+  <div class="hd"><h1 class="h1">Messages</h1>%%INFO%%<span class="grow"></span><button type="button" class="btn" onClick="{{askPast}}">Ask about past messages…</button></div>
+  %%RAILMENU%%
+  <sc-if value="{{said}}"><p role="status" class="said">{{said}}</p></sc-if>
+  <div class="sub">
+    %%RAIL:Where messages came from%%
+    <div class="pane">
+      <div class="row wrap">
+        <input class="fsearch" type="search" placeholder="Search these messages: a name, an address, words in the subject (press Return)" aria-label="Search these messages" value="{{q}}" onChange="{{setQ}}">
+        <label class="row" style="gap:8px;cursor:pointer"><button type="button" class="tg {{threadsOn}}" role="switch" aria-checked="{{threads}}" aria-label="Group into threads" onClick="{{flipThreads}}"><span></span></button><span>Group into threads</span></label>
+      </div>
+      <div class="tabs" role="radiogroup" aria-label="Show">
+        <sc-for list="{{shows}}" as="t"><button type="button" class="tab {{t.cls}}" role="radio" aria-checked="{{t.on}}" onClick="{{t.pick}}">{{t.name}}<span class="tc">{{t.n}}</span></button></sc-for>
+      </div>
+      <sc-if value="{{filterWords}}"><div class="row"><span class="faint">{{filterWords}}</span><button type="button" class="btn q" style="height:24px" onClick="{{clearAll}}">Clear</button></div></sc-if>
+
+      <sc-if value="{{none}}"><div class="card"><span class="muted">{{noneWords}}</span></div></sc-if>
+
+      <sc-if value="{{threads}}">
+        <div class="list">
+          <sc-for list="{{threadRows}}" as="t">
+            <div class="thread">
+              <button type="button" class="th" aria-expanded="{{t.open}}" onClick="{{t.toggle}}">
+                <span class="tile {{t.tone}}" aria-hidden="true">{{t.ini}}</span>
+                <span class="who"><span class="nm">{{t.title}}</span><span class="faint">{{t.where}} · {{t.people}}</span></span>
+                <span class="cnts" title="Messages in this thread">{{t.n}}</span>
+                <span class="chip {{t.chipCls}}">{{t.chip}}</span>
+                <span class="faint" style="min-width:64px;text-align:right">{{t.at}}</span>
+                <span class="faint" aria-hidden="true">{{t.caret}}</span>
+              </button>
+              <sc-if value="{{t.open}}">
+                <sc-for list="{{t.msgs}}" as="m">
+                  <div class="tmsg" role="button" tabindex="0" onClick="{{m.open}}"><span class="tline"><span><span class="nm">{{m.from}}</span> <span class="faint">{{m.at}}</span></span><span class="clamp">{{m.text}}</span></span><span class="chip {{m.chipCls}}">{{m.chip}}</span></div>
+                </sc-for>
+              </sc-if>
+            </div>
+          </sc-for>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{flat}}">
+        <div class="list">
+          <sc-for list="{{flatRows}}" as="m">
+            <div class="rw" role="button" tabindex="0" onClick="{{m.open}}" style="cursor:pointer"><span class="tile {{m.tone}}" aria-hidden="true">{{m.ini}}</span><div class="who"><span><span class="nm">{{m.from}}</span> <span class="faint">· {{m.where}}</span></span><span class="clamp">{{m.text}}</span></div><div class="st"><span class="chip {{m.chipCls}}">{{m.chip}}</span></div><span class="faint" style="min-width:64px;text-align:right">{{m.at}}</span></div>
+          </sc-for>
+        </div>
+      </sc-if>
+      <p class="faint m0">{{threadNote}}</p>
+    </div>
+  </div>
+</div>
+<sc-if value="{{info}}">
+<div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="inf">
+  <div class="row"><h2 id="inf" class="h2 grow">Messages</h2><button type="button" class="btn q" onClick="{{closeInfo}}">Close</button></div>
+  <h3 class="h3">What this page is for</h3>
+  <p class="muted">Every message your workflows caught or an agent touched, in the workspace you chose, and what happened to each.</p>
+  <h3 class="h3">How to use it</h3>
+  <ol><li>On the left, pick where messages came from: a channel (Gmail, Slack) or one account.</li><li>Above the list, Show narrows it to what needs you, what an agent handled, and so on.</li><li>Group into threads puts the replies of one email thread or one Slack thread together. Open a thread to see each message; open a message to see its story.</li><li>Search finds a name, an address or words in the subject among these messages. To search what Search on this Mac kept, use Ask about past messages.</li></ol>
+  <h3 class="h3">Threads</h3>
+  <p class="muted">The event service keeps each message's own id today, not its thread's. Building this means it also keeps the thread's id, for messages from then on. Older messages show on their own, unless the app has already read their text.</p>
+</aside></div>
+</sc-if>

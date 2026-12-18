@@ -135,6 +135,25 @@ Each answer overrides the section it names. Every call takes the more cautious s
   bind.
 - **Unbind** (`lane unbind <lane>`) is a tightening. The app and the CLI apply it at once. Over MCP, a bound window may
   unbind only its own lane.
+- **Note, 2026-11-16 (screens rework §8: binding in the app).** The owner asked that nothing on a Mac be done in
+  Terminal. Binding stays the person's act and never an approval an agent asks for, and now has a second place:
+  - **On macOS, in the app.** Settings → Your agents → Sessions' approve card has Bind. Rust asks macOS for the
+    device's owner (Touch ID or the login password, desktop design DA18 part 2), with the words "bind the lane <lane> to
+    an agent session" built from the lane's checked name; only on its yes does it run `lane bind <lane> --window <id>`
+    (`lane_bind`, its own command and never a `cli` call), with the lane's name on stdin from that checked argument,
+    never in argv. The CLI takes it only when core's `desktopAppOrigin` finds the Agent Comms app started it (the
+    release, or the test build in its own test profile), and binds only when the name read equals the lane's.
+    *(Amended after the security review of phase 7b, M2: as first built the person typed the name in the window, which
+    proved nothing a script in it could not type; macOS's prompt is the proof now, and nothing is typed.)*
+  - **Still refused:** an agent's shell (its marker, before the app is asked about), the event service's MCP server, a
+    process the app did not start, and an app nothing attests (Windows, Linux), which is sent to the terminal. These are
+    the CLI's checks: the owner's `lane-bind` wire checks no origin and trusts the CLI, so a process that can read the
+    control token runs as the person and is outside the boundary (security review of phase 7b, M3). No tool
+    binds; `events_lane_whoami` still only tells a window its own id.
+  - **At a terminal** it is as above: an interactive terminal, the name typed there. Windows and Linux keep Bind in
+    Terminal until their builds are signed (desktop design DA8).
+  This replaces "The app never binds by itself" for a Mac: the app binds only as the person's act, once macOS has
+  confirmed the device's owner.
 
 ### B2. Letting a bound window read is part of the approved target (overrides §3.1 and §3.5)
 - **The `queue` target document gains `lane: { name }`.** Its canonical form and digest include it, so the rule

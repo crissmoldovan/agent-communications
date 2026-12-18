@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Move account — board</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+<style>
+/* Board kit (workspace + This Mac boards): list | detail, calm rows, plain sections, switches, menus, sheets. */
+.main{min-height:0}
+body{display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.app{flex:1;min-height:0}
+.lst{width:300px;flex:0 0 300px;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:auto}
+.lhd{display:flex;align-items:center;gap:8px;padding:16px 14px 10px;position:sticky;top:0;background:var(--bg);z-index:1}
+.lhd h1,.ph1{margin:0;font-size:17px;font-weight:600;white-space:nowrap}
+.lhd .end,.ph .end{margin-left:auto;display:flex;gap:6px;align-items:center}
+.ib{width:28px;height:28px;flex:0 0 28px;border-radius:8px;border:0;background:var(--s2);color:var(--text2);display:inline-flex;align-items:center;justify-content:center;padding:0;font-size:15px;line-height:1}
+.ib:hover{background:var(--s3);color:var(--text)}
+.btn{white-space:nowrap}
+.btn.dng{background:#DC2626;color:#fff}
+.btn.ghost{background:transparent;color:var(--text2)}
+.btn.ghost:hover{background:var(--s2);color:var(--text)}
+.btn.out-dng{background:transparent;border:1px solid rgba(220,38,38,.45);color:#E5484D}
+.r{display:flex;align-items:center;gap:10px;padding:8px 10px;margin:1px 6px;border-radius:8px;border:0;background:transparent;text-align:left;width:calc(100% - 12px);color:inherit}
+.r:hover{background:var(--s2)}
+.r[aria-current="true"]{background:var(--accentSoft)}
+.r .two{flex:1}
+.r .l1{display:flex;align-items:baseline;gap:8px;min-width:0}
+.r .l1 .a{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.r .l1 .w{font-size:12px;color:var(--text3);white-space:nowrap}
+.r .l2{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--text3)}
+.r .l2 .b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.r.special{border-bottom:1px solid var(--line);border-radius:8px 8px 0 0;margin-bottom:6px}
+.grpcap{font-size:11.5px;font-weight:500;color:var(--text3);padding:10px 16px 4px}
+.dw{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:var(--text2);font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:0 0 7px;background:var(--text3)}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:#E5484D}.dot.off{background:transparent;border:1.5px solid var(--text3)}
+.det{flex:1;min-width:0;padding:16px 24px 32px;display:flex;flex-direction:column;gap:16px;overflow:auto}
+.pg{flex:1;min-width:0;padding:16px 24px 32px;display:flex;flex-direction:column;gap:16px;overflow:auto}
+.pg.read{max-width:760px}
+.dh{display:flex;align-items:flex-start;gap:12px}
+.dh .tt{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.dh h2{margin:0;font-size:19px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.dh .acts{display:flex;gap:6px;align-items:center;flex:0 0 auto}
+.meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--text3);font-size:12.5px}
+.meta .sep{opacity:.6}
+.tabs{gap:4px}
+.tabs button{display:inline-flex;align-items:center;gap:6px}
+.tabs .td{width:6px;height:6px;border-radius:50%;background:var(--warn)}
+.sect{display:flex;flex-direction:column;gap:6px}
+.sect>h3{margin:0;font-size:13px;font-weight:600;color:var(--text)}
+.sect>h3 .end{float:right}
+.sh{display:flex;align-items:center;gap:8px}
+.sh h3{margin:0;font-size:13px;font-weight:600}
+.sh .end{margin-left:auto;display:flex;gap:6px}
+dl.facts{display:grid;grid-template-columns:minmax(120px,170px) minmax(0,1fr);gap:8px 16px;margin:0}
+dl.facts dt{color:var(--text3)}
+dl.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.lr{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line);min-width:0}
+.lr:first-of-type{border-top:0}
+.lr .two{flex:1}
+.lr .nm{flex:1;min-width:0}
+.lr .end{margin-left:auto;display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.rows{display:flex;flex-direction:column}
+.tg{width:34px;height:20px;border-radius:999px;border:0;background:var(--s3);position:relative;padding:0;flex:0 0 34px}
+.tg i{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .12s}
+.tg[aria-checked="true"]{background:var(--accent)}
+.tg[aria-checked="true"] i{left:17px}
+.menu{position:absolute;z-index:20;min-width:200px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:4px;display:flex;flex-direction:column}
+.menu button{border:0;background:transparent;text-align:left;padding:7px 10px;border-radius:7px}
+.menu button:hover{background:var(--s2)}
+.menu .dngt{color:#E5484D}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
+.anchor{position:relative}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;color:var(--text2);padding:40px 20px}
+.empty h2{margin:0;font-size:16px;color:var(--text);font-weight:600}
+.empty .ic{width:44px;height:44px;border-radius:12px;background:var(--s2);display:flex;align-items:center;justify-content:center;font-size:20px;color:var(--text3)}
+.seg2{display:inline-flex;background:var(--s2);border-radius:9px;padding:3px;gap:2px}
+.seg2 button{border:1px solid transparent;background:transparent;border-radius:7px;padding:4px 11px;color:var(--text2);font-weight:500}
+.seg2 button:not([aria-pressed="true"]){border-color:var(--line);background:var(--bg)}
+.seg2 button[aria-pressed="true"]{background:var(--accentSoft);color:var(--accent);border-color:var(--accent)}
+.drop{border:1.5px dashed var(--line);border-radius:12px;padding:14px;text-align:center;color:var(--text3)}
+.statesel{display:inline-flex;align-items:center;gap:6px;color:var(--text2)}
+.statesel select{font:inherit;color:var(--text);background:var(--s2);border:1px solid var(--line);border-radius:8px;padding:4px 8px;max-width:300px}
+.side{position:fixed;top:0;right:0;bottom:0;width:min(440px,100%);background:var(--s1);box-shadow:-10px 0 40px rgba(0,0,0,.3);z-index:11;display:flex;flex-direction:column}
+.side .sh2{padding:18px 20px 10px;display:flex;align-items:flex-start;gap:10px}
+.side .sh2 h2{margin:0;font-size:16px;font-weight:600;flex:1}
+.side .sb{padding:4px 20px;display:flex;flex-direction:column;gap:12px;flex:1;overflow:auto}
+.side .sf{padding:14px 20px;display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line)}
+.wscrim{position:fixed;inset:0;background:var(--scrim);z-index:10}
+.apcard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+.apcard .now{display:grid;grid-template-columns:52px minmax(0,1fr);gap:4px 10px}
+.apcard .now span:nth-child(odd){color:var(--text3)}
+details.exact summary{cursor:pointer;color:var(--text3);font-size:12.5px}
+details.exact pre{white-space:pre-wrap;font-size:11.5px;margin:6px 0 0;color:var(--text2)}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tl{display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);text-align:left}
+.tl:hover{border-color:var(--accent)}
+.tl[aria-checked="true"]{border-color:var(--accent);background:var(--accentSoft)}
+.tl .tile{flex:0 0 32px;width:32px;height:32px}
+.wait{display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--bg);border:1px solid var(--line)}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--s3);border-top-color:var(--accent);animation:sp 1s linear infinite;flex:0 0 16px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.ckl{display:flex;flex-direction:column;gap:6px}
+.ckl label{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.ckl input{accent-color:var(--accent)}
+.jr{max-height:calc(100vh - 96px)}
+.jr .q{overflow:auto}
+.lk{border:0;background:transparent;color:var(--accent);padding:0;font-size:12.5px}
+.pick{display:flex;flex-direction:column;gap:6px}
+.pick input{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg)}
+.bar2{height:6px;border-radius:3px;background:var(--s3);overflow:hidden;width:140px}
+.bar2 i{display:block;height:100%;background:var(--accent)}
+.tip{border-bottom:1px dotted var(--text3);cursor:help}
+a.lk{text-decoration:none;display:inline-block}
+/* S1 revised: the screen's own rail beside the main sidebar; at 1200 px a list part folds it into a menu. */
+#srail{overflow:auto;flex:0 0 210px}
+#srail .it{width:100%;min-width:0}
+#srail .it span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#srail .it[aria-current="page"]{background:var(--accentSoft);color:var(--accent);box-shadow:none}
+.st{width:7px;height:7px;border-radius:50%;flex:0 0 7px;margin-left:auto}
+.cnt{margin-left:auto;font-size:11.5px;color:var(--text3)}
+.cnt.warn{color:var(--warn);font-weight:600}
+.rhead{display:flex;align-items:center;gap:8px;padding:0 8px 4px;min-width:0}
+.rhead .mk{width:22px;height:22px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex:0 0 22px}
+.rhead b{font-size:15px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rcap{font-size:11.5px;font-weight:500;color:var(--text3);padding:0 9px 8px}
+.railmenu .rmb{height:28px;display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:15px;padding:0 10px;max-width:200px}
+.railmenu .rmb span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.railmenu .menu{left:0;top:34px;min-width:230px}
+.railmenu .menu .mh{font-size:11.5px;color:var(--text3);padding:6px 10px 4px}
+.railmenu .menu button{display:flex;align-items:center;gap:8px}
+.railmenu .menu button[aria-current="page"]{color:var(--accent)}
+.wideh1{display:none}
+@media (max-width:1439px){body.listpart #srail{display:none}}
+@media (min-width:1440px){body.listpart .railmenu{display:none}body.listpart .wideh1{display:block}}
+.pop{position:absolute;z-index:20;left:0;top:26px;width:300px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:10px 12px;font-weight:400;color:var(--text2);font-size:12.5px;line-height:1.5;white-space:normal}
+.pop b{color:var(--text)}
+.term{background:#0B0B0D;color:#D4D4D8;border-radius:10px;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.55;min-height:140px;max-height:220px;overflow:auto;border:1px solid rgba(255,255,255,.08);white-space:pre-wrap;word-break:break-all}
+.term .p{color:#8A90F8}.term .ok{color:#4ADE80}.term .dim{color:#8B8B94}
+.term .cur{display:inline-block;width:7px;height:13px;background:#D4D4D8;vertical-align:-2px;animation:bl 1s steps(1) infinite}
+@keyframes bl{50%{opacity:0}}
+.termbar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text3);margin-bottom:6px}
+.secret{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--bg)}
+.secret code{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
+
+.look{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.look button{display:flex;flex-direction:column;gap:8px;text-align:left;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--bg)}
+.look button[aria-checked="true"]{border-color:var(--accent);background:var(--accentSoft)}
+.msg{display:flex;gap:10px}
+.msg .av{width:28px;height:28px;border-radius:8px;background:var(--s3);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:11px;flex:0 0 28px}
+.msg .who{font-weight:600}
+.msg .apptag{font-size:10px;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--text3);margin-left:4px}
+.donebig{display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--okSoft);color:var(--ok);font-weight:500}
+.donebig span{color:var(--text2);font-weight:400}
+.wait{cursor:pointer}
+/* 17 Nov: a channel that isn't on this Mac yet, marked quietly on its tile; choosing it adds an install step. */
+.tl .two{flex:1}
+.tl .a .off{margin-left:auto;font-weight:400;font-size:11.5px;color:var(--text3);white-space:nowrap}
+
+/* This board: Move to… for an account already in a workspace. The sheet is the project move's (MoveProjectSheet): where
+   to, then what goes with it and what stops; the move itself is a change approved first (J2), as Move to… is today. */
+.tile.big{width:34px;height:34px;flex:0 0 34px}
+.side .x{border:0;background:transparent;color:var(--text3);font-size:18px;line-height:1;padding:0 2px}
+.side .sb h3{margin:6px 0 0;font-size:13px;font-weight:600}
+.lb{font-weight:500}
+.rg{display:flex;gap:8px;flex-wrap:wrap}
+.rg button{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:6px 12px 6px 6px;font-weight:500}
+.rg button[aria-checked="true"]{border-color:var(--accent);background:var(--accentSoft);color:var(--accent)}
+.rg .mk,.wsmk{width:22px;height:22px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;color:#fff;flex:0 0 22px}
+.nm2{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:12.5px}
+.nm2 .k{color:var(--text3)}
+.nm2 .ar{color:var(--text3)}
+.gl{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.gl li{display:flex;align-items:flex-start;gap:10px}
+.gl .two .a{white-space:normal}
+.chp{flex:0 0 auto;display:inline-flex;align-items:center;font-size:11.5px;line-height:18px;padding:0 8px;border-radius:999px;background:var(--s3);color:var(--text2);margin-top:1px;min-width:46px;justify-content:center}
+.chp.ok{background:var(--okSoft);color:var(--ok)}
+.chp.warn{background:var(--warnSoft);color:var(--warn)}
+.cant{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:10px;background:var(--warnSoft);color:var(--text)}
+.cant b{color:var(--warn);font-weight:600}
+.alert{margin:0;color:#E5484D}
+.apcard .now{grid-template-columns:78px minmax(0,1fr)}
+.apcard .now .ar{color:var(--text3)}
+/* The board's note holds the right corner, so the status line stands at the foot of the list's side. */
+.toast{position:fixed;left:248px;bottom:18px;background:var(--s1);box-shadow:0 10px 30px rgba(0,0,0,.25);border-radius:10px;padding:9px 14px;display:flex;align-items:center;gap:10px;z-index:8;max-width:min(560px,calc(100% - 264px))}
+.toast .ck{width:18px;height:18px;border-radius:50%;background:var(--okSoft);color:var(--ok);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex:0 0 18px}
+.facts .info{margin-left:6px;vertical-align:-4px}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// Prototype only: nothing here is built. Every name, address and workflow is made up (Acme Studio, Globex, Globex HQ).
+const $ = (s, r = document) => r.querySelector(s);
+const dw = (tone, word) => `<span class="dw"><i class="dot ${tone}"></i>${word}</span>`;
+const info = (t) => `<button class="info" title="${t}" aria-label="What is this?">i</button>`;
+const FP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4"/><path d="M14 13.12c0 2.38 0 6.38-1 8.88"/><path d="M17.29 21.02c.12-.6.43-2.3.5-3.02"/><path d="M2 12a10 10 0 0 1 18-6"/><path d="M2 16h.01"/><path d="M21.8 16c.2-2 .131-5.354 0-6"/><path d="M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2"/><path d="M8.65 22c.21-.66.45-1.32.57-2"/><path d="M9 6.8a6 6 0 0 1 9 5.2v2"/></svg>';
+
+const WS = {
+  acme: { label: 'Acme Studio', mark: 'A', tone: 'var(--ok)' },
+  globex: { label: 'Globex', mark: 'G', tone: 'var(--accent)' },
+  personal: { label: 'Personal', mark: 'P', tone: 'var(--text3)' },
+};
+const NAME_AFTER = { globex: 'globex/slack', personal: 'personal/slack' };
+/**
+ * What Move to… reads before it asks: the active workflows that watch this account. Every one stops, to be approved again
+ * in the new workspace (the owner, 28 Nov: no workflow keeps its approval across a move, WS23).
+ */
+const STOPS = [
+  ['bug-reports', 'It watches this account.'],
+  ['daily-digest', 'It watches this account.'],
+  ['globex-requests', 'It watches this account.'],
+  ['site-fixes', 'It watches this account.'],
+];
+const STOPPED = 'bug-reports, daily-digest, globex-requests and site-fixes stopped.';
+const NAME_TIP = 'A name’s first word is its workspace, so it changes. The old name tells agents the new one.';
+
+let S = null; // { where, open, menu, sheet: null | { to, at: 'pick' | 'confirm', macos, problem, flows } }
+
+function rail(word) {
+  const w = WS[word];
+  return `<div class="rhead"><span class="mk" style="background:${w.tone};color:#fff">${w.mark}</span><b>${w.label}</b>${info('This workspace’s settings')}</div><div class="rcap">Settings</div>
+  <a class="it" href="workspace-settings.html#setup" style="text-decoration:none"><span>Set up</span></a><a class="it" aria-current="page" href="workspace-settings.html" style="text-decoration:none"><span>Accounts</span></a><a class="it" href="workspace-settings.html#linear" style="text-decoration:none"><span>Linear</span></a><a class="it" href="workspace-settings.html#ai" style="text-decoration:none"><span>AI</span></a><a class="it" href="workspace-settings.html#profile" style="text-decoration:none"><span>Profile</span></a><a class="it" href="workspace-settings.html#subs" style="text-decoration:none"><span>Event subscribers</span></a>`;
+}
+/** The switcher and the settings rail say which workspace is shown. */
+function showWorkspace(word) {
+  const w = WS[word];
+  const sw = $('.sw');
+  if (sw) { sw.title = `${w.label} — switch workspace`; $('.mk', sw).textContent = w.mark; $('.mk', sw).style.background = w.tone; $('.nm', sw).textContent = w.label; }
+  const r = $('#srail');
+  if (r) r.innerHTML = rail(word);
+}
+
+const ACCOUNTS = {
+  acme: [
+    { key: 'gmail', t: 'G', a: 'ana@acme.example', b: 'Gmail' },
+    { key: 'acme-slack', t: 'S', a: 'Acme', b: 'Slack team' },
+    { key: 'globex-hq', t: 'S', a: 'Globex HQ', b: 'Slack team' },
+    { key: 'resend', t: 'R', a: 'hello@acme.example', b: 'Resend' },
+  ],
+  globex: [
+    { key: 'billing', t: 'G', a: 'billing@globex.example', b: 'Gmail' },
+    { key: 'globex-hq', t: 'S', a: 'Globex HQ', b: 'Slack team' },
+  ],
+};
+const PAGE = {
+  'globex-hq': { name: 'Globex HQ', app: 'Your own · A0GLOBX1' },
+  'acme-slack': { name: 'Acme', app: 'Acme’s Slack app · from its profile' },
+};
+
+function list() {
+  return `<section class="lst" aria-label="Accounts"><div class="lhd"><span class="anchor railmenu"><button class="btn sm rmb"><span>Accounts</span>▾</button></span><h1 class="wideh1">Accounts</h1>${info(`Every account in ${WS[S.where].label}`)}<span class="end"><button class="btn sm">+ Add</button></span></div>
+    ${ACCOUNTS[S.where].map((r) => `<button class="r" ${r.key === S.open ? 'aria-current="true"' : ''}><span class="tile">${r.t}</span><span class="two"><span class="l1"><span class="a">${r.a}</span></span><span class="l2"><span class="b">${r.b}</span>${dw('ok', 'Working')}</span></span></button>`).join('')}</section>`;
+}
+
+function page() {
+  const p = PAGE[S.open];
+  const name = S.open === 'acme-slack' ? 'acme/slack' : S.where === 'acme' ? 'acme/slack-2' : NAME_AFTER[S.where] || 'globex/slack';
+  const menu = S.menu ? `<div class="menu" role="menu" style="right:0;top:34px;min-width:220px">
+      <button>Sign in again</button><button>Open writing profile</button><button>Copy name for agents</button><button data-act="move">Move to…</button><hr><button class="dngt">Disconnect…</button></div>` : '';
+  return `<div class="det"><div class="dh"><span class="tile big">S</span><div class="tt"><h2>${p.name}</h2><div class="meta">Slack team<span class="sep">·</span>${dw('ok', 'Working')}</div></div>
+      <div class="acts"><button class="btn sm">Rename</button><span class="anchor"><button class="ib" data-menu="acc" aria-label="More for ${p.name}" title="More">⋯</button>${menu}</span></div></div>
+    <div class="tabs" role="tablist"><button role="tab" aria-selected="true">About</button><button role="tab" aria-selected="false">Agents</button><button role="tab" aria-selected="false">Taking</button><button role="tab" aria-selected="false">Look</button></div>
+    <dl class="facts">
+      <dt>Signed in as</dt><dd>Ana Lopez</dd>
+      <dt>Mode</dt><dd>Reads and posts</dd>
+      <dt>Name for agents</dt><dd class="mono">${name}</dd>
+      <dt>Slack app</dt><dd>${p.app}</dd>
+      <dt>Workspace</dt><dd>${WS[S.where].label}</dd>
+    </dl></div>`;
+}
+
+const chip = (tone, w) => `<span class="chp ${tone}">${w}</span>`;
+const item = (tone, w, a, b) => `<li>${chip(tone, w)}<span class="two"><span class="a">${a}</span><span class="b">${b}</span></span></li>`;
+
+function sheet() {
+  const m = S.sheet;
+  if (!m) return '';
+  const acc = PAGE[S.open].name;
+  const from = WS.acme.label;
+  const to = WS[m.to];
+  const others = ['globex', 'personal'];
+  const pick = `<div style="display:flex;flex-direction:column;gap:8px"><span class="lb" id="mt">Move it to</span><div class="rg" role="radiogroup" aria-labelledby="mt">${others.map((w) => `<button role="radio" aria-checked="${m.to === w}" data-to="${w}"><span class="mk" style="background:${WS[w].tone}">${WS[w].mark}</span>${WS[w].label}</button>`).join('')}</div></div>`;
+  let body = '', foot = '';
+  if (m.at === 'profile') {
+    body = `<div class="cant"><b>It signs in through Acme’s Slack app</b><span>So it stays in ${from}. Connect it again where you want it.</span></div>`;
+    foot = '<button class="btn pri" data-m="close">Close</button>';
+  } else if (m.at === 'today') {
+    body = `${pick}<p class="alert" role="alert">Nothing was moved: a mailbox or account stays in its workspace</p>`;
+    foot = `<button class="btn" data-m="close">Keep it in ${from}</button><button class="btn pri" disabled>Move it</button>`;
+  } else if (m.at === 'pick') {
+    const flows = m.flows;
+    const goes = [
+      item('ok', 'Goes', 'Its settings', 'What agents may do, Taking, Look'),
+      item('ok', 'Goes', 'Approved in advance', '2 replies'),
+      item('ok', 'Goes', 'Its sign-in', 'Nothing to sign in again'),
+      item('ok', 'Goes', 'Its messages', `In ${to.label}’s Messages and Search`),
+    ].join('');
+    const stops = flows === 'unread'
+      ? `<div class="cant"><b>What would stop could not be read, so nothing has changed.</b></div>`
+      : flows === 'none' ? `<p class="muted" style="margin:0">No workflow uses it, so nothing stops.</p>`
+      : `<ul class="gl" aria-label="These workflows stop">${STOPS.map(([n, l]) => item('warn', 'Stops', n, l)).join('')}</ul>`;
+    body = `${pick}
+      <div class="nm2"><span class="k">Name</span><span class="mono">acme/slack-2</span><span class="ar">→</span><span class="mono">${NAME_AFTER[m.to]}</span><span style="margin-left:auto">${info(NAME_TIP)}</span></div>
+      <h3>Goes with it ${info(`${to.label}’s workflows, projects and agents may use it. ${from}’s no longer may.`)}</h3><ul class="gl">${goes}</ul>
+      <h3>These workflows stop ${info(`A workflow is approved for its workspace. Each one that watches this account stops, and you approve it again in ${to.label}.`)}</h3>${stops}`;
+    const go = flows === 'some' ? `Move it, and stop ${STOPS.length} workflows` : 'Move it';
+    foot = `<button class="btn" data-m="close">Keep it in ${from}</button><button class="btn pri" data-m="next" ${flows === 'unread' ? 'disabled' : ''}>${go}</button>`;
+  } else if (m.at === 'confirm') {
+    const stopsLine = m.flows === 'some' ? `\n  stops ${STOPS.length} workflows that watch it, each to be approved again in ${to.label}: ${STOPS.map(([n]) => n).join(', ')}` : '';
+    body = `<div class="apcard"><b>Approve: move ${acc} to ${to.label}</b>
+      <div class="now"><span>Workspace</span><span>${from} <span class="ar">→</span> ${to.label}</span><span>Name</span><span class="mono">acme/slack-2 <span class="ar">→</span> ${NAME_AFTER[m.to]}</span>${m.flows === 'some' ? `<span>Stops</span><span>${STOPS.length} workflows</span>` : ''}</div>
+      <details class="exact"><summary>Exact change</summary><pre>Move acme/slack-2 to the workspace ${to.label} (${m.to})
+  its name for agents becomes ${NAME_AFTER[m.to]}: the old name, acme/slack-2, tells agents the new one
+  its sign-in and settings go with it: nothing is signed in again
+  ${to.label}'s workflows, projects and agents may use it from then on, and those of ${from} no longer may${stopsLine}</pre></details>
+      ${m.problem ? `<p class="alert" role="alert">${m.problem}</p>` : ''}
+      <div style="display:flex;gap:8px;justify-content:flex-end">${m.problem ? '<button class="btn pri" data-m="close">Close</button>' : '<button class="btn" data-m="back">Cancel</button><button class="btn pri" data-m="approve">Approve</button>'}</div></div>`;
+  }
+  const title = m.at === 'profile' ? `Move ${acc}?` : `Move ${acc} to another workspace?`;
+  const mac = m.macos ? `<div class="ts-mscrim"><div class="ts-mac" role="dialog" aria-modal="true" aria-label="macOS asks for you">
+      <span class="ic">AC<i>🔒</i></span><b>Agent Comms</b><span>Agent Comms is trying to move ${acc} to ${to.label}.</span><span class="s">Touch ID or enter your password to allow this.</span>
+      <button class="fp" data-m="touch" aria-label="Touch ID" title="On the board, click to pretend Touch ID matched">${FP}</button>
+      <button class="mb" data-m="touch">Use Password…</button><button class="mb" data-m="nomac">Cancel</button></div></div>` : '';
+  return `<div class="wscrim" data-m="close"></div><aside class="side" role="dialog" aria-modal="true" aria-label="${title}">
+    <div class="sh2"><h2>${title}</h2><button class="x" data-m="close" aria-label="Close">×</button></div>
+    <div class="sb">${body}</div>${foot ? `<div class="sf">${foot}</div>` : ''}</aside>${mac}`;
+}
+
+function draw() {
+  showWorkspace(S.where);
+  AU.main().innerHTML = list() + page() + sheet() + (S.toast ? `<div class="toast" role="status"><span class="ck">✓</span><span>${S.toast}</span></div>` : '');
+}
+
+function render(k) {
+  document.body.classList.add('listpart');
+  S = { where: 'acme', open: 'globex-hq', menu: false, sheet: null, toast: null };
+  const sheetAt = (at, more = {}) => { S.sheet = { to: 'globex', at, macos: false, problem: null, flows: 'some', ...more }; };
+  ({
+    page: () => {},
+    menu: () => { S.menu = true; },
+    sheet: () => sheetAt('pick'),
+    personal: () => sheetAt('pick', { to: 'personal' }),
+    confirm: () => sheetAt('confirm'),
+    macos: () => sheetAt('confirm', { macos: true }),
+    done: () => { S.where = 'globex'; S.toast = `Globex HQ is now in Globex. ${STOPPED}`; },
+    nothing: () => sheetAt('pick', { flows: 'none' }),
+    unread: () => sheetAt('pick', { flows: 'unread' }),
+    'refused-profile': () => { S.open = 'acme-slack'; sheetAt('profile'); },
+    'refused-gone': () => sheetAt('confirm', { problem: 'Nothing was moved: no workspace called “globex”' }),
+    'refused-today': () => sheetAt('today'),
+  })[k]?.();
+  draw();
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button,[data-m]');
+  if (!t) return;
+  const d = t.dataset;
+  if (d.menu === 'acc') { S.menu = !S.menu; draw(); return; }
+  if (d.act === 'move') {
+    S.menu = false;
+    S.sheet = S.open === 'acme-slack' ? { to: 'globex', at: 'profile' } : { to: 'globex', at: 'pick', flows: 'some' };
+    draw(); return;
+  }
+  if (d.to) { S.sheet.to = d.to; draw(); return; }
+  if (!d.m) { if (S.menu && !t.closest('.menu')) { S.menu = false; draw(); } return; }
+  const m = S.sheet;
+  if (d.m === 'close') S.sheet = null;
+  else if (d.m === 'next') m.at = 'confirm';
+  else if (d.m === 'back') m.at = 'pick';
+  else if (d.m === 'approve') m.macos = true;
+  else if (d.m === 'nomac') m.macos = false;
+  else if (d.m === 'touch') {
+    const word = m.to;
+    S.sheet = null; S.where = word; S.toast = m.flows === 'some' ? `Globex HQ is now in ${WS[word].label}. ${STOPPED}` : `Globex HQ is now in ${WS[word].label}.`;
+    AU.state = 'done';
+    if (word !== 'globex') ACCOUNTS[word] = [{ key: 'globex-hq', t: 'S', a: 'Globex HQ', b: 'Slack team' }];
+  }
+  draw();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { S.sheet = null; S.menu = false; draw(); } });
+
+AU.boot({
+  board: 'move-account',
+  title: 'Move an account to another workspace',
+  active: 'settings-ws',
+  rail: rail('acme'),
+  note: '<b>Move to… on an account already in a workspace.</b> Pick where; the sheet says what goes with it and which workflows stop, then you approve and macOS asks it’s you. Its name takes the new workspace’s word. Every workflow that watches it stops, to be approved again there (the owner, 28 Nov).',
+  states: [
+    ['page', '1 · Globex HQ, in Acme Studio'],
+    ['menu', '2 · ⋯ Move to…'],
+    ['sheet', '3 · Where to; what goes, what stops'],
+    ['confirm', '4 · Approve the move'],
+    ['macos', '5 · macOS asks it’s you'],
+    ['done', '6 · Moved: in Globex now'],
+    ['personal', 'Move to… · Personal picked'],
+    ['nothing', 'Move to… · no workflow uses it'],
+    ['unread', 'Refused · what stops couldn’t be read'],
+    ['refused-profile', 'Refused · signs in through Acme’s Slack app'],
+    ['refused-gone', 'Refused · Globex removed meanwhile'],
+    ['refused-today', 'Refused · an older core (WS3 before 28 Nov)'],
+  ],
+  render: (k) => render(k),
+});
+</script>
+</body>
+</html>

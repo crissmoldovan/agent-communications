@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Updates</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:inherit}a:hover{color:inherit}
+.t-light{--bg:#F7F7F8;--side:#EFEFF1;--s1:#FFFFFF;--s2:#F3F3F5;--s3:#E8E8EC;--text:#18181B;--text2:#52525B;--text3:#686871;--accent:#4C52D3;--accentSoft:rgba(76,82,211,.10);--accentText:#FFFFFF;--ok:#15803D;--okSoft:rgba(21,128,61,.09);--warn:#9A5806;--warnSoft:rgba(161,92,7,.10);--danger:#B93E0B;--dangerSoft:rgba(194,65,12,.09);--shadow:0 1px 2px rgba(0,0,0,.06);--ring:rgba(76,82,211,.45);--scrim:rgba(24,24,27,.32)}
+.t-dark{--bg:#0E0E10;--side:#121214;--s1:#18181B;--s2:#1F1F23;--s3:#28282D;--text:#EDEDF0;--text2:#A1A1AA;--text3:#8B8B94;--accent:#8A90F8;--accentSoft:rgba(138,144,248,.16);--accentText:#0E0E10;--ok:#4ADE80;--okSoft:rgba(74,222,128,.12);--warn:#F5B454;--warnSoft:rgba(245,180,84,.12);--danger:#F87171;--dangerSoft:rgba(248,113,113,.12);--shadow:0 1px 2px rgba(0,0,0,.4);--ring:rgba(138,144,248,.55);--scrim:rgba(0,0,0,.55)}
+.app{font-family:Inter,-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-size:13px;line-height:1.45;background:var(--bg);color:var(--text);display:flex;flex-wrap:wrap;min-height:900px;position:relative}
+.app button,.app input{font:inherit;color:inherit}
+.nav{flex:1 1 220px;max-width:232px;min-width:200px;background:var(--side);padding:14px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;position:relative}
+.brand{display:flex;align-items:center;gap:10px;padding:6px 8px 0}
+.mark{width:24px;height:24px;border-radius:7px;background:var(--accent);color:var(--accentText);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12px}
+.swr{position:relative}
+.sw{width:100%;box-sizing:border-box;height:40px;display:flex;align-items:center;gap:9px;padding:0 10px;border-radius:10px;border:0;background:var(--s1);box-shadow:var(--shadow);cursor:pointer;text-decoration:none;font-weight:500;text-align:left}
+.sw:hover{background:var(--s2)}
+.swm{position:absolute;top:46px;left:0;right:0;z-index:20;background:var(--s1);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;gap:1px}
+.wt{width:22px;height:22px;border-radius:6px;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none}
+.w-acme{background:var(--accent);color:var(--accentText)}
+.w-northwind{background:var(--ok);color:var(--accentText)}
+.w-per,.w-all,.w-add{background:var(--s3);color:var(--text2)}
+.tile.w-acme{background:var(--accent);color:var(--accentText)}
+.tile.w-northwind{background:var(--ok);color:var(--accentText)}
+.ng{display:flex;flex-direction:column;gap:1px}
+.ncap{font-size:11px;font-weight:500;color:var(--text3);padding:6px 10px 2px}
+.ni{height:30px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:8px;text-decoration:none;color:var(--text2)}
+.ni:hover{color:var(--text)}
+.ni.on{background:var(--s3);color:var(--text)}
+.new{margin-left:auto;font-size:10.5px;font-weight:600;color:var(--accent);background:var(--accentSoft);border-radius:6px;padding:1px 6px}
+.cnt{min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:var(--warnSoft);color:var(--warn);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.main{flex:999 1 560px;min-width:0;box-sizing:border-box;padding:14px 32px 48px}
+.proto{display:flex;justify-content:flex-end;margin-bottom:10px}
+.ptag{font-size:11.5px;font-weight:600;color:var(--warn);background:var(--warnSoft);border-radius:7px;padding:3px 8px;white-space:nowrap}
+.pg{display:flex;flex-direction:column;gap:18px}
+.col{max-width:880px;display:flex;flex-direction:column;gap:18px}
+.hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-0.015em}
+.h2{margin:0;font-size:15px;font-weight:600}
+.h3{margin:0;font-size:13px;font-weight:600}
+.grow{flex:1;min-width:0}
+.info{width:26px;height:26px;border-radius:13px;border:0;background:var(--s2);color:var(--text2);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.info:hover{background:var(--s3);color:var(--text)}
+.gh{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:0 4px 6px}
+.gt{margin:0;font-size:13px;font-weight:600}
+.list{background:var(--s1);border-radius:14px;padding:6px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:2px}
+.rw{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:9px 10px;border-radius:10px;position:relative}
+.rw:hover{background:var(--s2)}
+.tile{width:30px;height:30px;border-radius:9px;background:var(--s3);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:var(--text2);flex:none}
+.who{flex:1 1 210px;min-width:0;display:flex;flex-direction:column}
+.nm{font-weight:500}
+.st{flex:0 0 176px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.say{flex:3 1 260px;min-width:0;color:var(--text2)}
+.act{flex:none;min-width:196px;display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-left:auto}
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:7px;font-size:12px;font-weight:500;white-space:nowrap;text-decoration:none}
+.c-ok{background:var(--okSoft);color:var(--ok)}
+.c-warn{background:var(--warnSoft);color:var(--warn)}
+.c-bad{background:var(--dangerSoft);color:var(--danger)}
+.c-n{background:var(--s2);color:var(--text2)}
+.c-acc{background:var(--accentSoft);color:var(--accent)}
+.rw:hover .c-n{background:var(--s3)}
+.btn{height:30px;padding:0 12px;border-radius:8px;border:0;background:var(--s2);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none;white-space:nowrap;box-sizing:border-box;transition:background-color 160ms ease}
+.btn:hover{background:var(--s3)}
+.rw:hover .btn{background:var(--s3)}
+.rw .btn.p,.btn.p{background:var(--accent);color:var(--accentText)}
+.btn.p:hover{filter:brightness(1.08)}
+.btn.q,.rw:hover .btn.q{background:transparent}
+.btn.q:hover{background:var(--s2)}
+.btn.d{background:transparent;color:var(--danger)}
+.btn.d:hover{background:var(--dangerSoft)}
+.btn[disabled]{opacity:.55;cursor:not-allowed}
+.more{width:30px;height:30px;border:0;border-radius:8px;background:transparent;cursor:pointer;opacity:0;font-weight:600;color:var(--text2);flex:none}
+.more:hover{background:var(--s3)}
+.rw:hover .more,.more:focus-visible,.more[aria-expanded="true"]{opacity:1}
+@media (hover:none){.more{opacity:1}}
+.menu{position:absolute;right:10px;top:44px;z-index:5;background:var(--s1);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;min-width:230px}
+.mi{min-height:32px;width:100%;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 10px;border:0;background:transparent;border-radius:8px;text-decoration:none;cursor:pointer;text-align:left}
+.mi:hover{background:var(--s2)}
+.mi.cur{background:var(--s2);font-weight:500}
+.mi.dg{color:var(--danger)}
+.sep{height:1px;background:var(--s2);margin:4px 6px}
+.muted{color:var(--text2)}
+.faint{color:var(--text3);font-size:12px}
+.m0{margin:0}
+.row{display:flex;align-items:center;gap:10px}
+.wrap{flex-wrap:wrap}
+.lnk{color:var(--accent);font-weight:500;text-decoration:none}
+.lnk:hover{color:var(--accent);text-decoration:underline}
+.said{margin:0;padding:8px 12px;border-radius:10px;background:var(--accentSoft)}
+.note{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;border-radius:12px;background:var(--accentSoft)}
+.card{background:var(--s1);border-radius:14px;padding:16px 18px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
+.kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px 14px;margin:0}
+.kv dt{color:var(--text3)}
+.kv dd{margin:0;min-width:0}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.field{height:34px;flex:1 1 220px;min-width:0;box-sizing:border-box;border-radius:8px;border:0;background:var(--s2);padding:0 10px}
+.hide{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.paste{flex:1 1 100%;display:flex;gap:8px;flex-wrap:wrap;padding:4px 0 6px 42px;box-sizing:border-box}
+.opt{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:12px;background:var(--s2);border:2px solid transparent;cursor:pointer;text-align:left;box-sizing:border-box}
+.opt.sel{border-color:var(--accent);background:var(--accentSoft)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:10px}
+.ck{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;background:var(--s2);cursor:pointer}
+.ck input{accent-color:var(--accent);margin:0}
+.ck.off{cursor:not-allowed;color:var(--text3)}
+.checks{display:flex;flex-direction:column;gap:6px}
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:30}
+.sheet{position:absolute;top:0;right:0;bottom:0;width:420px;max-width:100%;background:var(--s1);box-shadow:0 12px 40px rgba(0,0,0,.18);padding:20px 22px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;overflow-y:auto}
+.sheet ol{margin:0;padding-left:18px;color:var(--text2);display:flex;flex-direction:column;gap:6px}
+.sheet p{margin:0}
+.dlgw{position:absolute;inset:0;display:flex;justify-content:center;align-items:flex-start;padding:64px 16px;box-sizing:border-box}
+.dialog{width:100%;max-width:520px;background:var(--s1);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.18);padding:22px 24px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px}
+.dt{margin:0;font-size:17px;font-weight:600}
+.drop{border:1.5px dashed var(--text3);border-radius:14px;padding:26px 18px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;background:var(--s1)}
+.drop.over{border-color:var(--accent);background:var(--accentSoft)}
+.fld{display:flex;flex-direction:column;gap:6px}
+.avc{flex:0 0 160px;min-width:0}
+.av{width:100%;box-sizing:border-box;min-height:30px;padding:4px 8px;border:0;border-radius:8px;background:var(--s2);display:flex;align-items:center;gap:6px;cursor:pointer;text-align:left;font-weight:500}
+.av:hover,.rw:hover .av{background:var(--s3)}
+.av.none,.rw:hover .av.none{background:var(--warnSoft);color:var(--warn)}
+.avw{flex:1 1 100%;padding:4px 0 6px 42px;box-sizing:border-box}
+.avp{background:var(--s2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.rw:hover .avp{background:var(--s3)}
+.avr{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.avr input{accent-color:var(--accent);margin:2px 0 0}
+.avl{display:flex;flex-direction:column;min-width:0}
+.avt{display:flex;flex-wrap:wrap;gap:6px;padding-left:22px}
+.avt .ck{background:var(--s1);padding:5px 10px}
+.chg{display:flex;gap:10px;align-items:flex-start}
+.chg .chip{flex:0 0 66px;box-sizing:border-box;justify-content:center}
+.warnn{background:var(--warnSoft)}
+.pl{height:30px;padding:0 12px;border-radius:15px;border:0;background:var(--s2);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.pl:hover{background:var(--s3)}
+.pl.on,.pl.on:hover{background:var(--accentSoft);color:var(--accent);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.pl[disabled],.pl[disabled]:hover{background:transparent;color:var(--text3);box-shadow:inset 0 0 0 1px var(--s3);cursor:not-allowed}
+.wd{font-weight:400;font-size:11.5px;color:var(--text3)}
+.tabs{display:inline-flex;flex-wrap:wrap;background:var(--s2);border-radius:10px;padding:3px;gap:2px;align-self:flex-start}
+.tab{height:30px;padding:0 12px;border-radius:8px;border:0;background:transparent;cursor:pointer;display:flex;align-items:center;gap:6px;font-weight:500;color:var(--text2);text-decoration:none}
+.tab:hover{color:var(--text)}
+.tab.on,.tab.on:hover{background:var(--s1);color:var(--text);box-shadow:var(--shadow)}
+.tc{font-size:11.5px;font-weight:500;color:var(--text3)}
+.dd{height:30px;border:0;border-radius:8px;background:var(--s2);padding:0 8px;font:inherit;color:inherit;max-width:100%}
+.ni .cnt{margin-left:auto}
+.today{font-size:11.5px;color:var(--text3);align-self:center;margin-right:8px}
+.app :focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:8px}
+@media (max-width:560px){.kv{grid-template-columns:minmax(0,1fr)}.act{min-width:0}.paste{padding-left:0}.st{flex-basis:auto}}
+</style>
+</helmet>
+<div class="app {{themeClass}}">
+
+<nav aria-label="Sections" class="nav">
+  <div class="brand"><span aria-hidden="true" class="mark">A</span><span style="font-weight: 600; font-size: 14px; letter-spacing: -0.01em">Agent Comms</span></div>
+  <div class="swr">
+    <button type="button" class="sw" aria-haspopup="menu" aria-expanded="{{swOpen}}" aria-label="Workspace: {{curName}}. Change workspace" onClick="{{toggleSw}}"><span class="wt {{curTone}}" aria-hidden="true">{{curIni}}</span><span class="grow">{{curName}}</span><span aria-hidden="true" class="faint">▾</span></button>
+    <sc-if value="{{swOpen}}" hint-placeholder-val="{{ true }}">
+      <div class="swm" role="menu" aria-label="Workspaces">
+        <sc-for list="{{wsList}}" as="w" hint-placeholder-count="4">
+          <button type="button" role="menuitem" class="mi {{w.cls}}" onClick="{{w.pick}}"><span class="wt {{w.tone}}" aria-hidden="true">{{w.ini}}</span><span class="grow">{{w.name}}</span><sc-if value="{{w.warn}}" hint-placeholder-val="{{ false }}"><span class="cnt">{{w.warn}}</span></sc-if></button>
+        </sc-for>
+        <div class="sep"></div>
+        <a class="mi" role="menuitem" href="WorkspaceAdd.dc.html"><span class="wt w-add" aria-hidden="true">+</span><span class="grow">Add workspace</span></a>
+      </div>
+    </sc-if>
+  </div>
+
+  <div class="ng"><a class="ni" href="Workspace.dc.html">Workspace<span class="new">new</span></a><a class="ni" href="Accounts.dc.html">Accounts</a></div>
+  <div class="ng"><div class="ncap">Today</div><a class="ni" href="Overview.dc.html">Overview</a><a class="ni" href="Queue.dc.html">Queue<sc-if value="{{navQ}}" hint-placeholder-val="{{ false }}"><span class="cnt">{{navQ}}</span></sc-if></a><a class="ni" href="SendPreflight.dc.html">Approvals</a></div>
+  <div class="ng"><div class="ncap">Conversations</div><a class="ni" href="Messages.dc.html">Messages</a><a class="ni" href="People.dc.html">People</a></div>
+  <div class="ng"><div class="ncap">Automations</div><a class="ni" href="Workflows.dc.html">Workflows</a><a class="ni" href="Judges.dc.html">Judges</a><a class="ni" href="Deliveries.dc.html">Deliveries</a></div>
+  <div class="ng"><div class="ncap">Agents</div><a class="ni" href="YourAgents.dc.html">Your agents</a><a class="ni" href="Projects.dc.html">Projects</a><a class="ni" href="Connections.dc.html">Tools for agents</a><a class="ni" href="Activity.dc.html">Activity</a></div>
+  <div class="ng"><div class="ncap">This Mac</div><a class="ni" href="AiAccounts.dc.html">AI accounts<span class="new">new</span></a><a class="ni on" href="Updates.dc.html" aria-current="page">Updates</a><a class="ni" href="Doctor.dc.html">Doctor</a><a class="ni" href="Settings.dc.html">Settings</a></div>
+</nav>
+
+<main class="main">
+<div class="proto"><span class="today">As the app today, for the whole Mac</span><span class="ptag">Prototype only, not built</span></div>
+<div class="pg">
+  <div class="hd"><h1 class="h1">Updates</h1><button type="button" class="info" aria-label="About this page" onClick="{{openInfo}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5"></path><path d="M12 7.6v.2"></path></svg></button><span class="grow"></span><button type="button" class="btn" onClick="{{checkNow}}">Check now</button></div>
+  <sc-if value="{{said}}" hint-placeholder-val="{{ false }}"><p role="status" class="said">{{said}}</p></sc-if>
+  <div class="card">
+    <div class="row wrap"><span class="chip c-ok">Up to date</span><span class="nm">Agent Comms 0.37.0</span><span class="grow"></span><span class="faint">Checked today at 08:30</span></div>
+  </div>
+  <section aria-label="Level">
+    <div class="gh"><h2 class="gt">How often it checks</h2></div>
+    <div class="row wrap" role="radiogroup" aria-label="How often it checks"><sc-for list="{{levels}}" as="l" hint-placeholder-count="3"><button type="button" role="radio" aria-checked="{{l.on}}" class="pl {{l.cls}}" onClick="{{l.pick}}">{{l.name}}</button></sc-for></div>
+  </section>
+  <section aria-label="Pause">
+    <div class="gh"><h2 class="gt">Pause update notices</h2><span class="faint">A security fix is never held.</span></div>
+    <div class="row wrap" role="radiogroup" aria-label="Pause update notices"><sc-for list="{{pauses}}" as="l" hint-placeholder-count="4"><button type="button" role="radio" aria-checked="{{l.on}}" class="pl {{l.cls}}" onClick="{{l.pick}}">{{l.name}}</button></sc-for></div>
+  </section>
+  <section aria-label="More">
+    <div class="list">
+      <div class="rw"><div class="who"><span class="nm">Background updates</span><span class="faint">The job that installs updates on its own</span></div><div class="st"><span class="chip {{jobCls}}">{{jobChip}}</span></div><div class="say">{{jobSay}}</div><div class="act"><button type="button" class="btn" onClick="{{jobRun}}">{{jobAct}}</button></div></div>
+      <div class="rw"><div class="who"><span class="nm">Roll back</span><span class="faint">0.36.0 ran here before</span></div><div class="say">Puts back the release this Mac ran before its last update.</div><div class="act"><button type="button" class="btn" onClick="{{askRollback}}">Roll back…</button></div></div>
+    </div>
+  </section>
+</div>
+
+<sc-if value="{{rolling}}" hint-placeholder-val="{{ false }}">
+  <div class="scrim"><div class="dlgw"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="rbk">
+    <h2 id="rbk" class="dt">Roll back to 0.36.0?</h2>
+    <p class="m0 muted">You see what changes first, and you approve it in Terminal.</p>
+    <div class="row wrap"><span class="grow"></span><button type="button" class="btn q" onClick="{{cancelRollback}}">Cancel</button><button type="button" class="btn p" onClick="{{doRollback}}">Approve in Terminal</button></div>
+  </section></div></div>
+</sc-if>
+
+</main>
+<sc-if value="{{info}}" hint-placeholder-val="{{ false }}">
+<div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="inf">
+  <div class="row"><h2 id="inf" class="h2 grow">Updates</h2><button type="button" class="btn q" onClick="{{closeInfo}}">Close</button></div>
+  <h3 class="h3">What this page is for</h3>
+  <p class="muted">Which version of Agent Comms is on this Mac, and how it keeps itself up to date.</p>
+  <h3 class="h3">How to use it</h3>
+  <ol><li>Choose how often it checks. Auto installs in the background once that is set up.</li><li>Pause holds update notices. A security fix is never held.</li><li>Roll back puts back the release this Mac ran before its last update.</li></ol>
+</aside></div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+constructor(props) { super(props); this.state = { curWs: this.startWs(null) }; this.state = Object.assign({ info: false, swOpen: false }, this.state, this.init(props || {})); }
+startWs(pin) { const want = (this.props && this.props.ws) || pin; if (want) { this.wsKeep(want); return want; } try { return window.localStorage.getItem('agentcomms-proto-ws') || 'acme'; } catch (e) { return 'acme'; } }
+wsKeep(id) { try { window.localStorage.setItem('agentcomms-proto-ws', id); } catch (e) { return; } }
+spaces() { return [{ id: 'acme', name: 'acme', ini: 'c', tone: 'w-acme' }, { id: 'northwind', name: 'northwind', ini: 'r', tone: 'w-northwind' }, { id: 'personal', name: 'Personal', ini: 'P', tone: 'w-per' }]; }
+wsMeta(id) { return this.spaces().find((w) => w.id === id) || { id: 'all', name: 'All workspaces', ini: '∗', tone: 'w-all' }; }
+isIn(ws) { return this.state.curWs === 'all' || this.state.curWs === ws; }
+goWs(id) { this.wsKeep(id); this.setState({ curWs: id, swOpen: false }); }
+shell() {
+const cur = this.wsMeta(this.state.curWs);
+const WARN = { all: 0, acme: 3, northwind: 1, personal: 1 };
+const OPEN = { all: 3, acme: 2, northwind: 1, personal: 0 };
+return { themeClass: (this.props.theme ?? 'light') === 'dark' ? 't-dark' : 't-light', info: this.state.info, openInfo: () => this.setState({ info: true }), closeInfo: () => this.setState({ info: false }),
+curName: cur.name, curIni: cur.ini, curTone: cur.tone, swOpen: !!this.state.swOpen, toggleSw: () => this.setState({ swOpen: !this.state.swOpen }), navQ: OPEN[this.state.curWs],
+wsList: [this.wsMeta('all')].concat(this.spaces()).map((w) => Object.assign({}, w, { warn: WARN[w.id], cls: w.id === cur.id ? 'cur' : '', pick: () => this.goWs(w.id) })) };
+}
+renderVals() { return Object.assign(this.shell(), this.vals()); }
+init() {
+return { said: '', level: 'daily', pause: '', job: true, rolling: false };
+}
+vals() {
+const s = this.state;
+const LV = [['auto', 'Auto'], ['daily', 'Every day'], ['fortnight', 'Every 14 days'], ['never', 'Never']];
+const PS = [['', 'Not paused'], ['1', '1 day'], ['7', '7 days'], ['14', '14 days']];
+return { said: s.said, checkNow: () => this.setState({ said: 'Checked just now. You have the newest release.' }),
+levels: LV.map((l) => ({ name: l[1], on: s.level === l[0], cls: s.level === l[0] ? 'on' : '', pick: () => this.setState({ level: l[0], said: l[0] === 'never' || l[0] === 'fortnight' ? 'Checking less often shows what changes first, and you approve it in Terminal.' : 'Saved.' }) })),
+pauses: PS.map((l) => ({ name: l[1], on: s.pause === l[0], cls: s.pause === l[0] ? 'on' : '', pick: () => this.setState({ pause: l[0], said: l[0] ? 'Notices are held for ' + l[1] + '.' : 'Notices show again.' }) })),
+jobCls: s.job ? 'c-ok' : 'c-n', jobChip: s.job ? 'Set up' : 'Not set up', jobSay: s.job ? 'It runs each morning at 10:35.' : 'Nothing installs updates on its own.', jobAct: s.job ? 'Remove' : 'Set up…', jobRun: () => this.setState({ job: !s.job, said: s.job ? 'Removed. Updates wait for you now.' : 'Set up, once you approve it in Terminal.' }),
+rolling: s.rolling, askRollback: () => this.setState({ rolling: true }), cancelRollback: () => this.setState({ rolling: false }), doRollback: () => this.setState({ rolling: false, said: 'Terminal would open here, where you type its code.' }) };
+}
+}
+</script>
+</body>
+</html>

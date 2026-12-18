@@ -104,6 +104,11 @@ runs it gets the same preview and an approval id, and runs it again with `--appr
 npx -y @agentcomms/gmail inbox add acme/gmail --start
 ```
 
+An account's first word is its **workspace**: `acme/gmail` belongs to the workspace `acme`, and a name with no word goes
+in `personal`. The app shows one workspace at a time, or all of them, and an account stays in its workspace until you
+move it: Move to… on its page, or `agentcomms workspace move`, which renames it to the new word and stops the workflows
+that watch it, to be approved again there. `agentcomms workspaces list` shows what you have.
+
 This prints a Google sign-in link and a `--finish` command, then returns. Open the link, choose the account, leave
 every box ticked, and run the `--finish` command it printed.
 
@@ -319,11 +324,25 @@ Weigh before sharing:
 
 The [Slack README](../packages/slack/README.md#an-organisations-agent-app) has the details.
 
+### Add a profile in the app
+
+Add workspace in the app takes your organisation's profile: choose the file from anywhere on this Mac, or drag it into
+the small drop area that opens for it. You see what it brings and its fingerprint, to compare with the one your organisation
+gave you, and you approve it there. Then each workspace's profile has a page of its own, which says whether the file
+still matches, and repairs what was changed here.
+
+Agent Comms keeps a private copy of the file, without its secret, in `profiles/` in its configuration folder, so nothing
+stops if you delete the original. With the file gone, an update reads the copy and reports what differs, and changes
+nothing until you say yes. `agentcomms org check <organisation>` says where a profile stands, and applies nothing.
+
+A profile joins the workspace of its word. If that word is already in use, its preview says so, and new mailboxes and Slack
+accounts there will sign in through the profile's apps. Accounts already there keep their own.
+
 ### When your organisation's profile changes
 
 Run `git pull` in the organisation's repository, then `agentcomms org update <organisation>`. It shows what changed
-and asks before applying it. A repair of what was approved before, a tighter update cap and
-`--for-other-addresses off` apply at once.
+and asks before applying it. With the file there, a repair of what was approved before and a tighter update cap apply at
+once, and `--for-other-addresses off` always does.
 
 From 0.21.0 a profile may carry an `extensions` section, where later releases add new fields. An entry your release
 does not know is either skipped, and named as `not applied here`, or, when the organisation marks it required,

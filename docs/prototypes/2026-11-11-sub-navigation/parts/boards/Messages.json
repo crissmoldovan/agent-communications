@@ -1,0 +1,1 @@
+{"title": "Messages, by thread and by account", "screen": "messages", "props": {"sec": {"editor": "enum", "options": ["all", "ch:Gmail", "ch:Slack", "acc:acme/gmail", "acc:acme/slack"], "default": "all"}, "threads": {"editor": "boolean", "default": true}}}

@@ -55,14 +55,15 @@ Each mailbox has one. `agent-gmail inbox list` shows it.
 | Policy | What it takes | When to use it |
 |---|---|---|
 | `chat` (default) | your yes in the conversation, within ten minutes of the prepare | an agent you are watching |
-| `confirm` | a code typed at a terminal, or into a form from a client you chose to trust with approval forms, within thirty minutes; once you approve, the agent has 24 hours to send it | an agent you are not watching — with the change policy `confirm` too (`agentcomms policy confirm`) |
+| `confirm` | a code typed at a terminal, the Agent Comms app on a Mac after Touch ID or your login password, or into a form from a client you chose to trust with approval forms, within thirty minutes; once you approve, the agent has 24 hours to send it | an agent you are not watching — with the change policy `confirm` too (`agentcomms policy confirm`) |
 | `never` | nothing sends; the draft waits in Gmail | mailboxes an agent should never speak for |
 
 Changing a policy to something weaker is a loosening, and a loosening is a change you approve: the command, or
 `gmail_inbox_policy` from chat, shows you exactly what would change and does nothing until the approval it returns
 is claimed. How that is approved is the mailbox's **change policy**. Under `chat`, the default, the agent claims it
 after your yes in the conversation, and nothing can check that you said it. Under `confirm` it cannot be claimed
-until you have typed the code at a terminal with the approve command the result gives.
+until you have typed the code at a terminal with the approve command the result gives, or, on a Mac, approved it in the
+Agent Comms app's Approvals with your Touch ID or login password.
 `agent-gmail inbox policy <alias> --change confirm` sets it, and moving it back to `chat` is itself approved at a
 terminal. Making a policy stricter needs nobody — `agent-gmail inbox policy <alias> --send confirm`, or the same
 change from chat.
@@ -87,6 +88,27 @@ across all of them. Where that ran out, or Gmail could not be asked, the preview
 The preview says why an address escalated using only what was recorded: the mailboxes it was seen in within the last
 seven days, when most recently, and whether it was ever in a header.
 
+### A send from another workspace
+
+When a session is working on a message of one workspace and prepares a send from an account of another, the preview says so
+first, and the send goes up to `confirm`, whatever the policy says short of `never`:
+
+> This session is working on a message in acme. This would send from northwind/gmail, in northwind.
+
+"Working on" means a message it took, was offered, or was handed by a workflow. A hand-off counts until the item is done or
+the take ends, and for 24 hours at most. When the session answers a message it holds, from that message's account, nothing
+changes, and neither does a send that matches. You at a terminal, or in the app, are no session. It takes your yes: the flag
+is `other-workspace`, an agent cannot claim it under `chat`, and Approvals in the app leads with that line.
+
+Three other lines say the same thing about what can't be known: that a record of what sessions are working on couldn't be read
+(`agentcomms doctor` names it), that Agent Comms can't tell which session this is while another workspace's message is out
+with one, or that it can't tell which workspace an account belongs to. A reply or a reaction with that record unreadable stays
+refused with `TAKE_UNREADABLE`, since it needs a take.
+
+A crossing that appears after the prepare refuses the send at the claim, and the session prepares it again, so the preview is
+always what you saw. A session you direct by hand, that has taken nothing and been handed nothing, meets none of this. For
+replies, each account's Taking messages has a switch that requires a take first.
+
 ## Two guards under all of it
 
 **One path.** Exactly one function calls Gmail's send endpoint. `test/send-path.test.mjs` fails the build if a
@@ -102,7 +124,7 @@ the request, not at review.
 |---|---|---|
 | waiting for a yes in the chat (route `chat`) | ten minutes from the prepare | expired |
 | waiting for you outside the chat (route `confirm`: the policy, or escalation) | thirty minutes from the prepare | expired |
-| approved by you at a terminal or in a form | 24 hours from your approval, to be used once | expired, unused |
+| approved by you at a terminal, in the app or in a form | 24 hours from your approval, to be used once | expired, unused |
 | a download's question of where to save | thirty minutes from when it was asked, answered or not | expired |
 
 Changes — a looser policy, a client added, a server registered — follow the same rule by their change policy: ten
@@ -171,6 +193,11 @@ agent-gmail send wait <approvalId>        # where one stands, now or once it cha
 agent-gmail send cancel <approvalId>      # void one
 agent-gmail approve <approvalId>          # approve at this terminal, under `confirm`: the command the result gives
 ```
+
+On a Mac the same approval can be given in the Agent Comms app: open it in Approvals, press Approve to read it again, and
+press Approve once more; macOS then asks for your Touch ID or your login password. The app approves only what it showed
+you, and only after macOS says it is you: it keeps the approval's code to itself and never shows it. Only the app itself
+can do this: an agent that runs `approve --app-show` or `--app-answer` is refused, as it is at a terminal.
 
 To approve, run the command the result gave you exactly as given: it names this installation's own Node and CLI
 file, with its folders pinned, so it works without anything on your PATH and approves the very approval the agent

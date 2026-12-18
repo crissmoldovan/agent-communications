@@ -93,7 +93,7 @@ adds enforcement, not freedom, and its contents, places and limits hold only on 
 | T7 | A standing approval outlives its purpose | drift | Expiry at most 30 days, 7 by default; revoke; `standing off`. Tightening the change policy, or `never`, ends them by epoch (S8). |
 | T8 | Edits, deletes, files, reaction removals or mail out of reach of the yes | irreversible harm | Not coverable (S1). |
 | T9 | The behaviour rules (spec 2) are bypassed | the boundary | `allowedAct` before the mint, and again at execute (S9). |
-| T10 | Records tampered with, or approved through a client's form | forged acts | The store's integrity rules; `standing` is approved only at a terminal; each use is a child approval (S8, S9). |
+| T10 | Records tampered with, or approved through a client's form | forged acts | The store's integrity rules; `standing` is approved only with its code, at a terminal or (from 0.37.0, DA18) by the attested app on a Mac once macOS has authenticated the device's owner; each use is a child approval (S8, S9). |
 | T11 | Fixed content read as more than it is | a false yes, a workflow started | `eyes` by default; standard emoji only; a warning for emoji that read as approval; no acknowledging buttons, selects or workflows (S3, S4). |
 | T12 | The acknowledged message is changed afterwards | a false record of what was agreed | The audit keeps its text's digest and `edited` state at the act (S10). |
 | T13 | Two uses race, or the clock is moved back | acts over the limits | The count is spent at mint, under the lock, never refunded; a clock behind the last act refuses (S9). |
@@ -251,6 +251,14 @@ like the person's own. **(lead's call)**
 - **Its `requiredPolicy` is `confirm`, and its claim needs `approvedVia` to be `'terminal'`, whatever the change
   policy.** So it always takes the code typed at a terminal (`approveChangeAtTerminal`): never a typed `yes`, never a
   client's form, never the `answered` shortcut.
+  - **Amended 2026-11-16 (desktop design DA18, screens rework §8, the owner's call 6; and after phase 7a's security
+    review, MED-1):** or `'app'` — approved in the Agent Comms app on a Mac, in a process the app itself started
+    (`desktopAppOrigin`), once macOS has authenticated the device's owner (Touch ID or the login password): `approve <id>
+    --app-show` reads its preview back from the record and issues its code, which the app keeps in Rust and never shows
+    its window; after macOS's yes, `--app-answer <digest>` takes that code on stdin. The store takes `app` for a standing
+    approval, its evidence holds it, and its use (`standing-use.ts`, the child's mint) accepts it. Still never a typed
+    `yes`, a client's form or the `answered` shortcut; refused to an agent's marker, inside an MCP server's process, and
+    where nothing attests the app, where the terminal stays.
 - **The record is a new kind, `standing`,** treated as `change` is where approval is decided (`approvals.ts` ~1394).
 - **An agent can prepare one over MCP.** The result says so and names the approve command. The preview then opens
   with "An agent proposed these contents and places. Check each one."

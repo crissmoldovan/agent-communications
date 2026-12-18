@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Projects — board</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+html,body{height:100%}
+body{display:flex;flex-direction:column;overflow:hidden}
+.app{flex:1;min-height:0}
+.nav{overflow:auto}
+.main{min-height:0}
+.top .seg button{padding:4px 8px;font-size:12.5px}
+.prof{white-space:pre-wrap;max-width:68ch}
+.hintedit{position:static}
+.ag-r .v{position:relative}
+textarea.ag-ta{width:100%;min-height:84px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg);font:inherit;color:inherit;resize:vertical}
+.fact{color:var(--text3);font-size:12.5px}
+.wsmk{width:18px;height:18px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;flex:0 0 18px}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+// Projects (board): a problem shows with its fix; a project is Overview · Routing; Add a project is a journey that asks
+// only what the folder doesn't already say. Prototype only; every name is made up.
+const ICON = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const MORE = ICON('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>');
+const FOLDER = ICON('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>');
+
+const STATES = [
+  ['ready', 'Ready'], ['moved', 'Moved'], ['notallowed', 'Not allowed'], ['routing', 'Routing'], ['editing', 'Editing'],
+  ['add', 'Add'], ['already', 'Already a project'], ['nofolder', 'No folder'], ['all', 'All workspaces'], ['empty', 'Empty'],
+];
+const params = new URLSearchParams(location.search);
+const STATE = params.get('s') || 'ready';
+const ALL = STATE === 'all';
+
+const PROJECTS = [
+  { id: 'acme-site', ws: 'acme', name: 'acme-site', where: 'GitHub acme/acme-site', row: 'acme/acme-site', when: '3 min', st: 'ok', word: 'Ready',
+    folders: [['~/work/acme-site', 'Checkout · worktrees start from main'], ['~/work/acme-site-wt/ac-acme-123', 'Worktree']],
+    working: [['ac-acme-123', 'Claude Code · Work', 'Working', 'ag-ok', '3 min'], ['main checkout', 'Claude Code · Work', 'Idle', 'ag-idle', '50 min']],
+    profile: 'The Acme site: its pages, its booking form and the spring campaign. Ana and David ask about it.', written: '24 Oct',
+    hints: { Senders: ['acme.example'], Slack: ['#acme-site', '#acme-launch'], People: ['David Example', 'Noor Hale'] } },
+  { id: 'billing-tool', ws: 'acme', name: 'billing-tool', where: 'GitHub acme/billing-tool', row: 'acme/billing-tool', when: '2 d', st: 'warn', word: 'Needs you',
+    problem: { h: 'Its folder moved', line: '~/code/billing-tool now leads to ~/archive/billing-tool.', acts: ['Use ~/archive/billing-tool', 'Remove this folder'] },
+    folders: [['~/code/billing-tool', 'Checkout · moved']], working: [], profile: '', hints: { Senders: [], Slack: [], People: [] } },
+  { id: 'quarterly', ws: 'acme', name: 'Quarterly client reporting for the north region pilot', where: 'A folder · kept by Agent Comms', row: 'Kept by Agent Comms', when: '5 d', st: 'ok', word: 'Ready',
+    folders: [['~/Agent Comms/Projects/quarterly-client-reporting', 'Folder']], working: [],
+    profile: 'Reports for the north region pilot: the quarterly decks and the figures behind them.', written: '11 Nov',
+    hints: { Senders: ['north.example'], Slack: ['#north-pilot'], People: ['Noor Hale', 'Mallory'] } },
+  { id: 'brand-site', ws: 'acme', name: 'brand-site', where: 'GitHub acme/brand-site', row: 'acme/brand-site', when: '', st: 'warn', word: 'Not allowed',
+    problem: { h: 'Sessions can’t work in its folder', line: '~/elsewhere/brand-site isn’t among the folders Claude Stream allows.', acts: ['Allow in Claude Stream…', 'Choose another folder…'] },
+    folders: [['~/elsewhere/brand-site', 'Checkout · worktrees start from main']], working: [], profile: 'Marketing site.', written: '16 Oct',
+    hints: { Senders: ['brand.example'], Slack: [], People: [] } },
+  { id: 'recipes', ws: 'north', name: 'recipes', where: 'A folder', row: '~/work/recipes', when: '1 d', st: 'ok', word: 'Ready',
+    folders: [['~/work/recipes', 'Folder']], working: [], profile: '', hints: { Senders: [], Slack: [], People: [] } },
+];
+const WS = { acme: ['Acme Studio', 'A', 'var(--ok)'], north: ['Northwind', 'N', '#3B82F6'] };
+
+const S = {
+  open: { ready: 'acme-site', moved: 'billing-tool', notallowed: 'brand-site', routing: 'acme-site', editing: 'acme-site' }[STATE] || 'acme-site',
+  tab: ['routing', 'editing'].includes(STATE) ? 'routing' : 'overview',
+  editing: STATE === 'editing', picker: STATE === 'editing', menu: false, toast: null,
+  add: null,
+};
+if (STATE === 'add') S.add = { ws: 'acme', step: 'own' };
+if (STATE === 'already') S.add = { ws: 'acme', step: 'already' };
+if (STATE === 'nofolder') S.add = { ws: 'acme', step: 'name', own: false, name: 'Quarterly reporting' };
+if (STATE === 'all') S.add = { ws: null, step: 'ws' };
+if (STATE === 'add' && params.get('step') === 'name') Object.assign(S.add, { step: 'name', own: true, folder: 'inventory', name: 'inventory' });
+
+frame({
+  board: 'projects', title: 'Projects', active: 'projects',
+  ws: ALL ? { name: 'All workspaces', mark: '∗', tone: 'all' } : undefined,
+  extra: `<span class="seg" role="group" aria-label="State">${STATES.map(([k, n]) => `<button data-state="${k}" aria-pressed="${k === STATE}">${n}</button>`).join('')}</span>`,
+  note: '<b>Projects</b>: a problem shows first, with its fix (L5 card). A project is <b>Overview · Routing</b> (L3); hints are picked by name, never typed ids (W1). <b>Add a project</b> is a journey that reads the folder and asks only the rest (J1).',
+});
+
+// ── The list ───────────────────────────────────────────────────────────────────────────────────────────────────
+function row(p) {
+  return `<button class="row" data-open="${p.id}" ${p.id === S.open && STATE !== 'empty' ? 'aria-current="true"' : ''}>
+    <span class="two" style="flex:1"><span class="a" style="display:flex;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis" title="${p.name}">${p.name}</span>${p.when ? `<span class="muted" style="margin-left:auto;font-weight:400;font-size:12px">${p.when}</span>` : ''}</span>
+    <span class="b" style="display:flex;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis;min-width:0">${p.row}</span>${p.st === 'warn' ? `<span class="ag-word" style="margin-left:auto"><span class="ag-st ag-warn"></span>${p.word}</span>` : ''}</span></span></button>`;
+}
+function list() {
+  const shown = PROJECTS.filter((p) => ALL || p.ws === 'acme');
+  const body = ALL
+    ? Object.keys(WS).map((w) => `<div class="ag-gh" style="display:flex;align-items:center;gap:6px"><span class="wsmk" style="background:${WS[w][2]}">${WS[w][1]}</span>${WS[w][0]}</div>${shown.filter((p) => p.ws === w).map(row).join('')}`).join('')
+    : shown.map(row).join('');
+  return `<section class="ag-lcol" aria-label="Projects"><div class="ag-lh"><div class="t"><h1>Projects</h1><button class="info" title="What this page is for">i</button><span class="end"><button class="btn sm pri" data-addopen="1">+ Add</button></span></div></div>
+    <div class="ag-scroll">${body}</div></section>`;
+}
+
+// ── One project ────────────────────────────────────────────────────────────────────────────────────────────────
+function overview(p) {
+  const prob = p.problem ? `<div class="ag-qcard"><div class="h"><span class="ag-st ag-warn"></span>${p.problem.h}</div><div>${p.problem.line}</div>
+      <div class="acts"><button class="btn sm pri">${p.problem.acts[0]}</button><button class="btn sm">${p.problem.acts[1]}</button></div></div>` : '';
+  const folders = p.folders.map(([f, k]) => `<div class="ag-r"><span class="v">${f}<span class="sub">${k}</span></span></div>`).join('');
+  const working = p.working.length
+    ? p.working.map(([n, sub, w, tone, when]) => `<div class="ag-r go" title="Opens this session in Activity"><span class="v">${n}<span class="sub">${sub}</span></span><span class="end"><span class="ag-word"><span class="ag-st ${tone}"></span>${w}</span> · ${when} ›</span></div>`).join('')
+    : '<div class="ag-r"><span class="v muted">No session in the last day</span></div>';
+  return `${prob}
+    <section class="ag-sec"><div class="ag-sh">Folders<span class="end"><button class="ag-link">+ Add a folder…</button></span></div>${folders}</section>
+    <section class="ag-sec"><div class="ag-sh">Working now</div>${working}</section>`;
+}
+function hintRow(k, vals, edit) {
+  if (!edit) return `<div class="ag-r"><span class="k">${k}</span><span class="v">${vals.length ? vals.join(', ') : '<span class="muted">None</span>'}</span></div>`;
+  return `<div class="ag-r"><span class="k">${k}</span><span class="v"><span class="ag-toks">${vals.map((v) => `<span class="ag-tok">${v}<button aria-label="Remove ${v}">×</button></span>`).join('')}
+    <span class="hintedit"><button class="ag-link" data-picker="${k}">+ Add</button>${S.picker && k === 'Slack' ? picker() : ''}</span></span></span></div>`;
+}
+function picker() {
+  const opts = [['#acme-site', 'Acme · 14 people', true], ['#acme-launch', 'Acme · 9 people', true], ['#acme-random', 'Acme · 31 people', false], ['#acme-clients', 'Acme · 6 people', false], ['#acme-northwind', 'Northwind · 5 people', false]];
+  return `<div class="ag-pop" style="left:0;top:calc(100% + 4px)" role="listbox" aria-label="Slack conversations"><input value="acme" aria-label="Search conversations">
+    ${opts.map(([n, b, on]) => `<button class="o" role="option" aria-selected="${on}"><span style="width:14px;color:var(--accent)">${on ? '✓' : ''}</span>${n}<span class="b">${b}</span></button>`).join('')}</div>`;
+}
+function routing(p) {
+  const e = S.editing;
+  return `<section class="ag-sec"><div class="ag-sh">What it is<span class="end"><button class="ag-link">Edit</button></span></div>
+      <div class="ag-r"><span class="v">${p.profile ? `<span class="prof">${p.profile}</span><span class="sub">Written by you, ${p.written}</span>` : '<span class="muted">Nothing yet</span>'}</span></div></section>
+    <section class="ag-sec"><div class="ag-sh">Goes straight here<span class="end">${e ? '<button class="btn sm">Cancel</button><button class="btn sm pri">Save</button>' : '<button class="ag-link" data-edit="1">Edit</button>'}</span></div>
+      ${Object.entries(p.hints).map(([k, v]) => hintRow(k, v, e)).join('')}</section>`;
+}
+function detail() {
+  const p = PROJECTS.find((x) => x.id === S.open);
+  return `<div class="ag-detail">
+    <div class="ag-dh"><div class="r1"><h1>${p.name}</h1><span class="acts"><button class="ag-ib" data-menu="1" aria-label="More for ${p.name}">${MORE}</button>
+      ${S.menu ? '<div class="ag-menu"><button>Move to another workspace…</button><hr><button class="bad">Remove…</button></div>' : ''}</span></div>
+      <div class="ag-meta">${p.where} · <span class="ag-word"><span class="st ${p.st === 'ok' ? 'ag-ok' : 'ag-warn'}"></span>${p.word}</span></div></div>
+    <div class="tabs" role="tablist"><button role="tab" data-tab="overview" aria-selected="${S.tab === 'overview'}">Overview</button><button role="tab" data-tab="routing" aria-selected="${S.tab === 'routing'}">Routing</button></div>
+    ${S.tab === 'overview' ? overview(p) : routing(p)}</div>`;
+}
+
+// ── Add a project (J1) ─────────────────────────────────────────────────────────────────────────────────────────
+function opt(v, a, b, tagHtml = '', checked = false, icon = '') {
+  return `<button class="opt" role="radio" aria-checked="${checked}" data-a="${v}">${icon || '<span class="rad"></span>'}<span class="two"><span class="a">${a}</span><span class="b">${b}</span></span>${tagHtml}</button>`;
+}
+function addDialog() {
+  const a = S.add;
+  const steps = ALL ? ['ws', 'own', 'name'] : ['own', 'name'];
+  const at = a.step === 'already' ? steps.indexOf('name') : steps.indexOf(a.step);
+  const n = at + 1;
+  const done = [];
+  if (ALL && a.ws) done.push([`${WS[a.ws][0]}`, 'ws']);
+  if (a.step === 'name' || a.step === 'already') done.push([a.own === false ? 'Without a folder' : a.step === 'already' ? '~/archive/billing-tool · GitHub acme/billing-tool' : '~/code/inventory · GitHub acme/inventory · main', 'own']);
+  let q;
+  let foot;
+  if (a.step === 'ws') {
+    q = `<h3>Which workspace is it in?</h3><div class="opts" role="radiogroup">${Object.entries(WS).map(([k, [nm, mk, c]]) => opt(`ws:${k}`, nm, k === 'acme' ? '4 projects' : '1 project', '', a.ws === k, `<span class="wsmk" style="background:${c}">${mk}</span>`)).join('')}</div>`;
+    foot = `<button class="btn" data-j="close">Cancel</button><button class="btn pri" data-j="next" ${a.ws ? '' : 'disabled style="opacity:.5"'}>Continue</button>`;
+  } else if (a.step === 'own') {
+    q = `<h3>Does it have its own folder?</h3><div class="opts">${opt('choose', 'Choose its folder…', 'A checkout of a GitHub repository, or any folder', '', false, `<span class="ag-ib" style="border:0;background:var(--s2)">${FOLDER}</span>`)}
+      ${opt('none', 'Start without a folder', 'Agent Comms keeps one for it', '', false, '<span class="ag-ib" style="border:0;background:var(--s2)">＋</span>')}</div>`;
+    foot = `<button class="btn" data-j="close">Cancel</button>`;
+  } else if (a.step === 'already') {
+    q = `<h3>That’s billing-tool’s repository</h3><div class="opts" role="radiogroup">
+      ${opt('fix', 'Add this folder to billing-tool', 'In place of ~/code/billing-tool, which moved', '<span class="tag ok">Fixes Needs you</span>', a.pick !== 'openit')}
+      ${opt('openit', 'Open billing-tool', 'Add nothing', '', a.pick === 'openit')}</div>`;
+    foot = `<button class="btn" data-j="back">Back</button><button class="btn pri" data-j="fix">${a.pick === 'openit' ? 'Open it' : 'Add the folder'}</button>`;
+  } else {
+    const slug = (a.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    q = `<h3>What should it be called?</h3><div class="field"><label for="pn">Name</label><input id="pn" value="${a.name}" autocomplete="off">
+      ${a.own === false ? `<span class="fact">Its folder: ~/Agent Comms/Projects/${slug}</span>` : ''}</div>`;
+    foot = `<button class="btn" data-j="back">Back</button><button class="btn pri" data-j="finish">Add the project</button>`;
+  }
+  const title = ALL ? 'Add a project' : `Add a project to ${WS[a.ws || 'acme'][0]}`;
+  return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true" aria-labelledby="at">
+    <div class="jh"><h2 id="at">${title}</h2><button class="x" data-j="close" aria-label="Close">×</button></div>
+    <div class="prog" aria-hidden="true">${steps.map((_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div><div class="stepn">Step ${n} of ${steps.length}</div>
+    ${done.length ? `<div class="done">${done.map(([t, k]) => `<div><span class="ck">✓</span>${t}<button data-j="change:${k}">Change</button></div>`).join('')}</div>` : ''}
+    <div class="q">${q}</div><div class="jf">${foot}</div></div></div>`;
+}
+
+function emptyPage() {
+  return `<div class="ag-pane"><div class="ph"><h1>Projects</h1><button class="info" title="What this page is for">i</button></div>
+    <div class="ag-empty"><span class="ic">${FOLDER}</span><h2>No projects yet</h2><div class="acts"><button class="btn pri" data-addopen="1">Add a project…</button></div></div></div>`;
+}
+
+function render() {
+  const main = document.getElementById('main');
+  main.innerHTML = (STATE === 'empty' && !S.added ? emptyPage() : list() + detail())
+    + (S.add ? addDialog() : '') + (S.toast ? `<div class="ag-toast"><span class="ag-st ag-ok"></span>${S.toast}</div>` : '');
+  const pn = document.getElementById('pn');
+  if (pn) pn.oninput = (e) => { S.add.name = e.target.value; const pos = e.target.selectionStart; render(); const el = document.getElementById('pn'); el.focus(); el.setSelectionRange(pos, pos); };
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button,.ag-r.go'); if (!t) return;
+  const d = t.dataset;
+  if (d.state) { location.search = `?s=${d.state}`; return; }
+  if (d.open) { S.open = d.open; S.menu = false; S.editing = false; S.picker = false; const p = PROJECTS.find((x) => x.id === d.open); if (p.st === 'warn') S.tab = 'overview'; render(); return; }
+  if (d.tab) { S.tab = d.tab; S.editing = false; S.picker = false; render(); return; }
+  if (d.menu) { S.menu = !S.menu; render(); return; }
+  if (d.edit) { S.editing = true; render(); return; }
+  if (d.picker) { S.picker = d.picker === 'Slack' ? !S.picker : false; render(); return; }
+  if (d.addopen) { S.add = ALL ? { ws: null, step: 'ws' } : { ws: 'acme', step: 'own' }; render(); return; }
+  if (d.a) {
+    const a = S.add;
+    if (d.a.startsWith('ws:')) a.ws = d.a.slice(3);
+    if (d.a === 'choose') Object.assign(a, { step: 'name', own: true, name: 'inventory' });
+    if (d.a === 'none') Object.assign(a, { step: 'name', own: false, name: '' });
+    if (d.a === 'fix' || d.a === 'openit') a.pick = d.a;
+    render(); return;
+  }
+  const j = d.j; if (!j) return;
+  const a = S.add;
+  if (j === 'close') S.add = null;
+  if (j === 'next' && a.step === 'ws') a.step = 'own';
+  if (j === 'back' || j === 'change:own') a.step = 'own';
+  if (j === 'change:ws') a.step = 'ws';
+  if (j === 'fix') { S.add = null; S.open = 'billing-tool'; S.tab = 'overview'; if (a.pick !== 'openit') { const p = PROJECTS.find((x) => x.id === 'billing-tool'); delete p.problem; p.st = 'ok'; p.word = 'Ready'; p.folders = [['~/archive/billing-tool', 'Checkout · worktrees start from main']]; S.toast = 'billing-tool now uses ~/archive/billing-tool.'; } }
+  if (j === 'finish') {
+    const name = a.name || 'Quarterly reporting';
+    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    PROJECTS.unshift({ id, ws: a.ws || 'acme', name, where: a.own === false ? 'A folder · kept by Agent Comms' : 'GitHub acme/inventory', row: a.own === false ? 'Kept by Agent Comms' : 'acme/inventory', when: '', st: 'ok', word: 'Ready',
+      folders: [[a.own === false ? `~/Agent Comms/Projects/${id}` : '~/code/inventory', a.own === false ? 'Folder' : 'Checkout · worktrees start from main']], working: [], profile: '', hints: { Senders: [], Slack: [], People: [] } });
+    S.open = id; S.tab = 'overview'; S.add = null; S.added = true; S.toast = `Added ${name}.`;
+  }
+  if (S.toast) setTimeout(() => { S.toast = null; render(); }, 3000);
+  render();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { S.add = null; S.picker = false; S.menu = false; render(); } });
+render();
+</script>
+</body>
+</html>

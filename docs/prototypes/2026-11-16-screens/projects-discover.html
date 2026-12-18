@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Projects · Discover — board</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+html,body{height:100%}
+body{display:flex;flex-direction:column;overflow:hidden}
+.app{flex:1;min-height:0}
+.nav{overflow:auto}
+.main{min-height:0}
+.statesel{display:inline-flex;align-items:center;gap:6px;color:var(--text2)}
+.statesel select{font:inherit;color:var(--text);background:var(--s2);border:1px solid var(--line);border-radius:8px;padding:4px 8px;max-width:300px}
+.wsmk{width:18px;height:18px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;flex:0 0 18px}
+.ico{display:inline-flex}
+.ico svg{width:15px;height:15px}
+/* The list's head: Projects · ⓘ · + Add, and Discover projects… on its own row, pressed while Discover is open. */
+.disc{align-self:flex-start;display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--s1);color:var(--text);font-size:12.5px;font-weight:500}
+.disc:hover{background:var(--s2)}
+.disc svg{width:15px;height:15px;color:var(--text3)}
+.disc[aria-pressed="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+.disc[aria-pressed="true"] svg{color:var(--accent)}
+.row .new{font-size:11px;padding:0 7px;border-radius:999px;background:var(--accentSoft);color:var(--accent);font-weight:500;line-height:16px}
+/* Discover: its own pane beside the list. The header stays; the banner or the selection bar sticks over the rows. */
+.dv{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.dv-h{padding:16px 24px 8px;display:flex;align-items:center;gap:8px;position:relative}
+.dv-h h1{margin:0;font-size:20px;font-weight:600}
+.dv-h .x{margin-left:auto;width:28px;height:28px;border:0;border-radius:8px;background:transparent;color:var(--text3);font-size:18px;line-height:1}
+.dv-h .x:hover{background:var(--s2);color:var(--text)}
+.dv-s{flex:1;min-height:0;overflow:auto;padding:0 24px 32px;display:flex;flex-direction:column}
+.dv-s .ag-empty{padding-bottom:120px}
+.stk{position:sticky;top:0;z-index:4;background:var(--bg);padding:4px 0 10px}
+.bn,.sb{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;background:var(--s1);border:1px solid var(--line);box-shadow:var(--shadow);min-width:0}
+.bn .ttl{font-weight:600;white-space:nowrap}
+.chipx{font-size:12px;padding:2px 9px;border-radius:999px;background:var(--accentSoft);color:var(--accent);white-space:nowrap;font-variant-numeric:tabular-nums}
+.chipx.q{background:var(--s2);color:var(--text2)}
+.bar{flex:1;min-width:60px;height:6px;border-radius:3px;background:var(--s3);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:3px;transition:width .25s}
+.spin{width:16px;height:16px;flex:0 0 16px;border-radius:50%;border:2px solid var(--s3);border-top-color:var(--accent);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none;border-color:var(--accent);border-right-color:var(--s3)}.bar i{transition:none}}
+.sb label{display:inline-flex;align-items:center;gap:8px;font-weight:500;white-space:nowrap}
+.sb .cnt{color:var(--text3);font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sb .end{margin-left:auto;display:flex;align-items:center;gap:8px}
+.btn[disabled]{opacity:.45;cursor:default}
+input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--accent);flex:0 0 15px}
+/* One suggestion: tick · name (editable) · workspace; its folder; the evidence, which opens what it touched. */
+.sg{display:grid;grid-template-columns:15px minmax(0,1fr) auto;column-gap:12px;row-gap:1px;padding:11px 4px;border-top:1px solid var(--line);align-items:center}
+.sgs .sg:first-child{border-top:0}
+.sg>.ck{grid-column:1;grid-row:1}
+.sg .nm{grid-column:2;grid-row:1;justify-self:start;font-size:14px;font-weight:600;border:1px solid transparent;border-radius:6px;background:transparent;padding:3px 6px;margin-left:-7px;width:min(320px,100%);min-width:0}
+.sg .nm:hover{border-color:var(--line)}
+.sg .nm:focus{border-color:var(--accent);background:var(--s1);outline:none}
+.sg .rt{grid-column:3;grid-row:1;position:relative;display:flex;align-items:center;gap:8px}
+.sg .f{grid-column:2 / -1;display:flex;align-items:center;gap:6px;min-width:0;color:var(--text3);font-size:12.5px;white-space:nowrap}
+.sg .f .p{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sg .ev{grid-column:2 / -1;justify-self:start;border:0;background:transparent;padding:2px 6px;margin-left:-6px;border-radius:6px;color:var(--text2);font-size:12.5px;display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.sg .ev:hover{background:var(--s2);color:var(--text)}
+.sg .ev .cv{color:var(--text3);font-size:10px}
+.sg .det{grid-column:2 / -1;margin-top:6px;background:var(--s2);border-radius:10px;padding:2px 12px}
+.det .dr{display:grid;grid-template-columns:84px minmax(0,1fr) auto;gap:10px;padding:7px 0;border-top:1px solid var(--line);align-items:baseline;font-size:12.5px}
+.det .dr:first-child{border-top:0}
+.det .dr .k{color:var(--text3)}
+.det .dr .n{color:var(--text3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.det .dr .sub{color:var(--text3)}
+.sg.off .nm,.sg.off .f .p{color:var(--text3)}
+.sg .wsb{height:28px;display:inline-flex;align-items:center;gap:7px;padding:0 8px;border:1px solid var(--line);border-radius:8px;background:var(--s1);font-size:12.5px;white-space:nowrap}
+.sg .wsb .ch{color:var(--text3)}
+.sg .wsb[aria-expanded="true"]{border-color:var(--accent)}
+.sg .rt .ag-menu{top:32px;min-width:190px}
+.sg .rt .ag-menu button{display:flex;align-items:center;gap:8px}
+.sg .rt .ag-menu .tk{margin-left:auto;color:var(--accent)}
+.rs{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text2);white-space:nowrap}
+.sk{display:block;height:10px;border-radius:5px;background:var(--s3);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.55}}
+@media (prefers-reduced-motion: reduce){.sk{animation:none}}
+/* ⓘ: the page's meaning, in an overlay — never on the page. */
+.pop{position:absolute;top:44px;left:24px;width:min(380px,calc(100% - 48px));background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(0,0,0,.28);padding:12px 14px;z-index:9;display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--text2)}
+.pop b{color:var(--text);font-size:13px}
+.pop p{margin:0}
+.info[aria-expanded="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+/* Done. */
+.dn{display:flex;flex-direction:column;gap:14px;padding-top:6px}
+.dn .hd{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:600}
+.dn .ok{width:22px;height:22px;border-radius:50%;background:var(--okSoft);color:var(--ok);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+.dn .card .line{flex-wrap:nowrap}
+.dn .card .line .two{flex:1;min-width:0}
+.dn .acts{display:flex;gap:8px}
+.ag-empty .fact{color:var(--text3);font-size:12.5px;margin-top:-4px}
+.note a{color:var(--accent);font-weight:500}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+// Projects · Discover projects (board, 2026-11-18). The owner: "When I'm going to projects, can I not have 'Discover
+// projects' as a function that actually goes through past messages that were handled?" One read of the activity record
+// (folders, counts, account and channel names — never a message's text), then one row per folder or repository agents
+// worked in that is no project yet, and one Add for the ticked ones. Prototype only; every name is made up.
+
+// ── Board kit (as ai-accounts.html, first-run.html and the other select boards) ──────────────────────────────────
+const $ = (s, r = document) => r.querySelector(s);
+function stateSelect(states, current) {
+  return `<label class="statesel">State <select id="statesel">${states.map(([k, n]) => `<option value="${k}" ${k === current ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+}
+function bindStates(apply) {
+  const sel = $('#statesel');
+  // The address and the State menu follow each other (2026-11-17): picking a state writes #state, and a new #state in
+  // the address shows that state at once, without reloading the page.
+  if (sel) sel.addEventListener('change', () => { history.replaceState(null, '', `#${sel.value}`); apply(sel.value); });
+  window.addEventListener('hashchange', () => {
+    const k = decodeURIComponent(location.hash.slice(1));
+    if (k && sel && [...sel.options].some((o) => o.value === k)) { sel.value = k; apply(k); }
+  });
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h && sel && [...sel.options].some((o) => o.value === h)) { sel.value = h; apply(h); return true; }
+  return false;
+}
+function setState(k) { const sel = $('#statesel'); if (sel) sel.value = k; }
+// A move inside the board to one of the named states: the menu and the address follow it (replaceState fires no
+// hashchange, so this never loops).
+function moveTo(k) { setState(k); try { history.replaceState(null, '', `#${k}`); } catch {} }
+
+const ICON = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const MORE = ICON('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>');
+const FOLDER = ICON('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>');
+const SEARCHF = ICON('<path d="M10.7 20H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v4.1"/><circle cx="17" cy="17" r="3"/><path d="m21 21-1.9-1.9"/>');
+const ALERT = ICON('<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>');
+
+const STATES = [
+  ['ready', 'Projects · Discover projects…'],
+  ['scanning', 'Scanning'],
+  ['suggestions', 'Suggestions, 3 ticked'],
+  ['details', 'A row’s details open'],
+  ['workspace', 'Workspace menu open'],
+  ['info', 'ⓘ open'],
+  ['stopped', 'Stopped early'],
+  ['adding', 'Adding'],
+  ['done', 'Done'],
+  ['nothing', 'Nothing new found'],
+  ['error', 'Couldn’t read the record'],
+];
+
+const WS = { acme: ['Acme Studio', 'A', 'var(--ok)'], north: ['Northwind', 'N', '#3B82F6'] };
+const mk = (w) => `<span class="wsmk" style="background:${WS[w][2]}">${WS[w][1]}</span>`;
+
+// Acme Studio's projects, as projects.html has them.
+const BASE = [
+  { id: 'acme-site', name: 'acme-site', row: 'acme/acme-site', when: '3 min', where: 'GitHub acme/acme-site', st: 'ok', word: 'Ready',
+    folders: [['~/work/acme-site', 'Checkout · worktrees start from main'], ['~/work/acme-site-wt/ac-acme-123', 'Worktree']],
+    working: [['ac-acme-123', 'Claude Code · Work', 'Working', 'ag-ok', '3 min'], ['main checkout', 'Claude Code · Work', 'Idle', 'ag-idle', '50 min']] },
+  { id: 'billing-tool', name: 'billing-tool', row: 'acme/billing-tool', when: '2 d', where: 'GitHub acme/billing-tool', st: 'warn', word: 'Needs you',
+    folders: [['~/code/billing-tool', 'Checkout · moved']], working: [] },
+  { id: 'quarterly', name: 'Quarterly client reporting for the north region pilot', row: 'Kept by Agent Comms', when: '5 d', where: 'A folder · kept by Agent Comms', st: 'ok', word: 'Ready',
+    folders: [['~/Agent Comms/Projects/quarterly-client-reporting', 'Folder']], working: [] },
+  { id: 'brand-site', name: 'brand-site', row: 'acme/brand-site', when: '', where: 'GitHub acme/brand-site', st: 'warn', word: 'Not allowed',
+    folders: [['~/elsewhere/brand-site', 'Checkout · worktrees start from main']], working: [] },
+];
+
+// What Discover finds, newest first. Every field is one the activity record keeps (a session's folder, client, accounts,
+// times; a line's kind and outcome; a Slack read's conversation name) or one git and `project folder` say of the folder.
+// `day` is how many days back its newest session was (for the scan's order).
+const SUGG = [
+  { id: 'inventory', name: 'inventory', folder: '~/code/inventory', kind: 'GitHub acme/inventory', more: '2 worktrees', ws: 'acme', day: 1,
+    sessions: 9, msgs: 23, when: 'today',
+    touched: [['Mail', 'ana@acme.example', 'Read 18 · Wrote 2'], ['Slack', 'Acme · #acme-inventory, #acme-ops, 1 direct message', 'Read 5'], ['Ran in', 'Claude Code, Codex', '']],
+    folders: [['~/code/inventory', 'Checkout'], ['~/code/inventory-wt/fix-sync', 'Worktree'], ['~/code/inventory-wt/csv-export', 'Worktree']] },
+  { id: 'newsletter', name: 'newsletter', folder: '~/work/newsletter', kind: 'A folder', ws: 'acme', day: 2,
+    sessions: 4, msgs: 12, when: 'yesterday',
+    touched: [['Mail', 'ana@acme.example', 'Read 12 · Wrote 3'], ['Ran in', 'Claude Code', '']],
+    folders: [['~/work/newsletter', 'Folder']] },
+  { id: 'portal', name: 'portal', folder: '~/work/northwind-portal', kind: 'GitHub northwind/portal', ws: 'north', day: 3,
+    sessions: 6, msgs: 15, when: '16 Nov',
+    touched: [['Mail', 'ops@northwind.example', 'Read 9'], ['Slack', 'Northwind · #portal', 'Read 6 · Wrote 1'], ['Ran in', 'Codex', '']],
+    folders: [['~/work/northwind-portal', 'Checkout']] },
+  { id: 'notes', name: 'notes', folder: '~/notes', kind: 'A folder', ws: 'acme', day: 7,
+    sessions: 3, msgs: 2, when: '12 Nov',
+    touched: [['Mail', 'ana@acme.example', 'Read 2'], ['Ran in', 'Claude Code', '']],
+    folders: [['~/notes', 'Folder']] },
+  { id: 'launch-assets', name: 'launch-assets', folder: '~/Desktop/launch-assets', kind: 'A folder', ws: 'acme', day: 16, notAllowed: true,
+    sessions: 2, msgs: 4, when: '3 Nov',
+    touched: [['Slack', 'Acme · #acme-launch', 'Read 4'], ['Ran in', 'Claude Code', '']],
+    folders: [['~/Desktop/launch-assets', 'Folder']] },
+];
+const DAYS = 30;
+
+let S = null;
+let timer = null;
+function stop() { if (timer) { clearInterval(timer); timer = null; } }
+function fresh(state) {
+  return {
+    state, open: 'acme-site', found: [], progress: 0, ticks: new Set(), names: {}, ws: {}, det: new Set(), wsMenu: null, info: false,
+    rowState: {}, added: [], extra: [], toast: null,
+  };
+}
+
+function apply(k) {
+  stop();
+  S = fresh(k);
+  const all = SUGG.map((s) => s.id);
+  if (k === 'scanning') { S.progress = 3; S.found = SUGG.filter((s) => s.day <= 3).map((s) => s.id).slice(0, 2); }
+  if (['suggestions', 'details', 'workspace', 'info'].includes(k)) { S.found = all; S.ticks = new Set(['inventory', 'newsletter', 'portal']); S.progress = DAYS; }
+  if (k === 'details') S.det = new Set(['inventory']);
+  if (k === 'workspace') S.wsMenu = 'portal';
+  if (k === 'info') S.info = true;
+  if (k === 'stopped') { S.progress = 4; S.found = SUGG.filter((s) => s.day <= 4).map((s) => s.id); S.ticks = new Set(); }
+  if (k === 'adding') { S.found = all; S.ticks = new Set(['inventory', 'newsletter', 'portal']); S.progress = DAYS; S.rowState = { inventory: 'added', newsletter: 'adding' }; S.addN = 1; }
+  if (k === 'done') { S.found = all; S.added = ['inventory', 'newsletter', 'portal']; S.extra = ['inventory', 'newsletter']; }
+  render();
+}
+
+// ── The list (the sub-navigation): unchanged, with Discover projects… on its own row ───────────────────────────────
+function listRow(p) {
+  const cur = S.state === 'ready' && p.id === S.open;
+  return `<button class="row" data-open="${p.id}" ${cur ? 'aria-current="true"' : ''}>
+    <span class="two" style="flex:1"><span class="a" style="display:flex;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis" title="${p.name}">${p.name}</span>${p.isNew ? '<span class="new" style="margin-left:auto">New</span>' : p.when ? `<span class="muted" style="margin-left:auto;font-weight:400;font-size:12px">${p.when}</span>` : ''}</span>
+    <span class="b" style="display:flex;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis;min-width:0">${p.row}</span>${p.st === 'warn' ? `<span class="ag-word" style="margin-left:auto"><span class="ag-st ag-warn"></span>${p.word}</span>` : ''}</span></span></button>`;
+}
+function projects() {
+  const added = S.extra.map((id) => SUGG.find((s) => s.id === id)).filter((s) => (S.ws[s.id] || s.ws) === 'acme')
+    .map((s) => ({ id: s.id, name: S.names[s.id] || s.name, row: s.kind.startsWith('GitHub') ? s.kind.slice(7) : s.folder, isNew: true, st: 'ok', word: 'Ready',
+      where: s.kind, folders: [[s.folder, s.kind.startsWith('GitHub') ? 'Checkout' : 'Folder']], working: [] }));
+  return [...added, ...BASE];
+}
+function list() {
+  const discovering = S.state !== 'ready';
+  return `<section class="ag-lcol" aria-label="Projects"><div class="ag-lh">
+      <div class="t"><h1>Projects</h1><button class="info" title="What this page is for">i</button><span class="end"><button class="btn sm pri">+ Add</button></span></div>
+      <button class="disc" data-discover="1" aria-pressed="${discovering}">${SEARCHF}Discover projects…</button></div>
+    <div class="ag-scroll">${projects().map(listRow).join('')}</div></section>`;
+}
+
+// ── A project, as projects.html draws it (Overview) ───────────────────────────────────────────────────────────────
+function project() {
+  const p = projects().find((x) => x.id === S.open) || BASE[0];
+  const folders = p.folders.map(([f, k]) => `<div class="ag-r"><span class="v">${f}<span class="sub">${k}</span></span></div>`).join('');
+  const working = p.working.length
+    ? p.working.map(([n, sub, w, tone, when]) => `<div class="ag-r go"><span class="v">${n}<span class="sub">${sub}</span></span><span class="end"><span class="ag-word"><span class="ag-st ${tone}"></span>${w}</span> · ${when} ›</span></div>`).join('')
+    : '<div class="ag-r"><span class="v muted">No session in the last day</span></div>';
+  return `<div class="ag-detail">
+    <div class="ag-dh"><div class="r1"><h1>${p.name}</h1><span class="acts"><button class="ag-ib" aria-label="More for ${p.name}">${MORE}</button></span></div>
+      <div class="ag-meta">${p.where} · <span class="ag-word"><span class="st ${p.st === 'ok' ? 'ag-ok' : 'ag-warn'}"></span>${p.word}</span></div></div>
+    <div class="tabs" role="tablist"><button role="tab" aria-selected="true">Overview</button><button role="tab" aria-selected="false">Routing</button></div>
+    <section class="ag-sec"><div class="ag-sh">Folders<span class="end"><button class="ag-link">+ Add a folder…</button></span></div>${folders}</section>
+    <section class="ag-sec"><div class="ag-sh">Working now</div>${working}</section></div>`;
+}
+
+// ── Discover ─────────────────────────────────────────────────────────────────────────────────────────────────────
+function infoPop() {
+  return `<div class="pop" role="dialog" aria-label="About Discover projects"><b>Discover projects</b>
+    <p>Reads the activity record of the last ${DAYS} days: the folders agent sessions worked in, how many sessions, and the accounts and Slack channels they used. Never what a message says.</p>
+    <p>Left out: folders already in a project, your home folder, /, system and temporary folders. A repository’s worktrees and subfolders are one row.</p>
+    <p>Nothing is added until you press Add.</p></div>`;
+}
+function head() {
+  return `<div class="dv-h"><h1>Discover projects</h1><button class="info" data-info="1" aria-expanded="${S.info}" aria-label="About Discover projects" title="About Discover projects">i</button>
+    <button class="x" data-close="1" aria-label="Close" title="Close">×</button>${S.info ? infoPop() : ''}</div>`;
+}
+function banner(title, chip, pct, stopLabel = 'Stop') {
+  return `<div class="stk"><div class="bn" role="status" aria-live="polite" aria-busy="true"><span class="spin" aria-hidden="true"></span>
+    <span class="ttl">${title}</span><span class="chipx">${chip}</span>
+    <span class="bar" role="progressbar" aria-label="${title}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></span>
+    <button class="btn sm" data-stop="1">${stopLabel}</button></div></div>`;
+}
+function selectBar(rows) {
+  const can = rows.filter((s) => !s.notAllowed);
+  const n = can.filter((s) => S.ticks.has(s.id)).length;
+  const all = n > 0 && n === can.length;
+  const some = n > 0 && !all;
+  const stopped = S.state === 'stopped' || (S.progress < DAYS && S.found.length > 0);
+  return `<div class="stk"><div class="sb"><label><input type="checkbox" data-all="1" ${all ? 'checked' : ''} ${some ? 'data-mixed="1"' : ''} aria-label="Select all">Select all</label>
+    <span class="cnt">${n} of ${can.length}</span>
+    ${stopped ? `<span class="chipx q">${S.progress} of ${DAYS} days</span><button class="ag-link" data-goon="1">Go on</button>` : ''}
+    <span class="end"><button class="btn pri" data-add="1" ${n ? '' : 'disabled'}>${n ? `Add ${n} project${n === 1 ? '' : 's'}` : 'Add projects'}</button></span></div></div>`;
+}
+function wsMenu(s) {
+  const cur = S.ws[s.id] || s.ws;
+  return `<div class="ag-menu" role="menu">${Object.keys(WS).map((w) => `<button role="menuitemradio" aria-checked="${w === cur}" data-pickws="${s.id}:${w}">${mk(w)}${WS[w][0]}${w === cur ? '<span class="tk">✓</span>' : ''}</button>`).join('')}</div>`;
+}
+function sugRow(s) {
+  const cur = S.ws[s.id] || s.ws;
+  const on = S.ticks.has(s.id);
+  const open = S.det.has(s.id);
+  const rs = S.rowState[s.id];
+  const busy = S.state === 'adding';
+  const right = rs === 'added' ? '<span class="rs"><span class="ag-st ag-ok"></span>Added</span>'
+    : rs === 'adding' ? '<span class="rs"><span class="spin" aria-hidden="true" style="width:12px;height:12px;flex-basis:12px"></span>Adding</span>'
+    : `<button class="wsb" data-wsmenu="${s.id}" aria-haspopup="menu" aria-expanded="${S.wsMenu === s.id}" aria-label="Workspace for ${S.names[s.id] || s.name}" ${busy ? 'disabled' : ''}>${mk(cur)}${WS[cur][0]}<span class="ch">▾</span></button>${S.wsMenu === s.id ? wsMenu(s) : ''}`;
+  const det = open ? `<div class="det" id="det-${s.id}">
+      ${s.touched.map(([k, v, n]) => `<div class="dr"><span class="k">${k}</span><span>${v}</span><span class="n">${n}</span></div>`).join('')}
+      <div class="dr"><span class="k">Folders</span><span>${s.folders.map(([f, kind]) => `${f} <span class="sub">· ${kind}</span>`).join('<br>')}</span><span class="n"></span></div></div>` : '';
+  return `<div class="sg ${s.notAllowed ? 'off' : ''}">
+    <input class="ck" type="checkbox" data-tick="${s.id}" ${on ? 'checked' : ''} ${s.notAllowed || busy ? 'disabled' : ''} aria-label="Add ${S.names[s.id] || s.name}">
+    <input class="nm" value="${S.names[s.id] || s.name}" data-name="${s.id}" aria-label="Name for ${s.folder}" autocomplete="off" ${busy ? 'disabled' : ''}>
+    <span class="rt">${right}</span>
+    <span class="f"><span class="p" title="${s.folder}">${s.folder}</span>· ${s.kind}${s.more ? ` · ${s.more}` : ''}${s.notAllowed ? ` · <span class="ag-word" title="Outside the folders sessions may work in"><span class="ag-st ag-warn"></span>Not allowed</span><button class="ag-link" style="margin-left:4px">Allow…</button>` : ''}</span>
+    <button class="ev" data-det="${s.id}" aria-expanded="${open}" aria-controls="det-${s.id}">${s.sessions} sessions · ${s.msgs} messages read · ${s.when}<span class="cv">${open ? '▴' : '▾'}</span></button>
+    ${det}</div>`;
+}
+function skRow(i) {
+  return `<div class="sg" aria-hidden="true"><span class="sk" style="width:15px;height:15px;border-radius:4px"></span>
+    <span class="sk" style="height:13px;width:${[34, 26, 40][i % 3]}%;margin:6px 0"></span><span class="sk" style="height:26px;width:110px;border-radius:8px"></span>
+    <span class="sk" style="grid-column:2 / -1;height:10px;width:${[52, 44, 58][i % 3]}%;margin:3px 0"></span>
+    <span class="sk" style="grid-column:2 / -1;height:10px;width:${[38, 30, 42][i % 3]}%;margin:3px 0"></span></div>`;
+}
+function rows() { return S.found.map((id) => SUGG.find((s) => s.id === id)); }
+
+function discover() {
+  let body;
+  if (S.state === 'scanning') {
+    const pct = (S.progress / DAYS) * 100;
+    body = banner('Discovering projects', `${S.progress} of ${DAYS} days`, pct)
+      + `<div class="sgs">${rows().map(sugRow).join('')}${[0, 1].map(skRow).join('')}</div>`;
+  } else if (S.state === 'adding') {
+    const n = S.ticks.size;
+    body = banner('Adding projects', `${S.addN + 1} of ${n}`, ((S.addN + 0.5) / n) * 100)
+      + `<div class="sgs">${rows().filter((s) => S.ticks.has(s.id)).map(sugRow).join('')}</div>`;
+  } else if (S.state === 'nothing') {
+    body = `<div class="ag-empty"><span class="ic">${FOLDER}</span><h2>Nothing new found</h2><span class="fact">Last ${DAYS} days</span>
+      <div class="acts"><button class="btn pri">Add a project…</button><button class="btn" data-close="1">Done</button></div></div>`;
+  } else if (S.state === 'error') {
+    body = `<div class="ag-empty" role="alert"><span class="ic" style="color:#E5484D">${ALERT}</span><h2>Couldn’t read the activity record</h2>
+      <span class="fact">Its folder can’t be opened: permission denied.</span>
+      <div class="acts"><button class="btn pri" data-retry="1">Try again</button><button class="btn">Open Health</button></div></div>`;
+  } else if (S.state === 'done') {
+    const done = S.added.map((id) => SUGG.find((s) => s.id === id));
+    const left = SUGG.filter((s) => !S.added.includes(s.id)).length;
+    body = `<div class="dn" role="status"><div class="hd"><span class="ok">✓</span>Added ${done.length} project${done.length === 1 ? '' : 's'}</div>
+      <div class="card">${done.map((s) => {
+        const w = S.ws[s.id] || s.ws;
+        return `<div class="line"><span class="ico" style="color:var(--text3)">${FOLDER}</span><span class="two"><span class="a">${S.names[s.id] || s.name}</span><span class="b">${s.folder}</span></span>
+          <span class="end"><span class="ag-word">${mk(w)}${WS[w][0]}</span><button class="ag-link" data-openp="${s.id}">${w === 'acme' ? 'Open ›' : `Open in ${WS[w][0]} ›`}</button></span></div>`;
+      }).join('')}</div>
+      <div class="acts"><button class="btn pri" data-close="1">Done</button>${left ? `<button class="btn" data-back="1">Show the other ${left}</button>` : ''}</div></div>`;
+  } else {
+    body = selectBar(rows()) + `<div class="sgs">${rows().map(sugRow).join('')}</div>`;
+  }
+  return `<div class="dv">${head()}<div class="dv-s">${body}</div></div>`;
+}
+
+function render() {
+  const main = document.getElementById('main');
+  const a = document.activeElement;
+  const keep = a && a.dataset && a.dataset.name;
+  const pos = keep ? a.selectionStart : 0;
+  main.innerHTML = list() + (S.state === 'ready' ? project() : discover())
+    + (S.toast ? `<div class="ag-toast" role="status"><span class="ag-st ag-ok"></span>${S.toast}</div>` : '');
+  document.querySelectorAll('[data-mixed]').forEach((c) => { c.indeterminate = true; });
+  if (keep) { const el = document.querySelector(`[data-name="${keep}"]`); if (el) { el.focus(); el.setSelectionRange(pos, pos); } }
+}
+
+// ── Moving through it (only the button starts the scan's animation; a state picked from the menu stays still) ────
+function scan(from = 0) {
+  stop();
+  const kept = S;
+  S = { ...fresh('scanning'), names: kept.names, ws: kept.ws };
+  S.progress = from;
+  S.found = SUGG.filter((s) => s.day <= from).map((s) => s.id);
+  moveTo('scanning');
+  render();
+  timer = setInterval(() => {
+    S.progress += 1;
+    S.found = SUGG.filter((s) => s.day <= S.progress).map((s) => s.id);
+    if (S.progress >= DAYS) { stop(); S.state = 'suggestions'; moveTo('suggestions'); }
+    render();
+  }, 90);
+}
+function add() {
+  stop();
+  const ids = SUGG.filter((s) => S.ticks.has(s.id)).map((s) => s.id);
+  S.state = 'adding'; S.addN = 0; S.rowState = { [ids[0]]: 'adding' }; S.det = new Set(); S.wsMenu = null;
+  moveTo('adding');
+  render();
+  timer = setInterval(() => {
+    S.rowState[ids[S.addN]] = 'added';
+    S.addN += 1;
+    if (S.addN >= ids.length) {
+      stop(); S.state = 'done'; S.added = ids; S.extra = ids; S.toast = `Added ${ids.length} project${ids.length === 1 ? '' : 's'}.`;
+      moveTo('done'); setTimeout(() => { if (S) { S.toast = null; render(); } }, 3000);
+    } else S.rowState[ids[S.addN]] = 'adding';
+    render();
+  }, 650);
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button,input[type=checkbox]');
+  if (!t) { if (S.wsMenu || S.info) { S.wsMenu = null; S.info = false; render(); } return; }
+  if (t.closest('.top') || t.closest('.nav') || t.closest('.note')) return;
+  const d = t.dataset;
+  if (d.discover) { scan(0); return; }
+  if (d.open) { stop(); const kept = S; S = { ...fresh('ready'), extra: kept.extra, names: kept.names, ws: kept.ws }; S.open = d.open; moveTo('ready'); render(); return; }
+  if (d.openp) { stop(); const kept = S; const w = kept.ws[d.openp] || SUGG.find((s) => s.id === d.openp).ws; S = { ...fresh('ready'), extra: kept.extra, names: kept.names, ws: kept.ws }; S.open = w === 'acme' ? d.openp : 'acme-site'; if (w !== 'acme') S.toast = `Opens ${kept.names[d.openp] || d.openp} in Northwind.`; moveTo('ready'); render(); return; }
+  if (d.close) { stop(); const kept = S; S = { ...fresh('ready'), extra: kept.extra, names: kept.names, ws: kept.ws }; moveTo('ready'); render(); return; }
+  if (d.info) { S.info = !S.info; render(); return; }
+  if (d.stop) {
+    stop();
+    if (S.state === 'scanning') { S.state = S.found.length ? 'stopped' : 'nothing'; moveTo(S.state); }
+    else if (S.state === 'adding') { const ids = Object.keys(S.rowState).filter((k) => S.rowState[k] === 'added'); S.state = 'done'; S.added = ids; S.extra = ids; moveTo('done'); }
+    render(); return;
+  }
+  if (d.goon) { scan(S.progress); return; }
+  if (d.retry) { scan(0); return; }
+  if (d.back) { const kept = S; S = { ...fresh('suggestions'), names: kept.names, ws: kept.ws, extra: kept.extra }; S.found = SUGG.filter((s) => !kept.added.includes(s.id)).map((s) => s.id); S.progress = DAYS; moveTo('suggestions'); render(); return; }
+  if (d.add) { add(); return; }
+  if (d.all !== undefined) {
+    const can = rows().filter((s) => !s.notAllowed).map((s) => s.id);
+    const every = can.every((id) => S.ticks.has(id));
+    S.ticks = every ? new Set() : new Set(can);
+    render(); return;
+  }
+  if (d.tick) { if (S.ticks.has(d.tick)) S.ticks.delete(d.tick); else S.ticks.add(d.tick); render(); return; }
+  if (d.det) { if (S.det.has(d.det)) S.det.delete(d.det); else S.det.add(d.det); render(); return; }
+  if (d.wsmenu) { S.wsMenu = S.wsMenu === d.wsmenu ? null : d.wsmenu; render(); return; }
+  if (d.pickws) { const [id, w] = d.pickws.split(':'); S.ws[id] = w; S.wsMenu = null; render(); return; }
+  if (S.wsMenu || S.info) { S.wsMenu = null; S.info = false; render(); }
+});
+document.addEventListener('input', (e) => { const n = e.target.dataset && e.target.dataset.name; if (n) { S.names[n] = e.target.value; render(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (S.wsMenu || S.info)) { S.wsMenu = null; S.info = false; render(); } });
+
+frame({
+  board: 'projects · discover · 18 Nov', title: 'Projects', active: 'projects',
+  extra: stateSelect(STATES, 'ready'),
+  note: '<b>Discover projects</b> (18 Nov): reads the activity record only — folders, counts, account and Slack channel names, never a message’s text. One row per folder or repository agents worked in that is no project yet; worktrees fold into their repository. <b>Add N projects</b> runs Add a project’s own add for each. Spec: <code>2026-11-18-discover-projects-design.md</code>. Before: <a href="projects.html">Projects</a>.',
+});
+if (!bindStates(apply)) apply('ready');
+</script>
+</body>
+</html>

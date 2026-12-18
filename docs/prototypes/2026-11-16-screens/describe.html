@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Describe it — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// Describe it: the start page, the agent at work, and its question waiting with the draft beside it.
+const WORDS = 'When Dana at Acme asks for a change to one of our sites in #client-acme, make a Linear issue and hand it to that project’s session.';
+const ACCOUNTS_MENU = `<div class="au-menu l" style="min-width:270px"><div class="hd">It may read, in Acme Studio</div>
+  <button><span style="flex:1">acme/gmail · ana@acme.example</span><span class="au-swt on"></span></button>
+  <button><span style="flex:1">acme/slack · Acme</span><span class="au-swt on"></span></button></div>`;
+const AI_MENU = `<div class="au-menu l" style="min-width:250px"><div class="hd">Describe it runs on Claude in Acme Studio</div>
+  <a href="ai-journeys.html?state=describe">Change in Acme settings ›</a></div>`;
+const you = `<div class="au-you">${WORDS}</div>`;
+const bar = (right) => `<div class="au-tb"><a class="au-ib au-plain" href="workflows.html" title="Back to Workflows">←</a><h1>New workflow</h1>
+  <span class="q">Describe it · Claude</span><span class="au-rel"><button class="au-ib" id="convmore" title="What it may read">⋯</button></span><span class="sp"></span>${right}</div>`;
+const composer = (busy) => `<div class="au-compwrap"><div class="au-col"><div class="au-comp"><span class="au-ph0">${busy ? 'It’s working…' : 'Tell it what to change…'}</span>
+  ${busy ? '<button class="btn sm">Stop</button>' : '<button class="btn sm pri">Send</button>'}</div></div></div>`;
+
+function render(k) {
+  const nav = document.querySelector('.nav');
+  nav.classList.toggle('folded', k === 'question');
+  const m = AU.main();
+  if (k === 'start') {
+    m.innerHTML = `<div class="au-ed">${bar('<a class="btn sm au-plain" href="workflows.html">Cancel</a>')}
+      <div class="au-conv"><div class="au-col" style="padding-top:48px;gap:14px">
+        <div class="ph"><h1 style="font-size:20px">Describe your workflow</h1><button class="info" title="What Describe it does, and what it reads">i</button></div>
+        <div class="au-ta au-ph0">For example: when a client asks for a change in Slack, make a Linear issue and hand it to that project’s session.</div>
+        <div class="au-strip">Looks things up in <span class="au-rel"><button class="au-link" id="acc">Acme’s Gmail and Slack ▾</button></span><span>·</span>Drafts with <span class="au-rel"><button class="au-link" id="ai">Claude ▾</button></span></div>
+        <div style="display:flex;gap:8px"><button class="btn pri">Start</button><a class="btn au-plain" href="designer.html?state=settings">Start from scratch</a></div>
+      </div></div></div>`;
+    return;
+  }
+  if (k === 'working') {
+    m.innerHTML = `<div class="au-ed">${bar('<a class="btn sm au-plain" href="workflows.html">Cancel</a>')}
+      <div class="au-convwrap"><div class="au-conv"><div class="au-col">${you}
+        <button class="au-fold" aria-expanded="false">Thought for 2s</button>
+        <div class="au-tline"><span class="ok">✓</span>Searched acme/slack for “change request” from Dana<span class="muted">· 14 messages</span></div>
+        <div class="au-tline"><span class="ok">✓</span>Read the Linear teams in Acme Linear<span class="muted">· 2 teams</span></div>
+        <div class="au-tline"><span class="au-spin"></span>Listing acme/slack’s channels <span class="muted">0:03</span></div>
+      </div></div>${composer(true)}</div></div>`;
+    return;
+  }
+  // The question waits; the draft is drawn beside the conversation.
+  m.innerHTML = `<div class="au-ed">${bar('<button class="btn sm">Save draft…</button><a class="btn sm pri au-plain" href="workflow-review.html?state=first">Review and approve…</a>')}
+    <div class="au-panes">
+      <aside class="au-left" style="width:440px;flex-basis:440px" aria-label="Describe it">
+        <div class="au-convwrap"><div class="au-conv" style="padding:14px 0 8px"><div class="au-col" style="width:calc(100% - 32px)">${you}
+          <button class="au-fold" aria-expanded="false">Worked for 6s · 3 look-ups</button>
+          <p style="margin:0">I drafted it: a message from Dana in #client-acme is checked by Jev, matched to its project, then a Linear issue is made and handed to the project’s session.</p>
+          <button class="au-fold" aria-expanded="false">Where each step came from</button>
+          <div class="au-qc"><span class="muted" style="font-size:12px">About Create a Linear issue</span>
+            <h3>Which Linear team gets the issue?</h3><span class="muted" style="font-size:12.5px">Your words name no team, and Acme Linear has two.</span>
+            <div class="opts" role="radiogroup">
+              <button class="opt" role="radio" aria-checked="true"><span class="rad"></span><span class="two"><span class="a">ACME</span><span class="b">The client’s own team</span></span></button>
+              <button class="opt" role="radio" aria-checked="false"><span class="rad"></span><span class="two"><span class="a">Web</span><span class="b">Your other workflows use it</span></span></button>
+            </div>
+            <div class="au-in"><span class="au-ph0">Something else…</span></div>
+            <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn sm">Skip, let it choose</button><button class="btn sm pri">Next</button></div>
+          </div>
+        </div></div>
+        <div class="au-compwrap" style="padding:0 0 12px"><div class="au-col" style="width:calc(100% - 32px)"><div class="au-comp"><span class="au-ph0">Tell it what to change…</span><button class="btn sm pri">Send</button></div></div></div></div>
+      </aside>
+      <div class="au-center"><div class="au-strip" style="padding:0 4px"><span>A draft, not saved</span><span>·</span><span>Acme Studio</span></div>${AU.canvas('cv')}</div>
+    </div></div>`;
+  AU.flow('cv', AU.DRAFT, { states: { issue: 'chg' }, badges: { issue: 'asked about' }, show: ['when', 'give'] });
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button');
+  const open = (html) => { const had = t.parentElement.querySelector('.au-menu'); document.querySelectorAll('.au-menu').forEach((x) => x.remove()); if (!had) t.insertAdjacentHTML('afterend', html); };
+  if (t && t.id === 'acc') return open(ACCOUNTS_MENU);
+  if (t && t.id === 'ai') return open(AI_MENU);
+  if (t && t.id === 'convmore') return open(ACCOUNTS_MENU.replace('au-menu l', 'au-menu l').replace('It may read, in Acme Studio', 'It may read, in Acme Studio'));
+  if (!e.target.closest('.au-menu')) document.querySelectorAll('.au-menu').forEach((x) => x.remove());
+});
+AU.boot({
+  board: 'describe',
+  title: 'Describe it',
+  active: 'workflows',
+  note: '<b>Describe it</b> offers only this workspace’s accounts (S2) and says what it uses in one quiet line; changing the AI is the cog’s (AI journeys). Look-ups are plain lines, said once; the question is the one card, the draft beside it.',
+  states: [['start', 'Start page'], ['working', 'Working'], ['question', 'A question, the draft beside it']],
+  render,
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Linear app connect — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+<style>
+/* Connect Linear with the organisation's Linear app: approve in the browser, then teams and a name; a key stays the other way. */
+input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--accent);flex:0 0 15px}
+.spin{width:14px;height:14px;flex:0 0 14px;border-radius:50%;border:2px solid var(--s3);border-top-color:var(--accent);animation:spin .8s linear infinite;display:inline-block}
+.btn .spin{border-color:rgba(255,255,255,.35);border-top-color:var(--accentText)}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none;border-right-color:var(--s3)}}
+.btn.pri{display:inline-flex;align-items:center;gap:7px}
+.btn[disabled]{opacity:.45;cursor:default}
+/* The app's own choice in the model's question: an action, drawn apart from the model's answers. */
+.appact{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:12px;border:1px dashed var(--line);background:transparent;text-align:left;width:100%;font:inherit;color:var(--text)}
+.appact:hover{border-color:var(--accent);background:var(--accentSoft)}
+.appact .lg{width:22px;height:22px;border-radius:6px;background:var(--s3);display:inline-flex;align-items:center;justify-content:center;font-size:12px;flex:0 0 22px}
+.appact .a{font-weight:500}
+.appact .b{margin-left:auto;color:var(--text3);font-size:12px;white-space:nowrap}
+.qsub{color:var(--text3);font-size:12.5px;margin-top:-6px}
+/* Teams, by connection: tick several; what Describe read, one line, opened on tap. */
+.cg{display:flex;flex-direction:column;gap:6px}
+.cg .ch{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text3);padding:2px 2px 0}
+.cg .ch b{color:var(--text2);font-weight:600}
+.tm{border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.tm[data-on="true"]{border-color:var(--accent);background:var(--accentSoft)}
+.tm .row{display:flex;align-items:center;gap:10px;padding:8px 10px}
+.tm .nm{display:flex;flex-direction:column;min-width:0;flex:1}
+.tm .nm .a{font-weight:500}
+.tm .nm .b{font-size:12px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tm .nm .a .w{font-weight:400;color:var(--text3)}
+.tm .rd{align-self:flex-start;margin-left:-4px}
+.tm .rd{border:0;background:transparent;color:var(--text3);font-size:12px;padding:2px 4px;border-radius:6px;white-space:nowrap}
+.tm .rd:hover{background:var(--s2);color:var(--text)}
+.tm .rd::after{content:" ›"}
+.tm .rd[aria-expanded="true"]::after{content:" ⌄"}
+.tm .got{padding:0 10px 10px 35px;display:grid;grid-template-columns:72px minmax(0,1fr);gap:6px 8px;font-size:12px}
+.tm .got>span:nth-child(odd){color:var(--text3);padding-top:2px}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.cp{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:999px;background:var(--s2);color:var(--text2);font-size:12px;white-space:nowrap}
+.cp.more{background:transparent;color:var(--text3);padding-left:2px}
+.sd{width:7px;height:7px;border-radius:50%;flex:0 0 7px;border:1.5px solid var(--text3);display:inline-block}
+.sd.bk{border-style:dashed}.sd.st{border-color:var(--warn);background:linear-gradient(90deg,var(--warn) 50%,transparent 50%)}.sd.dn{border-color:var(--accent);background:var(--accent)}.sd.cx{border-color:var(--text3);background:var(--text3)}
+.cp.warn{background:var(--warnSoft);color:var(--warn)}
+.cp.gone{text-decoration:line-through;background:var(--warnSoft);color:var(--warn)}
+.addc{border:0;background:transparent;color:var(--accent);font:inherit;font-size:12.5px;padding:2px 0;text-align:left}
+.tfail{display:flex;align-items:center;gap:8px;color:var(--text2);font-size:12.5px}
+.tfail .x{color:var(--warn);font-weight:700}
+.tfail .btn{margin-left:auto}
+.cnote{align-self:center;display:inline-flex;align-items:center;gap:8px;color:var(--text3);font-size:12px;padding:3px 10px;border-radius:999px;background:var(--s2)}
+.cnote .ok{color:var(--ok)}
+/* The step's settings: the issue mapped from the message, field by field, and the issue it would make. */
+.au-right.wide2{width:380px;flex-basis:380px}
+.rules{display:flex;flex-direction:column;gap:4px}
+.rl{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:var(--s1);font-size:12.5px;min-height:30px}
+.rl .v{font-weight:500;white-space:nowrap}
+.rl .w{color:var(--text3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rl .x{margin-left:auto;border:0;background:transparent;color:var(--text3);padding:0 2px}
+.lblrow{display:flex;align-items:center;gap:6px}
+.lblrow .lb{font-weight:500;font-size:12.5px}
+.lblrow .sp{flex:1}
+.from{font-size:11.5px;color:var(--text3)}
+.au-in.warnb{border-color:var(--warn)}
+.fwarn{color:var(--warn);font-size:12px}
+/* The issue it would make, from one real example: plain text only, nothing rendered as Markdown. */
+.pv{border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.pv .hd{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text3)}
+.pv .hd .sp{flex:1}
+.pv .hd button{border:0;background:transparent;color:var(--text2);width:22px;height:22px;border-radius:6px;padding:0}
+.pv .hd button:hover{background:var(--s2)}
+.pv .id{font-size:12px;color:var(--text3);font-variant-numeric:tabular-nums}
+.pv .tt{font-weight:600;font-size:14px;line-height:1.35}
+.pv .meta{display:flex;flex-wrap:wrap;gap:4px}
+.pv .body{border:1px solid var(--line);border-radius:8px;background:var(--s1);padding:8px 10px;font-size:12.5px;color:var(--text2);display:flex;flex-direction:column;gap:4px}
+.pv .body .who{color:var(--text3);font-size:11.5px}
+.pv .body .q{white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--text)}
+.ex{border:1px solid var(--line);border-radius:10px;padding:7px 10px;font-size:12.5px;display:flex;flex-direction:column;gap:2px;background:var(--s1)}
+.ex .who{font-size:11.5px;color:var(--text3)}
+/* A list menu over a field: a team's statuses, by kind. */
+.fmenu{position:relative}
+.fmenu .au-menu{top:calc(100% + 4px);left:0;right:0;min-width:0;max-height:300px;overflow:auto}
+.au-menu .gh{font-size:11px;color:var(--text3);padding:6px 10px 2px;text-transform:none}
+.au-menu .tk{color:var(--accent);width:12px;flex:0 0 12px}
+/* The connect sheet keeps Workspace settings' own steps. */
+.ckl{display:flex;flex-direction:column;gap:6px}
+.ckl label{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+/* Teams step (owner 2026-11-26: the long list was clunky, no Select all): one bar, a bounded list. */
+.tl{border:1px solid var(--line);border-radius:10px;background:var(--bg);display:flex;flex-direction:column;min-width:0}
+.tl-bar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.tl-bar label{display:flex;align-items:center;gap:8px}
+.tl-n{color:var(--muted);font-variant-numeric:tabular-nums}
+.tl-find{margin-left:auto;flex:1 1 160px;min-width:0}
+.tl-list{max-height:min(18rem,38vh);overflow-y:auto;padding:4px}
+.tl-list label{display:flex;align-items:baseline;gap:10px;padding:8px 12px;border-radius:8px}
+.tl-list label:hover{background:var(--line)}
+.tl-k{font-size:11px;color:var(--muted)}
+.pick{display:flex;flex-direction:column;gap:6px}
+.pick input{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg);font:inherit;color:var(--text)}
+.jr{max-height:calc(100vh - 96px)}
+.jr .q{overflow:auto}
+.cant{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--warnSoft);color:var(--text)}
+.cant b{color:var(--warn)}
+
+/* The Linear app the workspace's profile names: one row, and Continue in Linear. */
+.lapp{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.lapp .tile{background:#5E6AD2;color:#fff}
+.wait{display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--s2)}
+.quiet{border:0;background:transparent;color:var(--text2);font:inherit;font-size:12.5px;padding:2px 0;text-decoration:underline;text-underline-offset:2px;align-self:flex-start}
+.quiet:hover{color:var(--text)}
+/* Workspace settings › Linear, drawn alone (the settings rail is left out of this board). */
+.pg{flex:1;min-width:0;padding:16px 24px 32px;display:flex;flex-direction:column;gap:16px;overflow:auto}
+.pg.read{max-width:760px}
+.ph1{margin:0;font-size:17px;font-weight:600;white-space:nowrap}
+.rows{display:flex;flex-direction:column}
+.lr{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);min-width:0;position:relative}
+.lr:first-of-type{border-top:0}
+.lr .two{flex:1}
+.lr .end{display:flex;align-items:center;gap:8px;margin-left:auto}
+.dw{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:var(--text2);font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:0 0 7px;background:var(--text3)}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}
+.mnu{position:absolute;right:0;top:calc(100% - 4px);z-index:5;min-width:220px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:4px;display:flex;flex-direction:column}
+.mnu button{border:0;background:transparent;text-align:left;padding:7px 10px;border-radius:7px;font:inherit}
+.mnu button:hover{background:var(--s2)}
+.mnu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+.mnu .dngt{color:#DC2626}
+/* How an issue the agent made shows in Linear: an illustration, not our screen. */
+.lin{border:1px solid var(--line);border-radius:12px;background:var(--s1);padding:14px 16px;display:flex;flex-direction:column;gap:10px;max-width:620px}
+.lin .id{font-size:12px;color:var(--text3)}
+.lin .tt{font-weight:600;font-size:15px}
+.lin .act{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text2)}
+.lin .av{width:20px;height:20px;border-radius:50%;background:var(--accentSoft);color:var(--accent);display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex:0 0 20px}
+.lin .act b{color:var(--text);font-weight:500}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// Prototype only: nothing here is built, every name is made up (Acme Studio, Acme Linear, Client Linear, ACME, Sam, Jo).
+const WS = 'Acme Studio';
+const WORDS = 'When a client reports a bug in #support, make a Linear issue for it.';
+
+/**
+ * The workflow Describe drafts. A bug report in #support becomes one issue, in the team that fits it; a later message in
+ * the same thread, the client saying it's fixed, finds that issue (made by an earlier run) and moves it on.
+ */
+const LIN = {
+  cols: [28, 248, 468],
+  nodes: {
+    when: { c: 1, r: 0, ic: '▸', t: 'When', sb: 'Slack · #support' },
+    judge: { c: 1, r: 1, ic: '?', t: 'Ask a judge', sb: 'Is it a bug report?', outs: ['yes', 'no'] },
+    team: { c: 0, r: 2, ic: '⋔', t: 'Which team?', sb: 'ACME or CLI, by Jev', outs: ['ACME', 'CLI', 'none'] },
+    fixed: { c: 2, r: 2, ic: '?', t: 'Ask a judge', sb: 'Does the client say it’s fixed?', outs: ['yes', 'no'] },
+    issA: { c: 0, r: 3, ic: '◇', t: 'Create a Linear issue', sb: 'ACME · Website · Triage', outs: ['done', 'failed'] },
+    issC: { c: 1, r: 3, ic: '◇', t: 'Create a Linear issue', sb: 'CLI · Inbox', outs: ['done', 'failed'] },
+    find: { c: 2, r: 3, ic: '○', t: 'Find the thread’s issue', sb: 'one an earlier run made', outs: ['found', 'none'] },
+    tell: { c: 0, r: 4, ic: '!', t: 'Notify me', sb: '“A bug report needs you”' },
+    upd: { c: 2, r: 4, ic: '✎', t: 'Update the issue', sb: 'Done · their words' },
+  },
+  edges: [
+    ['when', null, 'judge'], ['judge', 'yes', 'team'], ['judge', 'no', 'fixed'],
+    ['team', 'ACME', 'issA'], ['team', 'CLI', 'issC'], ['team', 'none', 'tell', 16],
+    ['issA', 'failed', 'tell'], ['fixed', 'yes', 'find'], ['find', 'found', 'upd'],
+  ],
+};
+/** Before the teams are picked: one issue step, its team asked about. */
+const NO_TEAM = {
+  cols: [28, 248, 468],
+  nodes: {
+    when: LIN.nodes.when, judge: LIN.nodes.judge, fixed: LIN.nodes.fixed, find: LIN.nodes.find, upd: LIN.nodes.upd,
+    issue: { c: 0, r: 2, ic: '◇', t: 'Create a Linear issue', sb: 'team: waiting for your answer', outs: ['done', 'failed'] },
+  },
+  edges: [['when', null, 'judge'], ['judge', 'yes', 'issue'], ['judge', 'no', 'fixed'], ['fixed', 'yes', 'find'], ['find', 'found', 'upd']],
+};
+
+/** What Describe read of each team it may use: Linear's own lists, read only. */
+const READ = {
+  ACME: {
+    name: 'Acme Studio', conn: 'Acme Linear',
+    projects: ['Website', 'Mobile app', 'Billing', 'Support backlog'],
+    states: [['bk', 'Triage'], ['bk', 'Backlog'], ['', 'Todo'], ['st', 'In Progress'], ['st', 'In Review'], ['dn', 'Done'], ['cx', 'Canceled'], ['cx', 'Duplicate']],
+    labels: ['Bug', 'Feature', 'Client', 'Docs', 'Regression', 'Design'], moreLabels: 16,
+    people: ['Sam', 'Noor', 'Ari', 'Lee'], morePeople: 5,
+  },
+  WEB: { name: 'Website', conn: 'Acme Linear', projects: ['Launch', 'SEO'], states: [['bk', 'Backlog'], ['', 'Todo'], ['st', 'Doing'], ['dn', 'Done'], ['cx', 'Canceled']], labels: ['Bug', 'Content'], moreLabels: 4, people: ['Noor', 'Ari'], morePeople: 1 },
+  CLI: { name: 'Client requests', conn: 'Client Linear', projects: ['Q4 changes'], states: [['bk', 'Inbox'], ['', 'Planned'], ['st', 'Doing'], ['dn', 'Shipped'], ['cx', 'Won’t do']], labels: ['Bug', 'Request'], moreLabels: 2, people: ['Jo', 'Kim'], morePeople: 0 },
+};
+const n = (c, one, many) => `${c} ${c === 1 ? one : many}`;
+const counts = (t) => `${n(t.projects.length, 'project', 'projects')} · ${n(t.states.length, 'status', 'statuses')} · ${n(t.labels.length + t.moreLabels, 'label', 'labels')} · ${n(t.people.length + t.morePeople, 'person', 'people')}`;
+const chip = (w, cls = '') => `<span class="cp ${cls}">${w}</span>`;
+const stateChip = ([k, w], cls = '') => `<span class="cp ${cls}"><span class="sd ${k}"></span>${w}</span>`;
+
+const you = (w = WORDS) => `<div class="au-you">${w}</div>`;
+const bar = (right) => `<div class="au-tb"><a class="au-ib au-plain" href="workflows.html" title="Back to Workflows">←</a><h1>New workflow</h1>
+  <span class="q">Describe it · Claude</span><span class="sp"></span>${right}</div>`;
+const RIGHT = '<button class="btn sm">Save draft…</button><a class="btn sm pri au-plain" href="workflow-review.html?state=first">Review and approve…</a>';
+const composer = (busy, w = 'Tell it what to change…') => `<div class="au-compwrap" style="padding:0 0 12px"><div class="au-col" style="width:calc(100% - 32px)"><div class="au-comp"><span class="au-ph0">${busy ? 'It’s working…' : w}</span>
+  ${busy ? '<button class="btn sm">Stop</button>' : '<button class="btn sm pri">Send</button>'}</div></div></div>`;
+const firstTurn = `${you()}<button class="au-fold" aria-expanded="false">Worked for 5s · 2 look-ups</button>
+  <p style="margin:0">I drafted it: a bug report in #support, checked by Jev, becomes a Linear issue. When the client says it’s fixed in the thread, the issue is closed.</p>`;
+
+/** The model's question; `app` is the app's own action beside its answers. */
+function question({ h, sub, opts, app = '', foot = true, extra = '' }) {
+  return `<div class="au-qc"><span class="muted" style="font-size:12px">About Create a Linear issue</span>
+    <h3>${h}</h3>${sub ? `<span class="qsub">${sub}</span>` : ''}
+    ${app}
+    ${opts ? `<div class="opts" role="radiogroup">${opts}</div>` : ''}${extra}
+    <div class="au-in"><span class="au-ph0">Something else…</span></div>
+    ${foot ? '<div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn sm">Skip, let it choose</button><button class="btn sm pri">Next</button></div>' : ''}
+  </div>`;
+}
+const opt = (a, b, on = false) => `<button class="opt" role="radio" aria-checked="${on}"><span class="rad"></span><span class="two"><span class="a">${a}</span><span class="b">${b}</span></span></button>`;
+const connectAct = (b = `${WS} has none`) => `<button class="appact" data-connect="1"><span class="lg">◇</span><span class="a">Connect Linear…</span><span class="b">${b}</span></button>`;
+const anotherAct = (b) => `<button class="appact" data-connect="another"><span class="lg">◇</span><span class="a">Connect another Linear account…</span><span class="b">${b}</span></button>`;
+const WHERE_OPTS = opt('Linear', 'Once it’s connected', true) + opt('The Queue', 'An item you pick up yourself') + opt('Notify me', 'No issue, just a note to you');
+
+/** Teams to tick, grouped by connection, each with what Describe read. */
+let open = 'ACME';
+let picked = new Set(['ACME']);
+/** Teams being read right now: a team is read from Linear when it is ticked, and not before. */
+const reading = new Set();
+function teamRow(key, unread) {
+  const t = READ[key];
+  const on = picked.has(key);
+  const failed = unread && on;
+  const busy = reading.has(key);
+  const shown = open === key && on && !failed && !busy;
+  const line = !on ? ''
+    : busy ? '<span class="rd" style="display:inline-flex;align-items:center;gap:6px"><span class="spin"></span>Reading…</span>'
+    : failed ? `<span style="align-self:flex-start">${chip('not read', 'warn')}</span>`
+    : `<button class="rd" data-open="${key}" aria-expanded="${shown}">${counts(t)}</button>`;
+  return `<div class="tm" data-on="${on}"><div class="row">
+      <input type="checkbox" data-team="${key}" ${on ? 'checked' : ''} aria-label="${key}">
+      <span class="nm"><span class="a">${key} <span class="w">· ${t.name}</span></span>${line}</span>
+    </div>
+    ${shown ? `<div class="got">
+      <span>Projects</span><span class="chips">${t.projects.map((p) => chip(p)).join('')}</span>
+      <span>Statuses</span><span class="chips">${t.states.map((s) => stateChip(s)).join('')}</span>
+      <span>Labels</span><span class="chips">${t.labels.map((l) => chip(l)).join('')}${t.moreLabels ? chip(`+${t.moreLabels}`, 'more') : ''}</span>
+      <span>People</span><span class="chips">${t.people.map((p) => chip(p)).join('')}${t.morePeople ? chip(`+${t.morePeople}`, 'more') : ''}</span>
+    </div>` : ''}</div>`;
+}
+/** `two`: Client Linear is connected too. Connect another Linear account… stays under the list, for as many as there are. */
+function teamsQuestion({ unread = false, two = false } = {}) {
+  const group = (conn, org, keys) => `<div class="cg"><div class="ch"><b>${conn}</b>· ${org}</div>${keys.map((k) => teamRow(k, unread && conn === 'Acme Linear')).join('')}</div>`;
+  return question({
+    h: 'Which teams get the issues?',
+    sub: '',
+    opts: '',
+    extra: `<div style="display:flex;flex-direction:column;gap:12px">${group('Acme Linear', 'acme.linear.app', ['ACME', 'WEB'])}${two ? group('Client Linear', 'client.linear.app', ['CLI']) : ''}
+      ${anotherAct(two ? '2 connected' : '1 connected')}</div>`,
+  });
+}
+
+/**
+ * Connect Linear, as a sheet over the conversation. When the workspace's profile names a Linear app, step 1 is one
+ * approval in the browser (new); Use a key instead is today's key step. Steps 2 and 3 are as today: teams, a name.
+ */
+let J = null;
+const APP = { name: 'Agent Comms', org: 'acme.linear.app' };
+const ib = (tip) => `<button class="info" title="${tip}" aria-label="What is this?">i</button>`;
+const rerender = () => { document.getElementById('sheet').innerHTML = sheet(); };
+function sheet() {
+  if (!J) return '';
+  const again = J.again === true;
+  const m = again ? 1 : 3;
+  const done = [];
+  const org = J.other ? 'Other Co · other.linear.app' : 'Acme · acme.linear.app';
+  if (J.step > 1) done.push(J.key ? org : `${org} · approved by ana@acme.example`);
+  if (J.step > 2) done.push(`Teams: ${[...J.teams].join(', ')}`);
+  let q = '';
+  let next = '';
+  if (J.step === 1 && !J.key) {
+    const appRow = `<div class="lapp"><span class="tile">L</span><span class="two" style="flex:1"><span class="a">${APP.name}</span><span class="b">${again ? 'Acme Linear' : `Acme’s Linear app · ${APP.org}`}</span></span>${ib('Linear opens in your browser. You approve there, then come back here. Issues the agents make show as Ana’s agent (via Agent Comms).')}</div>`;
+    const keyLink = again || !J.app ? '' : '<button class="quiet" data-j="key">Use a key instead</button>';
+    if (J.phase === 'start') {
+      q = `<h3>${again ? 'Approve again in Linear' : 'Approve in Linear'}</h3><div class="pick">${appRow}${keyLink}</div>`;
+      next = '<button class="btn pri" data-j="go">Continue in Linear ↗</button>';
+    }
+    if (J.phase === 'waiting') {
+      q = `<h3>${again ? 'Approve again in Linear' : 'Approve in Linear'}</h3><div class="pick">${appRow}
+        <div class="wait"><span class="spin"></span><span style="flex:1">Waiting for your approval in the browser</span><button class="btn sm" data-j="go">Open again ↗</button></div></div>`;
+    }
+    if (J.phase === 'denied') {
+      q = `<h3>Approve in Linear</h3><div class="pick">${appRow}<div class="cant"><b>Not approved</b><span>Linear says it was declined.</span></div>${keyLink}</div>`;
+      next = '<button class="btn pri" data-j="go">Try again ↗</button>';
+    }
+    if (J.phase === 'timeout') {
+      q = `<h3>Approve in Linear</h3><div class="pick">${appRow}<div class="cant"><b>No answer from Linear</b><span>Nothing came back in 10 minutes.</span></div>${keyLink}</div>`;
+      next = '<button class="btn pri" data-j="go">Try again ↗</button>';
+    }
+    if (J.phase === 'other') {
+      q = `<h3>Approve in Linear</h3><div class="pick">${appRow}<div class="cant"><b>A different Linear workspace</b><span>You approved Other Co · other.linear.app. ${WS}’s profile names acme.linear.app.</span></div></div>`;
+      next = '<button class="btn" data-j="useother">Use Other Co</button><button class="btn pri" data-j="go">Try again ↗</button>';
+    }
+    if (J.phase === 'ok') {
+      q = `<h3>Approve again in Linear</h3><div class="pick"><div class="ans">Approved <span>· Acme Linear works again</span></div></div>`;
+      next = '<button class="btn pri" data-j="okdone">Done</button>';
+    }
+  }
+  if (J.step === 1 && J.key) {
+    q = `<h3>Paste a Linear key</h3><div class="pick"><button class="btn sm" style="align-self:flex-start">Open Linear’s API page ↗</button>
+      <input type="password" aria-label="Linear key" placeholder="lin_api_…" value="${J.pasted ? '••••••••••••••••' : ''}">
+      ${J.checked ? '<div class="ans">Acme <span>· acme.linear.app</span></div>' : ''}
+      ${J.app ? '<button class="quiet" data-j="app">Approve in Linear instead</button>' : ''}</div>`;
+    next = J.checked
+      ? '<button class="btn pri" data-j="next">Next</button>'
+      : `<button class="btn pri" data-j="check" ${J.checking ? 'aria-busy="true"' : ''}>${J.checking ? '<span class="spin"></span>' : ''}Check key</button>`;
+  }
+  if (J.step === 2) {
+    const me = J.key ? '' : `<div class="pick" style="margin-top:14px"><span style="display:flex;align-items:center;gap:6px;font-weight:500">You in Linear ${ib('Who “assign to me” means. The app makes the issues, so Linear can’t tell it; matched by your email.')}</span>
+      <div class="au-in sel">Ana · ana@acme.example</div></div>`;
+    // Sorted by name, each with its key; Select all + how many + Find a team (from 9 teams) in one bar; the list scrolls.
+    const TEAMS = J.other ? [['OTH', 'Other Co']] : [['ACME', 'Acme'], ['BRD', 'Brand'], ['DAT', 'Data Hub'], ['DES', 'Design'], ['FLD', 'Field'], ['FIN', 'Finance'], ['MGT', 'Management'], ['OPS', 'Operations'], ['REL', 'Relay'], ['TRL', 'Trend Lab'], ['TRN', 'Trends'], ['WEB', 'Web']];
+    const n = TEAMS.filter(([k]) => J.teams.has(k)).length;
+    const all = n === TEAMS.length;
+    const find = TEAMS.length >= 9 ? '<input class="tl-find au-in" type="search" placeholder="Find a team" aria-label="Find a team">' : '';
+    q = `<h3>Which teams can agents add issues to?</h3><div class="tl"><div class="tl-bar"><label><input type="checkbox" data-jall="1" ${all ? 'checked' : ''}>Select all</label><span class="tl-n">${n} of ${TEAMS.length}</span>${find}</div><div class="tl-list">${TEAMS.map(([k, name]) => `<label><input type="checkbox" data-jteam="${k}" ${J.teams.has(k) ? 'checked' : ''}>${name}<span class="tl-k">${k}</span></label>`).join('')}</div></div>${me}`;
+    next = '<button class="btn pri" data-j="next">Next</button>';
+  }
+  if (J.step === 3) {
+    q = `<h3>Name it</h3><div class="pick"><input aria-label="Name" value="${J.other ? 'Other Co Linear' : 'Acme Linear'}"></div>`;
+    next = `<button class="btn pri" data-j="finish" ${J.saving ? 'aria-busy="true"' : ''}>${J.saving ? '<span class="spin"></span>' : ''}Connect</button>`;
+  }
+  const title = again ? 'Approve again · Acme Linear' : `Connect Linear · ${WS}`;
+  const head = `<div class="jh"><h2>${title}</h2><button class="x" data-j="close" aria-label="Close">×</button></div>
+    ${again ? '' : `<div class="prog" aria-hidden="true">${Array.from({ length: m }, (_, i) => `<i class="${i < J.step ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="stepn">Step ${J.step} of ${m}</div>`}
+    ${done.length ? `<div class="done">${done.map((t) => `<div><span class="ck">✓</span>${t}<button>Change</button></div>`).join('')}</div>` : ''}`;
+  const left = J.step > 1 ? '<button class="btn" data-j="back">Back</button>' : '<button class="btn" data-j="close">Cancel</button>';
+  return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true">${head}
+    <div class="q">${q}</div><div class="jf">${J.phase === 'ok' ? '' : left}${next}</div></div></div>`;
+}
+
+/** The conversation beside the draft: Describe's question, the draft on the canvas. */
+function describeView({ conv, busy = false, def = NO_TEAM, states = { issue: 'chg' }, badges = { issue: 'asked about' }, sel = null, props = null, convW = 440, show = ['judge', 'issue', 'find'] }) {
+  AU.main().innerHTML = `<div class="au-ed">${bar(RIGHT)}
+    <div class="au-panes">
+      <aside class="au-left" style="width:${convW}px;flex-basis:${convW}px" aria-label="Describe it">
+        <div class="au-convwrap"><div class="au-conv" style="padding:14px 0 8px"><div class="au-col" style="width:calc(100% - 32px)">${conv}</div></div>
+        ${composer(busy)}</div>
+      </aside>
+      <div class="au-center"><div class="au-strip" style="padding:0 4px"><span>A draft, not saved</span><span>·</span><span>${WS}</span></div>${AU.canvas('cv')}</div>
+      ${props ? `<aside class="au-right wide2" aria-label="Step settings">${props}</aside>` : ''}
+    </div></div><div id="sheet">${sheet()}</div>`;
+  AU.flow('cv', def, { states, badges, sel, show });
+}
+
+
+// ---------- Workspace settings › Linear, and a workflow's step ----------
+const dw = (tone, word) => `<span class="dw"><i class="dot ${tone}"></i>${word}</span>`;
+function settings({ needs = false, menu = false } = {}) {
+  const appMenu = menu ? `<div class="mnu" role="menu"><button>Change teams…</button><button>Approve again in Linear…</button><hr><button class="dngt">Disconnect…</button></div>` : '';
+  AU.main().innerHTML = `<div class="pg read"><div class="ph"><h1 class="ph1">Linear</h1>${ib('Each row is one Linear workspace, and the teams agents may add issues to.')}<span class="act"><button class="btn sm" data-connect="1">Connect another…</button></span></div>
+    <div class="rows">
+      <div class="lr"><span class="tile" style="background:#5E6AD2;color:#fff">L</span><span class="two"><span class="a">Acme Linear</span><span class="b">ACME, WEB · approved in Linear · 2 workflows add issues</span></span>
+        <span class="end">${needs ? `${dw('warn', 'Needs approving again')}<button class="btn sm pri" data-connect="re">Approve in Linear…</button>` : dw('ok', 'Connected')}<button class="au-ib" title="More" aria-haspopup="menu" aria-expanded="${menu}">⋯</button></span>${appMenu}</div>
+      <div class="lr"><span class="tile" style="background:#5E6AD2;color:#fff">L</span><span class="two"><span class="a">Client Linear</span><span class="b">CLI · with a key · 1 workflow adds issues</span></span>
+        <span class="end">${dw('ok', 'Connected')}<button class="au-ib" title="More: Change teams, Replace key, Disconnect">⋯</button></span></div>
+    </div></div><div id="sheet">${sheet()}</div>`;
+}
+const EDIT = {
+  cols: [28, 248, 468],
+  nodes: {
+    when: { c: 1, r: 0, ic: '▸', t: 'When', sb: 'Slack · #support' },
+    judge: { c: 1, r: 1, ic: '?', t: 'Ask a judge', sb: 'Is it a bug report?', outs: ['yes', 'no'] },
+    issA: { c: 1, r: 2, ic: '◇', t: 'Create a Linear issue', sb: 'ACME · Website · Triage', outs: ['done', 'failed'] },
+  },
+  edges: [['when', null, 'judge'], ['judge', 'yes', 'issA']],
+};
+function stepNeeds() {
+  const fld = (label, control) => `<div class="au-f"><div class="lblrow"><span class="lb">${label}</span></div>${control}</div>`;
+  AU.main().innerHTML = `<div class="au-ed">
+    <div class="au-tb"><a class="au-ib au-plain" href="workflows.html" title="Back to bug-reports">←</a><h1>Edit bug-reports</h1>
+      <span class="q">Version 1 is on</span><span class="sp"></span><button class="btn sm" disabled>Save draft</button></div>
+    <div class="au-panes"><div class="au-center">${AU.canvas('cv')}</div>
+      <aside class="au-right wide2" aria-label="Step settings">
+        <div class="au-ph"><div class="au-ico">◇</div><div style="min-width:0"><div class="tt">Create a Linear issue</div><div class="q2">Makes an issue in ACME, project Website, in Triage.</div></div></div>
+        ${fld('Linear', `<div class="cant"><b>Needs approving again</b><span>Acme Linear</span></div><button class="btn sm pri" style="align-self:flex-start" data-connect="re">Approve in Linear…</button>`)}
+        ${fld('Team', '<div class="au-in sel">ACME</div>')}
+      </aside></div></div><div id="sheet">${sheet()}</div>`;
+  AU.flow('cv', EDIT, { states: { issA: 'warnring' }, badges: { issA: 'approve again' }, sel: 'issA', show: ['issA'] });
+}
+function inLinear() {
+  const act = (what, when) => `<div class="act"><span class="av">A</span><span><b>Ana’s agent</b> <span class="muted">(via Agent Comms)</span> ${what}</span><span class="muted" style="margin-left:auto">${when}</span></div>`;
+  AU.main().innerHTML = `<div class="pg read"><div class="ph"><h1 class="ph1">In Linear</h1><span class="sub">An issue a workflow made, as Linear shows it (illustration)</span></div>
+    <div class="lin"><span class="id">ACME-142 · Website</span><span class="tt">Checkout shows a blank page on Safari</span>
+      <span class="muted" style="font-size:12.5px">From Jo, in #support (Slack)</span>
+      ${act('created the issue', '2 min ago')}${act('added the labels Bug and Client', '2 min ago')}${act('assigned it to Sam', '2 min ago')}
+      <div class="act"><span class="av" style="background:var(--s3);color:var(--text2)">S</span><span><b>Sam</b> moved it to In Progress</span><span class="muted" style="margin-left:auto">just now</span></div>
+    </div></div>`;
+}
+
+// ---------- the states ----------
+const answeredWhere = `<div class="ans" style="align-self:flex-start">Linear</div>`;
+const asked = (b) => `${firstTurn}${question({ h: 'Where do the issues go?', opts: WHERE_OPTS, app: connectAct(b) })}`;
+const fresh = (more = {}) => ({ step: 1, phase: 'start', app: true, key: false, teams: new Set(['ACME', 'WEB']), ...more });
+function render(k) {
+  document.querySelector('.nav')?.classList.add('folded');
+  const keep = AU.keepJ; AU.keepJ = false;
+  if (k === 'ask') { J = null; return describeView({ conv: asked() }); }
+  if (k === 'connect') { J = keep && J ? J : fresh(); return describeView({ conv: asked() }); }
+  if (k === 'waiting') { J = fresh({ phase: 'waiting' }); return describeView({ conv: asked() }); }
+  if (k === 'approved') { J = fresh({ step: 2, phase: 'done' }); return describeView({ conv: asked() }); }
+  if (k === 'name') { J = fresh({ step: 3, phase: 'done' }); return describeView({ conv: asked() }); }
+  if (k === 'key') { J = fresh({ key: true, pasted: true, checked: true }); return describeView({ conv: asked() }); }
+  if (k === 'no-app') { J = { step: 1, key: true, app: false, pasted: false, teams: new Set(['ACME', 'WEB']) }; return describeView({ conv: asked() }); }
+  if (k === 'denied') { J = fresh({ phase: 'denied' }); return describeView({ conv: asked() }); }
+  if (k === 'timeout') { J = fresh({ phase: 'timeout' }); return describeView({ conv: asked() }); }
+  if (k === 'other') { J = fresh({ phase: 'other' }); return describeView({ conv: asked() }); }
+  if (k === 'settings') { J = null; return settings(); }
+  if (k === 'settings-menu') { J = null; return settings({ menu: true }); }
+  if (k === 'needs') { J = keep && J ? J : null; return settings({ needs: true }); }
+  if (k === 'step-needs') { J = keep && J ? J : null; return stepNeeds(); }
+  if (k === 'in-linear') { J = null; return inLinear(); }
+  J = null;
+  if (k === 'cancelled') return describeView({ conv: asked('Not connected') });
+  if (k === 'reading') {
+    return describeView({
+      busy: true,
+      conv: `${firstTurn}${answeredWhere}
+        <span class="cnote"><span class="ok">✓</span>Connected Acme Linear</span>
+        <button class="au-fold" aria-expanded="false">Thinking</button>
+        <div class="au-tline"><span class="au-spin"></span>Writing its question <span class="muted">0:02</span></div>`,
+    });
+  }
+  if (k === 'teams-kept') k = 'teams', AU.keepTeams = true;
+  if (k === 'teams') {
+    if (!AU.keepTeams) picked = new Set(['ACME']);
+    AU.keepTeams = false;
+    return describeView({
+      conv: `${firstTurn}${answeredWhere}<span class="cnote"><span class="ok">✓</span>Connected Acme Linear</span>
+        <div class="au-tline"><span class="ok">✓</span>Read ${[...picked].join(' and ')}</div>${teamsQuestion()}`,
+    });
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button, input, label');
+  if (!t) return;
+  if (t.dataset.connect === 're') { J = { step: 1, phase: 'start', again: true, app: true, teams: new Set() }; AU.keepJ = true; return AU.go(AU.state === 'step-needs' ? 'step-needs' : 'needs'); }
+  if (t.dataset.connect === 'another') return;
+  if (t.dataset.connect) { J = fresh(); AU.keepJ = true; return AU.go('connect'); }
+  if (t.dataset.j) {
+    const j = t.dataset.j;
+    if (j === 'close') { const was = J; J = null; if (was && was.again) { rerender(); return; } return AU.go('cancelled'); }
+    if (j === 'go') {
+      J.phase = 'waiting'; rerender();
+      setTimeout(() => { if (!J || J.phase !== 'waiting') return; if (J.again) J.phase = 'ok'; else { J.step = 2; J.phase = 'done'; } rerender(); }, 1600);
+      return;
+    }
+    if (j === 'okdone') { J = null; return AU.go('settings'); }
+    if (j === 'key') { J.key = true; J.pasted = false; J.checked = false; rerender(); return; }
+    if (j === 'app') { J.key = false; J.phase = 'start'; rerender(); return; }
+    if (j === 'useother') { J.other = true; J.teams = new Set(['OTH']); J.step = 2; J.phase = 'done'; rerender(); return; }
+    if (j === 'check') { J.pasted = true; J.checking = true; rerender(); setTimeout(() => { if (!J) return; J.checking = false; J.checked = true; rerender(); }, 900); return; }
+    if (j === 'next') J.step += 1;
+    if (j === 'back') { J.step -= 1; if (J.step === 1 && !J.key) J.phase = 'start'; }
+    if (j === 'finish') { J.saving = true; rerender(); setTimeout(() => { J = null; AU.go('reading'); }, 900); return; }
+    rerender();
+    return;
+  }
+  if (t.dataset.jall) { const boxes = [...document.querySelectorAll('[data-jteam]')]; const on = boxes.every((b) => J.teams.has(b.dataset.jteam)); boxes.forEach((b) => (on ? J.teams.delete(b.dataset.jteam) : J.teams.add(b.dataset.jteam))); return rerender(); }
+  if (t.dataset.jteam) { const k = t.dataset.jteam; J.teams.has(k) ? J.teams.delete(k) : J.teams.add(k); return rerender(); }
+  if (t.dataset.team) {
+    const k = t.dataset.team;
+    if (picked.has(k)) picked.delete(k);
+    else { picked.add(k); reading.add(k); setTimeout(() => { reading.delete(k); render('teams-kept'); }, 800); }
+    return render('teams-kept');
+  }
+  if (t.dataset.open) { open = open === t.dataset.open ? null : t.dataset.open; return render('teams-kept'); }
+});
+
+AU.boot({
+  board: 'linear-app-connect',
+  title: 'Connect Linear with the Linear app',
+  active: 'workflows',
+  folded: true,
+  note: '<b>Connect Linear with your organisation’s Linear app.</b> When the workspace’s profile names one, Connect Linear… is one approval in your browser, then teams and a name, and you are back where you were. A key stays the other way. Issues the agents make show as “Ana’s agent (via Agent Comms)”.',
+  states: [
+    ['ask', '1 · Describe asks where; Linear not connected'],
+    ['connect', '2 · Connect Linear: approve in Linear'],
+    ['waiting', '3 · Waiting while you approve in the browser'],
+    ['approved', '4 · Back from Linear: which teams'],
+    ['name', '5 · Name it'],
+    ['reading', '6 · Connected, back in the conversation'],
+    ['teams', '7 · Describe asks which teams'],
+    ['key', 'Key · Use a key instead'],
+    ['no-app', 'Key · the profile names no Linear app (as today)'],
+    ['denied', 'Fails · declined in Linear'],
+    ['timeout', 'Fails · no answer from Linear'],
+    ['other', 'Fails · a different Linear workspace approved'],
+    ['cancelled', 'Fails · the sheet closed before approving'],
+    ['settings', 'Settings · Linear: one by the app, one by a key'],
+    ['settings-menu', 'Settings · the app connection’s ⋯ menu'],
+    ['needs', 'Later · it needs approving again (Settings)'],
+    ['step-needs', 'Later · it needs approving again (a workflow’s step)'],
+    ['in-linear', 'In Linear · how an issue the agent made shows'],
+  ],
+  render: (k) => render(k),
+});
+</script>
+</body>
+</html>

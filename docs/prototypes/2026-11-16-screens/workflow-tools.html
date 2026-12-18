@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Test cases and Suggestions — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// The designer's two tools that sit in its properties pane: Test cases, and Suggestions (what Simplify and Analyse were).
+const sel = (v) => `<div class="au-in sel">${v}</div>`;
+const field = (label, control) => `<div class="au-f"><span class="lb">${label}</span>${control}</div>`;
+const PATHS = {
+  full: { nodes: ['when', 'which', 'judge', 'route', 'issue', 'find', 'give', 'turn', 'close'], edges: ['when>which', 'which>judge', 'judge>route', 'route>issue', 'issue>find', 'find>give', 'give>turn', 'turn>close'], outs: { judge: 'yes', route: 'a project', issue: 'done', find: 'idle', give: 'done', turn: 'done' } },
+  none: { nodes: ['when', 'which', 'judge', 'route', 'tell'], edges: ['when>which', 'which>judge', 'judge>route', 'route>tell'], outs: { judge: 'yes', route: 'none' } },
+  stops: { nodes: ['when', 'which', 'judge'], edges: ['when>which', 'which>judge'], outs: { judge: 'no' } },
+};
+const CASES = [
+  { name: 'Asks for a change to the site', ends: 'ends at Close the Linear issue', st: ['ok', 'Passes'], path: 'full',
+    detail: `<div class="au-sec"><h4>Message</h4><p>Dana Whitfield in #client-acme: “Could you move the contact form above the fold on the pricing page?”</p></div>
+      <div class="au-sec"><h4>Answers</h4><p>Jev: yes · Which project?: acme-site · Find a session: idle</p></div>
+      <div class="au-sec"><h4>Result</h4><p>Ended at Close the Linear issue, as expected</p></div>` },
+  { name: 'Just says thanks', ends: 'doesn’t start', st: ['ok', 'Passes'], path: 'stops',
+    detail: `<div class="au-sec"><h4>Message</h4><p>Dana Whitfield in #client-acme: “Thanks, all good!”</p></div>
+      <div class="au-sec"><h4>Answers</h4><p>Jev: no</p></div><div class="au-sec"><h4>Result</h4><p>Didn’t start, as expected</p></div>` },
+  { name: 'A long request about the billing portal and the invoices page layout for next quarter', ends: 'ends at Close the Linear issue', st: ['bad', 'Fails'], path: 'none',
+    detail: `<div class="au-sec"><h4>Message</h4><p>Priya Raman in #client-acme: “The invoices page needs a filter by month, and the export should include VAT.”</p></div>
+      <div class="au-sec"><h4>Answers</h4><p>Jev: yes · Which project?: none</p></div>
+      <div class="au-sec"><h4>Result</h4><p style="color:var(--au-bad)">Ended at Notify me: Which project? found none</p><p class="q2">Expected: ends at Close the Linear issue</p></div>` },
+];
+const SUGGESTIONS = [
+  { step: 'judge', title: 'Jev’s question: say what a change request is', why: 'Fewer unsure answers',
+    now: '“Is this a change request?”', after: '“Is this person asking us to change one of their sites?”' },
+  { step: 'which', title: 'Which messages: leave out messages from bots', why: '3 of last month’s matches were from bots',
+    now: 'Text exists', after: 'Text exists, and the sender is not a bot' },
+  { step: 'other', title: 'Remove Find an idle session', why: 'It never found one in 30 days · 3 of 3 test cases still pass',
+    now: 'Find a session → none → Find an idle session', after: 'Find a session → none → Make a worktree' },
+];
+let pick = 0;
+
+function pane(k) {
+  if (k === 'empty') return `<div class="au-pane-h"><h3>Test cases</h3><span class="sp"></span><button class="au-ib" title="Close">×</button></div>
+    <div class="au-empty" style="flex:0;padding:48px 8px"><div class="ic">⚗</div><h3 style="font-size:14px">No test cases yet</h3>
+      <div class="x"><button class="btn sm pri">New case</button><button class="btn sm">Find real examples</button></div></div>`;
+  if (k === 'cases') {
+    const c = CASES[pick];
+    return `<div class="au-pane-h"><h3>Test cases</h3><span class="muted">3</span><span class="sp"></span><button class="btn sm pri">Run all</button><a class="au-ib au-plain" href="?state=newcase" title="New case">+</a>
+      <span class="au-rel"><button class="au-ib" title="More: Find real examples…">⋯</button></span><button class="au-ib" title="Close">×</button></div>
+      <div class="au-rowsplain" style="margin:0 -6px">${CASES.map((x, i) => `<button class="au-pr" data-case="${i}" title="${x.name}" ${i === pick ? 'aria-current="true"' : ''}>
+        <span class="l1"><span class="n">${x.name}</span></span><span class="l2"><span class="m">${x.ends}</span>${AU.dot(x.st[0], x.st[1])}</span></button>`).join('')}</div>
+      <div class="au-hr"></div>${c.detail}
+      <div style="display:flex;gap:8px"><button class="btn sm">Edit</button><button class="btn sm">Run it</button></div>`;
+  }
+  if (k === 'newcase') return `<div class="au-pane-h"><h3>New case</h3><span class="sp"></span><a class="btn sm au-plain" href="?state=cases">Cancel</a><button class="btn sm pri">Save</button></div>
+    ${field('Name', '<div class="au-in">Asks for a new page</div>')}
+    <div class="au-h5">The message</div>
+    ${field('From', '<div class="au-in">Dana Whitfield</div>')}${field('Where', sel('#client-acme'))}
+    ${field('Text', '<div class="au-in area">Could we add a careers page under About?</div>')}
+    <div class="au-hr"></div><div class="au-h5">How each step answers</div>
+    ${field('Ask a judge', sel('yes'))}${field('Which project?', sel('acme-site'))}${field('Create a Linear issue', sel('done'))}
+    ${field('Find a session', sel('idle'))}${field('Wait for the turn to end', sel('done'))}
+    <div class="au-hr"></div>${field('It should', sel('End at Close the Linear issue'))}`;
+  if (k === 'suggest') {
+    const s = SUGGESTIONS[pick];
+    return `<div class="au-pane-h"><h3>Suggestions</h3><span class="muted">3</span><span class="sp"></span><button class="btn sm">Run again</button><button class="au-ib" title="Close">×</button></div>
+      <div class="au-strip"><span>On <a class="au-link" href="ai-journeys.html?state=analyse">OpenRouter</a></span><span>·</span><span>last 30 days</span><span>·</span><span>13 messages</span></div>
+      <div class="au-rowsplain" style="margin:0 -6px">${SUGGESTIONS.map((x, i) => `<button class="au-pr" data-sug="${i}" ${i === pick ? 'aria-current="true"' : ''}>
+        <span class="l1"><span class="n" style="white-space:normal">${x.title}</span></span><span class="l2"><span class="m">${x.why}</span></span></button>`).join('')}</div>
+      <div class="au-hr"></div>
+      <div class="au-ba"><span class="k">Now</span><span>${s.now}</span><span class="k">After</span><ins>${s.after}</ins></div>
+      <div style="display:flex;gap:8px;align-items:center"><button class="btn sm pri">Apply</button><button class="btn sm">Skip</button><span class="sp" style="flex:1"></span><button class="au-fold" aria-expanded="false">Show as text</button></div>`;
+  }
+  return `<div class="au-pane-h"><h3>Suggestions</h3><span class="sp"></span><button class="btn sm">Run again</button><button class="au-ib" title="Close">×</button></div>
+    <div class="au-empty" style="flex:0;padding:48px 8px"><div class="ic">✧</div><h3 style="font-size:14px">Nothing to suggest</h3>
+      <p class="muted" style="margin:0;font-size:12.5px">Its steps and the last 30 days look fine.</p>
+      <div class="x"><button class="btn sm">Ask Claude…</button></div></div>`;
+}
+
+function render(k) {
+  const tool = k === 'suggest' || k === 'nothing' ? 'suggest' : 'test';
+  AU.main().innerHTML = `<div class="au-ed">
+    <div class="au-tb">
+      <a class="au-ib au-plain" href="workflows.html" title="Back to client-asks">←</a><h1>Edit client-asks</h1><button class="info" title="What the designer is for">i</button>
+      <span class="q">Version 5, a draft · version 4 is on</span><span class="sp"></span>
+      <button class="btn sm">Save draft</button><a class="btn sm pri au-plain" href="workflow-review.html">Review and approve…</a>
+      <span class="rowbreak"></span>
+      <span class="au-tg"><button aria-pressed="true">Canvas</button><button aria-pressed="false">Text</button><button aria-pressed="false">JSON</button></span>
+      <span class="au-tg"><button aria-pressed="true">↓</button><button aria-pressed="false">→</button></span><span class="sep"></span>
+      <a class="au-tool au-plain" href="describe.html?state=question">✦ Describe it…</a>
+      <a class="au-tool au-plain" href="?state=cases" aria-pressed="${tool === 'test'}">⚗ Test</a>
+      <a class="au-tool au-plain" href="?state=suggest" aria-pressed="${tool === 'suggest'}">✧ Suggest…</a><span class="sep"></span>
+      <button class="au-ib" title="Undo">↶</button><button class="au-ib" title="Redo" style="opacity:.45">↷</button></div>
+    <div class="au-panes">
+      <aside class="au-left" style="width:56px;flex-basis:56px;align-items:center;padding-top:10px;gap:4px" aria-label="Steps, as icons">
+        ${['⋎', '?', '⋔', '⇉', '○', '◎', '▷', '⑂', '→', '◇', '✎', '❝', '✓', '▤', '↗', '!', '◌', '◷'].map((i) => `<button class="au-ib" style="border:0;background:transparent" title="Add a step">${i}</button>`).join('')}</aside>
+      <div class="au-center">${AU.canvas('cv')}</div>
+      <aside class="au-right wide" aria-label="${tool === 'test' ? 'Test cases' : 'Suggestions'}">${pane(k)}</aside></div></div>`;
+  let opts = { show: ['when', 'route'] };
+  if (k === 'cases' || k === 'newcase') {
+    const p = PATHS[k === 'newcase' ? 'full' : CASES[pick].path];
+    const states = {};
+    p.nodes.forEach((n) => { states[n] = 'lit'; });
+    opts = { states, lit: p.edges, litOut: p.outs, dimRest: true, show: p.nodes.slice(0, 6) };
+  }
+  if (k === 'suggest') {
+    const s = SUGGESTIONS[pick];
+    opts = { states: { [s.step]: 'chg' }, badges: { [s.step]: 'suggested' }, sel: s.step, show: s.step === 'other' ? ['find', 'tree'] : ['when', 'route'] };
+  }
+  AU.flow('cv', AU.CLIENT_ASKS, opts);
+}
+document.addEventListener('click', (e) => {
+  const c = e.target.closest('[data-case]');
+  if (c) { pick = Number(c.dataset.case); render(AU.state); return; }
+  const s = e.target.closest('[data-sug]');
+  if (s) { pick = Number(s.dataset.sug); render(AU.state); }
+});
+AU.boot({
+  board: 'workflow-tools',
+  title: 'Test cases and Suggestions',
+  active: 'workflows',
+  folded: true,
+  note: '<b>Test cases</b>: calm rows, a dot and a word for the result; the message first in a new case. <b>Suggestions</b> is Simplify and Analyse in one pane: each in words, its step marked on the canvas, the AI it ran on one quiet line (W2).',
+  states: [['empty', 'Test cases · none yet'], ['cases', 'Test cases · three'], ['newcase', 'Test cases · new case'], ['suggest', 'Suggestions · one selected'], ['nothing', 'Suggestions · nothing to suggest']],
+  render: (k) => { pick = 0; render(k); },
+});
+</script>
+</body>
+</html>

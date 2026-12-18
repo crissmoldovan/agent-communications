@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI journeys — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+</head>
+<body>
+<div id="journey"></div>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// The cog → AI part (S1, S2, J1): each job's row, and its journey. Judging extends the approved prototype's journey:
+// only the questions not answered yet, done ones ticked above, a key typed in place, a try at the end.
+const S = { judging: false, toast: false, menu: false, stop: false, scn: 'none' };
+const J = { open: false, kind: 'judging', way: null, account: null, model: null, key: '', keySaved: false, tried: false, ollama: true };
+
+function rail() {
+  const parts = [
+    ['Set up', `<span class="cnt warn">${S.judging ? 1 : 2}</span>`, false],
+    ['Accounts', '<i class="st warn" title="1 needs a sign-in"></i>', false],
+    ['Linear', '<span class="cnt">1</span>', false],
+    ['AI', S.judging ? '' : '<i class="st warn" title="Judging isn’t set up"></i>', true],
+    ['Profile', '<i class="st ok" title="Up to date"></i>', false],
+    ['Event subscribers', '<i class="st warn" title="1 waits for you"></i>', false],
+  ];
+  return `<div class="ph" style="padding:0 8px 10px"><h1 style="font-size:15px">Acme Studio settings</h1></div>
+    ${parts.map(([n, end, cur]) => `<a class="it" href="${cur ? '#' : 'workspace-settings.html'}" style="text-decoration:none" ${cur ? 'aria-current="page"' : ''}><span>${n}</span>${end}</a>`).join('')}`;
+}
+
+// What each job is (I1): its ⓘ opens two or three plain sentences — what it is, what it runs on, one example.
+const TIPS = {
+  judging: ['Judging', 'Answers a workflow’s yes-or-no question about a message.', 'It runs on a decision model, on this Mac or through one of your AI accounts.', 'For example: “Is this a client asking for a quote?”'],
+  describe: ['Describe it', 'Turns your own words into a workflow draft that you check before anything runs.', 'It runs on Claude or another AI account you choose here.', 'For example: “When Dana asks for a change, make a Linear issue.”'],
+  analyse: ['Analyse', 'Suggests how to improve a workflow from its last 30 days: its counts and its judge’s answers, never the messages.', 'It runs on an AI account you choose here.', 'For example: a clearer question for the judge.'],
+};
+const tip = (job, open, attr = 'data-tip') => `<span class="au-rel au-tipbtn"><button class="info" ${attr}="${job}" title="What ${TIPS[job][0]} is" aria-expanded="${open}">i</button>${open ? `<span class="au-tip" role="tooltip"><b>${TIPS[job][0]}</b><span>${TIPS[job].slice(1).join(' ')}</span></span>` : ''}</span>`;
+
+const more = (id, word) => `<span class="au-rel"><button class="au-ib" data-more="${id}" title="More">⋯</button>${S.menu === id ? `<div class="au-menu r"><button class="au-danger" data-stop="${id}">Stop using ${word} here…</button></div>` : ''}</span>`;
+function page() {
+  const judging = S.judging
+    ? `<span class="val">Jev 1.14 · OpenRouter</span><span class="end">${AU.dot('ok', 'Ready')}<button class="btn sm" data-start="judging">Change…</button>${more('judging', 'OpenRouter for judging')}</span>`
+    : `<span class="val muted">—</span><span class="end">${AU.dot('warn', 'Not set up')}<button class="btn sm pri" data-start="judging">Set up</button></span>`;
+  const srail = document.getElementById('srail');
+  srail.classList.add('au-rail');
+  srail.setAttribute('aria-label', 'Acme Studio settings');
+  srail.innerHTML = rail();
+  AU.main().innerHTML = `<div class="page" style="max-width:760px">
+    <div class="ph"><h1>AI</h1><button class="info" title="What each job does, and what it can run on">i</button></div>
+    <div class="card">
+      <div class="line"><span class="nm">Judging${tip('judging', S.tip === 'judging')}</span>${judging}</div>
+      <div class="line"><span class="nm">Describe it${tip('describe', S.tip === 'describe')}</span><span class="val">Claude · ana@acme.example</span><span class="end">${AU.dot('ok', 'Ready')}<button class="btn sm" data-start="describe">Change…</button>${more('describe', 'Claude for Describe it')}</span></div>
+      <div class="line"><span class="nm">Analyse${tip('analyse', S.tip === 'analyse')}</span><span class="val">OpenRouter</span><span class="end">${AU.dot('ok', 'Ready')}<button class="btn sm" data-start="analyse">Change…</button>${more('analyse', 'OpenRouter for Analyse')}</span></div>
+    </div></div>
+    ${S.toast ? '<div class="au-toast"><span class="ok">✓</span>Judging is set up in Acme Studio</div>' : ''}`;
+  stopSheet();
+}
+
+// "Stop using … here": what would stop, before anything does.
+function stopSheet() {
+  const host = document.getElementById('journey');
+  if (!S.stop) { if (!J.open) host.innerHTML = ''; return; }
+  const judging = S.stop === 'judging';
+  const what = { judging: 'OpenRouter for judging', describe: 'Claude for Describe it', analyse: 'OpenRouter for Analyse' }[S.stop];
+  host.innerHTML = `<div class="scrim"><div class="jr" role="dialog" aria-modal="true" aria-labelledby="st">
+    <div class="jh"><h2 id="st">Stop using ${what} in Acme Studio?</h2><button class="x" data-close="1" aria-label="Close">×</button></div>
+    <div class="q">${judging ? `<h3 style="font-size:14px">These would stop deciding</h3>
+      <div class="au-rowsplain" style="margin:0 -10px">
+        <a class="au-pr au-plain" href="workflows.html"><span class="l1"><span class="n">client-asks</span>${AU.dot('ok', 'On')}</span><span class="l2"><span class="m">Ask a judge, Which project?</span></span></a>
+        <a class="au-pr au-plain" href="workflows.html"><span class="l1"><span class="n">invoices</span>${AU.dot('ok', 'On')}</span><span class="l2"><span class="m">Ask a judge</span></span></a>
+      </div>
+      <p class="muted" style="margin:10px 0 0">Their matches wait until judging is set up again.</p>`
+      : `<p style="margin:0">No workflow stops. ${S.stop === 'describe' ? 'Describe it' : 'Analyse'} waits until you choose another AI here.</p>`}</div>
+    <div class="jf"><button class="btn" data-close="1">Cancel</button><button class="btn au-danger">Stop using it</button></div></div></div>`;
+}
+
+// ---------- The journeys ----------
+const ACCS = () => [
+  { id: 'openrouter', n: 'OpenRouter', sub: 'Jev, Solar, GPT-6 Luna', ready: S.scn === 'key' },
+  { id: 'openai', n: 'OpenAI', sub: 'GPT-6 Luna', ready: false },
+  { id: 'vercel', n: 'Vercel AI Gateway', sub: 'Jev, Decider', ready: false },
+  { id: 'typesafe', n: 'TypeSafe', sub: 'Jev', ready: false },
+];
+const MODELS = { openrouter: [['Jev 1.14', 'Fast, low cost', true], ['Solar', 'Careful, slower', false], ['GPT-6 Luna', 'Best on long messages', false]], openai: [['GPT-6 Luna', 'Best on long messages', true]], vercel: [['Jev 1.14', 'Fast, low cost', true], ['Decider 1.2', 'Balanced', false]], typesafe: [['Jev 1.14', 'Fast, low cost', true]], ollama: [['Nimble', 'Runs here, free', true]] };
+
+function steps() {
+  if (J.kind === 'describe') return ['who', 'reads'];
+  if (J.kind === 'analyse') return J.account === 'anthropic' ? ['who', 'key'] : ['who'];
+  const s = ['way'];
+  if (J.way === 'mac' && !J.ollama) s.push('ollama');
+  if (J.way === 'account') s.push('account');
+  const acc = ACCS().find((a) => a.id === J.account);
+  if (J.way === 'account' && J.account && !(acc && acc.ready)) s.push('key');
+  const list = MODELS[J.way === 'mac' ? 'ollama' : J.account] || [];
+  if (list.length > 1 || !J.way || (J.way === 'account' && !J.account)) s.push('model');
+  s.push('try');
+  return s;
+}
+function current() {
+  if (J.kind === 'describe') return J.whoDone ? 'reads' : 'who';
+  if (J.kind === 'analyse') return J.account === 'anthropic' && J.whoDone ? 'key' : 'who';
+  const st = steps();
+  if (!J.way) return 'way';
+  if (st.includes('ollama')) return 'ollama';
+  if (J.way === 'account' && !J.account) return 'account';
+  if (st.includes('key') && !J.keySaved) return 'key';
+  if (st.includes('model') && !J.model) return 'model';
+  return 'try';
+}
+function doneLines() {
+  if (J.kind === 'describe') return J.whoDone ? [['Claude · ana@acme.example · signed in', 'who']] : [];
+  if (J.kind === 'analyse') return J.whoDone ? [['Anthropic', 'who']] : [];
+  const out = [];
+  if (J.way) out.push([J.way === 'mac' ? (J.ollama ? 'On this Mac · Ollama is running' : 'On this Mac') : 'Through an AI account', 'way']);
+  const acc = ACCS().find((a) => a.id === J.account);
+  if (acc) out.push([acc.ready && !J.keySaved ? `${acc.n} · key added already` : acc.n, 'account']);
+  if (J.keySaved) out.push([`${acc.n} key · kept in this Mac’s Keychain`, 'key']);
+  if (J.model) out.push([J.model, 'model']);
+  return out;
+}
+function opt(v, a, b, tag, tone, checked) {
+  return `<button class="opt" role="radio" aria-checked="${checked}" data-opt="${v}"><span class="rad"></span><span class="two"><span class="a">${a}</span><span class="b">${b}</span></span>${tag ? `<span class="tag ${tone}">${tag}</span>` : ''}</button>`;
+}
+function journey() {
+  const host = document.getElementById('journey');
+  if (!J.open) { if (!S.stop) host.innerHTML = ''; return; }
+  const st = steps();
+  const cur = current();
+  const n = st.indexOf(cur) + 1;
+  const title = { judging: 'Set up judging · Acme Studio', describe: 'Describe it · Acme Studio', analyse: 'Analyse · Acme Studio' }[J.kind];
+  let q = '';
+  let next = '';
+  if (cur === 'way') {
+    q = `<h3>Where should judging run?${tip('judging', J.tip, 'data-jtip')}</h3><div class="opts" role="radiogroup">
+      ${opt('mac', 'On this Mac', 'Free and private · slower', J.ollama ? 'Ollama is running' : 'Ollama isn’t answering', J.ollama ? 'ok' : '', J.way === 'mac')}
+      ${opt('account', 'Through an AI account', 'Faster · billed by the account', S.scn === 'key' ? 'OpenRouter is ready' : 'Needs a key', S.scn === 'key' ? 'ok' : '', J.way === 'account')}</div>`;
+  }
+  if (cur === 'ollama') {
+    q = `<h3>Ollama isn’t answering</h3><div class="au-prob"><span>Nothing answers on this Mac at 127.0.0.1:11434.</span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm">Open Ollama</button><a class="btn sm au-plain" href="#">Get Ollama ↗</a><button class="btn sm pri" data-j="recheck">Check again</button></div></div>
+      <p style="margin:12px 0 0"><button class="au-link" data-j="useaccount">Run it through an AI account instead</button></p>`;
+    next = '<button class="btn pri" disabled>Next</button>';
+  }
+  if (cur === 'account') q = `<h3>Which account?</h3><div class="opts" role="radiogroup">${ACCS().sort((a, b) => b.ready - a.ready).map((a) => opt(`acc:${a.id}`, a.n, a.sub, a.ready ? 'Key added' : 'Needs a key', a.ready ? 'ok' : '', J.account === a.id)).join('')}</div>`;
+  if (cur === 'key') {
+    const name = J.kind === 'analyse' ? 'Anthropic' : ACCS().find((a) => a.id === J.account).n;
+    q = `<h3>Add your ${name} key</h3><div class="field"><label for="k">${name} key</label><input id="k" type="password" placeholder="Paste it here" value="${J.key}">
+      <span class="muted">Kept in this Mac’s Keychain, with your AI accounts.</span></div>
+      <p style="margin:10px 0 0"><a class="au-link" href="#">Get a key from ${name} ↗</a></p>`;
+    next = J.kind === 'analyse' ? '<button class="btn pri" data-j="finish">Save, and use it in Acme Studio</button>' : '<button class="btn pri" data-j="savekey">Save and go on</button>';
+  }
+  if (cur === 'model') q = `<h3>Which model?</h3><div class="opts" role="radiogroup">${(MODELS[J.way === 'mac' ? 'ollama' : J.account] || []).map(([m, sub, rec]) => opt(`model:${m}`, m, sub, rec ? 'Suggested' : '', rec ? 'rec' : '', J.model === m)).join('')}</div>`;
+  if (cur === 'try') {
+    if (!J.model) J.model = (MODELS[J.way === 'mac' ? 'ollama' : J.account] || [['Nimble']])[0][0];
+    q = `<h3>Try it</h3><div class="try"><span class="k">Question</span><span>Is this someone asking for a quote?</span><span class="k">Message</span><span>“Hi — could you send me a price for 40 branded mugs by Friday?”</span></div>
+      ${J.tried ? `<div class="ans" style="margin-top:10px">Yes <span>· ${J.model} · 0.6 s</span></div>` : ''}`;
+    next = J.tried ? '<button class="btn pri" data-j="finish">Use it in Acme Studio</button>' : '<button class="btn pri" data-j="try">Run it</button>';
+  }
+  if (cur === 'who' && J.kind === 'describe') {
+    q = `<h3>What should draft your workflows?${tip('describe', J.tip, 'data-jtip')}</h3><div class="opts" role="radiogroup">
+      ${opt('d:claude', 'Claude', 'Your subscription · ana@acme.example', 'Signed in', 'ok', true)}
+      ${opt('d:openrouter', 'OpenRouter', 'Claude and others, by key', 'Key added', 'ok', false)}
+      ${opt('d:anthropic', 'Anthropic', 'Claude, by key', 'Needs a key', '', false)}</div>`;
+    next = '<button class="btn pri" data-j="who">Next</button>';
+  }
+  if (cur === 'reads') {
+    q = `<h3>What may it read while it drafts?</h3><div class="opts">
+      <button class="opt"><span class="two" style="flex:1"><span class="a">acme/gmail</span><span class="b">ana@acme.example</span></span><span class="au-swt on"></span></button>
+      <button class="opt"><span class="two" style="flex:1"><span class="a">acme/slack</span><span class="b">Acme</span></span><span class="au-swt on"></span></button></div>`;
+    next = '<button class="btn pri" data-j="finish">Use it in Acme Studio</button>';
+  }
+  if (cur === 'who' && J.kind === 'analyse') {
+    q = `<h3>What should suggest changes?${tip('analyse', J.tip, 'data-jtip')}</h3><div class="opts" role="radiogroup">
+      ${opt('a:openrouter', 'OpenRouter', 'Claude Sonnet, by key', 'Key added', 'ok', J.account === 'openrouter')}
+      ${opt('a:anthropic', 'Anthropic', 'Claude, by key', 'Needs a key', '', J.account === 'anthropic')}</div>`;
+    next = J.account === 'anthropic' ? '<button class="btn pri" data-j="who">Next</button>' : '<button class="btn pri" data-j="finish">Use it in Acme Studio</button>';
+  }
+  const doneL = doneLines().filter(([, k]) => st.indexOf(k) < st.indexOf(cur));
+  document.getElementById('journey').innerHTML = `<div class="scrim"><div class="jr" role="dialog" aria-modal="true" aria-labelledby="jt">
+    <div class="jh"><h2 id="jt">${title}</h2><button class="x" data-close="1" aria-label="Close">×</button></div>
+    <div class="prog" aria-hidden="true">${st.map((_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="stepn">Step ${n} of ${st.length}</div>
+    ${doneL.length ? `<div class="done">${doneL.map(([t, k]) => `<div><span class="ck">✓</span>${t}<button data-j="back:${k}">Change</button></div>`).join('')}</div>` : ''}
+    <div class="q">${q}</div>
+    <div class="jf">${n > 1 ? '<button class="btn" data-j="back">Back</button>' : ''}${next}</div></div></div>`;
+  const k = document.getElementById('k');
+  if (k) k.oninput = (e) => { J.key = e.target.value; };
+}
+
+function reset(kind) { Object.assign(J, { open: true, kind, way: null, account: null, model: null, key: '', keySaved: false, tried: false, ollama: true, whoDone: false, tip: false }); }
+function render(state) {
+  Object.assign(S, { judging: false, toast: false, menu: false, stop: false, scn: 'none', tip: null });
+  J.open = false;
+  if (state === 'info') S.tip = 'judging';
+  if (state === 'first') { reset('judging'); J.tip = true; }
+  if (state === 'nokey') { reset('judging'); Object.assign(J, { way: 'account', account: 'openrouter' }); }
+  if (state === 'haskey') { S.scn = 'key'; reset('judging'); Object.assign(J, { way: 'account', account: 'openrouter' }); }
+  if (state === 'ollama') { reset('judging'); Object.assign(J, { way: 'mac', ollama: false }); }
+  if (state === 'try') { S.scn = 'key'; reset('judging'); Object.assign(J, { way: 'account', account: 'openrouter', model: 'Jev 1.14', tried: true }); }
+  if (state === 'done') { S.judging = true; S.toast = true; }
+  if (state === 'describe') reset('describe');
+  if (state === 'analyse') { reset('analyse'); Object.assign(J, { account: 'anthropic', whoDone: true }); }
+  if (state === 'menu') { S.judging = true; S.menu = 'judging'; }
+  if (state === 'stop') { S.judging = true; S.stop = 'judging'; }
+  page();
+  journey();
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button, a');
+  if (!t) return;
+  if (t.dataset.start) { reset(t.dataset.start); if (t.dataset.start === 'analyse') J.account = 'openrouter'; S.menu = false; page(); journey(); return; }
+  if (t.dataset.more) { S.menu = S.menu === t.dataset.more ? false : t.dataset.more; page(); return; }
+  if (t.dataset.stop) { S.menu = false; S.stop = t.dataset.stop; page(); return; }
+  if (t.dataset.tip) { S.tip = S.tip === t.dataset.tip ? null : t.dataset.tip; page(); return; }
+  if (t.dataset.jtip) { J.tip = !J.tip; journey(); return; }
+  if (t.dataset.close) { J.open = false; S.stop = false; page(); journey(); return; }
+  if (t.dataset.opt) {
+    const v = t.dataset.opt;
+    if (v === 'mac' || v === 'account') { J.way = v; J.account = null; J.model = null; J.keySaved = false; }
+    else if (v.startsWith('acc:')) { J.account = v.slice(4); J.model = null; J.keySaved = false; }
+    else if (v.startsWith('model:')) J.model = v.slice(6);
+    else if (v.startsWith('a:')) J.account = v.slice(2);
+    J.tried = false; journey(); return;
+  }
+  const j = t.dataset.j;
+  if (!j) return;
+  if (j === 'savekey' && J.key.trim() !== '') J.keySaved = true;
+  if (j === 'try') J.tried = true;
+  if (j === 'who') J.whoDone = true;
+  if (j === 'recheck') J.ollama = true;
+  if (j === 'useaccount') { J.way = 'account'; J.ollama = true; }
+  if (j === 'finish') { J.open = false; if (J.kind === 'judging') { S.judging = true; S.toast = true; } page(); }
+  if (j === 'back' || j.startsWith('back:')) {
+    const cur = current();
+    const key = j === 'back' ? steps()[steps().indexOf(cur) - 1] : j.slice(5);
+    if (key === 'way') { J.way = null; J.account = null; J.model = null; J.keySaved = false; J.ollama = true; }
+    if (key === 'account') { J.account = null; J.model = null; J.keySaved = false; }
+    if (key === 'key') J.keySaved = false;
+    if (key === 'model') J.model = null;
+    if (key === 'who') J.whoDone = false;
+    J.tried = false;
+  }
+  journey();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { J.open = false; S.stop = false; page(); journey(); } });
+
+AU.boot({
+  board: 'ai-journeys',
+  title: 'AI journeys',
+  active: 'settings-ws',
+  rail: ' ',
+  fixed: false,
+  note: '<b>AI</b>, in the workspace’s settings: their rail sits beside the main sidebar (S1). Each job’s ⓘ says what it is (I1). Set up and Change… are journeys, a missing key typed in place (J1); ⋯ says what would stop first.',
+  states: [['ai', 'AI part · judging not set up'], ['info', 'AI part · Judging’s ⓘ open'], ['first', 'Judging · first step, its ⓘ open'], ['nokey', 'Judging · no key yet'], ['haskey', 'Judging · key already added'], ['ollama', 'Judging · Ollama not answering'], ['try', 'Judging · try it'], ['done', 'Judging · done'], ['describe', 'Describe it · journey'], ['analyse', 'Analyse · key in place'], ['menu', 'A job’s ⋯ menu'], ['stop', 'Stop using it here']],
+  render,
+});
+</script>
+</body>
+</html>

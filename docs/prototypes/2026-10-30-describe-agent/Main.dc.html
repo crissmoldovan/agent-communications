@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Describe your workflow</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#111114}
+a{color:#a5a6ff}a:hover{color:#c7c8ff}
+textarea:focus-visible,button:focus-visible{outline:2px solid #8b8cf8;outline-offset:2px}
+</style>
+</helmet>
+<div style="font-family: Inter, system-ui, sans-serif; color: #ececf1; background: #111114; min-height: 900px; display: flex; font-size: 14px">
+  <nav aria-label="Sections" style="width: 49px; background: #141418; border-right: 1px solid #26262d; display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 14px">
+    <span style="width: 22px; height: 22px; border-radius: 6px; background: #6466f1"></span>
+    <span style="width: 32px; height: 32px; border-radius: 8px"></span>
+    <span style="width: 32px; height: 32px; border-radius: 8px; background: #23233a"></span>
+    <span style="width: 32px; height: 32px; border-radius: 8px"></span>
+  </nav>
+  <main style="flex: 1 1 0; display: flex; flex-direction: column; min-width: 0">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-bottom: 1px solid #26262d">
+      <a href="#" style="color: #9a9aa5; text-decoration: none">← Workflows</a>
+      <span style="font-weight: 600; font-size: 16px">New workflow</span>
+    </div>
+    <div style="flex: 1 1 0; display: flex; align-items: center; justify-content: center; padding: 40px 24px">
+      <div style="width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 18px">
+        <h1 style="margin: 0; font-size: 32px; font-weight: 600; letter-spacing: -0.01em">Describe your workflow</h1>
+        <p style="margin: 0; color: #9a9aa5; font-size: 15px; line-height: 1.5">Say what should happen, in your own words. It looks things up in your accounts as it goes — people, channels, messages like the ones you mean.</p>
+        <label style="display: flex; flex-direction: column; gap: 8px">
+          <span style="position: absolute; left: -9999px">What should happen</span>
+          <textarea rows="6" placeholder="For example: when Dana asks in Slack to deploy a project, hand it to Dana's upload handling session — start one if there isn't one." style="background: #16161b; border: 1px solid #34344a; border-radius: 14px; padding: 16px 18px; color: #ececf1; font: inherit; font-size: 16px; line-height: 1.5; resize: vertical"></textarea>
+        </label>
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <span style="font-size: 13px; color: #9a9aa5">It can look things up in:</span>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap">
+            <button style="display: inline-flex; align-items: center; gap: 6px; background: #23233a; color: #c7c8ff; border: 1px solid #4b4c8f; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; white-space: nowrap">✓ work/slack</button>
+            <button style="display: inline-flex; align-items: center; gap: 6px; background: #23233a; color: #c7c8ff; border: 1px solid #4b4c8f; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; white-space: nowrap">✓ home/slack</button>
+            <button style="display: inline-flex; align-items: center; gap: 6px; background: #23233a; color: #c7c8ff; border: 1px solid #4b4c8f; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; white-space: nowrap">✓ home/gmail</button>
+            <button style="display: inline-flex; align-items: center; gap: 6px; background: transparent; color: #9a9aa5; border: 1px solid #34344a; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; white-space: nowrap">personal/gmail</button>
+          </div>
+          <span style="font-size: 12px; color: #6f6f7a">What it reads goes to your Claude and stays in this conversation's history on this Mac. It can only look — it can't send, change or approve anything.</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px">
+          <div style="display: flex; gap: 2px; background: #1d1d22; border-radius: 8px; padding: 2px">
+            <button style="background: #2a2a33; color: #ececf1; border: 0; border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 13px">Your Claude</button>
+            <button style="background: transparent; color: #9a9aa5; border: 0; border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 13px">OpenRouter</button>
+            <button style="background: transparent; color: #9a9aa5; border: 0; border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 13px">Anthropic</button>
+          </div>
+          <div style="flex: 1 1 0"></div>
+          <a href="#" style="font-size: 13px; color: #9a9aa5">Start from scratch instead</a>
+          <button style="background: #6466f1; color: #ffffff; border: 0; border-radius: 10px; padding: 10px 22px; font: inherit; font-size: 15px; font-weight: 500">Start</button>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

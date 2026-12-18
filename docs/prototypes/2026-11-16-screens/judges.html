@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Judges — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// The owner's alternative to removing Judges (your call 1): a daily-use list of the judges in use, beside one judge.
+// Setting judging up is the cog's AI journey either way; nothing here sets anything up.
+const JUDGES = {
+  jev: { name: 'Jev 1.14', when: '10:17 PM', meta: 'OpenRouter · 2 workflows', st: ['ok', 'Answering'],
+    head: [AU.dot('ok', 'Answering'), 'through OpenRouter', 'used by 2 workflows'],
+    act: '<a class="btn sm au-plain" href="ai-journeys.html?state=done">Change in Acme settings</a>',
+    uses: [['client-asks', 'asks “Is this a change request?”, and which project', ['ok', 'On']], ['invoices', 'asks “Is this asking me to pay or send something?”', ['ok', 'On']]] },
+  nimble: { name: 'Nimble', when: 'Yesterday', meta: 'This Mac · 1 workflow', st: ['warn', 'Not answering'],
+    head: [AU.dot('warn', 'Not answering'), 'on this Mac, with Ollama', 'used by 1 workflow'],
+    act: '<button class="btn sm pri">Open Ollama</button>',
+    uses: [['newsletters-sort', 'asks “Is this a newsletter?”', ['warn', 'Waiting for its judge']]] },
+};
+const ANSWERS = [
+  ['Dana Whitfield', 'Could you move the contact form above the fold?', '10:17 PM', 'client-asks', ['ok', 'Yes · 86%']],
+  ['Mallory', 'Lunch on Friday?', '9:02 PM', 'client-asks', ['', 'No · 93%']],
+  ['Supplier Billing', 'Invoice 2026-114 for October', '2:27 AM', 'invoices', ['ok', 'Yes · 74%']],
+  ['Priya Raman', 'Quick question about VAT on the export', 'Yesterday', 'client-asks', ['warn', 'Unsure · 52%']],
+  ['David Example', 'Can you look at the staging deploy?', 'Yesterday', 'client-asks', ['', 'No · 88%']],
+];
+let tab = 'uses';
+function render(k) {
+  if (k === 'none') {
+    AU.main().innerHTML = `<div class="page"><div class="ph"><h1>Judges</h1><button class="info" title="What this page is for">i</button></div>
+      <div class="au-empty"><div class="ic">⚖</div><h3>No judge in Acme Studio yet</h3><div class="x"><a class="btn pri au-plain" href="ai-journeys.html">Set up judging…</a></div></div></div>`;
+    return;
+  }
+  const id = k === 'local' ? 'nimble' : 'jev';
+  if (k === 'answers') tab = 'answers';
+  const j = JUDGES[id];
+  AU.main().innerHTML = `<section class="au-list" aria-label="Judges in use">
+      <div class="au-lh"><h1>Judges</h1><button class="info" title="What this page is for">i</button><span class="sp"></span><a class="au-ib au-plain" href="ai-journeys.html?state=done" title="Judging, in Acme Studio’s settings">⚙</a></div>
+      <div class="au-rows">${Object.entries(JUDGES).map(([key, x]) => `<button class="au-r" data-j="${key}" ${key === id ? 'aria-current="true"' : ''}>
+        <span class="l1"><span class="n">${x.name}</span><span class="w">${x.when}</span></span><span class="l2"><span class="m">${x.meta}</span>${AU.dot(x.st[0], x.st[1])}</span></button>`).join('')}</div></section>
+    <section class="au-detail" aria-label="${j.name}">
+      <div class="au-dh"><h2>${j.name}</h2><div class="act">${j.act}<span class="au-rel"><button class="au-ib" title="More">⋯</button></span></div></div>
+      <div class="au-meta">${j.head.map((x) => `<span>${x}</span>`).join('')}</div>
+      <div class="au-tabs" role="tablist"><button role="tab" data-tab="uses" aria-selected="${tab === 'uses'}">Workflows using it</button><button role="tab" data-tab="answers" aria-selected="${tab === 'answers'}">Recent answers</button></div>
+      <div class="au-body">${tab === 'uses'
+        ? `<div class="au-rowsplain">${j.uses.map(([w, what, st]) => `<a class="au-pr au-plain" href="workflows.html"><span class="l1"><span class="n">${w}</span>${AU.dot(st[0], st[1])}</span><span class="l2"><span class="m">${what}</span></span></a>`).join('')}</div>`
+        : `<div class="au-strip"><span>Last 7 days</span><span>34 yes</span><span>51 no</span><span>6 unsure</span></div>
+           <div class="au-rowsplain">${(id === 'jev' ? ANSWERS : []).map(([who, what, when, wf, st]) => `<a class="au-pr au-plain" href="messages.html"><span class="l1"><span class="n">${who} · <span style="font-weight:400">${what}</span></span><span class="w">${when}</span></span><span class="l2"><span class="m">${wf}</span>${AU.dot(st[0], st[1])}</span></a>`).join('')}</div>`}
+      </div></section>`;
+}
+document.addEventListener('click', (e) => {
+  const r = e.target.closest('[data-j]');
+  if (r) { tab = 'uses'; AU.go(r.dataset.j === 'nimble' ? 'local' : 'uses'); return; }
+  const t = e.target.closest('[data-tab]');
+  if (t) { tab = t.dataset.tab; const k = AU.state === 'answers' ? 'uses' : AU.state; render(k); }
+});
+AU.boot({
+  board: 'judges',
+  title: 'Judges (if it stays)',
+  active: 'judges',
+  note: '<b>Judges, if it stays</b> (your call 1): only the judges in use and how they’ve been answering; set-up is the cog’s AI journey (S2). Recent answers needs a read the app doesn’t have yet.',
+  states: [['uses', 'Jev · Workflows using it'], ['answers', 'Jev · Recent answers'], ['local', 'A judge not answering'], ['none', 'No judge yet']],
+  render: (k) => { tab = k === 'answers' ? 'answers' : 'uses'; render(k); },
+});
+</script>
+</body>
+</html>

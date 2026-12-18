@@ -1,0 +1,17 @@
+{
+  "//": "Types only: the reference sits outside every workspace package, so its types come from the desktop app's install of Playwright, which reference.spec.ts also loads at run time (README.md).",
+  "compilerOptions": {
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["node"],
+    "paths": {
+      "@playwright/test": ["../../../../apps/desktop/node_modules/@playwright/test"]
+    }
+  },
+  "include": ["*.ts"]
+}

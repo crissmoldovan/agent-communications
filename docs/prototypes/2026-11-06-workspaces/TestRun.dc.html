@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A test case run, step by step</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:inherit}a:hover{color:inherit}
+.t-light{--bg:#F7F7F8;--side:#EFEFF1;--s1:#FFFFFF;--s2:#F3F3F5;--s3:#E8E8EC;--text:#18181B;--text2:#52525B;--text3:#686871;--accent:#4C52D3;--accentSoft:rgba(76,82,211,.10);--accentText:#FFFFFF;--ok:#15803D;--okSoft:rgba(21,128,61,.09);--warn:#9A5806;--warnSoft:rgba(161,92,7,.10);--danger:#B93E0B;--dangerSoft:rgba(194,65,12,.09);--shadow:0 1px 2px rgba(0,0,0,.06);--ring:rgba(76,82,211,.45)}
+.t-dark{--bg:#0E0E10;--side:#121214;--s1:#18181B;--s2:#1F1F23;--s3:#28282D;--text:#EDEDF0;--text2:#A1A1AA;--text3:#8B8B94;--accent:#8A90F8;--accentSoft:rgba(138,144,248,.16);--accentText:#0E0E10;--ok:#4ADE80;--okSoft:rgba(74,222,128,.12);--warn:#F5B454;--warnSoft:rgba(245,180,84,.12);--danger:#F87171;--dangerSoft:rgba(248,113,113,.12);--shadow:0 1px 2px rgba(0,0,0,.4);--ring:rgba(138,144,248,.55)}
+.app{font-family:Inter,-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-size:13px;line-height:1.45;background:var(--bg);color:var(--text);display:flex;flex-direction:column;min-height:900px}
+.app button{font:inherit;color:inherit}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 20px;background:var(--s1);box-shadow:var(--shadow)}
+.h1{margin:0;font-size:16px;font-weight:600;letter-spacing:-0.01em}
+.work{flex:1;display:flex;flex-wrap:wrap;min-height:0}
+.canvas{flex:999 1 520px;min-width:0;padding:24px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:6px;background-image:radial-gradient(var(--s3) 1px,transparent 1px);background-size:18px 18px}
+.row{display:flex;gap:28px;justify-content:center}
+.box{width:228px;background:var(--s1);border-radius:12px;box-shadow:var(--shadow);padding:10px 12px;box-sizing:border-box;position:relative;outline:2px solid transparent;transition:outline-color 200ms ease,opacity 200ms ease}
+.box .k{font-size:11px;color:var(--text3)}
+.box .w{font-weight:500}
+.box.lit{outline-color:var(--accent)}
+.box.dim{opacity:.55}
+.badge{position:absolute;top:-9px;left:-9px;width:22px;height:22px;border-radius:11px;background:var(--accent);color:var(--accentText);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.down{color:var(--text3);font-size:12px;line-height:1}
+.panel{flex:1 1 360px;max-width:400px;min-width:320px;background:var(--s1);box-shadow:var(--shadow);overflow:hidden;position:relative}
+.track{display:flex;width:400%;height:100%;transition:transform 280ms cubic-bezier(.2,.8,.2,1)}
+.pane{width:25%;box-sizing:border-box;padding:14px 16px 20px;display:flex;flex-direction:column;gap:12px}
+.nav{display:flex;align-items:center;gap:8px;min-height:32px}
+.back{border:0;background:transparent;color:var(--accent);font-weight:500;cursor:pointer;padding:6px 4px;border-radius:8px;display:inline-flex;align-items:center;gap:2px}
+.title{margin:0;font-size:15px;font-weight:600}
+.btn{height:32px;padding:0 12px;border-radius:8px;border:0;background:var(--s2);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn:hover{background:var(--s3)}
+.btn.p{background:var(--accent);color:var(--accentText)}
+.btn.q{background:transparent}
+.list{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
+.item{width:100%;border:0;background:transparent;text-align:left;cursor:pointer;display:flex;align-items:flex-start;gap:10px;padding:10px 8px;border-radius:10px;min-height:44px}
+.item:hover{background:var(--s2)}
+.mk{width:20px;height:20px;border-radius:10px;flex:none;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;margin-top:1px}
+.mk.pass{background:var(--okSoft);color:var(--ok)}
+.mk.fail{background:var(--dangerSoft);color:var(--danger)}
+.mk.none{background:var(--s2);color:var(--text3)}
+.grow{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.nm{font-weight:500}
+.sub{color:var(--text2);font-size:12px}
+.faint{color:var(--text3);font-size:12px}
+.muted{color:var(--text2)}
+.chev{color:var(--text3);margin-top:2px}
+.card{background:var(--s2);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:6px}
+.lbl{font-size:11px;font-weight:600;color:var(--text3)}
+.chip{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:7px;font-size:12px;font-weight:500;white-space:nowrap;background:var(--s3);color:var(--text2)}
+.chip.acc{background:var(--accentSoft);color:var(--accent)}
+.chip.ok{background:var(--okSoft);color:var(--ok)}
+.chip.bad{background:var(--dangerSoft);color:var(--danger)}
+.step{width:100%;border:0;background:transparent;text-align:left;cursor:pointer;display:flex;gap:10px;padding:8px;border-radius:10px;align-items:flex-start;min-height:44px;animation:in 260ms ease both}
+.step:hover{background:var(--s2)}
+.num{width:22px;height:22px;border-radius:11px;background:var(--accentSoft);color:var(--accent);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none}
+.result{border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:4px;animation:in 260ms ease both}
+.result.ok{background:var(--okSoft)}
+.result.bad{background:var(--dangerSoft)}
+.pre{margin:0;white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:var(--s1);border-radius:8px;padding:8px}
+.spin{width:14px;height:14px;border-radius:7px;border:2px solid var(--s3);border-top-color:var(--accent);animation:sp 800ms linear infinite;flex:none}
+@keyframes in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.track{transition:none}.step,.result{animation:none}.spin{animation:none}}
+.app :focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:8px}
+</style>
+</helmet>
+<div class="app {{themeClass}}">
+
+<header class="bar">
+  <a href="Workflows.dc.html" style="color: var(--accent); font-weight: 500; text-decoration: none">‹ Workflows</a>
+  <h1 class="h1">dana-proposal-hosting</h1>
+  <span class="chip">Draft</span>
+  <span style="font-size: 11.5px; font-weight: 600; color: var(--warn); background: var(--warnSoft); border-radius: 7px; padding: 3px 8px; white-space: nowrap">Prototype only, not built</span>
+  <span style="margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap">
+    <button type="button" class="btn" onClick="{{sayDescribe}}">Describe it</button>
+    <button type="button" class="btn" aria-pressed="true" style="background: var(--accentSoft); color: var(--accent)">Test</button>
+    <button type="button" class="btn p" onClick="{{sayApprove}}">Approve…</button>
+  </span>
+</header>
+<sc-if value="{{toast}}" hint-placeholder-val="{{ false }}"><p role="status" style="flex: 1 1 100%; margin: 8px 20px; padding: 8px 12px; border-radius: 10px; background: var(--accentSoft)">{{toast}}</p></sc-if>
+
+<div class="work">
+  <section class="canvas" aria-label="The workflow, top to bottom">
+    <sc-for list="{{rows}}" as="row" hint-placeholder-count="7">
+      <div class="row">
+        <sc-for list="{{row.boxes}}" as="box" hint-placeholder-count="1">
+          <div class="{{box.cls}}">
+            <sc-if value="{{box.hasN}}" hint-placeholder-val="{{ false }}"><span class="badge">{{box.n}}</span></sc-if>
+            <div class="k">{{box.kind}}</div>
+            <div class="w">{{box.words}}</div>
+          </div>
+        </sc-for>
+      </div>
+      <sc-if value="{{row.more}}" hint-placeholder-val="{{ true }}"><div class="down" aria-hidden="true">↓</div></sc-if>
+    </sc-for>
+  </section>
+
+  <aside class="panel" aria-label="Test cases">
+    <div class="track" style="transform: {{trackShift}}">
+
+      <section class="pane" aria-label="Test cases" aria-hidden="{{hideList}}">
+        <div class="nav"><h2 class="title">Test cases · 5</h2></div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+          <button type="button" class="btn p" onClick="{{sayRunAll}}">Run all</button>
+          <button type="button" class="btn" onClick="{{sayNew}}">New case</button>
+          <button type="button" class="btn" onClick="{{sayFind}}">Find real examples</button>
+        </div>
+        <ul class="list">
+          <sc-for list="{{cases}}" as="c" hint-placeholder-count="5">
+            <li>
+              <button type="button" class="item" onClick="{{c.open}}">
+                <span class="{{c.markCls}}" aria-label="{{c.markWords}}">{{c.markIcon}}</span>
+                <span class="grow">
+                  <span class="nm">{{c.name}}</span>
+                  <span class="sub">{{c.first}}</span>
+                  <span class="faint">{{c.expect}}</span>
+                </span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+            </li>
+          </sc-for>
+        </ul>
+        <p class="faint" style="margin: auto 0 0">Nothing is sent, started or written in a test.</p>
+      </section>
+
+      <section class="pane" aria-label="The case" aria-hidden="{{hideDetail}}">
+        <div class="nav"><button type="button" class="back" onClick="{{toList}}">‹ Test cases</button></div>
+        <h2 class="title">{{cur.name}}</h2>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap"><span class="chip">{{cur.source}}</span><span class="{{cur.lastCls}}">{{cur.lastWords}}</span></div>
+        <div class="card">
+          <span class="lbl">THE MESSAGE</span>
+          <span><span class="faint">From</span> {{cur.from}} <span class="faint">in</span> {{cur.where}}</span>
+          <span>{{cur.text}}</span>
+          <span class="faint">{{cur.files}}</span>
+        </div>
+        <div class="card">
+          <span class="lbl">ITS JUDGES ANSWER</span>
+          <span class="muted">{{cur.answers}}</span>
+        </div>
+        <div class="card">
+          <span class="lbl">IT SHOULD</span>
+          <span>{{cur.should}}</span>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+          <button type="button" class="btn p" onClick="{{run}}">Run</button>
+          <button type="button" class="btn" onClick="{{sayEdit}}">Edit</button>
+          <button type="button" class="btn q" onClick="{{sayRemove}}">Remove</button>
+        </div>
+      </section>
+
+      <section class="pane" aria-label="The run" aria-hidden="{{hideRun}}">
+        <div class="nav"><button type="button" class="back" onClick="{{toDetail}}">‹ {{cur.short}}</button></div>
+        <div style="display: flex; align-items: center; gap: 8px">
+          <h2 class="title">{{runTitle}}</h2>
+          <sc-if value="{{playing}}" hint-placeholder-val="{{ false }}"><span class="spin" role="img" aria-label="Playing it out"></span></sc-if>
+        </div>
+        <p class="faint" style="margin: 0">On the draft as it stands. Nothing is sent, started or written.</p>
+        <ol class="list" aria-live="polite">
+          <sc-for list="{{shownSteps}}" as="s" hint-placeholder-count="4">
+            <li>
+              <button type="button" class="step" onClick="{{s.open}}">
+                <span class="num">{{s.n}}</span>
+                <span class="grow">
+                  <span>{{s.did}}</span>
+                  <span style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center"><span class="chip acc">{{s.outcome}}</span><span class="faint">{{s.short}}</span></span>
+                </span>
+                <span class="chev" aria-hidden="true">›</span>
+              </button>
+            </li>
+          </sc-for>
+        </ol>
+        <sc-if value="{{done}}" hint-placeholder-val="{{ false }}">
+          <div class="{{resultCls}}" role="status">
+            <strong style="font-weight: 600">{{resultTitle}}</strong>
+            <span>{{resultWords}}</span>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap">
+            <button type="button" class="btn" onClick="{{run}}">Run again</button>
+            <sc-if value="{{failed}}" hint-placeholder-val="{{ false }}"><button type="button" class="btn p">Ask Describe it to fix the draft</button></sc-if>
+          </div>
+        </sc-if>
+      </section>
+
+      <section class="pane" aria-label="One step" aria-hidden="{{hideStep}}">
+        <div class="nav"><button type="button" class="back" onClick="{{toRun}}">‹ The run</button></div>
+        <div style="display: flex; align-items: center; gap: 8px"><span class="num">{{st.n}}</span><h2 class="title">{{st.title}}</h2></div>
+        <div style="display: flex; gap: 6px; flex-wrap: wrap"><span class="chip">{{st.kind}}</span><span class="chip acc">{{st.outcome}}</span></div>
+        <div class="card">
+          <span class="lbl">WHAT IT LOOKED AT</span>
+          <span>{{st.read}}</span>
+        </div>
+        <div class="card">
+          <span class="lbl">WHAT IT WOULD DO</span>
+          <span>{{st.would}}</span>
+        </div>
+        <sc-if value="{{st.hasPrompt}}" hint-placeholder-val="{{ false }}">
+          <div class="card">
+            <span class="lbl">WHAT THE SESSION WOULD BE GIVEN</span>
+            <pre class="pre">{{st.prompt}}</pre>
+          </div>
+        </sc-if>
+        <div class="card">
+          <span class="lbl">NEXT</span>
+          <span>{{st.next}}</span>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+          <button type="button" class="btn" disabled="{{atFirst}}" onClick="{{prevStep}}">‹ Step before</button>
+          <button type="button" class="btn" disabled="{{atLast}}" onClick="{{nextStep}}">Step after ›</button>
+        </div>
+      </section>
+
+    </div>
+  </aside>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"dark"},"start":{"editor":"enum","options":["list","detail","run","step"],"default":"run"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+constructor(props) {
+super(props);
+const start = props.start ?? 'list';
+const depth = { list: 0, detail: 1, run: 2, step: 3 }[start] ?? 0;
+this.state = { depth: depth, ci: 0, shown: depth >= 2 ? 99 : 0, si: 3 };
+}
+componentWillUnmount() { clearInterval(this.timer); }
+boxes() {
+return [
+[{ id: 'gate:trigger', kind: 'When', words: 'A Slack message in your DM with Dana' }],
+[{ id: 'gate:condition', kind: 'Which messages', words: 'Only Dana’s own' }],
+[{ id: 'from-dana', kind: 'Check', words: 'If it’s from Dana' }],
+[{ id: 'is-request', kind: 'Check', words: 'If it has a file or a hosting link' }],
+[{ id: 'find', kind: 'Find a session', words: 'Working in client-proposals, with Claude Code' }],
+[{ id: 'wait-free', kind: 'Wait', words: 'Until it’s free, up to 2 hours' }, { id: 'start', kind: 'Start a session', words: 'In client-proposals, asking before edits' }],
+[{ id: 'give', kind: 'Give it to the session', words: 'Dana’s request, with its file' }, { id: 'tell', kind: 'Tell you', words: 'The session never got free' }]
+];
+}
+cases() {
+const pass = [
+{ id: 'gate:trigger', did: 'The message arrived in your DM with Dana', outcome: 'arrives', short: 'From Dana, with a file', kind: 'When', read: 'A Slack message posted in your DM with Dana.', would: 'Start the workflow for it.', next: 'Which messages' },
+{ id: 'gate:condition', did: 'It is one of Dana’s own', outcome: 'matches', short: 'Its author is Dana', kind: 'Which messages', read: 'Who wrote it: Dana.', would: 'Let it through.', next: 'If it’s from Dana' },
+{ id: 'from-dana', did: 'If it’s from Dana', outcome: 'yes', short: 'Dana wrote it', kind: 'Check', read: 'The message’s author: Dana.', would: 'Go on to the next check.', next: 'If it has a file or a hosting link' },
+{ id: 'is-request', did: 'If it has a file or a hosting link', outcome: 'yes', short: 'It has 1 file', kind: 'Check', read: 'Its files: northwind-proposal.zip. Its words don’t name proposals.example or projects.example.', would: 'Go on to find the session.', next: 'Find a session' },
+{ id: 'find', did: 'Find a session working in client-proposals', outcome: 'idle', short: 'The case says it’s free', kind: 'Find a session', read: 'The sessions working in client-proposals. In a test, the case says what it finds: one, idle.', would: 'Give the request to that session.', next: 'Give it to the session' },
+{ id: 'give', did: 'Give the session Dana’s request', outcome: 'given', short: 'Would be given the message', kind: 'Give it to the session', read: 'The kept fields: the text, the file, the author and the thread.', would: 'Hand the session the message below. In a test nothing is handed over.', prompt: 'Dana asked in your DM:\n“Hi, can you host this one for northwind? Thanks”\nFile: northwind-proposal.zip\nReply in the thread when it is live.', next: 'Nothing: the workflow ends here.' }
+];
+const gone = pass.slice(0, 4).concat([
+{ id: 'find', did: 'Find a session working in client-proposals', outcome: 'busy', short: 'The case says it’s busy', kind: 'Find a session', read: 'The sessions working in client-proposals. In a test, the case says what it finds: one, busy.', would: 'Wait for it to be free.', next: 'Wait' },
+{ id: 'wait-free', did: 'Wait until it’s free', outcome: 'free', short: 'The case says it got free', kind: 'Wait', read: 'Whether the session got free within 2 hours. In a test, the case says: it did.', would: 'Give the request to it.', next: 'Give it to the session' },
+pass[5]
+]);
+const agent = [
+pass[0],
+{ id: 'gate:condition', did: 'It is not one of Dana’s own', outcome: 'doesn’t match', short: 'Your agent wrote it', kind: 'Which messages', read: 'Who wrote it: your agent, not Dana.', would: 'Not start the workflow.', next: 'Nothing: it doesn’t start.' }
+];
+const thanks = pass.slice(0, 3).concat([
+{ id: 'is-request', did: 'If it has a file or a hosting link', outcome: 'no', short: 'No file, no link', kind: 'Check', read: 'Its files: none. Its words don’t name proposals.example or projects.example.', would: 'End the workflow.', next: 'Nothing: the workflow ends here.' }
+]);
+return [
+{ name: 'Dana asks to host northwind with a file', short: 'Dana asks to host', first: 'Hi, can you host this one for northwind? Thanks', expect: 'Should end at: Give the session Dana’s request', mark: 'pass', source: 'From the chat', from: 'Dana', where: 'your DM with Dana', text: 'Hi, can you host this one for northwind? Thanks', files: '1 file: northwind-proposal.zip', answers: 'Find a session: idle', should: 'End at Give the session Dana’s request.', steps: pass, ok: true },
+{ name: 'Dana sends only a new HTML to swap in', short: 'A new HTML', first: '(1 file, no words)', expect: 'Should end at: Give the session Dana’s request', mark: 'pass', source: 'From the chat', from: 'Dana', where: 'your DM with Dana', text: '(no words)', files: '1 file: index.html', answers: 'Find a session: idle', should: 'End at Give the session Dana’s request.', steps: pass, ok: true },
+{ name: 'The hosting session is gone: a new one is started', short: 'Session gone', first: 'Can you put this up for Fabrikam?', expect: 'Should end at: Start a session', mark: 'fail', source: 'From the chat', from: 'Dana', where: 'your DM with Dana', text: 'Can you put this up for Fabrikam?', files: '1 file: fabrikam.zip', answers: 'Find a session: busy · Wait: free', should: 'End at Start a session in client-proposals.', steps: gone, ok: false, wrong: 'It went another way at Find a session: the case says the session is busy, so it waited and gave it to that session. To start a new one, the case should say no session is found.' },
+{ name: 'Your agent posts in the DM: does not start', short: 'Your agent posts', first: 'It’s live at northwind.proposals.example', expect: 'Should not start', mark: 'none', source: 'From the chat', from: 'Your agent', where: 'your DM with Dana', text: 'It’s live at northwind.proposals.example', files: 'No files', answers: 'None', should: 'Not start.', steps: agent, ok: true },
+{ name: 'Dana thanks the agent: reaches the session', short: 'Dana thanks', first: 'Thanks, looks great!', expect: 'Should end at: Give the session Dana’s request', mark: 'none', source: 'From the chat', from: 'Dana', where: 'your DM with Dana', text: 'Thanks, looks great!', files: 'No files', answers: 'Find a session: idle', should: 'End at Give the session Dana’s request.', steps: thanks, ok: false, wrong: 'It went another way at If it has a file or a hosting link: it has neither, so the workflow ended there.' }
+];
+}
+run() {
+clearInterval(this.timer);
+this.setState({ depth: 2, shown: 0 });
+this.timer = setInterval(() => {
+const total = this.cases()[this.state.ci].steps.length;
+if (this.state.shown >= total) { clearInterval(this.timer); return; }
+this.setState({ shown: this.state.shown + 1 });
+}, 650);
+}
+renderVals() { return Object.assign(this.baseVals(), { toast: this.state.toast || '', sayDescribe: () => this.setState({ toast: 'Here the conversation would come back, the way Describe it opens today.' }), sayApprove: () => this.setState({ toast: 'Here you would see what it can do, and approve it.' }), sayRunAll: () => this.setState({ toast: 'Here every case would run, one after another.' }), sayNew: () => this.setState({ toast: 'Here you would write a new case, or ask for one.' }), sayFind: () => this.setState({ toast: 'Here it would look through your past messages for real examples.' }), sayEdit: () => this.setState({ toast: 'Here you would change this case.' }), sayRemove: () => this.setState({ toast: 'Here it would ask first, then remove this case.' }) }); }
+baseVals() {
+const all = this.cases();
+const c = all[this.state.ci];
+const total = c.steps.length;
+const shown = Math.min(this.state.shown, total);
+const done = shown >= total;
+const onRun = this.state.depth >= 2;
+const ran = onRun ? c.steps.slice(0, shown) : [];
+const numberOf = {};
+ran.forEach((s, i) => { numberOf[s.id] = i + 1; });
+const rows = this.boxes().map((row, r, list) => ({
+more: r < list.length - 1,
+boxes: row.map((b) => ({
+kind: b.kind, words: b.words,
+hasN: numberOf[b.id] !== undefined, n: numberOf[b.id] ?? '',
+cls: 'box' + (numberOf[b.id] !== undefined ? ' lit' : onRun && done ? ' dim' : '')
+}))
+}));
+const si = Math.min(this.state.si, total - 1);
+const s = c.steps[si];
+const marks = { pass: ['pass', '✓', 'Passes'], fail: ['fail', '✕', 'Fails'], none: ['none', '–', 'Not run yet'] };
+const passed = c.ok;
+return {
+themeClass: (this.props.theme ?? 'dark') === 'dark' ? 't-dark' : 't-light',
+rows: rows,
+trackShift: 'translateX(-' + (this.state.depth * 25) + '%)',
+hideList: this.state.depth !== 0,
+hideDetail: this.state.depth !== 1,
+hideRun: this.state.depth !== 2,
+hideStep: this.state.depth !== 3,
+cases: all.map((x, i) => ({
+name: x.name, first: x.first, expect: x.expect,
+markCls: 'mk ' + marks[x.mark][0], markIcon: marks[x.mark][1], markWords: marks[x.mark][2],
+open: () => { clearInterval(this.timer); this.setState({ ci: i, depth: 1, shown: 0 }); }
+})),
+cur: {
+name: c.name, short: c.short, source: c.source, from: c.from, where: c.where, text: c.text, files: c.files,
+answers: c.answers, should: c.should,
+lastCls: 'chip ' + (c.mark === 'pass' ? 'ok' : c.mark === 'fail' ? 'bad' : ''),
+lastWords: c.mark === 'pass' ? 'Passed last run' : c.mark === 'fail' ? 'Failed last run' : 'Not run yet'
+},
+run: () => this.run(),
+playing: onRun && !done,
+done: done,
+runTitle: done ? (passed ? 'It passes' : 'It fails') : 'Playing it out…',
+shownSteps: ran.map((x, i) => ({
+n: i + 1, did: x.did, outcome: x.outcome, short: x.short,
+open: () => this.setState({ depth: 3, si: i })
+})),
+resultCls: 'result ' + (passed ? 'ok' : 'bad'),
+resultTitle: passed ? 'Passes: it did what the case says.' : 'Fails',
+resultWords: passed ? (c.steps[total - 1].id === 'gate:condition' ? 'It didn’t start, as it should.' : 'It ended at ' + c.steps[total - 1].did + ', as it should.') : c.wrong,
+failed: !passed,
+st: {
+n: si + 1, title: s.did, kind: s.kind, outcome: s.outcome, read: s.read, would: s.would,
+hasPrompt: s.prompt !== undefined, prompt: s.prompt ?? '', next: s.next
+},
+toList: () => { clearInterval(this.timer); this.setState({ depth: 0 }); },
+toDetail: () => { clearInterval(this.timer); this.setState({ depth: 1 }); },
+toRun: () => this.setState({ depth: 2 }),
+atFirst: si === 0, atLast: si === total - 1,
+prevStep: () => this.setState({ si: Math.max(0, si - 1) }),
+nextStep: () => this.setState({ si: Math.min(total - 1, si + 1) })
+};
+}
+}
+</script>
+</body>
+</html>

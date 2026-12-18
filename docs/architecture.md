@@ -114,6 +114,26 @@ What that buys, stated narrowly: an agent using this package cannot send without
 agent with a shell, and it does not stop a different Gmail server installed beside it. See
 [Sending and approvals](sending.md).
 
+## How a workflow is held to its workspace
+
+Each organisation is a workspace, and a workflow belongs to the one its trigger accounts are in: worked out each time, never
+stored ([design](superpowers/specs/2026-11-06-workspaces-design.md)). One visitor, `wallRefs`, lists every outside reference a
+workflow's document makes, by kind and step, and its switches end in `never`, so a new field or step fails to compile until it
+is classified. `assertWall` decides, and nothing else does: it holds each reference to the workflow's workspace, folders by
+real path, when the workflow is approved and again at use, inside the disclosure fence every caller passes through.
+
+- **At approval** a crossing is refused with `WALL_CROSSED`, naming only the kind and the step. The person's own `workflow
+  check` says what it is and what fixes it, and the app draws that before it prepares an approval.
+- **At use** a crossing stops the workflow and revokes nothing: a message is decided `wall-stopped`, a run ends at its next
+  fence, and a delivery ends cancelled, none retried. `workflows list` works out `stopped` each time it is read, so the moment
+  the gap is fixed the next message runs. Before this Mac has moved over, what only adoption settles waits instead
+  (`WALL_AWAITS_ADOPTION`), and nothing goes out.
+- **Projects** are a GitHub repository or any folder a session may work in, each in one workspace. None may be the home folder,
+  `/`, a system folder or one of Agent Comms' own, or hold or sit inside another workspace's. `project folder` tells the
+  person what a folder is to a workspace, and every project act is theirs: no tool reads or changes one.
+- **Sessions the person opens are not held to it.** A session keeps access to everything; the wall covers what a workflow does
+  by itself, and the hand-off says which workspace a message is in.
+
 ## How a Slack post is gated
 
 Slack's read and write scopes are disjoint, so the default `read` mode is a token Slack itself will not let post —

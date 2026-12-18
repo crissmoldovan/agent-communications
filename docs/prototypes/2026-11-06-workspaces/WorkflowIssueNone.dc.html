@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Add an issue: none connected</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:inherit}a:hover{color:inherit}
+.t-light{--bg:#F7F7F8;--side:#EFEFF1;--s1:#FFFFFF;--s2:#F3F3F5;--s3:#E8E8EC;--text:#18181B;--text2:#52525B;--text3:#686871;--accent:#4C52D3;--accentSoft:rgba(76,82,211,.10);--accentText:#FFFFFF;--ok:#15803D;--okSoft:rgba(21,128,61,.09);--warn:#9A5806;--warnSoft:rgba(161,92,7,.10);--danger:#B93E0B;--dangerSoft:rgba(194,65,12,.09);--shadow:0 1px 2px rgba(0,0,0,.06);--ring:rgba(76,82,211,.45);--scrim:rgba(24,24,27,.32)}
+.t-dark{--bg:#0E0E10;--side:#121214;--s1:#18181B;--s2:#1F1F23;--s3:#28282D;--text:#EDEDF0;--text2:#A1A1AA;--text3:#8B8B94;--accent:#8A90F8;--accentSoft:rgba(138,144,248,.16);--accentText:#0E0E10;--ok:#4ADE80;--okSoft:rgba(74,222,128,.12);--warn:#F5B454;--warnSoft:rgba(245,180,84,.12);--danger:#F87171;--dangerSoft:rgba(248,113,113,.12);--shadow:0 1px 2px rgba(0,0,0,.4);--ring:rgba(138,144,248,.55);--scrim:rgba(0,0,0,.55)}
+.app{font-family:Inter,-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-size:13px;line-height:1.45;background:var(--bg);color:var(--text);display:flex;flex-wrap:wrap;min-height:900px;position:relative}
+.app button,.app input{font:inherit;color:inherit}
+.nav{flex:1 1 220px;max-width:232px;min-width:200px;background:var(--side);padding:14px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;position:relative}
+.brand{display:flex;align-items:center;gap:10px;padding:6px 8px 0}
+.mark{width:24px;height:24px;border-radius:7px;background:var(--accent);color:var(--accentText);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12px}
+.swr{position:relative}
+.sw{width:100%;box-sizing:border-box;height:40px;display:flex;align-items:center;gap:9px;padding:0 10px;border-radius:10px;border:0;background:var(--s1);box-shadow:var(--shadow);cursor:pointer;text-decoration:none;font-weight:500;text-align:left}
+.sw:hover{background:var(--s2)}
+.swm{position:absolute;top:46px;left:0;right:0;z-index:20;background:var(--s1);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;gap:1px}
+.wt{width:22px;height:22px;border-radius:6px;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none}
+.w-acme{background:var(--accent);color:var(--accentText)}
+.w-northwind{background:var(--ok);color:var(--accentText)}
+.w-per,.w-all,.w-add{background:var(--s3);color:var(--text2)}
+.tile.w-acme{background:var(--accent);color:var(--accentText)}
+.tile.w-northwind{background:var(--ok);color:var(--accentText)}
+.ng{display:flex;flex-direction:column;gap:1px}
+.ncap{font-size:11px;font-weight:500;color:var(--text3);padding:6px 10px 2px}
+.ni{height:30px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:8px;text-decoration:none;color:var(--text2)}
+.ni:hover{color:var(--text)}
+.ni.on{background:var(--s3);color:var(--text)}
+.new{margin-left:auto;font-size:10.5px;font-weight:600;color:var(--accent);background:var(--accentSoft);border-radius:6px;padding:1px 6px}
+.cnt{min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:var(--warnSoft);color:var(--warn);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.main{flex:999 1 560px;min-width:0;box-sizing:border-box;padding:14px 32px 48px}
+.proto{display:flex;justify-content:flex-end;margin-bottom:10px}
+.ptag{font-size:11.5px;font-weight:600;color:var(--warn);background:var(--warnSoft);border-radius:7px;padding:3px 8px;white-space:nowrap}
+.pg{display:flex;flex-direction:column;gap:18px}
+.col{max-width:880px;display:flex;flex-direction:column;gap:18px}
+.hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-0.015em}
+.h2{margin:0;font-size:15px;font-weight:600}
+.h3{margin:0;font-size:13px;font-weight:600}
+.grow{flex:1;min-width:0}
+.info{width:26px;height:26px;border-radius:13px;border:0;background:var(--s2);color:var(--text2);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.info:hover{background:var(--s3);color:var(--text)}
+.gh{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:0 4px 6px}
+.gt{margin:0;font-size:13px;font-weight:600}
+.list{background:var(--s1);border-radius:14px;padding:6px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:2px}
+.rw{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:9px 10px;border-radius:10px;position:relative}
+.rw:hover{background:var(--s2)}
+.tile{width:30px;height:30px;border-radius:9px;background:var(--s3);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:var(--text2);flex:none}
+.who{flex:1 1 210px;min-width:0;display:flex;flex-direction:column}
+.nm{font-weight:500}
+.st{flex:0 0 176px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.say{flex:3 1 260px;min-width:0;color:var(--text2)}
+.act{flex:none;min-width:196px;display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-left:auto}
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:7px;font-size:12px;font-weight:500;white-space:nowrap;text-decoration:none}
+.c-ok{background:var(--okSoft);color:var(--ok)}
+.c-warn{background:var(--warnSoft);color:var(--warn)}
+.c-bad{background:var(--dangerSoft);color:var(--danger)}
+.c-n{background:var(--s2);color:var(--text2)}
+.c-acc{background:var(--accentSoft);color:var(--accent)}
+.rw:hover .c-n{background:var(--s3)}
+.btn{height:30px;padding:0 12px;border-radius:8px;border:0;background:var(--s2);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none;white-space:nowrap;box-sizing:border-box;transition:background-color 160ms ease}
+.btn:hover{background:var(--s3)}
+.rw:hover .btn{background:var(--s3)}
+.rw .btn.p,.btn.p{background:var(--accent);color:var(--accentText)}
+.btn.p:hover{filter:brightness(1.08)}
+.btn.q,.rw:hover .btn.q{background:transparent}
+.btn.q:hover{background:var(--s2)}
+.btn.d{background:transparent;color:var(--danger)}
+.btn.d:hover{background:var(--dangerSoft)}
+.btn[disabled]{opacity:.55;cursor:not-allowed}
+.more{width:30px;height:30px;border:0;border-radius:8px;background:transparent;cursor:pointer;opacity:0;font-weight:600;color:var(--text2);flex:none}
+.more:hover{background:var(--s3)}
+.rw:hover .more,.more:focus-visible,.more[aria-expanded="true"]{opacity:1}
+@media (hover:none){.more{opacity:1}}
+.menu{position:absolute;right:10px;top:44px;z-index:5;background:var(--s1);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;min-width:230px}
+.mi{min-height:32px;width:100%;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 10px;border:0;background:transparent;border-radius:8px;text-decoration:none;cursor:pointer;text-align:left}
+.mi:hover{background:var(--s2)}
+.mi.cur{background:var(--s2);font-weight:500}
+.mi.dg{color:var(--danger)}
+.sep{height:1px;background:var(--s2);margin:4px 6px}
+.muted{color:var(--text2)}
+.faint{color:var(--text3);font-size:12px}
+.m0{margin:0}
+.row{display:flex;align-items:center;gap:10px}
+.wrap{flex-wrap:wrap}
+.lnk{color:var(--accent);font-weight:500;text-decoration:none}
+.lnk:hover{color:var(--accent);text-decoration:underline}
+.said{margin:0;padding:8px 12px;border-radius:10px;background:var(--accentSoft)}
+.note{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;border-radius:12px;background:var(--accentSoft)}
+.card{background:var(--s1);border-radius:14px;padding:16px 18px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
+.kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px 14px;margin:0}
+.kv dt{color:var(--text3)}
+.kv dd{margin:0;min-width:0}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.field{height:34px;flex:1 1 220px;min-width:0;box-sizing:border-box;border-radius:8px;border:0;background:var(--s2);padding:0 10px}
+.hide{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.paste{flex:1 1 100%;display:flex;gap:8px;flex-wrap:wrap;padding:4px 0 6px 42px;box-sizing:border-box}
+.opt{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:12px;background:var(--s2);border:2px solid transparent;cursor:pointer;text-align:left;box-sizing:border-box}
+.opt.sel{border-color:var(--accent);background:var(--accentSoft)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:10px}
+.ck{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;background:var(--s2);cursor:pointer}
+.ck input{accent-color:var(--accent);margin:0}
+.ck.off{cursor:not-allowed;color:var(--text3)}
+.checks{display:flex;flex-direction:column;gap:6px}
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:30}
+.sheet{position:absolute;top:0;right:0;bottom:0;width:420px;max-width:100%;background:var(--s1);box-shadow:0 12px 40px rgba(0,0,0,.18);padding:20px 22px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;overflow-y:auto}
+.sheet ol{margin:0;padding-left:18px;color:var(--text2);display:flex;flex-direction:column;gap:6px}
+.sheet p{margin:0}
+.dlgw{position:absolute;inset:0;display:flex;justify-content:center;align-items:flex-start;padding:64px 16px;box-sizing:border-box}
+.dialog{width:100%;max-width:520px;background:var(--s1);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.18);padding:22px 24px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px}
+.dt{margin:0;font-size:17px;font-weight:600}
+.drop{border:1.5px dashed var(--text3);border-radius:14px;padding:26px 18px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;background:var(--s1)}
+.drop.over{border-color:var(--accent);background:var(--accentSoft)}
+.fld{display:flex;flex-direction:column;gap:6px}
+.avc{flex:0 0 160px;min-width:0}
+.av{width:100%;box-sizing:border-box;min-height:30px;padding:4px 8px;border:0;border-radius:8px;background:var(--s2);display:flex;align-items:center;gap:6px;cursor:pointer;text-align:left;font-weight:500}
+.av:hover,.rw:hover .av{background:var(--s3)}
+.av.none,.rw:hover .av.none{background:var(--warnSoft);color:var(--warn)}
+.avw{flex:1 1 100%;padding:4px 0 6px 42px;box-sizing:border-box}
+.avp{background:var(--s2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.rw:hover .avp{background:var(--s3)}
+.avr{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.avr input{accent-color:var(--accent);margin:2px 0 0}
+.avl{display:flex;flex-direction:column;min-width:0}
+.avt{display:flex;flex-wrap:wrap;gap:6px;padding-left:22px}
+.avt .ck{background:var(--s1);padding:5px 10px}
+.chg{display:flex;gap:10px;align-items:flex-start}
+.chg .chip{flex:0 0 66px;box-sizing:border-box;justify-content:center}
+.warnn{background:var(--warnSoft)}
+.pl{height:30px;padding:0 12px;border-radius:15px;border:0;background:var(--s2);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.pl:hover{background:var(--s3)}
+.pl.on,.pl.on:hover{background:var(--accentSoft);color:var(--accent);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.pl[disabled],.pl[disabled]:hover{background:transparent;color:var(--text3);box-shadow:inset 0 0 0 1px var(--s3);cursor:not-allowed}
+.wd{font-weight:400;font-size:11.5px;color:var(--text3)}
+.tabs{display:inline-flex;flex-wrap:wrap;background:var(--s2);border-radius:10px;padding:3px;gap:2px;align-self:flex-start}
+.tab{height:30px;padding:0 12px;border-radius:8px;border:0;background:transparent;cursor:pointer;display:flex;align-items:center;gap:6px;font-weight:500;color:var(--text2);text-decoration:none}
+.tab:hover{color:var(--text)}
+.tab.on,.tab.on:hover{background:var(--s1);color:var(--text);box-shadow:var(--shadow)}
+.tc{font-size:11.5px;font-weight:500;color:var(--text3)}
+.dd{height:30px;border:0;border-radius:8px;background:var(--s2);padding:0 8px;font:inherit;color:inherit;max-width:100%}
+.ni .cnt{margin-left:auto}
+.today{font-size:11.5px;color:var(--text3);align-self:center;margin-right:8px}
+.app :focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:8px}
+@media (max-width:560px){.kv{grid-template-columns:minmax(0,1fr)}.act{min-width:0}.paste{padding-left:0}.st{flex-basis:auto}}
+.ed{flex:1 1 100%;min-width:0;display:flex;flex-direction:column}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 20px;background:var(--s1);box-shadow:var(--shadow)}
+.work{flex:1;display:flex;flex-wrap:wrap;min-height:0}
+.pal{flex:0 1 190px;box-sizing:border-box;background:var(--side);padding:14px 10px;display:flex;flex-direction:column;gap:3px}
+.lbl{margin:8px 4px 2px;font-size:11px;font-weight:600;color:var(--text3)}
+.fld .lbl{margin:0}
+.tool{height:30px;border:0;border-radius:8px;background:transparent;text-align:left;padding:0 8px;cursor:pointer;color:var(--text2)}
+.tool:hover{background:var(--s3);color:var(--text)}
+.tool.on{background:var(--s3);color:var(--text);font-weight:500}
+.canvas{flex:999 1 420px;min-width:0;padding:32px 24px;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;gap:6px;background-image:radial-gradient(var(--s3) 1px,transparent 1px);background-size:18px 18px}
+.box{width:260px;background:var(--s1);border-radius:12px;box-shadow:var(--shadow);padding:10px 12px;box-sizing:border-box;display:flex;flex-direction:column;gap:1px;outline:2px solid transparent}
+.box .k{font-size:11px;color:var(--text3)}
+.box .w{font-weight:500}
+.box.lit{outline-color:var(--accent)}
+.box.bad{outline-color:var(--warn)}
+button.box{border:0;text-align:left;cursor:pointer}
+.down{color:var(--text3);font-size:12px;line-height:1.4;background:var(--bg);padding:0 4px;border-radius:4px}
+.props{flex:1 1 340px;max-width:380px;min-width:300px;box-sizing:border-box;background:var(--s1);box-shadow:var(--shadow);padding:16px;display:flex;flex-direction:column;gap:14px}
+.valu{background:var(--s2);border-radius:8px;padding:7px 10px}
+.gap{background:var(--warnSoft);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.gap p{margin:0}
+.said2{margin:0;padding:8px 20px;background:var(--accentSoft)}
+.why{background:var(--warnSoft);border-radius:12px;padding:10px 14px;display:flex;flex-direction:column;gap:8px}
+.props.wide{flex:1 1 430px;max-width:430px}
+</style>
+</helmet>
+<div class="app {{themeClass}}">
+
+<div class="ed">
+  <header class="bar">
+    <a class="lnk" href="Workflows.dc.html">‹ Workflows</a>
+    <h1 class="h1" style="font-size: 16px">{{title}}</h1>
+    <span class="chip c-acc"><span class="wt {{tone}}" aria-hidden="true" style="width: 14px; height: 14px; border-radius: 4px; font-size: 9px">{{ini}}</span>In {{wsName}}</span>
+    <button type="button" class="info" aria-label="About this page" onClick="{{openInfo}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5"></path><path d="M12 7.6v.2"></path></svg></button>
+    <span class="grow"></span>
+    <span class="ptag">Prototype only, not built</span>
+    <a class="btn" href="TestFlow.dc.html">Try it</a>
+    <button type="button" class="btn" onClick="{{saveDraft}}">Save</button>
+    <button type="button" class="btn p" onClick="{{approve}}">Approve…</button>
+  </header>
+  <sc-if value="{{said}}" hint-placeholder-val="{{ false }}"><p role="status" class="said2">{{said}}</p></sc-if>
+  <div class="work">
+    <aside class="pal" aria-label="Steps you can add">
+      <h2 class="lbl">Start</h2><button type="button" class="tool" onClick="{{addStep}}">A message arrives</button>
+      <h2 class="lbl">Decide</h2><button type="button" class="tool" onClick="{{addStep}}">Ask a yes or no</button><button type="button" class="tool" onClick="{{addStep}}">Pick a project</button>
+      <h2 class="lbl">Sessions</h2><button type="button" class="tool" onClick="{{addStep}}">Find a session</button><button type="button" class="tool {{palStart}}" onClick="{{addStep}}">Start a session</button>
+      <h2 class="lbl">Linear</h2><button type="button" class="tool {{palIssue}}" onClick="{{addStep}}">Add an issue</button><button type="button" class="tool" onClick="{{addStep}}">Comment on an issue</button><button type="button" class="tool" onClick="{{addStep}}">Close an issue</button>
+    </aside>
+    <div class="canvas" aria-label="The workflow">
+      <div class="box"><span class="k">Start</span><span class="w">{{start}}</span></div>
+      <span class="down" aria-hidden="true">↓</span>
+      <div class="box {{judgeCls}}"><span class="k">Decide</span><span class="w">Is it asking for something?</span><sc-if value="{{judgeLine}}" hint-placeholder-val="{{ false }}"><span class="faint">{{judgeLine}}</span></sc-if></div>
+      <span class="down" aria-hidden="true">↓ yes</span>
+      <button type="button" class="box {{boxCls}}" aria-pressed="{{issueOn}}" onClick="{{selIssue}}"><span class="k">Linear</span><span class="w">Add an issue</span><span class="faint">{{stepLine}}</span></button>
+      <span class="down" aria-hidden="true">↓</span>
+      <sc-if value="{{hasFolder}}" hint-placeholder-val="{{ false }}">
+        <button type="button" class="box {{sessCls}}" aria-pressed="{{sessOn}}" onClick="{{selSession}}"><span class="k">Sessions</span><span class="w">Start a session</span><span class="faint">{{sessLine}}</span></button>
+      </sc-if>
+      <sc-if value="{{noFolder}}" hint-placeholder-val="{{ true }}">
+        <div class="box"><span class="k">Sessions</span><span class="w">Hand it to the right session</span></div>
+      </sc-if>
+    </div>
+    <aside class="props {{propsCls}}" aria-label="The selected step">
+      <sc-if value="{{isIssuePanel}}" hint-placeholder-val="{{ true }}">
+        <h2 class="h2">Add an issue</h2>
+        <div class="fld">
+          <span class="lbl" id="cn">Linear connection</span>
+          <sc-if value="{{isGap}}" hint-placeholder-val="{{ false }}">
+            <div class="gap"><p>{{gapLine}}</p><button type="button" class="btn p" onClick="{{openConnect}}">Connect one here…</button></div>
+          </sc-if>
+          <sc-if value="{{isOnly}}" hint-placeholder-val="{{ false }}">
+            <div class="opt sel"><span class="nm">{{onlyName}}</span><span class="faint">{{onlyLine}}</span></div>
+            <span class="faint">Chosen, because it is the only one in {{wsName}}.</span>
+          </sc-if>
+          <sc-if value="{{isChoice}}" hint-placeholder-val="{{ true }}">
+            <span class="faint">{{choiceLine}}</span>
+            <div class="fld" role="radiogroup" aria-labelledby="cn">
+              <sc-for list="{{conns}}" as="c" hint-placeholder-count="2">
+                <button type="button" role="radio" aria-checked="{{c.on}}" class="opt {{c.cls}}" onClick="{{c.pick}}"><span class="nm">{{c.name}}</span><span class="faint">{{c.line}}</span></button>
+              </sc-for>
+            </div>
+          </sc-if>
+          <a class="lnk" href="LinearConnections.dc.html">Manage {{wsName}}’s Linear connections ›</a>
+        </div>
+        <sc-if value="{{hasTeams}}" hint-placeholder-val="{{ true }}">
+          <div class="fld">
+            <span class="lbl" id="tm">Team</span>
+            <div class="row wrap" role="radiogroup" aria-labelledby="tm">
+              <sc-for list="{{teams}}" as="t" hint-placeholder-count="2"><button type="button" role="radio" aria-checked="{{t.on}}" class="pl {{t.cls}}" onClick="{{t.pick}}">{{t.name}}</button></sc-for>
+            </div>
+          </div>
+        </sc-if>
+        <div class="fld"><span class="lbl">Title</span><div class="valu">The message’s first line</div></div>
+        <div class="fld"><span class="lbl">Says</span><div class="valu">A short summary, then the message</div></div>
+      </sc-if>
+      <sc-if value="{{isSessionPanel}}" hint-placeholder-val="{{ false }}">
+        <h2 class="h2">Start a session</h2>
+        <div class="fld"><span class="lbl">Folder</span><div class="valu mono">{{shownFolder}}</div></div>
+        <sc-if value="{{gapSay}}" hint-placeholder-val="{{ false }}">
+          <div class="gap">
+            <p>{{gapSay}}</p>
+            <sc-if value="{{offerCreate}}" hint-placeholder-val="{{ false }}"><button type="button" class="btn p" onClick="{{openCreate}}">Create a project from this folder</button></sc-if>
+            <sc-if value="{{offerInside}}" hint-placeholder-val="{{ false }}"><div class="row wrap" style="gap: 8px"><button type="button" class="btn p" onClick="{{openCheckout}}">Create a project from this checkout</button><button type="button" class="btn" onClick="{{openCreate}}">Just this folder</button></div></sc-if>
+            <sc-if value="{{offerAllow}}" hint-placeholder-val="{{ false }}"><button type="button" class="btn p" onClick="{{allowFolder}}">Allow this folder</button></sc-if>
+          </div>
+        </sc-if>
+        <sc-if value="{{isFolderOk}}" hint-placeholder-val="{{ false }}">
+          <div class="opt sel"><span class="nm">{{projectName}}</span><span class="faint">{{projectLine}}</span></div>
+        </sc-if>
+        <div class="fld">
+          <span class="lbl" id="pj">Or use a project in {{wsName}}</span>
+          <div class="row wrap" role="radiogroup" aria-labelledby="pj">
+            <sc-for list="{{projects}}" as="p" hint-placeholder-count="1"><button type="button" role="radio" aria-checked="{{p.on}}" class="pl {{p.cls}}" onClick="{{p.pick}}">{{p.name}}</button></sc-for>
+          </div>
+        </div>
+      </sc-if>
+    </aside>
+  </div>
+</div>
+
+<sc-if value="{{refusedOpen}}" hint-placeholder-val="{{ false }}">
+  <div class="scrim"><div class="dlgw"><section class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="rf">
+    <div><h2 id="rf" class="dt">This workflow can’t be approved</h2><p class="muted m0">{{whyLead}}</p></div>
+    <sc-for list="{{reasons}}" as="w" hint-placeholder-count="2">
+      <div class="why">
+        <div class="row wrap"><span class="chip c-warn">{{w.step}}</span><span class="grow">{{w.line}}</span></div>
+        <sc-if value="{{w.hasActs}}" hint-placeholder-val="{{ true }}">
+          <div class="row wrap" style="justify-content: flex-end">
+            <sc-if value="{{w.a1}}" hint-placeholder-val="{{ false }}"><button type="button" class="btn q" onClick="{{w.run1}}">{{w.a1}}</button></sc-if>
+            <sc-if value="{{w.a2}}" hint-placeholder-val="{{ true }}"><button type="button" class="btn p" onClick="{{w.run2}}">{{w.a2}}</button></sc-if>
+          </div>
+        </sc-if>
+      </div>
+    </sc-for>
+    <div class="row wrap"><span class="grow"></span><button type="button" class="btn q" onClick="{{closeRefused}}">Close</button></div>
+  </section></div></div>
+</sc-if>
+
+<sc-if value="{{connecting}}" hint-placeholder-val="{{ false }}">
+  <div class="scrim"><div class="dlgw"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="en">
+    <div><h2 id="en" class="dt">Connect Linear in {{wsName}}</h2><p class="muted m0">It belongs to {{wsName}}.</p></div>
+    <form class="fld" onSubmit="{{saveConnect}}">
+      <label class="h3" for="lk">Its Linear key</label>
+      <div class="row wrap"><input id="lk" class="field" type="password" placeholder="Paste your Linear key" autocomplete="off"><button type="submit" class="btn p">Check and save</button></div>
+      <span class="faint">Kept in this Mac’s keychain. Once it is saved it is never shown again.</span>
+    </form>
+    <div class="row wrap"><span class="grow"></span><button type="button" class="btn q" onClick="{{closeConnect}}">Cancel</button></div>
+  </section></div></div>
+</sc-if>
+
+<sc-if value="{{creating}}" hint-placeholder-val="{{ false }}">
+  <div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="cr">
+    <div class="row"><h2 id="cr" class="h2 grow">{{sheetTitle}}</h2><button type="button" class="btn q" onClick="{{closeCreate}}">Close</button></div>
+    <div class="fld"><span class="h3">Folder</span><div class="valu mono">{{sheetFolder}}</div></div>
+    <sc-if value="{{sheetRepo}}" hint-placeholder-val="{{ false }}"><div class="fld"><span class="h3">Repository</span><div class="valu">{{sheetRepo}}</div><span class="faint">This checkout’s repository on GitHub.</span></div></sc-if>
+    <div class="fld"><label class="h3" for="pn">Name</label><input id="pn" class="field" style="flex: none; width: 100%" value="{{pname}}" autocomplete="off" onChange="{{typeName}}"></div>
+    <div class="fld"><span class="h3">Workspace</span><div class="row"><span class="wt {{tone}}" aria-hidden="true">{{ini}}</span><span class="nm">{{wsName}}</span></div><span class="faint">Fixed: a workflow’s project is always in its own workspace.</span></div>
+    <sc-if value="{{sheetPlain}}" hint-placeholder-val="{{ true }}"><p class="muted">As a plain folder, a workflow can’t make a worktree here, and a session here asks before acting.</p></sc-if>
+    <div class="row wrap"><span class="grow"></span><button type="button" class="btn q" onClick="{{closeCreate}}">Cancel</button><button type="button" class="btn p" onClick="{{saveCreate}}">Create project</button></div>
+  </aside></div>
+</sc-if>
+
+<sc-if value="{{info}}" hint-placeholder-val="{{ false }}">
+<div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="inf">
+  <div class="row"><h2 id="inf" class="h2 grow">Add an issue</h2><button type="button" class="btn q" onClick="{{closeInfo}}">Close</button></div>
+  <h3 class="h3">What this page is for</h3>
+  <p class="muted">A workflow can only use what is in its own workspace. An Add an issue step uses one of this workspace’s Linear connections, and a session step needs a folder in one of its projects.</p>
+  <h3 class="h3">How to use it</h3>
+  <ol><li>With one connection, it is chosen for you. With two or more, choose one. With none, connect one here.</li><li>If a session step names a folder that isn’t in a project, create a project from it right there. If it is outside the folders a session may work in, allow it first.</li><li>Pick a team that connection sees.</li><li>Write what the issue says, then save and approve the workflow.</li></ol>
+</aside></div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+constructor(props) { super(props); this.state = { curWs: this.startWs(null) }; this.state = Object.assign({ info: false, swOpen: false }, this.state, this.init(props || {})); }
+startWs(pin) { const want = (this.props && this.props.ws) || pin; if (want) { this.wsKeep(want); return want; } try { return window.localStorage.getItem('agentcomms-proto-ws') || 'acme'; } catch (e) { return 'acme'; } }
+wsKeep(id) { try { window.localStorage.setItem('agentcomms-proto-ws', id); } catch (e) { return; } }
+spaces() { return [{ id: 'acme', name: 'acme', ini: 'c', tone: 'w-acme' }, { id: 'northwind', name: 'northwind', ini: 'r', tone: 'w-northwind' }, { id: 'personal', name: 'Personal', ini: 'P', tone: 'w-per' }]; }
+wsMeta(id) { return this.spaces().find((w) => w.id === id) || { id: 'all', name: 'All workspaces', ini: '∗', tone: 'w-all' }; }
+isIn(ws) { return this.state.curWs === 'all' || this.state.curWs === ws; }
+goWs(id) { this.wsKeep(id); this.setState({ curWs: id, swOpen: false }); }
+shell() {
+const cur = this.wsMeta(this.state.curWs);
+const WARN = { all: 0, acme: 3, northwind: 1, personal: 1 };
+const OPEN = { all: 3, acme: 2, northwind: 1, personal: 0 };
+return { themeClass: (this.props.theme ?? 'light') === 'dark' ? 't-dark' : 't-light', info: this.state.info, openInfo: () => this.setState({ info: true }), closeInfo: () => this.setState({ info: false }),
+curName: cur.name, curIni: cur.ini, curTone: cur.tone, swOpen: !!this.state.swOpen, toggleSw: () => this.setState({ swOpen: !this.state.swOpen }), navQ: OPEN[this.state.curWs],
+wsList: [this.wsMeta('all')].concat(this.spaces()).map((w) => Object.assign({}, w, { warn: WARN[w.id], cls: w.id === cur.id ? 'cur' : '', pick: () => this.goWs(w.id) })) };
+}
+renderVals() { return Object.assign(this.shell(), this.vals()); }
+macData() {
+const W = 'Agents can read and draft. Every send waits for your yes.';
+const WS = [{ id: 'acme', name: 'acme', ini: 'c', tone: 'w-acme' }, { id: 'northwind', name: 'northwind', ini: 'r', tone: 'w-northwind' }, { id: 'personal', name: 'Personal', ini: 'P', tone: 'w-per' }];
+const FIXED = (chip, tone, say, act) => ({ chip, tone, say, act });
+const list = [
+{ id: 'acme-gmail', ws: 'acme', group: 'Mail', tile: 'G', name: 'acme/gmail', sub: 'someone@example.com', chip: 'Working', tone: 'ok', say: W, act: 'Change…' },
+{ id: 'acme-slack', ws: 'acme', group: 'Slack', tile: 'S', name: 'acme/slack', sub: 'The acme Slack', chip: 'Sign in again', tone: 'warn', say: 'Its sign-in ran out, so agents can’t read or post here.', act: 'Sign in again…', prim: true, fix: FIXED('Working', 'ok', 'Agents can read. Every post waits for your yes.', 'Change…'), done: 'Signed in to Slack again. The stopped workflow is back on.' },
+{ id: 'acme-linear', ws: 'acme', group: 'Linear', tile: 'L', name: 'acme Linear', sub: 'Linear workspace acme', chip: 'Connected', tone: 'ok', say: 'Sees the teams Product and Support.', act: 'Change teams…', href: 'LinearConnections.dc.html' },
+{ id: 'labs-linear', ws: 'acme', group: 'Linear', tile: 'L', name: 'acme Labs Linear', sub: 'Linear workspace example-labs', chip: 'Connected', tone: 'ok', say: 'Sees the team Research.', act: 'Change teams…', href: 'LinearConnections.dc.html' },
+{ id: 'northwind-gmail', ws: 'northwind', group: 'Mail', tile: 'G', name: 'northwind/gmail', sub: 'someone@example.org', chip: 'Working', tone: 'ok', say: W, act: 'Change…' },
+{ id: 'northwind-slack', ws: 'northwind', group: 'Slack', tile: 'S', name: 'northwind/slack', sub: 'The northwind Slack', chip: 'Reading only', tone: 'n', say: 'Agents can read, but they can’t post here.', act: 'Allow posting…', fix: FIXED('Working', 'ok', 'Agents can read. Every post waits for your yes.', 'Change…'), done: 'Posting allowed on northwind/slack, after your approval.' },
+{ id: 'northwind-linear', ws: 'northwind', group: 'Linear', tile: 'L', name: 'northwind Linear', sub: 'Linear workspace northwind', chip: 'Connected', tone: 'ok', say: 'Sees the teams Reports and Delivery.', act: 'Change teams…', href: 'LinearConnections.dc.html' },
+{ id: 'personal-gmail', ws: 'personal', group: 'Mail', tile: 'G', name: 'personal/gmail', sub: 'me@example.com', chip: 'Working', tone: 'ok', say: W, act: 'Change…' },
+{ id: 'claude', group: 'AI accounts', tile: 'C', name: 'Claude on this Mac', sub: 'Subscription', chip: 'Signed in', tone: 'ok', say: 'Jobs here can run on your Claude subscription.', in: ['acme', 'personal'] },
+{ id: 'codex', group: 'AI accounts', tile: 'X', name: 'Codex on this Mac', sub: 'Subscription', chip: 'Not signed in', tone: 'warn', say: 'Nothing can use it until you sign in.', not: 'Sign in first', in: [] },
+{ id: 'openrouter', group: 'AI accounts', tile: 'O', name: 'OpenRouter', sub: 'Key', chip: 'Key added', tone: 'ok', say: 'Jobs here can run on your OpenRouter key.', in: ['acme', 'northwind'] },
+{ id: 'typesafe', group: 'AI accounts', tile: 'T', name: 'TypeSafe', sub: 'Key', chip: 'Key added', tone: 'ok', say: 'Jobs here can run on your TypeSafe key.', in: [] },
+{ id: 'vercel', group: 'AI accounts', tile: 'V', name: 'Vercel AI Gateway', sub: 'Key', chip: 'No key', tone: 'n', say: 'Nothing can use it until you add a key.', not: 'Add a key first', in: [] },
+{ id: 'openai', group: 'AI accounts', tile: 'A', name: 'OpenAI', sub: 'Key', chip: 'No key', tone: 'n', say: 'Nothing can use it until you add a key.', not: 'Add a key first', in: [] },
+{ id: 'anthropic', group: 'AI accounts', tile: 'C', name: 'Anthropic', sub: 'Key', chip: 'No key', tone: 'n', say: 'Nothing can use it until you add a key.', not: 'Add a key first', in: [] },
+{ id: 'ollama', group: 'AI accounts', tile: 'O', name: 'Ollama on this Mac', sub: 'Runs here', chip: 'Ready', tone: 'ok', say: 'Jobs here stay on this Mac.', in: [] }
+];
+if (this.state.added) list.push(Object.assign({ id: 'fresh', sub: 'Connected just now', chip: 'Working', tone: 'ok', say: W, act: 'Change…' }, this.state.added));
+const ACC = {};
+list.forEach((a) => { ACC[a.id] = a; });
+const WF = [
+{ ws: 'acme', id: 'invoices', name: 'Invoices to billing', uses: ['acme-gmail', 'acme-linear'], runs: 'Ran 12 times this week.' },
+{ ws: 'acme', id: 'asks', name: 'Client asks, to the right session', uses: ['acme-slack', 'acme-linear', 'openrouter'], runs: 'Back on. It picks up the next message.', waits: 'acme-slack', projects: ['site'] },
+{ ws: 'acme', id: 'receipts', name: 'Receipts to billing', uses: ['acme-gmail', 'labs-linear', 'openrouter'], runs: 'Ran 5 times this week.', projects: ['site'] },
+{ ws: 'acme', id: 'digest', name: 'Monday digest', uses: ['acme-gmail', 'claude'], runs: 'Runs on Monday morning.' },
+{ ws: 'acme', id: 'newsletters', name: 'Newsletters to a folder', uses: ['acme-gmail'], runs: 'Off. It reads nothing until you turn it on.', chip: 'Off', tone: 'n' },
+{ ws: 'northwind', id: 'newreports', name: 'New reports to the team', uses: ['northwind-gmail', 'northwind-linear', 'openrouter'], runs: 'Ran 4 times this week.', projects: ['reports'] },
+{ ws: 'northwind', id: 'subjects', name: 'Mail subjects', uses: ['northwind-gmail'], runs: 'Dry run: it writes what it would do to a log, and sends nothing.', chip: 'Dry run', tone: 'acc' },
+{ ws: 'northwind', id: 'summary', name: 'Weekly client summary', uses: ['northwind-gmail', 'openrouter'], runs: 'It can’t run until you check it and approve it.', chip: 'Draft', tone: 'n' }
+];
+return { WS, ACC, WF, list };
+}
+allWs(id) {
+const m = this.state.mode || {};
+return id in m ? m[id] === 'all' : !!this.macData().ACC[id].all;
+}
+onIn(id, ws) {
+if (this.allWs(id)) return true;
+const k = ws + ':' + id;
+const o = this.state.over || {};
+return k in o ? o[k] : this.macData().ACC[id].in.includes(ws);
+}
+stops(id, ws) {
+return this.macData().WF.filter((f) => f.ws === ws && f.uses.includes(id));
+}
+words(l) {
+return l.length === 0 ? 'none' : (l.length === 1 ? l[0] : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1]);
+}
+usesLine(f) {
+const M = this.macData();
+return 'Uses ' + this.words(f.uses.map((id) => M.ACC[id].name));
+}
+putIn(id, ws, said) {
+this.setState({ over: Object.assign({}, this.state.over, { [ws + ':' + id]: true }), said: said || '' });
+}
+takeOut(id, ws, said) {
+const M = this.macData();
+const over = Object.assign({}, this.state.over);
+const mode = Object.assign({}, this.state.mode);
+if (this.allWs(id)) {
+mode[id] = 'only';
+M.WS.forEach((w) => { over[w.id + ':' + id] = true; });
+}
+over[ws + ':' + id] = false;
+this.setState({ over, mode, sheet: null, menu: '', said: said || '' });
+}
+ask(id, ws) {
+const M = this.macData();
+if (this.stops(id, ws).length) this.setState({ sheet: { id, ws }, menu: '' });
+else this.takeOut(id, ws, M.ACC[id].name + ' is out of ' + M.WS.find((w) => w.id === ws).name + '. It stays on this Mac.');
+}
+avail(id, key) {
+const M = this.macData();
+const s = this.state;
+const k = key || id;
+const all = this.allWs(id);
+const on = M.WS.filter((w) => this.onIn(id, w.id));
+const open = s.av === k;
+const setMode = (next) => {
+const mode = Object.assign({}, s.mode, { [id]: next });
+if (next === 'only' && all) {
+const over = Object.assign({}, s.over);
+M.WS.forEach((w) => { over[w.id + ':' + id] = true; });
+this.setState({ mode, over });
+} else this.setState({ mode });
+};
+return {
+avWord: all ? 'All workspaces' : (on.length ? on.map((w) => w.name).join(', ') : 'No workspace yet'),
+avCls: on.length ? '' : 'none', avOpen: open, avToggle: () => this.setState({ av: open ? '' : k, menu: '' }), avName: 'av-' + k, isAll: all, isOnly: !all,
+avNote: on.length || all ? 'A workspace you add later won’t get it until you tick it here.' : 'Nothing ticked: no workspace yet, so nothing can use it.',
+ticks: M.WS.map((w) => ({ name: w.name, on: all || this.onIn(id, w.id), off: all, cls: all ? 'off' : '', toggle: () => {
+if (all) return;
+if (this.onIn(id, w.id)) this.ask(id, w.id); else this.putIn(id, w.id, M.ACC[id].name + ' can now be used in ' + w.name + '.');
+} })),
+pickAll: () => setMode('all'), pickOnly: () => setMode('only')
+};
+}
+sheetVals() {
+const M = this.macData();
+const sh = this.state.sheet;
+if (!sh) return { sheetOpen: false, sheetName: '', sheetWs: '', sheetFlows: [], sheetAllNote: '', sheetBtn: '', sheetCancel: null, sheetConfirm: null };
+const a = M.ACC[sh.id];
+const w = M.WS.find((x) => x.id === sh.ws);
+const flows = this.stops(sh.id, sh.ws);
+return { sheetOpen: true, sheetName: a.name, sheetWs: w.name,
+sheetFlows: flows.map((f) => ({ name: f.name, line: this.usesLine(f) })),
+sheetAllNote: this.allWs(sh.id) ? a.name + ' is set to All workspaces. This changes it to Only these, without ' + w.name + '.' : '',
+sheetBtn: 'Take it out, and stop ' + (flows.length === 1 ? '1 workflow' : flows.length + ' workflows'),
+sheetCancel: () => this.setState({ sheet: null }),
+sheetConfirm: () => this.takeOut(sh.id, sh.ws, a.name + ' is out of ' + w.name + '. ' + this.words(flows.map((f) => f.name)) + (flows.length === 1 ? ' stopped.' : ' stopped.')) };
+}
+folderFacts(path, ws, o) {
+const opt = o || {};
+const raw = String(path || '').trim();
+const f = raw === '/' ? '/' : raw.replace(/\/+$/, '');
+const WORD = { acme: 'acme', northwind: 'northwind', personal: 'Personal' };
+const isIn = (a, b) => a === b || a.startsWith(b + '/');
+const fact = (c, say, named, box, more) => Object.assign({ c, say, named: 'It names ' + f + ', ' + named, box, folder: f, can: false, relay: false, repo: '', checkout: '' }, more || {});
+const NOT = 'This folder can’t be a project';
+if (!(f === '/' || f === '~' || f.startsWith('/') || f.startsWith('~/'))) return fact('bad', 'Type a whole folder, starting with / or ~.', 'which isn’t a whole folder.', 'No folder yet');
+if (f === '~') return fact('home', 'This is your home folder. A project can’t be that broad: it would reach into every workspace.', 'your home folder, which can’t be a project.', NOT);
+if (f === '/') return fact('root', 'This is the top of this Mac’s disk. A project can’t be that broad: it would reach into every workspace.', 'the top of this Mac’s disk, which can’t be a project.', NOT);
+if (['~/.config/agent-communications', '~/Library/Application Support/Agent Comms'].some((d) => isIn(f, d))) return fact('own', 'Agent Comms keeps its own data here, so it can’t be a project.', 'where Agent Comms keeps its own data, which can’t be a project.', NOT);
+if (f === '/Users' || ['~/Library', '/System', '/Library', '/Applications', '/usr', '/bin', '/sbin', '/etc', '/var', '/private', '/opt'].some((d) => isIn(f, d))) return fact('system', 'This is a system folder, so it can’t be a project.', 'a system folder, which can’t be a project.', NOT);
+const PROJ = [
+{ folder: '~/work/acme/site', name: 'site', ws: 'acme' },
+{ folder: '~/work/acme/console', name: 'console', ws: 'acme' },
+{ folder: '~/work/northwind/reports', name: 'reports', ws: 'northwind' },
+{ folder: '~/work/notes', name: 'notes', ws: 'personal' }
+].concat(opt.made || []);
+const held = PROJ.find((p) => p.ws !== ws && p.folder !== f && isIn(p.folder, f));
+if (held) return fact('holds', f + ' holds the project ' + held.name + ', in ' + WORD[held.ws] + '. A project here would reach into another workspace.', 'which holds the project ' + held.name + ', in ' + WORD[held.ws] + '.', NOT);
+const inP = PROJ.find((p) => isIn(f, p.folder));
+if (inP && inP.ws === ws && !(opt.nest && inP.folder !== f)) return fact('here', 'This folder is in the project ' + inP.name + ', in ' + WORD[inP.ws] + '.', 'which is in the project ' + inP.name + '.', 'In the project ' + inP.name);
+if (inP && inP.ws !== ws) return fact('taken', 'This folder is in the project ' + inP.name + ', in ' + WORD[inP.ws] + '. A folder can’t belong to two projects.', 'which is in the project ' + inP.name + ', in ' + WORD[inP.ws] + '.', 'In a project in ' + WORD[inP.ws]);
+const ROOTS = ['~/work/acme/site', '~/work/northwind', '~/work/notes'].concat(opt.allowed || []);
+if (!ROOTS.some((r) => isIn(f, r))) {
+const OUT = 'Not a folder a session may work in';
+if (opt.relay) return fact('outside', 'A session can’t work here. Claude Stream decides which folders a session may work in, so this one has to be allowed in Claude Stream.', 'which has to be allowed in Claude Stream before a session can work there.', OUT, { relay: true });
+return fact('outside', 'A session can’t work here, because this isn’t one of the folders a session may work in.', 'which isn’t one of the folders a session may work in.', OUT);
+}
+const co = [{ folder: '~/work/northwind/tools', repo: 'github.com/example/tools' }, { folder: '~/work/northwind/handbook', repo: 'github.com/example/handbook' }].find((x) => isIn(f, x.folder));
+const LOOSE = 'Folder not in a project';
+if (co && co.folder === f) return fact('checkout', 'This folder is a checkout of ' + co.repo + ', and it isn’t in a project yet, so a workflow can’t work in it.', 'which isn’t in a project.', LOOSE, { can: true, repo: co.repo, checkout: co.folder });
+if (co && !opt.just) return fact('inside', 'This folder is inside a checkout of ' + co.repo + ', at ' + co.folder + ', and it isn’t in a project yet.', 'inside a checkout that isn’t in a project.', LOOSE, { repo: co.repo, checkout: co.folder });
+return fact('plain', 'This folder isn’t in a project yet, so a workflow can’t work in it.', 'which isn’t in a project.', LOOSE, { can: true });
+}
+folderName(f) {
+return String(f).split('/').filter(Boolean).pop() || String(f);
+}
+keepTyped(key, e) {
+// The canvas redraws an input as it is typed in. The local viewer redraws the whole page, which would lose the click that follows, so there the value is only kept.
+const v = e && e.target ? e.target.value : '';
+if (e && e.nativeEvent) this.setState({ [key]: v }); else this.state[key] = v;
+}
+init() {
+const v = 'none';
+return { v, sel: 'issue', over: {}, mode: {}, picked: '', team: '', ai: v === 'refused' ? 'typesafe' : '', refused: false, connecting: false, creating: false, createAs: 'folder', pname: '', made: null, chose: '', allowed: [], added: null, said: '', sheet: null };
+}
+vals() {
+const s = this.state;
+const M = this.macData();
+const R = { ws: 'northwind', title: 'New reports to the team', start: 'A message arrives in northwind/gmail' };
+const At = (folder, more) => Object.assign({ folder }, R, more || {});
+const V = {
+two: { ws: 'acme', title: 'Client asks, to an issue', start: 'A message arrives in acme/slack' },
+one: R,
+none: { ws: 'personal', title: 'Notes to an issue', start: 'A message arrives in personal/gmail' },
+loose: At('~/work/northwind/scratch'),
+outside: At('~/Desktop/scratch'),
+stream: At('~/Desktop/scratch', { relay: true }),
+inside: At('~/work/northwind/tools/app'),
+taken: At('~/work/acme/site'),
+home: At('~'),
+system: At('/Library'),
+holds: At('~/work'),
+refused: At('~/work/northwind/scratch')
+}[s.v];
+const TEAMS = { 'acme-linear': ['Product', 'Support'], 'labs-linear': ['Research'], 'northwind-linear': ['Reports', 'Delivery'], fresh: ['Field'] };
+const PROJECTS = { acme: [['site', '~/work/acme/site'], ['console', '~/work/acme/console']], northwind: [['reports', '~/work/northwind/reports']], personal: [['notes', '~/work/notes']] };
+const w = M.WS.find((x) => x.id === V.ws);
+const here = M.list.filter((a) => a.group === 'Linear' && a.ws === w.id);
+const aiBad = !!s.ai && !this.onIn(s.ai, w.id);
+const named = s.ai ? M.ACC[s.ai].name : '';
+const fallback = M.list.find((a) => a.group === 'AI accounts' && !a.not && this.onIn(a.id, w.id) && a.id !== 'claude');
+const picked = here.length === 1 ? here[0].id : (here.some((a) => a.id === s.picked) ? s.picked : '');
+const list = TEAMS[picked] || [];
+const team = list.includes(s.team) ? s.team : (list[0] || '');
+const lineOf = (a) => a.sub + '. ' + a.say;
+const noConn = here.length === 0;
+const hasFolder = !!V.folder;
+const f = hasFolder ? this.folderFacts(V.folder, w.id, { relay: V.relay, allowed: s.allowed }) : null;
+const project = s.chose || (s.made ? s.made.name : '');
+const folderOk = hasFolder && (!!project || f.c === 'here');
+const open = !!f && !folderOk;
+const offerCreate = open && f.can;
+const offerInside = open && f.c === 'inside';
+const offerAllow = open && f.c === 'outside' && !f.relay;
+const openCreate = () => this.setState({ creating: true, createAs: 'folder', pname: '' });
+const openCheckout = () => this.setState({ creating: true, createAs: 'checkout', pname: '' });
+const allowFolder = () => this.setState({ allowed: s.allowed.concat([V.folder]), said: V.folder + ' is now one of the folders a session may work in.' });
+const selSession = () => this.setState({ sel: 'session', refused: false });
+const chooseOne = { a1: 'Choose a project in ' + w.name, run1: selSession };
+const reasons = [];
+if (aiBad) reasons.push({ step: 'Ask a yes or no', line: 'It runs on ' + named + ', which isn’t enabled in ' + w.name + '.', a1: fallback ? 'Use ' + fallback.name + ' instead' : '', run1: () => this.setState({ ai: fallback ? fallback.id : '', said: 'This step now runs on ' + (fallback ? fallback.name : '') + '.' }), a2: 'Enable ' + named + ' in ' + w.name, run2: () => this.setState({ over: Object.assign({}, s.over, { [w.id + ':' + s.ai]: true }), said: named + ' can now be used in ' + w.name + '.' }) });
+if (offerCreate) reasons.push({ step: 'Start a session', line: f.named, a1: '', run1: null, a2: 'Create a project from this folder', run2: openCreate });
+else if (offerInside) reasons.push({ step: 'Start a session', line: f.named, a1: 'Just this folder', run1: openCreate, a2: 'Create a project from this checkout', run2: openCheckout });
+else if (offerAllow) reasons.push(Object.assign({ step: 'Start a session', line: f.named, a2: 'Allow this folder', run2: allowFolder }, chooseOne));
+else if (open) reasons.push(Object.assign({ step: 'Start a session', line: f.named, a2: '', run2: null }, chooseOne));
+if (noConn) reasons.push({ step: 'Add an issue', line: 'There is no Linear connection in ' + w.name + ', so it can’t add an issue.', a1: '', run1: null, a2: 'Connect one here…', run2: () => this.setState({ connecting: true, refused: false }) });
+else if (!picked) reasons.push({ step: 'Add an issue', line: 'Choose which Linear connection it uses.', a1: '', run1: null, a2: '', run2: null });
+reasons.forEach((r) => { r.hasActs = !!(r.a1 || r.a2); });
+const wall = aiBad || (open && f.c !== 'outside');
+const isSession = s.sel === 'session' && hasFolder;
+const pickedProject = PROJECTS[w.id].find((p) => p[0] === s.chose);
+const madeShown = !!s.made && project === s.made.name;
+const asCheckout = s.createAs === 'checkout';
+const sheetRepo = f && (asCheckout || f.c === 'checkout') ? f.repo : '';
+const sheetFolder = f && asCheckout ? f.checkout : (V.folder || '');
+const sheetBase = this.folderName(sheetFolder);
+return {
+title: V.title, start: V.start, wsName: w.name, tone: w.tone, ini: w.ini, said: s.said,
+issueOn: !isSession, sessOn: isSession, saveDraft: () => this.setState({ said: 'Saved as a draft. It can’t run until you approve it.' }), addStep: () => this.setState({ said: 'Here that step would join the canvas, after the one you selected.' }),
+palIssue: isSession ? '' : 'on', palStart: isSession ? 'on' : '',
+isIssuePanel: !isSession, isSessionPanel: isSession, propsCls: isSession && offerInside ? 'wide' : '',
+selIssue: () => this.setState({ sel: 'issue' }), selSession,
+judgeCls: aiBad ? 'bad' : '', judgeLine: s.ai ? (aiBad ? named + ' isn’t enabled here' : 'Runs on ' + named) : '',
+stepLine: picked ? M.ACC[picked].name + ', team ' + team : (here.length ? 'Choose a connection' : 'No connection yet'),
+boxCls: !picked ? 'bad' : (isSession ? '' : 'lit'),
+hasFolder, noFolder: !hasFolder, shownFolder: pickedProject ? pickedProject[1] : (V.folder || ''),
+sessCls: folderOk ? (isSession ? 'lit' : '') : 'bad',
+sessLine: project ? 'In the project ' + project : (f ? f.box : ''),
+gapSay: open ? f.say : '', offerCreate, offerInside, offerAllow, allowFolder, openCreate, openCheckout,
+isFolderOk: folderOk && !!project, projectName: project,
+projectLine: (madeShown ? (s.made.repo ? s.made.repo + '. ' : 'A folder. ') : '') + 'A project in ' + w.name + '.',
+projects: PROJECTS[w.id].map((p) => p[0]).concat(s.made ? [s.made.name] : []).map((n) => ({ name: n, on: project === n, cls: project === n ? 'on' : '', pick: () => this.setState({ chose: n }) })),
+isGap: noConn, gapLine: 'There is no Linear connection in ' + w.name + ', so this step can’t add an issue.',
+isOnly: here.length === 1, onlyName: here.length === 1 ? here[0].name : '', onlyLine: here.length === 1 ? lineOf(here[0]) : '',
+isChoice: here.length > 1, choiceLine: picked ? 'Two are connected in ' + w.name + '.' : 'Two are connected in ' + w.name + ', so choose one.',
+conns: here.map((a) => ({ name: a.name, line: lineOf(a), on: picked === a.id, cls: picked === a.id ? 'sel' : '', pick: () => this.setState({ picked: a.id }) })),
+hasTeams: list.length > 0, teams: list.map((t) => ({ name: t, on: team === t, cls: team === t ? 'on' : '', pick: () => this.setState({ team: t }) })),
+approve: () => { if (reasons.length) this.setState({ refused: true, said: '' }); else this.setState({ said: 'Nothing stands in the way: the approval would show its usual preview here.' }); },
+refusedOpen: s.refused && reasons.length > 0, reasons,
+whyLead: wall ? 'A workflow can only use what is in its own workspace.' : 'Every step needs what it uses before a workflow can run.',
+closeRefused: () => this.setState({ refused: false }),
+connecting: s.connecting, openConnect: () => this.setState({ connecting: true, refused: false }), closeConnect: () => this.setState({ connecting: false }),
+saveConnect: (e) => { if (e && e.preventDefault) e.preventDefault(); this.setState({ connecting: false, added: { ws: w.id, group: 'Linear', tile: 'L', name: w.name + ' Linear', sub: 'Linear workspace example-north', chip: 'Connected', tone: 'ok', say: 'Sees the team Field.' }, said: w.name + ' Linear connected in ' + w.name + '.' }); },
+creating: s.creating, closeCreate: () => this.setState({ creating: false }),
+sheetTitle: asCheckout ? 'Create a project from this checkout' : 'Create a project from this folder',
+sheetFolder, sheetRepo, sheetPlain: !sheetRepo, pname: s.pname || sheetBase,
+typeName: (e) => this.keepTyped('pname', e),
+saveCreate: () => { const n = String(this.state.pname || sheetBase).trim() || sheetBase; this.setState({ creating: false, made: { name: n, folder: sheetFolder, repo: sheetRepo, ws: w.id }, chose: '', said: 'Project ' + n + ' created in ' + w.name + ', from ' + sheetFolder + '.' }); }
+};
+}
+}
+</script>
+</body>
+</html>
