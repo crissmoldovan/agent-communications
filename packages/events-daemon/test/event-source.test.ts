@@ -10,7 +10,7 @@ import {
   slackMessagePostedV1,
   whatsappMessageReceivedV1,
 } from '@agentcomms/events';
-import { parseEventSource } from '../src/runtime/event-source.ts';
+import { eventThreadKey, parseEventSource } from '../src/runtime/event-source.ts';
 
 /**
  * An event's source ids, read back from its ingest `dedupe_key` (0.32.0 spec §3.5, §3.6): the ids the app joins on and
@@ -83,4 +83,45 @@ test('SRC: a key that is not exactly its type’s shape gives null, never a gues
     ['gmail.message.received', `["1","${'m'.repeat(600)}","received"]`],
   ] as const)
     assert.equal(parseEventSource(type, key), null, `${type} ${key.slice(0, 40)}`);
+});
+
+test('THR: a thread is Gmail’s thread id, or a Slack parent’s <channelId>/<ts>, shared by its replies; none elsewhere', () => {
+  // Each catalogue's own examples, as ingest sees them.
+  for (const definition of [gmailMessageReceivedV1, gmailMessageSentV1, gmailMessageLabelledV1])
+    for (const example of definition.examples)
+      assert.equal(eventThreadKey(example as never), (example as { threadId: string }).threadId, definition.type);
+  const [parent, reply] = slackMessagePostedV1.examples as unknown as [
+    Record<string, unknown>,
+    Record<string, unknown>,
+  ];
+  assert.equal(parent.threadTs, null, 'the first example starts its own thread');
+  assert.equal(eventThreadKey(parent), 'C00000000/1700000000.123456');
+  assert.equal(eventThreadKey(reply), 'C00000000/1700000000.123456', 'a reply shares its parent’s thread');
+  for (const definition of [whatsappMessageReceivedV1, resendEmailReceivedV1, resendEmailStatusChangedV1])
+    for (const example of definition.examples) assert.equal(eventThreadKey(example as never), null, definition.type);
+});
+
+test('THR: an id that is not printable ASCII, or too long, or a type outside the catalogue, gives no thread', () => {
+  const gmail = (threadId: unknown) => ({ type: 'gmail.message.received', threadId });
+  const slack = (id: unknown, ts: unknown, threadTs: unknown = null) => ({
+    type: 'slack.message.posted',
+    channel: { id },
+    ts,
+    threadTs,
+  });
+  for (const [what, event] of [
+    ['a thread id with a space', gmail('thread one')],
+    ['a thread id with a line break', gmail('thread\none')],
+    ['a thread id that is not ASCII', gmail('thréad')],
+    ['an empty thread id', gmail('')],
+    ['no thread id', gmail(undefined)],
+    ['a thread id longer than the column takes', gmail('t'.repeat(1025))],
+    ['a Slack channel with a space', slack('C0 123', '1700000000.123456')],
+    ['a Slack ts that is no ts', slack('C0123ABCD', '1700000000')],
+    ['a Slack thread ts that is no ts', slack('C0123ABCD', '1700000000.123456', 'parent')],
+    ['no Slack channel', { type: 'slack.message.posted', ts: '1700000000.123456', threadTs: null }],
+    ['a type outside the catalogue', { type: 'slack.reaction.added', channel: { id: 'C0123ABCD' }, ts: '1.000000' }],
+  ] as const)
+    assert.equal(eventThreadKey(event as never), null, what);
+  assert.equal(eventThreadKey(gmail('t'.repeat(1024))), 't'.repeat(1024), 'the longest key the column takes');
 });

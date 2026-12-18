@@ -12,13 +12,14 @@ import type { GmailEventSource } from '@agentcomms/gmail';
 import {
   type ActivationDocumentV1,
   activationDocumentDigest,
+  type CanonicalFullRuleDocument,
   canonicalFullRuleDocument,
   disclosureBindingFor,
 } from '../domain/activation-documents.ts';
 import { ACTIVATION_FAILURE, type ActivationFailureCode } from '../domain/activation-failure-codes.ts';
 import { assertFlowChainAvailable } from '../domain/flow.ts';
 import { JUDGE_BUDGET_ID, type LayaEnablementInputs } from '../domain/judges.ts';
-import { assertJudgeKindEnabled, JUDGE_KIND_TYPESAFE } from '../domain/lifecycle.ts';
+import { assertJudgeKindEnabled, isHostedJudgeKind } from '../domain/lifecycle.ts';
 import type { SourceOptions } from '../domain/source-options.ts';
 import { ImmutableVersions } from '../domain/versions.ts';
 import type { SourceScope } from '../sources/contracts.ts';
@@ -45,6 +46,7 @@ import {
 } from './replacements.ts';
 import type { DSourceRetentionTighteningDispatcher } from './retained-content-hooks.ts';
 import { addActiveRuleTargetReferences, removeActiveRuleTargetReferences } from './target-version-references.ts';
+import { assertWall, wallContext } from './wall.ts';
 import type { FlowActivationCheck } from './workflow/contracts.ts';
 
 type IntentKind = ActivationDocumentV1['kind'];
@@ -110,6 +112,26 @@ interface ActivationEffect {
     readonly ruleVersion: number;
     readonly cutoverId: string | null;
   }[];
+  /** What a rule's attachment read at preparing (`RuleActivationAttachment`), kept with this one activation. */
+  readonly attachment?: unknown;
+}
+
+/**
+ * What a composition records with a rule's activation, bound to its intent (native sessions design 2026-11-21 §7.5;
+ * security review H2): `prepare` reads it once every check passed, and what it gives is kept in that intent's effect;
+ * `recheck`, after the person's yes and before any pointer moves, refuses when it no longer holds, and the activation
+ * fails; `commit` writes it inside the pointer's own transaction. So nothing it records is written when a version is
+ * only prepared — by an agent's `rule enable`, say — and a declined or lapsed approval leaves what was there.
+ */
+export interface RuleActivationAttachment {
+  prepare(rule: Extract<ActivationDocumentV1, { kind: 'rule' }>['rule']): Promise<unknown>;
+  recheck(rule: Extract<ActivationDocumentV1, { kind: 'rule' }>['rule'], kept: unknown): Promise<void>;
+  commit(
+    database: EventDatabase['database'],
+    rule: Extract<ActivationDocumentV1, { kind: 'rule' }>['rule'],
+    kept: unknown,
+    now: number,
+  ): void;
 }
 
 export interface PreparedActivation {
@@ -192,11 +214,20 @@ export interface ActivationRuntimeOptions {
       }) => Promise<unknown>)
     | undefined;
   /**
-   * The agent-session targets' activation check (0.33.0 §3.5): each session folder inside the relay's allowed roots, and
-   * each file part under a folder it may be read from. Supplied by the owner composition; refusals name the folder.
+   * The agent-session targets' activation check (0.33.0 §3.5): each session folder inside the folders a session may
+   * work in, and each file part under a folder it may be read from. Supplied by the owner composition; refusals name
+   * the folder.
    */
   readonly assertSessionTargets?:
     | ((rule: Extract<ActivationDocumentV1, { kind: 'rule' }>['rule']) => Promise<void>)
+    | undefined;
+  /**
+   * What only Claude Stream can do, refused while its switch is off (no Claude Stream for now, design 2026-11-19 §4):
+   * given by the owner composition only then. Asked when a version is approved or turned on, first, so its reason is
+   * the one given; never of a derived tightening of the version already on, which only narrows what was approved.
+   */
+  readonly assertNoClaudeStream?:
+    | ((rule: Extract<ActivationDocumentV1, { kind: 'rule' }>['rule']) => void | Promise<void>)
     | undefined;
   /**
    * The Linear targets' activation check (second look of 0.33.0): each team key names its team id, and each label name
@@ -206,11 +237,20 @@ export interface ActivationRuntimeOptions {
     | ((rule: Extract<ActivationDocumentV1, { kind: 'rule' }>['rule']) => Promise<unknown>)
     | undefined;
   /**
+   * That no local judge's model runs elsewhere, as its server says (keys review, finding 5). Supplied by the owner composition;
+   * bounded by the status read's own deadline, and a server that doesn't answer doesn't refuse.
+   */
+  readonly assertLocalJudges?:
+    | ((rule: Extract<ActivationDocumentV1, { kind: 'rule' }>['rule']) => Promise<void>)
+    | undefined;
+  /**
    * A workflow's activation checks beyond its own (workflows plan I4): each track's composition hands its own — the
    * route step's candidates against the projects as they are now, among them — and `assertFlowActivation` runs them
    * after the flow's.
    */
   readonly flowActivationChecks?: readonly FlowActivationCheck[] | undefined;
+  /** What a rule's activation records once approved, read at preparing and kept with it (H2). */
+  readonly ruleAttachment?: RuleActivationAttachment | undefined;
   /** Tests may inject strict reviewed fixture bytes; production always reads the daemon's shipped asset bytes. */
   readonly layaAssetSource?: LayaEnablementInputs['layaAssetSource'];
   /** Test seam only: the probe still uses the exact production sandbox-exec invocation. */
@@ -262,8 +302,11 @@ export class ActivationRuntime {
   readonly #deadlineFailpoint: ActivationDeadlineFailpoint | undefined;
   readonly #assertObjectSecretReady: ActivationRuntimeOptions['assertObjectSecretReady'];
   readonly #assertSessionTargets: ActivationRuntimeOptions['assertSessionTargets'];
+  readonly #assertNoClaudeStream: ActivationRuntimeOptions['assertNoClaudeStream'];
   readonly #assertLinearTargets: ActivationRuntimeOptions['assertLinearTargets'];
+  readonly #assertLocalJudges: ActivationRuntimeOptions['assertLocalJudges'];
   readonly #flowActivationChecks: readonly FlowActivationCheck[];
+  readonly #ruleAttachment: RuleActivationAttachment | undefined;
   readonly #layaInputs: LayaEnablementInputs;
   readonly #onJudgeKindEnabled: ActivationRuntimeOptions['onJudgeKindEnabled'];
   /** One owner process writes this state directory, so this in-memory queue is enough to serialise one approval. */
@@ -296,8 +339,11 @@ export class ActivationRuntime {
     this.#deadlineFailpoint = options.deadlineFailpoint;
     this.#assertObjectSecretReady = options.assertObjectSecretReady;
     this.#assertSessionTargets = options.assertSessionTargets;
+    this.#assertNoClaudeStream = options.assertNoClaudeStream;
     this.#assertLinearTargets = options.assertLinearTargets;
+    this.#assertLocalJudges = options.assertLocalJudges;
     this.#flowActivationChecks = options.flowActivationChecks ?? [];
+    this.#ruleAttachment = options.ruleAttachment;
     this.#layaInputs = {
       ...(options.layaAssetSource === undefined ? {} : { layaAssetSource: options.layaAssetSource }),
       ...(options.layaPlatformProbe === undefined ? {} : { layaPlatformProbe: options.layaPlatformProbe }),
@@ -311,9 +357,14 @@ export class ActivationRuntime {
     await this.assertNoCompletingMutation(input.ruleId);
     const versions = this.#versions();
     const document = versions.prepareRule(input.ruleId, input.version);
+    // Claude Stream switched off (design 2026-11-19 §4): what only it can do is refused here, before the other checks
+    // so its reason is the one given; never on a derived tightening of the version already on, which only narrows.
+    if (this.#assertNoClaudeStream !== undefined && !this.#derivesTightening(input.ruleId, document.rule))
+      await this.#assertNoClaudeStream(document.rule);
     await this.#assertDocumentSecretsReady(document.rule);
     await this.#assertSessionTargets?.(document.rule);
     await this.#assertLinearTargets?.(document.rule);
+    await this.#assertLocalJudges?.(document.rule);
     // A workflow's flow, where lanes and its event names were checked (`versions.prepareRule`): what needs this
     // service's state, then every composition's own check.
     await assertFlowActivation(document.rule, this.#store.database, this.#flowActivationChecks);
@@ -408,11 +459,38 @@ export class ActivationRuntime {
             })),
       );
       await this.#assertScopeConfigured(document.rule.source.channel, document.rule.source.accountIds);
-      return this.#prepare(document, points, { switchGeneration: this.#switch().generation }, oldId);
+      await this.#assertWall(document.rule);
+      const attachment = await this.#ruleAttachment?.prepare(document.rule);
+      return this.#prepare(
+        document,
+        points,
+        { switchGeneration: this.#switch().generation, ...(attachment == null ? {} : { attachment }) },
+        oldId,
+      );
     }
     await this.#assertScopeConfigured(document.rule.source.channel, document.rule.source.accountIds);
+    await this.#assertWall(document.rule);
     const points = this.#pointsForRule(document.rule);
-    return this.#prepare(document, points, { switchGeneration: this.#switch().generation });
+    // What the rule's attachment reads now is kept with this activation alone, and written only once it is approved.
+    const attachment = await this.#ruleAttachment?.prepare(document.rule);
+    return this.#prepare(document, points, {
+      switchGeneration: this.#switch().generation,
+      ...(attachment == null ? {} : { attachment }),
+    });
+  }
+
+  /**
+   * Whether `child` is a derived tightening of the rule's version already on, as `prepareRule` decides it below: read
+   * the same way, ahead of the checks that a tightening is not held back by.
+   */
+  #derivesTightening(ruleId: string, child: Extract<ActivationDocumentV1, { kind: 'rule' }>['rule']): boolean {
+    const active = this.#versions().activeVersion('rule', ruleId);
+    if (active === null) return false;
+    const parentRow = this.#store.database
+      .prepare('SELECT document FROM rule_versions WHERE rule_id = ? AND version = ?')
+      .get(ruleId, active.version) as { document: string } | undefined;
+    if (parentRow === undefined) return false;
+    return tighteningKind(canonicalFullRuleDocument(JSON.parse(parentRow.document)), child) !== null;
   }
 
   async prepareEnableAll(): Promise<PreparedActivation> {
@@ -555,6 +633,19 @@ export class ActivationRuntime {
     );
     if (used.usedAt === undefined) throw new CommsError('BAD_DATA', 'the used disclosure approval has no usedAt value');
     return this.#claimAndComplete(finalIntent, used.usedAt);
+  }
+
+  /**
+   * Refuses a pending approval whose view could not show all it must — a version's native session lines that could not
+   * be built (native sessions design 2026-11-21 §8; review, low): its intent is cancelled, so no challenge, the app's or
+   * a terminal's, approves that version unseen, and the person prepares it again. One already claimed is left as it is.
+   */
+  async refuseUnshown(approvalId: string): Promise<void> {
+    return this.#withApprovalOperation(approvalId, async () => {
+      const intent = this.#intentForApproval(approvalId);
+      if (intent.status !== 'pending') return;
+      this.#store.immediate(() => this.#cancel(intent.id, ACTIVATION_FAILURE.APPROVAL_BINDING_DRIFT));
+    });
   }
 
   /** Issues the terminal's ordinary disclosure challenge, explicitly superseding any previously viewed short challenge. */
@@ -1065,6 +1156,17 @@ export class ActivationRuntime {
     }
     const document = this.#document(current);
     if (document.kind === 'rule') await this.#assertDocumentSecretsReady(document.rule);
+    // Again now the claim is made: the approval named this workspace's things, which may have moved since (WS20.2).
+    if (document.kind === 'rule') await this.#assertWall(document.rule);
+    // And what its attachment read at preparing still holds (H2): a change since voids the approval, which fails.
+    if (document.kind === 'rule' && this.#ruleAttachment !== undefined) {
+      try {
+        await this.#ruleAttachment.recheck(document.rule, (JSON.parse(current.effect) as ActivationEffect).attachment);
+      } catch (error) {
+        this.#fail(current.id, ACTIVATION_FAILURE.APPROVAL_BINDING_DRIFT);
+        throw error;
+      }
+    }
     const points = this.#points(current);
     const baselineScopes = new Map<string, SourceScope>();
     for (const point of points) {
@@ -1422,6 +1524,8 @@ export class ActivationRuntime {
           })),
           createdAt: this.#now(),
         });
+        // What the person approved with it, recorded with the pointer it now names (H2).
+        this.#ruleAttachment?.commit(this.#store.database, document.rule, effect.attachment, this.#now());
       } else if (document.kind === 'enable-all') {
         for (const entry of document.ruleVersions) {
           this.#store.database
@@ -1724,6 +1828,15 @@ export class ActivationRuntime {
     }
   }
 
+  /**
+   * The wall (workspaces design WS14): a workflow past it is refused when it is approved, not partway through a run. After
+   * the account check, so that an account that has gone says so. A tightening never comes here: it narrows what was
+   * approved, and the fence holds it as it holds its parent.
+   */
+  async #assertWall(rule: CanonicalFullRuleDocument): Promise<void> {
+    await assertWall(rule, wallContext(this.#store.database, await this.#config.load()));
+  }
+
   /** Whether a version is the active one and holds a cut-over point for an account at its current cut-over. */
   #holdsActivePoint(ruleId: string, version: number, scope: SourceScope): boolean {
     return (
@@ -1757,7 +1870,7 @@ export class ActivationRuntime {
       });
     }
     for (const judge of rule.judges) {
-      if (judge.kind === JUDGE_KIND_TYPESAFE)
+      if (isHostedJudgeKind(judge.kind))
         await this.#assertObjectSecretReady({ owner: { kind: 'judge', id: judge.judgeId, version: judge.version } });
     }
   }

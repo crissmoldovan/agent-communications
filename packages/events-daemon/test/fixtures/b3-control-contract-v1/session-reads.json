@@ -1,0 +1,183 @@
+[
+  {
+    "name": "relay-sessions-list-request",
+    "request": {
+      "operation": "relay-sessions-list",
+      "args": {}
+    }
+  },
+  {
+    "name": "relay-session-show-request",
+    "request": {
+      "operation": "relay-session-show",
+      "args": {
+        "session": "sess_0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+    }
+  },
+  {
+    "name": "relay-session-events-request",
+    "request": {
+      "operation": "relay-session-events",
+      "args": {
+        "session": "sess_0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+    }
+  },
+  {
+    "name": "relay-sessions-list-result",
+    "request": {
+      "operation": "relay-sessions-list",
+      "args": {}
+    },
+    "result": {
+      "relay": {
+        "ready": true,
+        "problem": null
+      },
+      "sessions": [
+        {
+          "session": "sess_0f8fad5b-d9cb-469f-a165-70867728950e",
+          "provider": "claude",
+          "nativeSession": "0f8b6c2e-4d1a-4b7e-9c3f-2a5d8e1f6b70",
+          "state": "busy",
+          "folder": "/example/home/work/acme-site",
+          "title": "<untrusted-content boundary=\"BOUNDARY\" field=\"session-title\">\nDeploy check\n</untrusted-content boundary=\"BOUNDARY\">",
+          "createdAt": "2026-11-16T02:59:00.000Z"
+        },
+        {
+          "session": "sess_9b2f4c1e-3a5d-4e6f-8a7b-1c2d3e4f5a6b",
+          "provider": "claude",
+          "nativeSession": null,
+          "state": "watched",
+          "folder": "/example/home/work/acme-site",
+          "title": null,
+          "createdAt": "2026-11-16T02:59:00.000Z"
+        }
+      ],
+      "more": false
+    }
+  },
+  {
+    "name": "relay-sessions-list-away-result",
+    "request": {
+      "operation": "relay-sessions-list",
+      "args": {}
+    },
+    "result": {
+      "relay": {
+        "ready": false,
+        "problem": "RELAY_UNREACHABLE"
+      },
+      "sessions": [],
+      "more": false
+    }
+  },
+  {
+    "name": "relay-sessions-list-claude-stream-off-result",
+    "request": {
+      "operation": "relay-sessions-list",
+      "args": {}
+    },
+    "result": {
+      "relay": {
+        "ready": false,
+        "problem": "CLAUDE_STREAM_OFF"
+      },
+      "sessions": [],
+      "more": false
+    }
+  },
+  {
+    "name": "relay-session-show-result",
+    "request": {
+      "operation": "relay-session-show",
+      "args": {
+        "session": "sess_0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+    },
+    "result": {
+      "session": {
+        "session": "sess_0f8fad5b-d9cb-469f-a165-70867728950e",
+        "provider": "claude",
+        "nativeSession": "0f8b6c2e-4d1a-4b7e-9c3f-2a5d8e1f6b70",
+        "state": "busy",
+        "folder": "/example/home/work/acme-site",
+        "title": "<untrusted-content boundary=\"BOUNDARY\" field=\"session-title\">\nDeploy check\n</untrusted-content boundary=\"BOUNDARY\">",
+        "createdAt": "2026-11-16T02:59:00.000Z"
+      },
+      "runs": [
+        {
+          "run": "run_550e8400-e29b-41d4-a716-446655440000",
+          "status": "completed",
+          "startedAt": "2026-11-16T02:59:00.000Z",
+          "endedAt": "2026-11-16T02:59:40.000Z"
+        },
+        {
+          "run": "run_7c9e6679-7425-40de-944b-e07fc1f90ae7",
+          "status": "running",
+          "startedAt": "2026-11-16T03:00:00.000Z",
+          "endedAt": null
+        }
+      ],
+      "waitingForYou": 0
+    }
+  },
+  {
+    "name": "relay-session-events-result",
+    "request": {
+      "operation": "relay-session-events",
+      "args": {
+        "session": "sess_0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+    },
+    "result": {
+      "session": {
+        "session": "sess_0f8fad5b-d9cb-469f-a165-70867728950e",
+        "provider": "claude",
+        "nativeSession": "0f8b6c2e-4d1a-4b7e-9c3f-2a5d8e1f6b70",
+        "state": "busy",
+        "folder": "/example/home/work/acme-site",
+        "title": "<untrusted-content boundary=\"BOUNDARY\" field=\"session-title\">\nDeploy check\n</untrusted-content boundary=\"BOUNDARY\">",
+        "createdAt": "2026-11-16T02:59:00.000Z"
+      },
+      "turn": {
+        "run": "run_7c9e6679-7425-40de-944b-e07fc1f90ae7",
+        "status": "running",
+        "startedAt": "2026-11-16T03:00:00.000Z",
+        "endedAt": null
+      },
+      "waitingForYou": 0,
+      "lines": [
+        {
+          "key": "asked-12",
+          "at": "2026-11-16T03:00:00.000Z",
+          "kind": "asked",
+          "text": "<untrusted-content boundary=\"BOUNDARY\" field=\"session-prompt\">\nDavid (Slack) asks: can you look at the deploy before 5?\n</untrusted-content boundary=\"BOUNDARY\">"
+        },
+        {
+          "key": "said-13",
+          "at": "2026-11-16T03:00:02.000Z",
+          "kind": "said",
+          "text": "<untrusted-content boundary=\"BOUNDARY\" field=\"session-said\">\nI’ll look at the failing run first.\n</untrusted-content boundary=\"BOUNDARY\">"
+        },
+        {
+          "key": "did-20",
+          "at": "2026-11-16T03:00:05.000Z",
+          "kind": "did",
+          "verb": "read",
+          "text": "<untrusted-content boundary=\"BOUNDARY\" field=\"session-tool\">\n.github/workflows/deploy.yml\n</untrusted-content boundary=\"BOUNDARY\">"
+        },
+        {
+          "key": "did-23",
+          "at": "2026-11-16T03:00:09.000Z",
+          "kind": "did",
+          "verb": "ran",
+          "text": "<untrusted-content boundary=\"BOUNDARY\" field=\"session-tool\">\npnpm run deploy:check\n</untrusted-content boundary=\"BOUNDARY\">",
+          "running": true
+        }
+      ],
+      "partial": false
+    }
+  }
+]

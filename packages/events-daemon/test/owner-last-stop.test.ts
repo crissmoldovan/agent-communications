@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { readdir, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { run } from '../src/cli/program.ts';
 import { EventControlClient } from '../src/control/client.ts';
 import { runEventOwner } from '../src/runtime/owner.ts';
 import { eventPaths } from '../src/runtime/paths.ts';
@@ -74,6 +76,46 @@ test('a stop by request writes last-stop.json with this pid, a time after the st
     assert.ok(atMs <= stoppedAt, 'the marker was written by this stop');
     assert.equal((await stat(file)).mode & 0o777, 0o600, 'the marker is owner-only');
     assert.deepEqual(await lastStopNames(eventsDir), ['last-stop.json'], 'no temporary file is left beside it');
+  } finally {
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('a stop for a restore writes reason restore, and a stop for anything else is refused', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const stateDir = await shortTempDir('aev-last-stop-restore-');
+  try {
+    const configDir = await emptyConfigDir(stateDir);
+    const eventsDir = eventPaths(stateDir).root;
+    const running = runEventOwner({ ...noRealHome(stateDir), stateDir, configDir });
+    const client = new EventControlClient({ stateDir, clientName: 'events-daemon-last-stop-restore-test' });
+    await untilAnswering(client, running);
+    await assert.rejects(client.request('stop', { for: 'a nap' }), /a stop is asked for a restore/);
+    assert.ok((await client.request('status')) !== undefined, 'refused, so it still runs');
+
+    // `agent-events stop --for restore`, as core's `backup restore` runs it; anything else after --for is refused.
+    const cli = async (...words: string[]) => {
+      const streams = { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() };
+      let said = '';
+      streams.stdout.on('data', (chunk) => {
+        said += String(chunk);
+      });
+      const code = await run(['--state-dir', stateDir, ...words], {
+        streams,
+        env: { HOME: noRealHome(stateDir).homeDirectory },
+      });
+      return { code, said };
+    };
+    assert.notEqual((await cli('stop', '--for', 'a-nap')).code, 0);
+    assert.ok((await client.request('status')) !== undefined, 'refused, so it still runs');
+    const stopped = await cli('stop', '--for', 'restore');
+    assert.equal(stopped.code, 0);
+    assert.deepEqual(JSON.parse(stopped.said), { stopping: true });
+    await running;
+    const marker: unknown = JSON.parse(await readFile(join(eventsDir, 'last-stop.json'), 'utf8'));
+    const { at } = marker as { at: unknown };
+    assert.deepEqual(marker, { version: 1, pid: process.pid, at, reason: 'restore' });
   } finally {
     await rm(stateDir, { recursive: true, force: true });
   }

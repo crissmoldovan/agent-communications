@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ApprovalStore, ConfigStore } from '@agentcomms/core';
 import { isActivationFailureCode } from '../domain/activation-failure-codes.ts';
-import { JUDGE_KIND_LAYA, JUDGE_KINDS, type JudgeKind } from '../domain/lifecycle.ts';
+import { JUDGE_KIND_DECISION_MODEL, JUDGE_KIND_LAYA, JUDGE_KINDS, type JudgeKind } from '../domain/lifecycle.ts';
 import {
   assertDoctorReportV1,
   assertDoctorReportV2,
@@ -589,7 +589,8 @@ export async function projectB3Doctor(input: DoctorProjectionInput): Promise<Doc
       resetBarriers,
       missingSecrets,
     },
-    judgeBoundary: [...JUDGE_KINDS]
+    // doctor-v1 is frozen at the kinds it was published with; the decision-model kind is in doctor-v2's list.
+    judgeBoundary: JUDGE_KINDS.filter((kind) => kind !== JUDGE_KIND_DECISION_MODEL)
       .sort((left, right) => preEJudgeBoundary(left).phase.localeCompare(preEJudgeBoundary(right).phase))
       .map(preEJudgeBoundary),
     whatsapp: whatsappHealth(input.database, live),

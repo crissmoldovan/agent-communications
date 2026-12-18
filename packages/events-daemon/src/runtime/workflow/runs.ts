@@ -12,6 +12,7 @@ import {
 import type { CanonicalFullRuleDocument } from '../../domain/activation-documents.ts';
 import { type QueueItemContent, queueItemContent } from '../../domain/queue-target.ts';
 import { cancelEventDeliveriesInTransaction } from '../events/event-ledger.ts';
+import { endNativeTurnsInTransaction } from '../native-session-ending.ts';
 import type { ProjectionCipher } from '../projections.ts';
 import { purgeUnreferencedSystemTargets, removeRetainedDeliveryTargetReference } from '../target-version-references.ts';
 import type { Output, RunMessage, RunView, WaitKind, WakeReason } from './contracts.ts';
@@ -720,6 +721,8 @@ function endLiveRunInTransaction(
     )
     .run(input.state, input.code, input.now, input.runId);
   if (ended.changes !== 1) return false;
+  // The turns it delivered to started sessions end with it: waiting ones never start, a running one is stopped (H1).
+  endNativeTurnsInTransaction(database, { runId: input.runId }, input.code, input.now);
   database
     .prepare(
       `UPDATE workflow_steps SET state = 'cancelled', outcome = NULL, attempt_id = NULL, lease_token = NULL,

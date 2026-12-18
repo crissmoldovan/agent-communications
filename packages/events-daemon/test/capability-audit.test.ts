@@ -85,6 +85,8 @@ const EXPECTED_B3_ROWS = [
   ['events-daemon.deliveries.list', 'deliveries list', 'events_deliveries_list', 'both', 'deliveriesList'],
   ['events-daemon.delivery.retry', 'delivery retry', 'events_delivery_retry', 'both', 'retryDelivery'],
   ['events-daemon.delivery.drop', 'delivery drop', 'events_delivery_drop', 'both', 'dropDelivery'],
+  // Sending again a webhook delivery that gave up (screens rework §8): the person's own act, with no tool.
+  ['events-daemon.delivery.resend', 'delivery resend', null, 'exception', 'resendDelivery'],
   ['events-daemon.held.list', 'held list', 'events_held_list', 'both', 'heldList'],
   ['events-daemon.held.decide', 'held decide', null, 'exception', 'decideHeld'],
   ['events-daemon.target-secret.create', 'target secret create', null, 'exception', 'targetSecretCreate'],
@@ -143,9 +145,39 @@ const EXPECTED_MESSAGE_ROWS = [
  */
 const EXPECTED_SETUP_ROWS = [
   ['events-daemon.judge.setup', 'judge setup', null, 'exception', 'judgeSetup'],
+  // Laya turned on by the person, through judge setup's path (screens rework §8).
+  ['events-daemon.judge.setup-laya', 'judge setup', null, 'exception', 'layaSetup'],
+  ['events-daemon.judge.routes', 'judge routes', 'events_judge_routes', 'both', 'judgeRoutes'],
+  ['events-daemon.judge.local-status', 'judge local-status', null, 'exception', 'judgeLocalStatus'],
+  ['events-daemon.judge.local-pull', 'judge local-pull', null, 'exception', 'judgeLocalPull'],
   ['events-daemon.provider.list', 'provider list', 'events_provider_list', 'both', 'providerList'],
   ['events-daemon.provider-key.set', 'provider key set', null, 'exception', 'providerKeySet'],
   ['events-daemon.provider-key.remove', 'provider key remove', null, 'exception', 'providerKeyRemove'],
+] as const;
+
+/** AI accounts (workspaces design §12): whether each may be used is listed for both; the rest are the person's (WS11). */
+const EXPECTED_AI_ROWS = [
+  ['events-daemon.ai.list', 'ai list', 'events_ai_accounts_list', 'both', 'aiAccountsList'],
+  ['events-daemon.ai.enable', 'ai enable', null, 'exception', 'aiEnable'],
+  ['events-daemon.ai.disable', 'ai disable', null, 'exception', 'aiDisable'],
+  ['events-daemon.ai.uses', 'ai uses', null, 'exception', 'aiUses'],
+  ['events-daemon.tenant.adopt', 'workspace adopt', null, 'exception', 'eventsTenantAdopt'],
+] as const;
+
+/** Linear connections (workspaces design §12): anyone may list them, and the rest are the person's. */
+const EXPECTED_LINEAR_ROWS = [
+  ['events-daemon.linear.list', 'linear list', 'events_linear_connections_list', 'both', 'linearConnectionsList'],
+  ['events-daemon.linear.check', 'linear add', null, 'exception', 'linearCheck'],
+  ['events-daemon.linear.add', 'linear add', null, 'exception', 'linearAdd'],
+  ['events-daemon.linear.connect', 'linear connect', null, 'exception', 'linearConnectStart'],
+  ['events-daemon.linear.connect-wait', 'linear connect', null, 'exception', 'linearConnectWait'],
+  ['events-daemon.linear.connect-cancel', 'linear connect', null, 'exception', 'linearConnectCancel'],
+  ['events-daemon.linear.approve', 'linear approve', null, 'exception', 'linearApprove'],
+  ['events-daemon.linear.key', 'linear key', null, 'exception', 'linearKeySet'],
+  ['events-daemon.linear.teams', 'linear teams', null, 'exception', 'linearTeams'],
+  ['events-daemon.linear.remove', 'linear remove', null, 'exception', 'linearRemove'],
+  ['events-daemon.linear.uses', 'linear uses', null, 'exception', 'linearUses'],
+  ['events-daemon.linear.people', 'linear people', null, 'exception', 'linearPeople'],
 ] as const;
 
 /**
@@ -163,6 +195,24 @@ const EXPECTED_ANALYSE_ROWS = [
   ['events-daemon.rule.analyse', 'workflow analyse', null, 'exception', 'ruleAnalyse'],
   // Describe it (0.36.0 workflows design §11.4, W21): the person's words drafted into a workflow, written nowhere.
   ['events-daemon.rule.describe', 'workflow describe', null, 'exception', 'workflowDescribe'],
+  // Forgetting a Describe it conversation (0.37.0 round 4, security review L7): the person's, as Describe it is.
+  ['events-daemon.rule.describe-forget', 'workflow describe', null, 'exception', 'workflowDescribeForget'],
+] as const;
+
+/**
+ * A workflow's test cases (0.37.0 round 3, design 2026-10-29-describe-test-bench §2.4, §6): a case can hold a real
+ * message, so every case command is the person's, CLI-only, with no tool. They sit after Describe it.
+ */
+const EXPECTED_WORKFLOW_CASE_ROWS = [
+  ['events-daemon.rule.cases-list', 'workflow cases list', null, 'exception', 'workflowCasesList'],
+  ['events-daemon.rule.cases-show', 'workflow cases show', null, 'exception', 'workflowCaseShow'],
+  ['events-daemon.rule.cases-add', 'workflow cases add', null, 'exception', 'workflowCaseAdd'],
+  ['events-daemon.rule.cases-update', 'workflow cases update', null, 'exception', 'workflowCaseUpdate'],
+  ['events-daemon.rule.cases-remove', 'workflow cases remove', null, 'exception', 'workflowCaseRemove'],
+  ['events-daemon.rule.cases-forget-real', 'workflow cases forget-real', null, 'exception', 'workflowCasesForgetReal'],
+  ['events-daemon.rule.cases-run', 'workflow cases run', null, 'exception', 'workflowCasesRun'],
+  // Real examples (§3.5): the person's own messages, classified against a workflow's trigger.
+  ['events-daemon.rule.examples', 'workflow examples', null, 'exception', 'workflowExamples'],
 ] as const;
 
 /** Settings → Integrations (0.33.0 design §3.4): what the person's Linear key can see is their own read, CLI-only. */
@@ -171,8 +221,44 @@ const EXPECTED_JUDGE_SHOW_ROWS = [
   ['events-daemon.judge.show', 'judge show', 'events_judge_show', 'both', 'judgeShow'],
 ] as const;
 
+/**
+ * People match (discover people design 2026-11-20 §6, §9): which found rows are probably one person, asked of the
+ * workspace's Analyse account — the person's, CLI-only, with no tool, since no agent may decide who is who.
+ */
+const EXPECTED_PEOPLE_ROWS = [
+  ['events-daemon.people.match', 'people match', null, 'exception', 'peopleMatch'],
+] as const;
+
+/**
+ * Discover workflows (discover workflows design 2026-11-22 §5, §8; kept findings design 2026-11-23 §5): what repeats in
+ * a group the app read, asked of the workspace's Analyse account, and kept — the person's, CLI-only, with no tool, since
+ * it sends the person's own messages to an AI account. They sit after people match.
+ */
+const EXPECTED_DISCOVER_ROWS = [
+  ['events-daemon.workflow.discover', 'workflow discover', null, 'exception', 'workflowDiscover'],
+  // The write-up of one finding (discover hand-over design 2026-11-22 §4, §9): the same person-only reason.
+  [
+    'events-daemon.workflow.discover-writeup',
+    'workflow discover writeup',
+    null,
+    'exception',
+    'workflowDiscoverWriteup',
+  ],
+  // Kept findings (kept findings design 2026-11-23 §6–§9, §12): listed, opened, written up, removed, restored, made
+  // and found — the person's, CLI-only, with no tool, one reason of their own.
+  ['events-daemon.workflow.findings-list', 'workflow findings list', null, 'exception', 'workflowFindingsList'],
+  ['events-daemon.workflow.finding-show', 'workflow finding show', null, 'exception', 'workflowFindingShow'],
+  ['events-daemon.workflow.finding-writeup', 'workflow finding writeup', null, 'exception', 'workflowFindingWriteup'],
+  ['events-daemon.workflow.finding-remove', 'workflow finding remove', null, 'exception', 'workflowFindingRemove'],
+  ['events-daemon.workflow.finding-restore', 'workflow finding restore', null, 'exception', 'workflowFindingRestore'],
+  ['events-daemon.workflow.finding-made', 'workflow finding made', null, 'exception', 'workflowFindingMade'],
+  ['events-daemon.workflow.find', 'workflow find', null, 'exception', 'workflowFind'],
+] as const;
+
 const EXPECTED_INTEGRATION_ROWS = [
   ['events-daemon.integration.show', 'integration show', null, 'exception', 'integrationShow'],
+  ['events-daemon.integration.show-linear-connection', 'integration show', null, 'exception', 'integrationShow'],
+  ['events-daemon.integration.show-linear-team', 'integration show', null, 'exception', 'integrationShow'],
 ] as const;
 
 /**
@@ -182,8 +268,36 @@ const EXPECTED_INTEGRATION_ROWS = [
 const EXPECTED_SESSION_ROWS = [
   ['events-daemon.integration.show-agent-sessions', 'integration show', null, 'exception', 'integrationShow'],
   ['events-daemon.integration.set', 'integration set', null, 'exception', 'integrationSet'],
+  [
+    'events-daemon.integration.folders-ticket',
+    'integration folders-ticket',
+    null,
+    'exception',
+    'integrationFoldersTicket',
+  ],
   ['events-daemon.session-queue.list', 'session-queue list', 'events_session_queue_list', 'both', 'sessionQueueList'],
   ['events-daemon.session-queue.drop', 'session-queue drop', null, 'exception', 'sessionQueueDrop'],
+] as const;
+
+/**
+ * Active work's session reads (screens rework design 2026-11-16 §10): the relay's sessions, one session's snapshot and
+ * its latest turn's last activities — the person's, CLI-only, with no tool, so no agent reads another session's. And
+ * the sessions Agent Comms started (native sessions design 2026-11-21 §10): `session show` of one by its UUID reads its
+ * record and its transcript's tail; the rest stop it, check and make a hand-over, answer a held summary, and set the
+ * switch.
+ */
+const EXPECTED_SESSION_READ_ROWS = [
+  ['events-daemon.sessions.list', 'sessions list', null, 'exception', 'relaySessionsList'],
+  ['events-daemon.sessions.started', 'sessions started', null, 'exception', 'nativeSession'],
+  ['events-daemon.session.show', 'session show', null, 'exception', 'relaySessionShow'],
+  ['events-daemon.session.show-started', 'session show', null, 'exception', 'nativeSession'],
+  ['events-daemon.session.events', 'session events', null, 'exception', 'relaySessionEvents'],
+  ['events-daemon.session.stop', 'session stop', null, 'exception', 'nativeSession'],
+  ['events-daemon.session.hand-over', 'session hand-over', null, 'exception', 'nativeSession'],
+  ['events-daemon.session.hand-over-check', 'session hand-over', null, 'exception', 'nativeSession'],
+  ['events-daemon.session.summary-release', 'session summary', null, 'exception', 'nativeSession'],
+  ['events-daemon.session.summary-drop', 'session summary', null, 'exception', 'nativeSession'],
+  ['events-daemon.integration.set-start-sessions', 'integration set', null, 'exception', 'nativeSession'],
 ] as const;
 
 /**
@@ -195,6 +309,10 @@ const EXPECTED_PROJECT_ROWS = [
   ['events-daemon.project.show', 'project show', null, 'exception', 'projectShow'],
   ['events-daemon.project.add', 'project add', null, 'exception', 'projectAdd'],
   ['events-daemon.project.update', 'project update', null, 'exception', 'projectUpdate'],
+  ['events-daemon.project.folder', 'project folder', null, 'exception', 'projectFolder'],
+  ['events-daemon.project.uses', 'project uses', null, 'exception', 'projectUses'],
+  ['events-daemon.tenant.uses', 'workspace uses', null, 'exception', 'tenantUses'],
+  ['events-daemon.project.update-workspace', 'project update', null, 'exception', 'projectMove'],
   ['events-daemon.project.remove', 'project remove', null, 'exception', 'projectRemove'],
   ['events-daemon.project.scan', 'project scan', null, 'exception', 'projectScan'],
 ] as const;
@@ -250,6 +368,8 @@ const EXPECTED_WORKFLOW_EVENT_ROWS = [
  */
 const EXPECTED_WORKFLOW_RUN_ROWS = [
   ['events-daemon.rule.check', 'workflow check', 'events_rule_check', 'both', 'ruleCheck'],
+  // A simpler version (0.37.0 round 3 §4.3): content-free and writing nothing, CLI and MCP alike, as a check is.
+  ['events-daemon.rule.simplify', 'workflow simplify', 'events_rule_simplify', 'both', 'workflowSimplify'],
   ['events-daemon.runs.list', 'runs list', null, 'exception', 'runsList'],
   ['events-daemon.runs.show', 'runs show', null, 'exception', 'runShow'],
   ['events-daemon.runs.cancel', 'runs cancel', null, 'exception', 'runCancel'],
@@ -271,13 +391,19 @@ const expectedRows = [
   ...shapedRows(EXPECTED_LANE_ROWS),
   ...shapedRows(EXPECTED_MESSAGE_ROWS),
   ...shapedRows(EXPECTED_SETUP_ROWS),
+  ...shapedRows(EXPECTED_AI_ROWS),
+  ...shapedRows(EXPECTED_LINEAR_ROWS),
   ...shapedRows(EXPECTED_RULE_APPROVAL_ROWS),
   ...shapedRows(EXPECTED_ANALYSE_ROWS),
+  ...shapedRows(EXPECTED_WORKFLOW_CASE_ROWS),
   ...shapedRows(EXPECTED_INTEGRATION_ROWS),
-  ...shapedRows(EXPECTED_SESSION_ROWS.slice(0, 2)),
+  ...shapedRows(EXPECTED_SESSION_ROWS.slice(0, 3)),
   ...shapedRows(EXPECTED_PROJECT_ROWS),
-  ...shapedRows(EXPECTED_SESSION_ROWS.slice(2)),
+  ...shapedRows(EXPECTED_SESSION_ROWS.slice(3)),
+  ...shapedRows(EXPECTED_SESSION_READ_ROWS),
   ...shapedRows(EXPECTED_JUDGE_SHOW_ROWS),
+  ...shapedRows(EXPECTED_PEOPLE_ROWS),
+  ...shapedRows(EXPECTED_DISCOVER_ROWS),
   ...shapedRows(EXPECTED_B1_ROWS.slice(29)),
 ];
 
@@ -318,6 +444,18 @@ async function expectStrictParityFailure(root: string, explanation: string): Pro
 }
 
 const EXPECTED_B3_EXCEPTIONS = [
+  [
+    'events-daemon.judge.local-status',
+    'judge local-status',
+    'judgeLocalStatus',
+    "Whether a server answers at an address on this machine is for the person setting up a local model, in the app or at their terminal. As a tool it would let an agent map this machine's loopback ports, with no approval, audit, pause or limit.",
+  ],
+  [
+    'events-daemon.judge.local-pull',
+    'judge local-pull',
+    'judgeLocalPull',
+    "Getting a model onto this machine is for the person setting up a local model, in the app or at their terminal. As a tool it would let an agent map this machine's loopback ports and fill its disk, with no approval, audit, pause or limit.",
+  ],
   [
     'events-daemon.rule.test-retained',
     'workflow test-retained',
@@ -423,18 +561,39 @@ function assertDaemonCapabilityAudit(rows: readonly Capability[]): void {
     'events-daemon.messages.list',
     'events-daemon.message.show',
     'events-daemon.judge.setup',
+    'events-daemon.judge.setup-laya',
+    'events-daemon.delivery.resend',
     'events-daemon.provider-key.set',
     'events-daemon.provider-key.remove',
+    'events-daemon.ai.enable',
+    'events-daemon.ai.disable',
+    'events-daemon.ai.uses',
+    'events-daemon.tenant.adopt',
+    'events-daemon.linear.check',
+    'events-daemon.linear.add',
+    'events-daemon.linear.key',
+    'events-daemon.linear.teams',
+    'events-daemon.linear.remove',
+    'events-daemon.linear.uses',
+    'events-daemon.integration.show-linear-connection',
+    'events-daemon.integration.show-linear-team',
+    'events-daemon.judge.local-status',
+    'events-daemon.judge.local-pull',
     'events-daemon.rule.approve',
     'events-daemon.collection.approve',
     'events-daemon.rule.analyse',
     'events-daemon.rule.describe',
+    'events-daemon.rule.describe-forget',
     'events-daemon.integration.show',
     'events-daemon.integration.show-agent-sessions',
     'events-daemon.integration.set',
     'events-daemon.session-queue.drop',
     'events-daemon.subscriber.approve',
     ...EXPECTED_PROJECT_ROWS.map(([id]) => id),
+    ...EXPECTED_SESSION_READ_ROWS.map(([id]) => id),
+    ...EXPECTED_PEOPLE_ROWS.map(([id]) => id),
+    ...EXPECTED_DISCOVER_ROWS.map(([id]) => id),
+    ...EXPECTED_WORKFLOW_CASE_ROWS.filter(([, , mcp]) => mcp === null).map(([id]) => id),
     ...EXPECTED_WORKFLOW_RUN_ROWS.filter(([, , mcp]) => mcp === null).map(([id]) => id),
   ]) {
     const row = exceptions.get(id);

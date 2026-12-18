@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { canonicalJson, sha256Hex } from '@agentcomms/core';
 import { catalogueEntry, compileMapping, describeRule, type JsonValue } from '@agentcomms/events';
 import {
   type ActivationDocumentV1,
@@ -7,10 +8,14 @@ import {
   canonicalTarget,
 } from '../src/domain/activation-documents.ts';
 import { EventDomainError } from '../src/domain/lifecycle.ts';
+import { canonicalLinearChangeTarget, linearChangeTargetDisclosure } from '../src/domain/linear-change-target.ts';
 import {
   canonicalLinearTarget,
   type LinearTargetDocument,
+  linearDueDate,
   linearIssueId,
+  linearPriorityOf,
+  linearTargetDisclosure,
   mappedFields,
   outsideBlock,
   renderLinearIssue,
@@ -328,4 +333,315 @@ test('E3: the approval preview names the team, the labels, the assignee, and whi
       .join(''),
     /add an issue to Linear, team CUE\.$/u,
   );
+});
+
+/*
+ * What a target names (design 2026-11-06-workspaces WS26). A stored document's bytes never move: these two digests were
+ * taken from the canonical form before `connection` existed.
+ */
+const STORED_LINEAR = {
+  document: {
+    targetId: 'billing-issues',
+    version: 1,
+    kind: 'linear',
+    team: { id: TEAM, key: 'CUE' },
+    title: { text: 'Invoice: {{subject}}' },
+    description: { text: '{{subject}}' },
+    labels: [],
+    assignee: 'me',
+  },
+  canonical:
+    '{"assignee":"me","description":{"text":"{{subject}}"},"kind":"linear","labels":[],"targetId":"billing-issues","team":{"id":"0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11","key":"CUE"},"title":{"text":"Invoice: {{subject}}"},"version":1}',
+  digest: '71da33898c5bf33d3f7f9a83b8c253b0a4c20122ac1862d56719c0a11908a5b6',
+};
+const STORED_CHANGE = {
+  document: {
+    targetId: 'note-issue',
+    version: 1,
+    kind: 'linear-change',
+    team: { id: TEAM, key: 'CUE' },
+    comment: { text: 'Handled: {{subject}}' },
+  },
+  canonical:
+    '{"comment":{"text":"Handled: {{subject}}"},"kind":"linear-change","targetId":"note-issue","team":{"id":"0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11","key":"CUE"},"version":1}',
+  digest: '6d38f8a0cddb5860cd83a38bd7ec8f9c19b9e78e10f5ccf828803e34f377419b',
+};
+const ORGANIZATION = '6d9a1f30-2b4c-4e5d-8a6b-7c8d9e0f1a2b';
+const CONNECTION = { id: 'lnc_AAAAAAAAAAAAAAAA', organization: ORGANIZATION };
+
+test('WS26: a target with no connection keeps its bytes and digest', () => {
+  for (const stored of [STORED_LINEAR, STORED_CHANGE]) {
+    const canonical = canonicalJson(canonicalTarget(stored.document));
+    assert.equal(canonical, stored.canonical);
+    assert.equal(sha256Hex(canonical), stored.digest);
+    assert.doesNotMatch(canonical, /connection/u);
+  }
+});
+
+test('WS26: a new version’s connection is in the digest', () => {
+  for (const stored of [STORED_LINEAR, STORED_CHANGE]) {
+    const named = (connection: unknown) => canonicalJson(canonicalTarget({ ...stored.document, connection }));
+    const first = named(CONNECTION);
+    assert.deepEqual((JSON.parse(first) as { connection: unknown }).connection, CONNECTION);
+    assert.notEqual(sha256Hex(first), stored.digest);
+    assert.notEqual(sha256Hex(first), sha256Hex(named({ ...CONNECTION, id: 'lnc_BBBBBBBBBBBBBBBB' })));
+    assert.notEqual(
+      sha256Hex(first),
+      sha256Hex(named({ ...CONNECTION, organization: '7e0b2a41-3c5d-4f6e-9b7c-8d9e0f1a2b3c' })),
+    );
+  }
+});
+
+test('WS26: a connection is exactly an lnc_ id and a Linear id', () => {
+  for (const stored of [STORED_LINEAR, STORED_CHANGE])
+    for (const connection of [
+      null,
+      'lnc_AAAAAAAAAAAAAAAA',
+      {},
+      { id: 'lnc_AAAAAAAAAAAAAAAA' },
+      { organization: ORGANIZATION },
+      { id: 'lnc_short', organization: ORGANIZATION },
+      { id: 'abc_AAAAAAAAAAAAAAAA', organization: ORGANIZATION },
+      { id: 'lnc_AAAAAAAAAAAAAAAA', organization: 'not-a-linear-id' },
+      { ...CONNECTION, name: 'acme' },
+    ])
+      assert.throws(
+        () => canonicalTarget({ ...stored.document, connection }),
+        (error) => error instanceof EventDomainError && error.code === 'VERSION_DOCUMENT_INVALID',
+        JSON.stringify(connection),
+      );
+});
+
+test('WS26: the approval says which connection, and says what it said before when there is none', () => {
+  const plain = canonicalLinearTarget(STORED_LINEAR.document);
+  assert.match(linearTargetDisclosure(plain), /through Linear's API \(api\.linear\.app\), with your Linear key;/u);
+  const named = canonicalLinearTarget({ ...STORED_LINEAR.document, connection: CONNECTION });
+  assert.match(
+    linearTargetDisclosure(named),
+    /through Linear's API \(api\.linear\.app\), with the key of Linear connection lnc_AAAAAAAAAAAAAAAA;/u,
+  );
+  const changed = canonicalLinearChangeTarget({ ...STORED_CHANGE.document, connection: CONNECTION });
+  assert.match(linearChangeTargetDisclosure(changed), /with the key of Linear connection lnc_AAAAAAAAAAAAAAAA,/u);
+  assert.match(
+    linearChangeTargetDisclosure(canonicalLinearChangeTarget(STORED_CHANGE.document)),
+    /with your Linear key,/u,
+  );
+});
+
+/*
+ * The create target's new slots (design 2026-11-22-describe-linear §8.1): a project, a starting state, priority by rule
+ * and a due date, and an approved name beside a user assignee. Every one is optional: a stored document keeps its bytes
+ * and its digest, and these two were taken from the canonical form before any of them existed.
+ */
+const STORED_ASSIGNED = {
+  document: {
+    targetId: 'client-issues',
+    version: 3,
+    kind: 'linear',
+    team: { id: TEAM, key: 'ACME' },
+    connection: { id: 'lnc_acmeACMEacmeACME', organization: '8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21' },
+    title: { text: '{{subject}}' },
+    description: { text: '' },
+    labels: [{ id: BILLING, name: 'Bug' }],
+    assignee: { id: USER },
+  },
+  digest: '1ea4aa353e40c48fa63cea039bf09f9f0d9a4e2d63c806c445e55a16242dff04',
+};
+const PROJECT = { id: '5d2c1b0a-9e8f-4d7c-8b6a-5f4e3d2c1b0a', name: 'Website' };
+const TRIAGE = { id: '6c0b1a29-3d4e-4f5a-8b6c-7d8e9f0a1b2c', name: 'Triage', type: 'triage' };
+const URGENT_TEXT = { path: '/fields/subject', op: 'contains', value: 'urgent', caseSensitive: false };
+
+test('§8.1: a stored Linear target without the new slots keeps its bytes and its digest', () => {
+  const canonical = canonicalJson(canonicalTarget(STORED_ASSIGNED.document));
+  assert.equal(sha256Hex(canonical), STORED_ASSIGNED.digest);
+  assert.doesNotMatch(canonical, /project|state|priority|due|"name":"Sam"/u);
+  for (const stored of [STORED_LINEAR, STORED_ASSIGNED])
+    assert.deepEqual(
+      canonicalTarget(JSON.parse(canonicalJson(canonicalTarget(stored.document)))),
+      canonicalTarget(stored.document),
+    );
+});
+
+test('§8.1: project, starting state, priority rules, due and the assignee’s name are kept, and move the digest', () => {
+  const slots = {
+    project: PROJECT,
+    state: TRIAGE,
+    priority: {
+      rules: [{ when: { path: '/fields/subject', op: 'contains', value: 'urgent' }, value: 1 }],
+      otherwise: 3,
+    },
+    due: { afterDays: 2 },
+    assignee: { id: USER, name: 'Sam' },
+  };
+  const target = canonicalLinearTarget({ ...STORED_ASSIGNED.document, ...slots });
+  assert.deepEqual(target.project, PROJECT);
+  assert.deepEqual(target.state, TRIAGE);
+  // The rule's condition in the flow's own canonical form: a case-insensitive contains says so.
+  assert.deepEqual(target.priority, { rules: [{ when: URGENT_TEXT, value: 1 }], otherwise: 3 });
+  assert.deepEqual(target.due, { afterDays: 2 });
+  assert.deepEqual(target.assignee, { id: USER, name: 'Sam' });
+  const digest = (document: Record<string, unknown>) => sha256Hex(canonicalJson(canonicalTarget(document)));
+  const base = STORED_ASSIGNED.document;
+  const seen = new Set([STORED_ASSIGNED.digest]);
+  for (const [key, value] of Object.entries(slots)) {
+    const moved = digest({ ...base, [key]: value });
+    assert.ok(!seen.has(moved), `${key} is in the digest`);
+    seen.add(moved);
+  }
+  // Priority with no rules is its otherwise alone.
+  assert.deepEqual(canonicalLinearTarget({ ...base, priority: { rules: [], otherwise: 2 } }).priority, {
+    rules: [],
+    otherwise: 2,
+  });
+});
+
+test('§8.1: a rule outside /fields/, a fifth rule, priority 5, a due of 0 or 366 days and an unknown state type are refused', () => {
+  const base = STORED_ASSIGNED.document;
+  const rules = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({ when: { path: `/fields/f${index}`, op: 'exists' }, value: 1 }));
+  const refused: [string, Record<string, unknown>][] = [
+    [
+      'a path outside /fields/',
+      { priority: { rules: [{ when: { path: '/steps/pick/teamKey', op: 'exists' }, value: 1 }], otherwise: 0 } },
+    ],
+    [
+      'a path of the message',
+      { priority: { rules: [{ when: { path: '/subject', op: 'exists' }, value: 1 }], otherwise: 0 } },
+    ],
+    ['the trigger', { priority: { rules: [{ when: { path: '/trigger/x', op: 'exists' }, value: 1 }], otherwise: 0 } }],
+    ['five rules', { priority: { rules: rules(5), otherwise: 0 } }],
+    [
+      'priority 5 in a rule',
+      { priority: { rules: [{ when: { path: '/fields/a', op: 'exists' }, value: 5 }], otherwise: 0 } },
+    ],
+    ['priority 5 otherwise', { priority: { rules: [], otherwise: 5 } }],
+    ['a fractional priority', { priority: { rules: [], otherwise: 1.5 } }],
+    ['no otherwise', { priority: { rules: [] } }],
+    ['a priority key it has not', { priority: { rules: [], otherwise: 0, fallback: 1 } }],
+    [
+      'a malformed condition',
+      { priority: { rules: [{ when: { path: '/fields/a', op: 'resembles' }, value: 1 }], otherwise: 0 } },
+    ],
+    ['due 0 days', { due: { afterDays: 0 } }],
+    ['due 366 days', { due: { afterDays: 366 } }],
+    ['due 1.5 days', { due: { afterDays: 1.5 } }],
+    ['a due key it has not', { due: { afterDays: 2, at: '09:00' } }],
+    ['a state of an unknown type', { state: { ...TRIAGE, type: 'duplicate' } }],
+    ['a state with no type', { state: { id: TRIAGE.id, name: 'Triage' } }],
+    ['a state with no name', { state: { ...TRIAGE, name: '' } }],
+    ['a project with a key it has not', { project: { ...PROJECT, archived: false } }],
+    ['a project by no Linear id', { project: { ...PROJECT, id: 'website' } }],
+    ['a project name on two lines', { project: { ...PROJECT, name: 'Web\nsite' } }],
+    ['an assignee’s name over 80', { assignee: { id: USER, name: 'S'.repeat(81) } }],
+    ['an empty assignee name', { assignee: { id: USER, name: '' } }],
+  ];
+  for (const [what, slots] of refused)
+    assert.throws(
+      () => canonicalLinearTarget({ ...base, ...slots }),
+      (error) => error instanceof EventDomainError && error.code === 'VERSION_DOCUMENT_INVALID',
+      what,
+    );
+  // Four rules are allowed, and the most days.
+  assert.equal(
+    canonicalLinearTarget({ ...base, priority: { rules: rules(4), otherwise: 0 } }).priority?.rules.length,
+    4,
+  );
+  assert.equal(canonicalLinearTarget({ ...base, due: { afterDays: 365 } }).due?.afterDays, 365);
+});
+
+test('§8.1: linearPriorityOf takes the first rule that holds on the mapped data, else otherwise', () => {
+  const target = canonicalLinearTarget({
+    ...STORED_ASSIGNED.document,
+    priority: {
+      rules: [
+        { when: { path: '/fields/subject', op: 'contains', value: 'outage' }, value: 1 },
+        { when: { path: '/fields/subject', op: 'contains', value: 'urgent' }, value: 2 },
+        { when: { path: '/fields/subject', op: 'contains', value: 'down' }, value: 1 },
+      ],
+      otherwise: 4,
+    },
+  });
+  assert.deepEqual(linearPriorityOf(target, { subject: 'Urgent: the site is down' }), { value: 2, rule: 1 });
+  assert.deepEqual(linearPriorityOf(target, { subject: 'Outage, urgent' }), { value: 1, rule: 0 });
+  assert.deepEqual(linearPriorityOf(target, { subject: 'A question' }), { value: 4, rule: null });
+  assert.deepEqual(linearPriorityOf(target, {}), { value: 4, rule: null });
+  assert.equal(linearPriorityOf(canonicalLinearTarget(STORED_ASSIGNED.document), { subject: 'urgent' }), null);
+});
+
+test('§8.1: linearDueDate is the local date in the given time zone, plus the days, across a month’s end', () => {
+  const at = Date.parse('2026-01-31T23:30:00.000Z');
+  // Auckland is a day ahead in January: already February.
+  assert.equal(linearDueDate(2, at, 'Pacific/Auckland'), '2026-02-03');
+  assert.equal(linearDueDate(1, at, 'America/Los_Angeles'), '2026-02-01');
+  assert.equal(linearDueDate(1, at, 'UTC'), '2026-02-01');
+  assert.equal(linearDueDate(1, Date.parse('2028-02-28T12:00:00.000Z'), 'UTC'), '2028-02-29');
+  assert.equal(linearDueDate(365, Date.parse('2026-12-31T12:00:00.000Z'), 'Europe/Bucharest'), '2027-12-31');
+});
+
+test('§8.4: the approval names the project, the starting state, the priority rules and their otherwise, the due date and the assignee’s name', () => {
+  const target = canonicalLinearTarget({
+    ...STORED_ASSIGNED.document,
+    project: PROJECT,
+    state: TRIAGE,
+    priority: { rules: [{ when: URGENT_TEXT, value: 1 }], otherwise: 3 },
+    due: { afterDays: 2 },
+    assignee: { id: USER, name: 'Sam' },
+  });
+  const line = linearTargetDisclosure(target);
+  assert.match(line, /; in project "Website" \(5d2c1b0a-9e8f-4d7c-8b6a-5f4e3d2c1b0a\)/u);
+  assert.match(line, /; starting in the state "Triage" \(triage, 6c0b1a29-3d4e-4f5a-8b6c-7d8e9f0a1b2c\)/u);
+  assert.match(line, /; priority urgent if \/fields\/subject contains "urgent", otherwise medium/u);
+  assert.match(line, /; due 2 days after it is made/u);
+  assert.match(line, /assigned to "Sam", the Linear user 9c8b7a6d-5e4f-4321-8abc-def012345678/u);
+  // Without them, the line is today's (the full line is pinned above).
+  const plain = linearTargetDisclosure(canonicalLinearTarget(STORED_ASSIGNED.document));
+  assert.doesNotMatch(plain, /project|starting|priority|due/u);
+  assert.match(plain, /assigned to the Linear user 9c8b7a6d-5e4f-4321-8abc-def012345678\./u);
+  assert.match(
+    linearTargetDisclosure(
+      canonicalLinearTarget({
+        ...STORED_ASSIGNED.document,
+        priority: { rules: [], otherwise: 0 },
+        due: { afterDays: 1 },
+      }),
+    ),
+    /; priority none; due 1 day after it is made/u,
+  );
+});
+
+test('§8.1: activation refuses a priority rule that reads a field the workflow does not keep, as a slot', () => {
+  const slotted = (when: Record<string, unknown>) =>
+    linear({ priority: { rules: [{ when, value: 1 }], otherwise: 3 } });
+  assert.throws(
+    () => canonicalFullRuleDocument(rule(slotted({ path: '/fields/body', op: 'contains', value: 'urgent' }))),
+    (error) =>
+      error instanceof EventDomainError &&
+      error.code === 'TEMPLATE_FIELD_NOT_MAPPED' &&
+      /priority rule 1 reads fields\.body, which the workflow does not keep; it keeps kind, sender, subject/u.test(
+        error.message,
+      ),
+  );
+  assert.throws(
+    () =>
+      canonicalFullRuleDocument(
+        rule(
+          slotted({
+            all: [{ path: '/fields/subject', op: 'exists' }, { not: { path: '/fields/from', op: 'exists' } }],
+          }),
+        ),
+      ),
+    (error) => error instanceof EventDomainError && error.code === 'TEMPLATE_FIELD_NOT_MAPPED',
+  );
+  // A mapped field, and one within a field from the message (`sender` is the sender's address), are kept.
+  const kept = canonicalFullRuleDocument(
+    rule(
+      slotted({
+        any: [
+          { path: '/fields/subject', op: 'contains', value: 'urgent' },
+          { path: '/fields/sender/name', op: 'exists' },
+        ],
+      }),
+    ),
+  );
+  assert.equal((kept.targets[0] as LinearTargetDocument).priority?.rules.length, 1);
 });

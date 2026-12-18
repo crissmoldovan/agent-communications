@@ -1,18 +1,22 @@
-import { randomBytes } from 'node:crypto';
-import { chmod, lstat, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { chmod, lstat, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   type ApprovalStore,
   type AuditLog,
   accountHome,
   CommsError,
+  type Config,
   type ConfigStore,
+  eventMasterKeysKept,
   homeDirectory,
   homeForDiscovery,
   isCommsError,
   makeNotifier,
   type Notifier,
   openCore,
+  readSearchSettings,
+  readTenants,
   resolvePaths,
   sha256Hex,
 } from '@agentcomms/core';
@@ -40,9 +44,15 @@ import {
 } from '../control/instance.ts';
 import type { AuthenticatedControlRequest } from '../control/protocol.ts';
 import { type ControlServerOptions, type RunningControlServer, startControlServer } from '../control/server.ts';
-import { normaliseActivationDocument } from '../domain/activation-documents.ts';
+import {
+  type ActivationDocumentV1,
+  type CanonicalFullRuleDocument,
+  canonicalFullRuleDocument,
+  normaliseActivationDocument,
+} from '../domain/activation-documents.ts';
+import type { AiAccountsListedV1, AiAccountUsesResultV1 } from '../domain/ai-accounts.ts';
 import { HumanSecret } from '../domain/human-secret.ts';
-import { personSetupApprover } from '../domain/judge-setup.ts';
+import { PERSON_SETUP_ORIGINS, personSetupApprover } from '../domain/judge-setup.ts';
 import {
   type LayaPlatformProbe,
   type LayaReviewedAssetSource,
@@ -52,6 +62,7 @@ import {
 } from '../domain/judges.ts';
 import { type LaneWindowIdentity, parseLaneWindowIdentity } from '../domain/lanes.ts';
 import { EventDomainError, JUDGE_KIND_LAYA } from '../domain/lifecycle.ts';
+import { isLinearId } from '../domain/linear-target.ts';
 import { normaliseSourceOptions, type SourceOptions } from '../domain/source-options.ts';
 import { ImmutableVersions } from '../domain/versions.ts';
 import type { AgentApprovalViewV1 } from '../operations/approval-view.ts';
@@ -75,11 +86,22 @@ import { SlackHistoryStageExpiry } from '../sources/slack.ts';
 import { SlackReplyStageExpiry } from '../sources/slack-replies.ts';
 import { GmailStageExpiry, type GmailStageRecord } from '../sources/source-worker.ts';
 import { openEventDatabase } from '../store/database.ts';
-import { openEventSecretStore, providerSecretOwner } from '../store/event-secrets.ts';
+import { DiscoverFindingStore, retireDiscoverDismissed } from '../store/discover-findings.ts';
+import { openEventSecretStore } from '../store/event-secrets.ts';
 import { EventRecordCipher } from '../store/records.ts';
+import {
+  assertAddCanPlace,
+  assertUpdateKnowsItem,
+  chooseTenant,
+  placeItem,
+  tenantOfItem,
+} from '../store/tenant-items.ts';
+import { removedWorkflowIds } from '../store/workflow-removals.ts';
 import { assertLiveEventAccount, type ConnectedEventAccount, connectedEventAccounts } from './account-fence.ts';
 import { ActivationRuntime } from './activations.ts';
-import { AgentSessionService } from './agent-sessions.ts';
+import { AgentSessionService, type ClaudeStreamSwitch, realOfWhereItWouldBe } from './agent-sessions.ts';
+import { aiAccountsRead, aiAccountUses } from './ai-accounts.ts';
+import { AiKeys, assertJudgeAccount, judgeKeyReader, workspaceOf } from './ai-keys.ts';
 import type { AnalyseTransport } from './analyse-transport.ts';
 import { type B3ControlPorts, type B3DeliveryWriteFenceRequest, createB3ControlPorts } from './b3-control-ports.ts';
 import { projectE2Doctor } from './b3-doctor-projection.ts';
@@ -104,6 +126,7 @@ import { DELIVERY_ACTIVITY_INTERVAL_MS, DeliveryActivity } from './delivery-acti
 import { hasLiveDeliveryLineage } from './delivery-claim.ts';
 import { DeliveryReader } from './delivery-show.ts';
 import { assertDisclosable } from './disclosure-fence.ts';
+import { DiscoverFindingsService } from './discover-findings.ts';
 import { DeliveryDispatcher, DryRunDispatcher } from './dispatcher.ts';
 import { workflowEventsListResult, workflowEventsShowResult } from './events/catalogue.ts';
 import { assertAgentMayStopEventDelivery } from './events/event-deliveries.ts';
@@ -111,6 +134,9 @@ import { EventDispatcher, type EventDispatcherOptions } from './events/event-dis
 import { SubscriberListeners } from './events/listeners.ts';
 import { subscriptionPreviewFor } from './events/subscriptions.ts';
 import { EventExpiry, SourceStageExpiryGroup } from './expiry.ts';
+import { createFindEngine } from './find/engine.ts';
+import { localEmbedderState } from './find/ollama-embed.ts';
+import type { FindEngine } from './find/types.ts';
 import { createGitRunner, type GitRunner } from './git.ts';
 import { HoldResolver } from './holds.ts';
 import { JudgeKinds } from './judge-kinds.ts';
@@ -120,54 +146,105 @@ import { JudgeSetupService } from './judge-setup.ts';
 import { JudgeReader } from './judge-show.ts';
 import { JudgeTestControl } from './judge-test.ts';
 import type { JudgeTransport } from './judge-transport.ts';
-import { LaneService } from './lanes.ts';
+import { LaneService, laneFolderRefusal } from './lanes.ts';
 import { type LayaArtifactFailpoint, LayaArtifactManager, type LayaArtifactNetwork } from './laya/manager.ts';
 import { type LayaWorkerStart, LayaWorkerSupervisor, registerLayaJudgeExecutor } from './laya/worker-supervisor.ts';
 import { EventLifecycle, type EventLifecycleStatus } from './lifecycle.ts';
 import { LinearClient, type LinearClientOptions } from './linear-client.ts';
+import { LinearConnections, linearConnectionSummary, targetWithConnection } from './linear-connections.ts';
 import { LinearDispatcher } from './linear-dispatcher.ts';
 import { LinearIntegration } from './linear-integration.ts';
+import {
+  isLinearAppSecret,
+  LinearConnectFlows,
+  linearNoApp,
+  pinnedLinearTokenTransport,
+  workspaceIdentityEmails,
+  workspaceLinearApp,
+} from './linear-oauth.ts';
+import { type LinearPeopleResult, readLinearPeople } from './linear-people.ts';
+import { assertLocalJudgeDocumentStaysHere, assertLocalJudgesStayHere } from './local-model-status.ts';
 import { acquireEventOwnerLock, type EventOwnerLock } from './locks.ts';
 import { MessagesStore } from './messages.ts';
+import { type NativeProgramV1, nativeSessionsIntegration } from './native-programs.ts';
+import { handleNativeSession, nativeSessionLoosens } from './native-session-control.ts';
+import type { NativeSessionService } from './native-session-service.ts';
 import { type EventPaths, ensureEventPaths, ensureEventSocketDirectory, eventPaths } from './paths.ts';
+import { PeopleMatchService } from './people-match.ts';
 import { createB2RetainedContentParticipants } from './phase-d-b2-retention.ts';
 import {
   createPhaseDWhatsAppOwnerComposition,
   requirePhaseDWhatsAppVisibilitySeam,
 } from './phase-d-whatsapp-owner-composition.ts';
 import { EventProjectionStore } from './projections.ts';
-import { projectControl } from './projects.ts';
+import { projectControl, readProject } from './projects.ts';
 import { type QueueScope, QueueStore } from './queue.ts';
 import { QueueDispatcher } from './queue-dispatcher.ts';
 import { PERSON, type QueueActor } from './queue-history.ts';
 import { tighteningPreviewFor } from './queue-tightening.ts';
 import { recoverActivations } from './recovery.ts';
 import { GmailReplacementDrains, replacementIntentSummary } from './replacements.ts';
-import { disableRule, removeTarget } from './revocations.ts';
+import {
+  actedOn,
+  clearRestoredMarker,
+  clearUntrustedSettings,
+  insertVersionPlaceholders,
+  mergeRevocations,
+  mergeUsage,
+  noteBound,
+  plainSwitchOff,
+  type RestoredSwitchOff,
+  raiseCounters,
+  recordActedOn,
+  restoreNotes,
+  switchOffRestoredDatabase,
+  takeNote,
+  writeBackKeptLive,
+} from './restored-database.ts';
+import { RETIRED_MASTER_SWEEP_INTERVAL_MS, RetiredMasterSweeper } from './retired-masters.ts';
+import { disableRule, removeRule, removeTarget } from './revocations.ts';
 import { RuleAnalyseService } from './rule-analyse.ts';
 import { RuleReader } from './rule-show.ts';
+import { stopLeftoverRunGroups } from './run-groups.ts';
 import { EventScheduler } from './scheduler.ts';
 import type { ContextGenerator } from './session-context.ts';
 import { SessionDispatcher } from './session-dispatcher.ts';
 import { SessionQueue, SessionQueueFollower } from './session-queue.ts';
+import { isRelaySessionId, relaySessionEvents, relaySessionShow, relaySessionsList } from './session-reads.ts';
 import { runSourceOwnerWork, stageWhatsAppBaselineSnapshot } from './source-owner-work.ts';
 import { SseDispatcher } from './sse-dispatcher.ts';
 import type { SseServer } from './sse-server.ts';
 import { TAKE_SWEEP_INTERVAL_MS, TakeOffers, type TakeSweepReport } from './take-offers.ts';
+import {
+  adoptionLeft,
+  type TenantAdoptApplyResultV1,
+  type TenantAdoptPlanV1,
+  tenantAdoptApply,
+  tenantAdoptPlan,
+  tenantUses,
+} from './tenant-control.ts';
 import { isTestProfileState } from './test-profile.ts';
 import { recordEventTaint } from './untrusted.ts';
+import { bindWallHome, type WallProblem, waitsForAdoption, wallContext, wallProblems } from './wall.ts';
 import { WebhookDispatcher } from './webhook-dispatcher.ts';
 import type { WebSocketTiming } from './websocket.ts';
+import { type CaseControlDeps, caseControl } from './workflow/case-control.ts';
 import { composeWorkflows } from './workflow/compose.ts';
 import { composeOwnerWorkflowEvents } from './workflow/compose-events.ts';
+import { composeNativeSessions, type NativeComposition } from './workflow/compose-native.ts';
 import { composeProjects } from './workflow/compose-projects.ts';
 import type { WorkflowComposition } from './workflow/contracts.ts';
-import type { WorkflowEngine, WorkflowFailpoint } from './workflow/engine.ts';
+import type { JudgedAttempt, WorkflowEngine, WorkflowFailpoint } from './workflow/engine.ts';
 import { checkRuleDocument, runRuleTest } from './workflow/flow-test.ts';
 import { flowJudge } from './workflow/judge-call.ts';
+import { type NativeSessionsPreviewV1, nativeSessionsPreviewFor } from './workflow/native-session-approval.ts';
 import { RelayWaits } from './workflow/relay-waits.ts';
 import { relayTurnInterrupter, runControl } from './workflow/run-show.ts';
+import { assertNeedsNoClaudeStream } from './workflow/session-activation.ts';
+import { simplifyDocument } from './workflow/simplify.ts';
 import { WorkflowDescribeService } from './workflow-describe.ts';
+import { WorkflowDiscoverService, workspaceWorkflows } from './workflow-discover.ts';
+import { workspaceOfAccount, workspaceOfAccountNow } from './workspace-of.ts';
 import { WorktreeRecordSweep } from './worktree-records.ts';
 import { WriterQuiescer, withEventWriterLease, withOwnEventWriterLease } from './writer-quiescer.ts';
 
@@ -175,6 +252,11 @@ export { OWNER_CONTROL_WIRE_OPERATIONS } from './control-operation-registry.ts';
 
 export interface EventOwnerStatus extends EventLifecycleStatus {
   readonly owner: 'running';
+  /**
+   * Started held (§4): a restored database neither switch-off could switch off. The control socket answers, and nothing
+   * else runs — no sweep, tick, source or listener — until the reason is fixed and the service started again.
+   */
+  readonly held?: { readonly reason: string; readonly fix: string } | undefined;
   readonly activationIntents: readonly {
     readonly status: string;
     readonly failureCode: string | null;
@@ -200,7 +282,13 @@ export interface EventOwner {
       readonly subscriberVersion: number;
     },
   ): () => void;
-  stop(): Promise<void>;
+  /**
+   * Stops the owner cleanly. `for: 'restore'` is core's `backup restore` stopping it to put a backup back: its marker
+   * says `restore`, and the desktop app keeps its switch on and starts the service again once the restore is done.
+   */
+  stop(options?: { readonly for?: 'restore' | undefined }): Promise<void>;
+  /** What its stop was asked for, when a request said: `restore`, for core's `backup restore`. */
+  readonly stoppedFor?: (() => 'restore' | undefined) | undefined;
   readonly stopped: Promise<void>;
   /**
    * Runs one "nobody took it" sweep now (taking messages §8), as the owner does once a minute; for deterministic local
@@ -256,13 +344,20 @@ export interface EventOwnerOptions {
    * Unix listener, which lets contract tests run in restricted sandboxes while exercising the real owner.
    */
   readonly startControlServer?: ((options: ControlServerOptions) => Promise<RunningControlServer>) | undefined;
+  /**
+   * A test's stand-ins for the two switch-offs a restored database gets (design 2026-11-20-backups-before-updates §4):
+   * each part's own path, and the plain SQL one the start falls back to. Production leaves them unset.
+   */
+  readonly restoredSwitchOff?: typeof switchOffRestoredDatabase | undefined;
+  readonly plainSwitchOff?: typeof plainSwitchOff | undefined;
   /** Task 1 seam: later B3 requests are owned here, not by a second CLI/MCP path. */
   readonly b3OwnerService?: B3OwnerService | undefined;
   /** Test seam only: the normal production owner opens its own SQLite authority. */
   readonly openDatabase?: typeof openEventDatabase | undefined;
   /**
-   * The data directory whose `events/laya` holds Laya's verified runtime and model trees. Production leaves it unset:
-   * core's data directory. A test pins it beside its state directory.
+   * The data directory whose `events/laya` holds Laya's verified runtime and model trees, and whose `backups/` the
+   * last restore's record and the kept backups' master keys are read from. Production leaves it unset: core's data
+   * directory (`agent-events run --data-dir` pins it). A test pins it beside its state directory.
    */
   readonly dataDir?: string | undefined;
   /**
@@ -285,14 +380,19 @@ export interface EventOwnerOptions {
   readonly homeDirectory?: string | undefined;
   /**
    * Agent sessions (0.33.0 §3.5), test seams only: the home folder the relay's default homes are found under — a test
-   * pins a temp folder, so no real relay home is read — a fake model for generate parts, and how often the busy queue
-   * asks the relay again. Production uses the person's home, OpenRouter with the person's key, and 30 seconds.
+   * pins a temp folder, so no real relay home is read — a fake model for generate parts, how often the busy queue asks
+   * the relay again, and Claude Stream's switch, which a test of the relay turns `on`. Production uses the person's
+   * home, OpenRouter with the person's key and 30 seconds, and keeps Claude Stream `off` (design 2026-11-19 §1):
+   * nothing in the app or the CLI turns it on.
    */
   readonly agentSessions?:
     | {
         readonly homeDirectory?: string | undefined;
         readonly generate?: ContextGenerator | undefined;
         readonly reconcileMs?: number | undefined;
+        readonly claudeStream?: ClaudeStreamSwitch | undefined;
+        /** Test seam: what Settings says of the programs (native sessions design §9.4), with no program asked. */
+        readonly programs?: (() => Promise<readonly NativeProgramV1[]>) | undefined;
       }
     | undefined;
   /** Test seam only: a point inside one event delivery's attempt (0.36.0), after which its own gates decide. */
@@ -336,6 +436,11 @@ export interface EventOwnerOptions {
         readonly sweepMs?: number | undefined;
       }
     | undefined;
+  /**
+   * Test seam only: how often the owner looks for retired master keys no kept backup needs any more (design
+   * 2026-11-20-backups-before-updates §2). Production looks once a minute.
+   */
+  readonly retiredMasterSweepMs?: number | undefined;
 }
 
 /**
@@ -514,11 +619,17 @@ interface OwnerB3ControlServiceOptions {
         | 'prepareJudgeKind'
         | 'cancelForJudgeKindInTransaction'
         | 'cancelForRevocationInTransaction'
+        | 'refuseUnshown'
       >
     >;
   readonly cipher: Pick<EventRecordCipher, 'encrypt'>;
   /** A B3 secret command writes only this content-free receipt-shaped audit record. */
   readonly audit?: Pick<AuditLog, 'append'> | undefined;
+  /**
+   * Whether this event service's own state folder is a test profile's (`isTestProfileState`): the only one the local test
+   * build may make a subscriber's or target's secret in (screens rework §8). None is, unless the owner says so.
+   */
+  readonly testProfile?: (() => boolean) | undefined;
   readonly targetTestTransport?: FixedSyntheticTargetTransport | undefined;
   /** The production exact-projection reader is composed by the owner, never by a public adapter. */
   readonly retainedRuleTest?: Pick<RetainedRuleTestControl, 'test'> | undefined;
@@ -527,6 +638,13 @@ interface OwnerB3ControlServiceOptions {
   readonly holdResolver?: Pick<HoldResolver, 'resolve'> | undefined;
   /** E2's artifact manager; without it the Laya operations keep B3 v1's frozen typed `E2_REQUIRED` answers. */
   readonly laya?: LayaArtifactManager | undefined;
+  /**
+   * The §8 lines of the sessions a pending version starts (native sessions design 2026-11-21 §9.2; review M3), from its
+   * document and what its activation read when it was prepared: the person's approval view only.
+   */
+  readonly nativeSessionsPreview?:
+    | ((document: ActivationDocumentV1, effect: unknown) => NativeSessionsPreviewV1 | undefined)
+    | undefined;
   readonly now?: (() => number) | undefined;
 }
 
@@ -560,11 +678,13 @@ export function createOwnerB3ControlService(options: OwnerB3ControlServiceOption
     ...(options.judgeTest === undefined ? {} : { judgeTest: { test: options.judgeTest.test.bind(options.judgeTest) } }),
     ...(options.holdResolver === undefined ? {} : { holdResolver: options.holdResolver }),
     ...(options.laya === undefined ? {} : { laya: options.laya }),
+    config: options.config,
   });
   const target = (pendingOrigin?: PendingTargetOrigin) =>
     new B3TargetTestControl({
       store: options.store,
       ports: options.ports,
+      config: options.config,
       // The owner has no target-specific synthetic transport before the real transport owner is selected. Dry-run
       // tests are a sealed local success; a network target cannot be reached by this fallback.
       transport:
@@ -603,13 +723,19 @@ export function createOwnerB3ControlService(options: OwnerB3ControlServiceOption
     now,
   });
   return {
+    // Sending again a delivery that gave up (screens rework §8): the person's, reached only through the owner's own
+    // `delivery-resend` wire, after their origin is checked and audited there.
+    resendDelivery: (deliveryId: string) => operator.resendDelivery(deliveryId),
     async handle(request: B3OwnerRequest): Promise<unknown> {
       if (isB3SecretOperation(request.operation)) {
         // C has not supplied its non-forgeable secret-window capability.  The control hello's client name is only a
         // caller assertion, so every value except the terminal origin is refused before parsing secret-shaped args or
-        // touching the Task 2 secret control.
-        const receipt = secretAuditReceipt(request);
-        if (request.origin !== B3_SECRET_TERMINAL_ORIGIN) {
+        // touching the Task 2 secret control — and, from 0.37 (screens rework §8), the person's attested-app origin for
+        // a subscriber's or target's token, signing secret or secret address, which the CLI sends only once core's
+        // `desktopAppOrigin` found the Agent Comms app started it (a speed bump, as for judge setup, not a boundary).
+        const fromApp = appSecretOrigin(request, options.testProfile ?? (() => false));
+        const receipt = { ...secretAuditReceipt(request), ...(fromApp ? { surface: 'app' as const } : {}) };
+        if (request.origin !== B3_SECRET_TERMINAL_ORIGIN && !fromApp) {
           await appendSecretAudit(options.audit, {
             ...receipt,
             outcome: 'refused',
@@ -638,6 +764,7 @@ export function createOwnerB3ControlService(options: OwnerB3ControlServiceOption
             request.args,
             options.laya !== undefined,
             request.args.agentView === true,
+            options.nativeSessionsPreview,
           );
         case 'ruleTest':
           // A workflow with a flow is walked over the example, each step answering as asked or with its first outcome
@@ -648,6 +775,7 @@ export function createOwnerB3ControlService(options: OwnerB3ControlServiceOption
             outcomes: request.args.outcomes,
             installationId: options.store.installationId,
             now,
+            workspaceOf: workspaceOfAccount(options.config),
           });
         case 'ruleTestRetained':
           if (options.retainedRuleTest === undefined)
@@ -691,11 +819,39 @@ export function createOwnerB3ControlService(options: OwnerB3ControlServiceOption
           if (request.origin !== B3_SECRET_TERMINAL_ORIGIN && request.origin !== 'app-approval-screen')
             throw new CommsError('APPROVAL_REQUIRED', 'a held decision can be resolved only from a terminal or app');
           return operator.handle(request);
+        case 'addJudge':
+        case 'updateJudge':
+          // A local judge's model is asked of its server before the version is stored, as at judge setup and approval,
+          // and one it runs elsewhere is refused (keys review, finding 5). The CLI, MCP and the app all come this way.
+          await assertLocalJudgeDocumentStaysHere(request.args.document);
+          return operator.handle(request);
         default:
           return operator.handle(request);
       }
     },
   };
+}
+
+/**
+ * The D2 secret operations the attested app may do for the person (screens rework §8): a subscriber's or target's
+ * token, signing secret or secret address — never a hosted judge's key or the secret store's migration. Its origin is
+ * the person's setup origin of the release app, or of the local test build in its own test profile only.
+ */
+const APP_SECRET_OPERATIONS: ReadonlySet<string> = new Set([
+  'targetSecretCreate',
+  'targetSecretRotate',
+  'targetUrlSet',
+  'subscriberTokenCreate',
+  'subscriberTokenRotate',
+  'subscriberSecretCreate',
+  'subscriberSecretRotate',
+  'subscriberUrlSet',
+]);
+
+function appSecretOrigin(request: B3OwnerRequest, testProfile: () => boolean): boolean {
+  if (!APP_SECRET_OPERATIONS.has(request.operation)) return false;
+  if (request.origin === PERSON_SETUP_ORIGINS.desktopApp) return true;
+  return request.origin === PERSON_SETUP_ORIGINS.desktopAppTestBuild && testProfile();
 }
 
 /** The event audit contains only D2's operation, exact safe owner identity, closed outcome, and AuditLog's time. */
@@ -707,6 +863,8 @@ async function appendSecretAudit(
     /** A closed refusal code; core's audit outcome stays its own shared vocabulary. */
     reason?: 'APP_SECRET_CAPABILITY_UNAVAILABLE' | undefined;
     ids?: Readonly<Record<string, string>> | undefined;
+    /** Where the person was when it was the attested app (screens rework §8); a terminal's line names none, as before. */
+    surface?: 'app' | undefined;
   }>,
 ): Promise<void> {
   if (audit === undefined) return;
@@ -716,6 +874,7 @@ async function appendSecretAudit(
     outcome: receipt.outcome,
     ...(receipt.reason === undefined ? {} : { reason: receipt.reason }),
     ...(receipt.ids === undefined ? {} : { ids: receipt.ids }),
+    ...(receipt.surface === undefined ? {} : { surface: receipt.surface, origin: receipt.surface }),
   });
 }
 
@@ -933,17 +1092,19 @@ function terminalSecretResult(receipt: SecretReceipt): unknown {
  */
 async function approvalViewFromOwner(
   store: Awaited<ReturnType<typeof openEventDatabase>>,
-  activations: Pick<ActivationRuntime, 'issueApprovalViewChallenge'>,
+  activations: Pick<ActivationRuntime, 'issueApprovalViewChallenge'> &
+    Partial<Pick<ActivationRuntime, 'refuseUnshown'>>,
   now: () => number,
   args: Readonly<Record<string, unknown>>,
   layaJudges = false,
   agentView = false,
+  nativeSessionsPreview?: OwnerB3ControlServiceOptions['nativeSessionsPreview'],
 ): Promise<B3ApprovalViewResultV1 | B3LayaRuleApprovalReadyV3 | AgentApprovalViewV1> {
   const approvalId = requiredText(args.approvalId, 'approval id');
   const digest = requiredText(args.digest, 'approval digest');
   const row = store.database
-    .prepare('SELECT id, document, digest, status FROM activation_intents WHERE approval_id = ?')
-    .get(approvalId) as { id: string; document: string; digest: string; status: string } | undefined;
+    .prepare('SELECT id, document, digest, effect, status FROM activation_intents WHERE approval_id = ?')
+    .get(approvalId) as { id: string; document: string; digest: string; effect: string; status: string } | undefined;
   if (row === undefined || row.status !== 'pending') return { kind: 'STALE_APPROVAL' };
   if (row.digest !== digest) return { kind: 'DIGEST_MISMATCH' };
   const preview = normaliseActivationDocument(JSON.parse(row.document));
@@ -963,6 +1124,20 @@ async function approvalViewFromOwner(
       ...(layaJudge === undefined ? {} : { layaJudge }),
       ...(subscription === undefined ? {} : { subscription }),
     };
+  // The sessions it starts, in §8's words (review M3): the person's view alone, since they name its worktree roots.
+  // Lines that cannot be built are never left out (review, low): the person is told so, no challenge is issued, and
+  // that version's approval is refused (`SESSION_DETAILS_UNREADABLE`), so nothing approves it unseen.
+  let sessions: NativeSessionsPreviewV1 | undefined;
+  try {
+    sessions = nativeSessionsPreview?.(preview, (JSON.parse(row.effect) as { attachment?: unknown }).attachment);
+  } catch {
+    await activations.refuseUnshown?.(approvalId).catch(() => undefined);
+    throw new CommsError(
+      'APPROVAL_VOID',
+      'the session details could not be read, so this version cannot be approved: prepare it again',
+      { details: { reason: 'SESSION_DETAILS_UNREADABLE' } },
+    );
+  }
   const nextExpiry = now() + 5 * 60 * 1_000;
   const challenge = await activations.issueApprovalViewChallenge(approvalId, nextExpiry);
   if (challenge === null) return { kind: 'CHALLENGE_EXPIRED' };
@@ -971,6 +1146,7 @@ async function approvalViewFromOwner(
     approvalId,
     digest: row.digest,
     preview,
+    ...(sessions === undefined ? {} : { nativeSessions: sessions }),
     pendingTargetSelectors: pendingTargetSelectorsForApproval({
       activationId: row.id,
       approvalId,
@@ -1089,6 +1265,9 @@ export async function startEventOwner(options: EventOwnerOptions = {}): Promise<
   const started = { owner: false };
   let opened: { close(): void } | undefined;
   try {
+    // What a run of `claude` or `codex` left running when the service before this one was killed mid-run (LOW 6): its
+    // group stopped now, while this one holds the lock and before it starts anything. Never throws.
+    await stopLeftoverRunGroups(paths.root);
     return await startOwnerWithLock(options, stateDir, paths, lock, started, (database) => {
       opened = database;
     });
@@ -1126,16 +1305,70 @@ async function startOwnerWithLock(
     },
     now: () => new Date(now()),
   });
+  // A key rotation keeps the master key it retires while a backup kept in this data folder was taken under it (design
+  // 2026-11-20-backups-before-updates §2), so that backup's sealed rows still open; the sweeper lets it go after.
+  const backupsDataDir = options.dataDir ?? core.paths.dataDir;
   const eventSecrets = await openEventSecretStore({
     database: database.database,
     paths: database.paths,
     configDir: core.paths.configDir,
+    backupsNeed: () => eventMasterKeysKept(backupsDataDir),
   });
   const writerQuiescer = new WriterQuiescer();
   const cipher = new EventRecordCipher(database.database, eventSecrets, writerQuiescer);
+  // Kept findings (design 2026-11-23 §4): what Discover found, sealed with the same cipher as a real test case.
+  const findings = new DiscoverFindingStore(database, { now, cipher });
+  // Find (design 2026-11-23 §7): workflows and kept findings by words and, with the local model set for Search, by
+  // meaning. The model is read at each find, so a change in Search's settings holds at once.
+  const findEngine: FindEngine = createFindEngine({
+    embedderState: async () => {
+      const model = readSearchSettings(await core.config.load()).model;
+      return localEmbedderState({ url: model?.address ?? null, model: model?.name ?? null });
+    },
+  });
+  const retiredMasters = new RetiredMasterSweeper({
+    secrets: eventSecrets,
+    cipher,
+    quiescer: writerQuiescer,
+    log: (line) => process.stdout.write(`${new Date(now()).toISOString()} ${line}\n`),
+  });
+  // The only reader of an AI key: each asked with a workspace, and refused before it reads (workspaces design WS20.4).
+  const aiKeys = new AiKeys({ secrets: eventSecrets, cipher, config: core.config, database: database.database });
+  // Read at the request boundary and never kept, by all that ask a hosted judge: the gate's, a step's, a test's.
+  const judgeKey = judgeKeyReader(aiKeys, core.config);
   // The same registry backs `registerSseListener` and the secret port. It must exist before the port is made so a
   // production subscriber-token rotation cannot silently omit closing old admitted streams.
   const sseStreams = new OwnerSseStreamRegistry();
+  // The Linear target's one client (0.33.0 design §3.4): the integration's read and the Linear dispatcher share it.
+  const linearClient = new LinearClient(options.linearClient);
+  // Linear's token endpoint (design 2026-11-26-linear-app-connect D2, D5), through the pinned connection, with the client's
+  // own seams: an approval's exchange and an app connection's renewals.
+  const linearTokens = pinnedLinearTokenTransport(options.linearClient);
+  // A workspace's Linear connections (workspaces design WS25): the integration's check, the dispatcher's key.
+  const linearConnections = new LinearConnections({
+    database: database.database,
+    secrets: eventSecrets,
+    cipher,
+    client: linearClient,
+    quiescer: writerQuiescer,
+    config: core.config,
+    now,
+    tokens: linearTokens,
+  });
+  // Connect Linear with the organisation's Linear app (design 2026-11-26-linear-app-connect D2): the approvals in flight,
+  // in memory only, their tokens exchanged and their workspace read through the pinned connection, as the client's are.
+  const linearFlows = new LinearConnectFlows({
+    transport: linearTokens,
+    client: linearClient,
+    connectedIn: (organizationId) =>
+      (
+        database.database
+          .prepare('SELECT tenant FROM linear_connections WHERE organization_id = ?')
+          .get(organizationId) as { tenant: string } | undefined
+      )?.tenant ?? null,
+    identityEmails: async (tenant) => workspaceIdentityEmails(await core.config.load(), tenant),
+    now,
+  });
   const b3Ports = createB3ControlPorts({
     database: database.database,
     paths: database.paths,
@@ -1143,6 +1376,7 @@ async function startOwnerWithLock(
     cipher,
     quiescer: writerQuiescer,
     subscriberStreams: sseStreams,
+    linearConnections,
   });
   const sourceRegistry = phaseDSourceRegistry();
   // The concrete WhatsApp visibility fence is constructed in every production owner (D Task 7).
@@ -1271,6 +1505,8 @@ async function startOwnerWithLock(
     now,
     whatsappVisibilityFence: whatsappComposition.visibilityFence,
   });
+  // Claude Stream's one switch (no Claude Stream for now, design 2026-11-19 §1): off, unless a test's seam turns it on.
+  const claudeStream: ClaudeStreamSwitch = options.agentSessions?.claudeStream ?? 'off';
   // Taking messages (design 2026-10-26, T4 and §8): a delivery's offers, written into core's take store on this same
   // state folder after the delivery commits, and the once-a-minute "nobody took it" sweep. It only ever offers.
   const takeOffers = new TakeOffers({
@@ -1282,6 +1518,18 @@ async function startOwnerWithLock(
         ? undefined
         : (options.takes?.notify ?? makeNotifier({ platform: process.platform, env: process.env })),
     now,
+    audit: core.audit,
+    // A session a delivery started names itself only once its provider reports: the relay is what can be asked (WS36).
+    // With Claude Stream off nothing is asked, and no look is made again for it (design 2026-11-19 §1).
+    ...(claudeStream === 'off'
+      ? {}
+      : {
+          relaySession: async (id: string) => {
+            const ready = await agentSessions.relay();
+            const snapshot = await ready.client.snapshot(id);
+            return snapshot === null ? null : snapshot.session;
+          },
+        }),
   });
   // The action queue's local adapter and read model: dry-run's fences, with no network path (§2's anti-goals).
   let notifyLaneAppend: () => void = () => undefined;
@@ -1295,6 +1543,8 @@ async function startOwnerWithLock(
     whatsappVisibilityFence: whatsappComposition.visibilityFence,
     onAppended: () => notifyLaneAppend(),
     offers: takeOffers,
+    // Asked at dispatch, once the lanes below are composed: a lane whose window works where no session is sent gets nothing.
+    laneRefusal: (lane) => lanes.laneRefusal(lane),
   });
   const queue = new QueueStore({
     store: database,
@@ -1304,6 +1554,8 @@ async function startOwnerWithLock(
     expiry,
     now,
     whatsappVisibilityFence: whatsappComposition.visibilityFence,
+    onClosed: (itemId) => void takeOffers.itemClosed(itemId),
+    onReopened: (itemId) => void takeOffers.itemReopened(itemId),
   });
   // Routing's lanes (routing design 2026-10-25): bindings, who the bound window is, and the wake's task store.
   const lanes = new LaneService({
@@ -1312,49 +1564,100 @@ async function startOwnerWithLock(
     now,
     ...(options.homeDirectory === undefined ? {} : { home: options.homeDirectory }),
     offers: takeOffers,
+    workspaceOf: workspaceOfAccountNow(core.config.path),
+    // The sessions' own check, asked at the call once they are composed below (review of f5fceb588).
+    folderRefusal: async (folder) => laneFolderRefusal(await agentSessions.sessionFolderProblem(folder)),
   });
   // 0.32.0 (owner feedback §3.4, §3.5): one delivery as the person reads it, reached only from the CLI and the app;
   // and each rule version with its times, its plain-words summary and its last 7 days.
-  // The Linear target's one client (0.33.0 design §3.4): the integration's read and the Linear dispatcher share it.
-  const linearClient = new LinearClient(options.linearClient);
+  // Native sessions (design 2026-11-21): composed below, once the relay waits are; the control's lane reads ask it.
+  let nativeComposition: NativeComposition | undefined;
+  // Discover workflows (discover workflows design §5; kept findings design 2026-11-23 §5): as people match, on the
+  // workspace's Analyse account, with this workspace's workflows read here; what it finds is kept, sealed.
+  const discover = new WorkflowDiscoverService({
+    config: core.config,
+    keyFor: ({ tenant, provider }) => aiKeys.provider({ tenant, account: provider }),
+    root: database.paths.root,
+    workflows: (config, workspace) => workspaceWorkflows(database.database, config, workspace),
+    findings,
+    ...(options.analyseTransport === undefined ? {} : { transport: options.analyseTransport }),
+  });
   const readers: OwnerReaders = {
+    nativeService: () => nativeComposition?.service,
+    nativeComposition: () => nativeComposition,
     deliveries: new DeliveryReader({ store: database, cipher, now }),
     rules: new RuleReader({ store: database, now, accounts: () => connectedEventAccounts(core.config) }),
     // One judge version's exact document (0.33.0), for the rule editor: configuration only, never a key.
     judges: new JudgeReader({ store: database }),
-    linear: new LinearIntegration({ secrets: eventSecrets, cipher, client: linearClient }),
+    linear: new LinearIntegration({
+      secrets: eventSecrets,
+      cipher,
+      client: linearClient,
+      connections: linearConnections,
+      config: core.config,
+    }),
+    linearConnections,
+    linearFlows,
+    // Discover people (design 2026-11-20 §3): a connection's Linear workspace's people, through the pinned client.
+    linearPeople: (args) => readLinearPeople({ client: linearClient, connections: linearConnections, args }),
+    config: core.config,
+    // AI accounts (workspaces design §12): the configuration and the slots, read here and written only by the CLI.
+    ai: {
+      list: async () => aiAccountsRead(await core.config.load(), b3Ports.secrets.providerKeys()),
+      uses: async (args) => aiAccountUses(database.database, await core.config.load(), args),
+      adoptPlan: async () =>
+        tenantAdoptPlan(database.database, await core.config.load(), b3Ports.secrets.providerKeys()),
+      adoptApply: (request) =>
+        tenantAdoptApply(
+          {
+            database: database.database,
+            immediate: (work) => database.immediate(work),
+            config: core.config,
+            connections: linearConnections,
+            slot: b3Ports.secrets,
+          },
+          request,
+        ),
+    },
     // Analyse (0.33.0 §3.3): the rule, its content-free counts, and a model on the person's own provider key, read at
     // the call and never kept.
     analyse: new RuleAnalyseService({
       store: database,
       cipher,
+      config: core.config,
       keyPresence: () => b3Ports.secrets.providerKeys(),
-      keyFor: async (provider) => {
-        const generations = await eventSecrets.readLiveGenerations({
-          owner: providerSecretOwner(provider),
-          purpose: 'provider-key',
-          cipher,
-        });
-        return generations.find((generation) => generation.lifecycle === 'current')?.material ?? null;
-      },
+      keyFor: ({ tenant, provider }) => aiKeys.provider({ tenant, account: provider }),
       ...(options.analyseTransport === undefined ? {} : { transport: options.analyseTransport }),
       now,
+    }),
+    // People match (discover people design §6): on Analyse's transport and the workspace's Analyse account — a key read
+    // at the call and never kept, or the person's own signed-in Claude or Codex in its own folder; nothing is written.
+    people: new PeopleMatchService({
+      config: core.config,
+      keyFor: ({ tenant, provider }) => aiKeys.provider({ tenant, account: provider }),
+      root: database.paths.root,
+      ...(options.analyseTransport === undefined ? {} : { transport: options.analyseTransport }),
+    }),
+    discover,
+    // Kept findings (kept findings design 2026-11-23 §6–§9): the store, Discover's write-up ask, and find.
+    findings: new DiscoverFindingsService({
+      store: findings,
+      config: core.config,
+      discover,
+      database: database.database,
+      find: findEngine,
     }),
     // Describe it (0.36.0 §11.4): on Analyse's transport and the person's own provider key, read at the call and never
     // kept; nothing it does writes a row.
     describe: new WorkflowDescribeService({
       database: database.database,
+      config: core.config,
       accounts: () => connectedEventAccounts(core.config),
       keyPresence: () => b3Ports.secrets.providerKeys(),
-      keyFor: async (provider) => {
-        const generations = await eventSecrets.readLiveGenerations({
-          owner: providerSecretOwner(provider),
-          purpose: 'provider-key',
-          cipher,
-        });
-        return generations.find((generation) => generation.lifecycle === 'current')?.material ?? null;
-      },
+      keyFor: ({ tenant, provider }) => aiKeys.provider({ tenant, account: provider }),
       ...(options.analyseTransport === undefined ? {} : { transport: options.analyseTransport }),
+      // Off: the grammar it drafts in leaves out what needs Claude Stream (design 2026-11-19 §4).
+      claudeStream: () => claudeStream,
     }),
   };
   notifyLaneAppend = () => lanes.notifyAppended();
@@ -1445,6 +1748,8 @@ async function startOwnerWithLock(
         core.paths.stateDir,
         core.paths.secretsDir,
         core.paths.dataDir,
+        // Where Agent Comms saves what it downloads (security review of discover projects §7, finding 1).
+        core.paths.downloadsDir,
         stateDir,
         ...(options.dataDir === undefined ? [] : [options.dataDir]),
       ]),
@@ -1452,12 +1757,44 @@ async function startOwnerWithLock(
     audit: core.audit,
     now,
     testProfile,
+    // The Downloads folder the person set: core saves there, so no session works in it (review of discover §7).
+    configuredDownloads: async () => (await core.config.load()).defaults.downloadsDir,
+    // Off in production: nothing of Claude Stream's relay is read, and work reaches sessions only through their lanes.
+    claudeStream,
+  });
+  // The wall's home folder, for every wall read over this database (discover projects design §7.4): where it really is,
+  // and what a project there never holds, by where each really is. Found when a project could be the home one, not before.
+  bindWallHome(database.database, async () => {
+    const unheld = await agentSessions.unheldFolders();
+    const reals = await Promise.all(
+      unheld.map((folder) => realOfWhereItWouldBe(folder, (path) => realpath(path).catch(() => null))),
+    );
+    return { real: await agentSessions.homeReal(), unheld: [...new Set([...unheld, ...reals])] };
   });
   const sessionQueue = new SessionQueue({ store: database, now });
   let tickAfterRelease: () => void = () => undefined;
   // A workflow's waits on the relay (0.36 §6.5): ended by the follower's records and snapshots, each waking its run.
   let wakeWorkflow: (runId: string) => void = () => undefined;
   const relayWaits = new RelayWaits({ store: database, wake: (runId) => wakeWorkflow(runId) });
+  // Native sessions (design 2026-11-21): Agent Comms runs the person's own Claude Code, headless, for a started session's
+  // turns. A turn's end marks the run's waits over through the same relay waits.
+  const native = composeNativeSessions({
+    store: database,
+    cipher,
+    git,
+    sessions: agentSessions,
+    configPath: core.config.path,
+    dataDir: options.dataDir ?? core.paths.dataDir,
+    stateDir,
+    home: homeDirectory(),
+    over: (kind, key) => relayWaits.over(kind, key),
+    // Core's take store: who took a thread, for a Find in this conversation; and a handed-over session's hand-off (WS36).
+    takes: core.takes,
+    handOff: (input) => takeOffers.handOffToStartedSession(input),
+    programs: options.agentSessions?.programs,
+    now,
+  });
+  nativeComposition = native;
   const sessionFollower = new SessionQueueFollower({
     queue: sessionQueue,
     sessions: agentSessions,
@@ -1470,14 +1807,8 @@ async function startOwnerWithLock(
   const generate =
     options.agentSessions?.generate ??
     contextGenerator({
-      key: async (provider) => {
-        const generations = await eventSecrets.readLiveGenerations({
-          owner: providerSecretOwner(provider),
-          purpose: 'provider-key',
-          cipher,
-        });
-        return generations.find((generation) => generation.lifecycle === 'current')?.material ?? null;
-      },
+      key: async ({ accountId, provider }) =>
+        aiKeys.provider({ tenant: await workspaceOf(core.config, { accountId }), account: provider }),
     });
   const sessionDispatcher = new SessionDispatcher({
     store: database,
@@ -1492,6 +1823,8 @@ async function startOwnerWithLock(
     whatsappVisibilityFence: whatsappComposition.visibilityFence,
     onAppended: () => notifyLaneAppend(),
     offers: takeOffers,
+    // Native sessions serve a flow's started session while Claude Stream is off: always, outside a test's seam.
+    ...(claudeStream === 'off' ? { native: native.dispatcher } : {}),
   });
   // The Linear target's delivery (0.33.0 design §3.4): the webhook's fences, through the one Linear client.
   const linear = new LinearDispatcher({
@@ -1501,6 +1834,7 @@ async function startOwnerWithLock(
     config: core.config,
     secrets: eventSecrets,
     client: linearClient,
+    tokens: linearTokens,
     whatsappVisibilityFence: whatsappComposition.visibilityFence,
     hasConcreteWhatsAppVisibilityFence: true,
     now,
@@ -1618,26 +1952,16 @@ async function startOwnerWithLock(
     },
   });
   // Workflows (0.36): the one engine, its executors and every track's composition (plan B2), under this owner's lease.
-  // A workflow step's judge reads its hosted key at the request boundary, as the gate's does (plan B3).
-  const flowJudgeKeyFor = async ({
-    judgeId,
-    judgeVersion,
-  }: {
-    readonly judgeId: string;
-    readonly judgeVersion: number;
-  }) => {
-    const row = database.database
-      .prepare('SELECT digest FROM judge_versions WHERE judge_id = ? AND version = ? AND revoked_at IS NULL')
-      .get(judgeId, judgeVersion) as { digest: string } | undefined;
-    if (row === undefined) return null;
-    const generations = await eventSecrets.readLiveGenerations({
-      owner: { kind: 'judge', id: judgeId, version: judgeVersion, digest: row.digest },
-      purpose: 'judge-key',
-      cipher,
+  // A flow's judge step asks its judge on the workflow's budget: the engine's runs, and a test case's real judges.
+  const flowJudgeFor = (attempt: JudgedAttempt) =>
+    flowJudge({
+      store: database,
+      attempt,
+      judgeAccount: (check) => assertJudgeAccount(core.config, check),
+      hostedApiKeyFor: judgeKey,
+      now,
+      ...(options.workflows?.judgeTransport === undefined ? {} : { transport: options.workflows.judgeTransport }),
     });
-    const current = generations.find((generation) => generation.lifecycle === 'current');
-    return current === undefined ? null : { generation: current.generation, material: current.material };
-  };
   const workflows = composeWorkflows(
     {
       store: database,
@@ -1657,20 +1981,21 @@ async function startOwnerWithLock(
       // A test's stand-ins take their kinds' place; its parts' sinks and checks join the owner's own.
       standIns: (options.workflows?.parts ?? []).flatMap((part) => part.executors),
       relay: () => agentSessions.relay(),
+      claudeStream: () => agentSessions.claudeStream,
       onRelayWait: () => sessionFollower.notify(),
-      judgeFor: (attempt) =>
-        flowJudge({
-          store: database,
-          attempt,
-          hostedApiKeyFor: flowJudgeKeyFor,
-          now,
-          ...(options.workflows?.judgeTransport === undefined ? {} : { transport: options.workflows.judgeTransport }),
-        }),
+      judgeFor: flowJudgeFor,
+      ...(claudeStream === 'off' ? { nativeWait: native.wait } : {}),
     },
     [
       // Track C: route, find and start a session, a worktree, and the route candidates' activation check.
       // Core's take store, as the offers use it: who took a conversation, for a find in this conversation (W36).
-      composeProjects({ store: database, sessions: agentSessions, takes: core.takes, git }),
+      composeProjects({
+        store: database,
+        sessions: agentSessions,
+        takes: core.takes,
+        git,
+        ...(claudeStream === 'off' ? { native } : {}),
+      }),
       // Track D: the Raise step, the sink every transition's ticked events go through — a Raise step's declared
       // fields opened from the run's record — and the chains each raised event asks for (W34).
       composeOwnerWorkflowEvents({ store: database, cipher }),
@@ -1678,13 +2003,31 @@ async function startOwnerWithLock(
     ],
   );
   wakeWorkflow = (runId) => workflows.wake(runId);
+  // Turns recorded running when this service last stopped are stopped first (SERVICE_RESTARTED), then the pump starts.
+  void native.begin();
   const activations = new ActivationRuntime({
     store: database,
     approvals: core.approvals,
     config: core.config,
     gmailSourceFor,
     assertSessionTargets: (rule) => agentSessions.assertActivation(rule),
+    // Claude Stream off: what only it can do is refused when a version is approved or turned on (design 2026-11-19 §4).
+    // Native sessions lift it for Start, Find, Wait, a flow's session target and, outside a flow, a session target that
+    // starts its own sessions in its folder's project (design 2026-11-21 §5.1, §11).
+    ...(claudeStream === 'off'
+      ? {
+          // Asked at approval and at turn-on, never of a derived tightening, which only narrows what was approved: the
+          // native sessions' own refusals (§7.10) and their instruction files' record (§7.5) come with it.
+          assertNoClaudeStream: async (rule: CanonicalFullRuleDocument) => {
+            assertNeedsNoClaudeStream(rule, { native: true });
+            await native.approvalCheck(rule, database.database);
+          },
+          // The instruction files a session would read: kept with the activation, recorded once approved (H2).
+          ruleAttachment: native.instructions,
+        }
+      : {}),
     assertLinearTargets: (rule) => readers.linear?.assertActivation(rule) ?? Promise.resolve('none'),
+    assertLocalJudges: (rule) => assertLocalJudgesStayHere(rule),
     flowActivationChecks: workflows.activationChecks,
     sourceStageExpiry,
     sourceBaselineFor: async ({ source, accountId, scopeId }) => {
@@ -1808,19 +2151,7 @@ async function startOwnerWithLock(
     config: core.config,
     taint: core.taint,
     gmailSourceFor,
-    hostedJudgeKeyFor: async ({ judgeId, judgeVersion }) => {
-      const row = database.database
-        .prepare('SELECT digest FROM judge_versions WHERE judge_id = ? AND version = ? AND revoked_at IS NULL')
-        .get(judgeId, judgeVersion) as { digest: string } | undefined;
-      if (row === undefined) return null;
-      const generations = await eventSecrets.readLiveGenerations({
-        owner: { kind: 'judge', id: judgeId, version: judgeVersion, digest: row.digest },
-        purpose: 'judge-key',
-        cipher,
-      });
-      const current = generations.find((generation) => generation.lifecycle === 'current');
-      return current === undefined ? null : { generation: current.generation, material: current.material };
-    },
+    hostedJudgeKeyFor: judgeKey,
     sourceWorkFor: async (scope) => {
       await runSourceOwnerWork(
         {
@@ -1836,19 +2167,7 @@ async function startOwnerWithLock(
           whatsappEventOperations,
           whatsappVisibilityFence: whatsappComposition.visibilityFence,
           now,
-          hostedJudgeKeyFor: async ({ judgeId, judgeVersion }) => {
-            const row = database.database
-              .prepare('SELECT digest FROM judge_versions WHERE judge_id = ? AND version = ? AND revoked_at IS NULL')
-              .get(judgeId, judgeVersion) as { digest: string } | undefined;
-            if (row === undefined) return null;
-            const generations = await eventSecrets.readLiveGenerations({
-              owner: { kind: 'judge', id: judgeId, version: judgeVersion, digest: row.digest },
-              purpose: 'judge-key',
-              cipher,
-            });
-            const current = generations.find((generation) => generation.lifecycle === 'current');
-            return current === undefined ? null : { generation: current.generation, material: current.material };
-          },
+          hostedJudgeKeyFor: judgeKey,
         },
         scope,
       );
@@ -1897,6 +2216,20 @@ async function startOwnerWithLock(
       activations,
       cipher,
       audit: core.audit,
+      testProfile,
+      // A version that starts native sessions shows §8's lines before Approve (review M3).
+      ...(claudeStream === 'off'
+        ? {
+            nativeSessionsPreview: (document: ActivationDocumentV1, effect: unknown) =>
+              nativeSessionsPreviewFor({
+                document,
+                kept: effect,
+                limits: native.sessions.settings().limits,
+                home: homeDirectory(),
+                project: (projectId) => readProject(database.database, projectId),
+              }),
+          }
+        : {}),
       retainedRuleTest: createRetainedRuleTestControl({
         store: database,
         projections: new EventProjectionStore({ store: database, cipher }),
@@ -1912,19 +2245,8 @@ async function startOwnerWithLock(
         taint: {
           record: (input) => recordEventTaint(core.taint, { ownAddresses: [], internalDomains: [] }, input),
         },
-        hostedApiKeyFor: async ({ judgeId, judgeVersion }) => {
-          const row = database.database
-            .prepare('SELECT digest FROM judge_versions WHERE judge_id = ? AND version = ? AND revoked_at IS NULL')
-            .get(judgeId, judgeVersion) as { digest: string } | undefined;
-          if (row === undefined) return null;
-          const generations = await eventSecrets.readLiveGenerations({
-            owner: { kind: 'judge', id: judgeId, version: judgeVersion, digest: row.digest },
-            purpose: 'judge-key',
-            cipher,
-          });
-          const current = generations.find((generation) => generation.lifecycle === 'current');
-          return current === undefined ? null : { generation: current.generation, material: current.material };
-        },
+        judgeAccount: (check) => assertJudgeAccount(core.config, check),
+        hostedApiKeyFor: judgeKey,
       }),
       holdResolver: new HoldResolver({
         store: database,
@@ -1981,19 +2303,37 @@ async function startOwnerWithLock(
   const instance = newInstanceRecord(controlEndpoint(paths), token);
   let control: RunningControlServer | undefined;
   let stopped = false;
+  let stopFor: 'restore' | undefined;
   let settleStopped: () => void = () => undefined;
   const stoppedPromise = new Promise<void>((resolve) => {
     settleStopped = resolve;
   });
 
+  let held: { readonly reason: string; readonly fix: string } | null = null;
   const owner: StartedOwner = {
     paths,
     instance,
-    status: () => ({
-      owner: 'running',
-      ...lifecycle.status(),
-      activationIntents: replacementIntentSummary(database.database),
-    }),
+    status: () => {
+      if (held === null) {
+        return {
+          owner: 'running',
+          ...lifecycle.status(),
+          activationIntents: replacementIntentSummary(database.database),
+        };
+      }
+      // Held over a database it could not switch off: read only what still reads, and say why.
+      let switch_: EventLifecycleStatus = {
+        enabled: false,
+        paused: false,
+        switchGeneration: 0,
+      } as EventLifecycleStatus;
+      try {
+        switch_ = lifecycle.status();
+      } catch {
+        // The database itself is what failed: the reason says so.
+      }
+      return { owner: 'running', ...switch_, enabled: false, activationIntents: [], held };
+    },
     stopped: stoppedPromise,
     tick: async () => {
       await withEventWriterLease(writerQuiescer, () => scheduler.tick({ awaitWorkflows: true }));
@@ -2004,11 +2344,16 @@ async function startOwnerWithLock(
     },
     registerSseListener: (input) => sseStreams.register(input),
     sweepTakes: () => takeOffers.sweep(),
-    async stop(): Promise<void> {
+    stoppedFor: () => stopFor,
+    async stop(options): Promise<void> {
       if (stopped) return;
       stopped = true;
+      stopFor = options?.for;
       // A lane's watches and long-polls end with the service (routing §3.4), and so does the busy queue's follow.
       lanes.close();
+      nativeComposition?.close();
+      // A Linear approval in flight ends with the service: its listener closes and its tokens go.
+      await linearFlows.close();
       try {
         await sessionFollower.stop();
         await scheduler.stop();
@@ -2028,6 +2373,8 @@ async function startOwnerWithLock(
         unregisterLayaPurge();
         // A sweep in flight finishes while the database is still open; this never throws.
         await takeOffers.stop();
+        // So does a look for retired master keys no backup needs, and none starts after.
+        await retiredMasters.stop();
         // So does a look at the worktree rows of purged runs, and none starts after.
         await worktreeRecords.stop();
         // The last work's outcomes are recorded while the database is still open; this never throws.
@@ -2044,10 +2391,257 @@ async function startOwnerWithLock(
 
   started.owner = true;
   try {
-    await withEventWriterLease(writerQuiescer, () => expiry.sweepAll());
+    // A restore put this database back (core's `backup restore`, design 2026-11-20-backups-before-updates §4): nothing
+    // it held runs until the person approves it again, and the person's own settings in it keep their live values. So
+    // the owner starts as `disable-all` leaves it, with every workflow, judge kind and subscriber off and those settings
+    // written back, before any sweep, recovery or tick. One it could not switch off stops the start, and the note stays.
+    const notes = await restoreNotes(paths.root, DISABLE_ON_START_FILE);
+    if (notes.length > 0) {
+      const log = (line: string) => process.stdout.write(`${new Date(now()).toISOString()} ${line}\n`);
+      // Whatever is there by that name counts — fail closed. Taken to a handled name before anything is acted on, and
+      // recorded in this database once acted on: a note that cannot be taken, or removed, is acted on once, not at
+      // every start.
+      const pending = notes.filter((note) => !actedOn(database, note));
+      const at = new Map(notes.map((note) => [note, note.path] as const));
+      for (const note of pending) {
+        if (note.path !== join(paths.root, DISABLE_ON_START_FILE)) continue;
+        const taken = await takeNote(note, paths.root);
+        if (taken === null) {
+          log(
+            `Agent Comms could not take ${note.path} to a handled name; it is recorded as acted on in the event database, and acted on only once.`,
+          );
+        } else at.set(note, taken);
+      }
+      if (pending.length > 0) {
+        const source = pending.find((note) => note.kept !== null) ?? pending[0];
+        // Only a note its restore wrote is trusted for what it carries (§4): one that is not — forged, or left from
+        // elsewhere — is still acted on to switch everything off, which can only make less run, and its contents are
+        // ignored: the restored rows stay, and a new master key is started, its counts not known.
+        const bound = source !== undefined && (await noteBound(source, options.dataDir ?? core.paths.dataDir));
+        const kept = bound ? (source?.kept ?? null) : null;
+        const say = async (
+          operation: string,
+          outcome: 'ok' | 'failed',
+          reason: string,
+          ids: Record<string, string>,
+        ) => {
+          log(reason);
+          await core.audit
+            .append({
+              inboxId: '',
+              operation,
+              outcome,
+              surface: 'daemon',
+              origin: 'daemon',
+              reason: reason.slice(0, 500),
+              ids,
+            })
+            .catch(() => undefined);
+        };
+        if (!bound) {
+          await say(
+            'events.restore-note-unbound',
+            'failed',
+            `Agent Comms found a restore's note that no recorded restore wrote (${source?.path ?? 'unknown'}): it switches everything off all the same, and trusts nothing it carries.`,
+            {},
+          );
+        }
+        const { off, written, counted, usage, floors, cleared, revoked } = await withEventWriterLease(
+          writerQuiescer,
+          async () => {
+            // First, before anything can seal a record or prepare an approval: the person's own settings back, every
+            // counter and every usage at the higher of its live and restored value, and the version floors. None of it
+            // may stop the start: each that fails is rolled back, said, and leaves the restored rows as they are.
+            const back = writeBackKeptLive(database, kept);
+            // No trusted live values: what lets something reach further comes back empty, never as the backup had it.
+            let cleared: boolean | { failed: string } = false;
+            if (back.outcome !== 'live') {
+              try {
+                clearUntrustedSettings(database);
+                cleared = true;
+              } catch (error) {
+                cleared = { failed: errorText(error) };
+              }
+            }
+            let raised: { raised: number; added: number } | { rotated: string; why?: string } | { failed: string };
+            try {
+              raised =
+                kept?.counters === undefined
+                  ? { rotated: (await eventSecrets.rotateMaster()).keyId }
+                  : raiseCounters(database, kept.counters);
+            } catch (error) {
+              try {
+                raised = { rotated: (await eventSecrets.rotateMaster()).keyId, why: errorText(error) };
+              } catch (again) {
+                raised = { failed: `${errorText(error)}; and no new master key: ${errorText(again)}` };
+              }
+            }
+            let merged: { rows: number; parents: number; passed: number } | { failed: string } | null = null;
+            try {
+              merged = kept === null ? null : mergeUsage(database, kept, now());
+            } catch (error) {
+              merged = { failed: errorText(error) };
+            }
+            let set: number | { failed: string } | null = null;
+            try {
+              set = kept === null ? null : insertVersionPlaceholders(database, kept, now());
+            } catch (error) {
+              set = { failed: errorText(error) };
+            }
+            // No revocation or removal made since the backup is undone (§4, eighth round): each live one merged in,
+            // before the switch-off and before anything runs.
+            let revoked: number | { failed: string } | null = null;
+            try {
+              revoked = kept === null ? null : mergeRevocations(database, kept, now());
+            } catch (error) {
+              revoked = { failed: errorText(error) };
+            }
+            // The switch-off through each part's own path; failing that, in plain SQL; failing that too, the start goes on
+            // held — the control socket answering, nothing else running — and the note is acted on at the next start.
+            let switched: RestoredSwitchOff | { plain: string } | { held: string };
+            try {
+              switched = await (options.restoredSwitchOff ?? switchOffRestoredDatabase)({
+                database,
+                lifecycle,
+                activations,
+                now,
+              });
+            } catch (error) {
+              try {
+                (options.plainSwitchOff ?? plainSwitchOff)(database, now());
+                switched = { plain: errorText(error) };
+              } catch (again) {
+                switched = { held: `${errorText(error)}; in plain SQL too: ${errorText(again)}` };
+              }
+            }
+            if (!('held' in switched)) {
+              try {
+                recordActedOn(database, pending);
+              } catch {
+                // Not recorded: the next start acts on it again, which only switches off again.
+              }
+            }
+            // An owner has started on this database: no undo of the restore that put it back is exact any more.
+            clearRestoredMarker(database);
+            return { off: switched, written: back, counted: raised, usage: merged, floors: set, cleared, revoked };
+          },
+        );
+        if ('held' in off) {
+          held = {
+            reason: `a restored event database could not be switched off (${off.held})`,
+            fix: 'Undo the restore with the command agentcomms backup restore before-restore, or repair the event database, then start the event service again; until then nothing in it runs.',
+          };
+        }
+        if ('held' in off) {
+          await say(
+            'events.restored-switched-off',
+            'failed',
+            `Agent Comms could not switch a restored event database off, through each part's own path or in plain SQL (${off.held}): the event service started held — its control socket answers, nothing else runs. ${held?.fix ?? ''}`,
+            { held: 'yes' },
+          );
+        } else if ('plain' in off) {
+          await say(
+            'events.restored-switched-off',
+            'failed',
+            `Agent Comms could not switch a restored event database off through each part's own path (${off.plain}), so it did so in plain SQL: collection off, every workflow's and judge kind's pointer gone, every judge kind's disable generation raised, every subscriber inert, every lane binding ended, every run, queued delivery and waiting approval cancelled; each needs its approval to come on again.`,
+            { plain: 'yes' },
+          );
+        } else {
+          await say(
+            'events.restored-switched-off',
+            'ok',
+            `Agent Comms switched the event service off after a restore: collection off, ${off.workflows} workflow(s), ${off.judgeKinds} judge kind(s) and ${off.subscribers} subscriber(s) switched off; each needs its approval to come on again.`,
+            {
+              workflows: String(off.workflows),
+              judgeKinds: String(off.judgeKinds),
+              subscribers: String(off.subscribers),
+            },
+          );
+        }
+        await say(
+          'events.restored-kept-live',
+          written.outcome === 'failed' ? 'failed' : 'ok',
+          written.outcome === 'live'
+            ? `Agent Comms wrote your own settings in the event database back as they were before the restore (${written.rows} row(s)): the relay and allowed folders, the judge budget, projects, Linear connections, keys, test cases and local models.`
+            : `Agent Comms had no trusted live values for your own settings in the event database after a restore — ${written.outcome === 'backup' ? (bound ? (source?.keptWhy ?? 'none were known') : 'the note was not its restore’s') : `they could not be written back (${written.reason ?? 'unknown'})`}: ${cleared === true ? 'the relay and the folders a session may work in are empty and there is no judge budget' : `the relay, the folders and the judge budget could not be cleared (${typeof cleared === 'object' ? cleared.failed : 'unknown'})`}; keys, projects, test cases and local models are the backup's; everything is switched off. Set each again as you want it.`,
+          {
+            rows: String(written.rows),
+            outcome: written.outcome,
+            ...(written.outcome === 'live' ? {} : { cleared: cleared === true ? 'yes' : 'no' }),
+          },
+        );
+        await say(
+          'events.restored-counters-kept',
+          'failed' in counted ? 'failed' : 'ok',
+          'rotated' in counted
+            ? `Agent Comms started a new event master key after a restore: ${'why' in counted && counted.why !== undefined ? `the live use counts could not be raised (${counted.why})` : 'the live use counts were not known'}, so nothing is sealed again under a key whose count may have gone back.`
+            : 'failed' in counted
+              ? `Agent Comms could neither raise the event database's use counts after a restore nor start a new master key: ${counted.failed}.`
+              : `Agent Comms kept every use count and generation in the event database at its live value or higher after a restore: ${counted.raised} raised, ${counted.added} written back.`,
+          'rotated' in counted
+            ? { rotated: 'yes' }
+            : 'failed' in counted
+              ? {}
+              : { raised: String(counted.raised), added: String(counted.added) },
+        );
+        await say(
+          'events.restored-versions-kept',
+          (usage !== null && 'failed' in usage) || (floors !== null && typeof floors === 'object') ? 'failed' : 'ok',
+          usage === null
+            ? 'Agent Comms kept the restored usage and version numbers as they are after a restore: no live ones were known.'
+            : `Agent Comms kept usage and version numbers from going backwards after a restore: ${'failed' in usage ? `usage could not be merged (${usage.failed}), so the restored usage stays` : `${usage.rows} live usage row(s) merged, ${usage.parents} version(s) they name kept as history${usage.passed > 0 ? `, ${usage.passed} passed over because what they name is not in the restored database` : ''}`}; ${floors === null ? 'no placeholder version' : typeof floors === 'object' ? `the placeholder versions could not be made (${floors.failed})` : `${floors} placeholder version(s) made, so each next version is above the live highest`}.`,
+          usage === null || 'failed' in usage
+            ? {}
+            : {
+                rows: String(usage.rows),
+                parents: String(usage.parents),
+                passed: String(usage.passed),
+                placeholders: typeof floors === 'number' ? String(floors) : '0',
+              },
+        );
+        await say(
+          'events.restored-revocations-kept',
+          revoked !== null && typeof revoked === 'object' ? 'failed' : 'ok',
+          revoked === null
+            ? 'Agent Comms merged no revocation after a restore: no live ones were known.'
+            : typeof revoked === 'object'
+              ? `Agent Comms could not merge the live revocations and removals after a restore (${revoked.failed}): everything is still switched off.`
+              : `Agent Comms kept every revocation and removal made before the restore: ${revoked} merged into the restored database, so nothing removed or revoked comes back.`,
+          revoked === null || typeof revoked === 'object' ? {} : { merged: String(revoked) },
+        );
+      }
+      // Each removed as itself — a folder with what is in it, a link as a link, never what it points to. A removal that
+      // fails is said, and never stops the start: acted on, the note does nothing more. Held, it stays for the next.
+      for (const note of held === null ? notes : []) {
+        const path = at.get(note) ?? note.path;
+        try {
+          await rm(path, { recursive: note.kind === 'folder', force: true });
+        } catch (error) {
+          log(
+            `Agent Comms could not remove ${path} (${error instanceof Error ? error.message : String(error)}); it was acted on once, and is not acted on again.`,
+          );
+        }
+        if (note.kind !== 'file') log(`${note.path} was not a file; it was taken for the restore's note and removed.`);
+      }
+    }
+    // Any owner that starts clears a restore's mark, note or none (§4, seventh round): from here on, an undo of that
+    // restore is a restore like any other, never the exact one.
+    clearRestoredMarker(database);
+    // Kept findings (design 2026-11-23 §4, §6): a finding the person said Not useful to more than 30 seconds ago goes
+    // for good, and the Not useful list from before kept findings is deleted, best effort; nothing reads it any more.
+    if (held === null) {
+      findings.purge();
+      await retireDiscoverDismissed(database.paths.root);
+    }
+    // Held, nothing runs but the control socket: no sweep, recovery, tick, source or listener.
+    if (held === null) await withEventWriterLease(writerQuiescer, () => expiry.sweepAll());
+    // A retired master key kept for a backup that has gone since — pruned, or removed by Delete everything — goes now,
+    // before any tick; never stopping the start.
+    if (held === null) await retiredMasters.sweep();
     // Task 7 is the first production ledger caller, after the E-owned B3 gate.  A fresh all-disabled installation
     // stays inert: there can be no legitimate outstanding judge work before any kind becomes active.
     const hasActiveJudgeKind =
+      held === null &&
       (
         database.database.prepare("SELECT COUNT(*) AS count FROM active_versions WHERE kind = 'judge-kind'").get() as {
           count: number;
@@ -2056,23 +2650,63 @@ async function startOwnerWithLock(
     if (hasActiveJudgeKind) database.immediate(() => recoverJudgeWork({ database: database.database, now: now() }));
     // D11's update rule runs before any Laya work: an enabled entry this release no longer ships is disabled through
     // E's own kind-disable tightening, with its closed audit reason, and waits for a new approval.
-    await withEventWriterLease(writerQuiescer, () =>
-      layaArtifacts.reconcileRelease(() =>
-        new JudgeKinds({ store: database, now, activations }).disable(JUDGE_KIND_LAYA),
-      ),
-    );
-    // Expired delivery leases are recovered by the scheduler's ticks, which claim nothing while paused or disabled.
-    await withEventWriterLease(writerQuiescer, () => recoverActivations(activations));
-    // An approved install a restart interrupted resumes; it never waits for the control server.
-    void layaArtifacts.resume().catch(() => undefined);
-    // The offers a restart left waiting for their window's wake are known again before anything can wake one (T4).
-    await takeOffers.reconcile().catch(() => 0);
+    if (held === null) {
+      await withEventWriterLease(writerQuiescer, () =>
+        layaArtifacts.reconcileRelease(() =>
+          new JudgeKinds({ store: database, now, activations }).disable(JUDGE_KIND_LAYA),
+        ),
+      );
+      // Expired delivery leases are recovered by the scheduler's ticks, which claim nothing while paused or disabled.
+      await withEventWriterLease(writerQuiescer, () => recoverActivations(activations));
+      // An approved install a restart interrupted resumes; it never waits for the control server.
+      void layaArtifacts.resume().catch(() => undefined);
+      // The offers a restart left waiting for their window's wake are known again before anything can wake one (T4).
+      await takeOffers.reconcile().catch(() => 0);
+    }
     await writeToken(paths, token);
+    // A workflow's test cases (0.37.0 round 3 §2): the store they are kept in, on the owner's clock, and a case's real
+    // judges: the flow's own judge call, one attempt each, on the switch generation of the moment it asks.
+    const caseDeps: CaseControlDeps = {
+      store: database,
+      now,
+      // A case copied from a real message is kept sealed, as every other kept sender content is (§2.2).
+      cipher,
+      workspaceOf: workspaceOfAccount(core.config),
+      // Real examples (§3.1): the record's projections, opened for the person only while their account is connected.
+      projections: new EventProjectionStore({ store: database, cipher }),
+      accountLive: ({ source, accountId }) => assertLiveEventAccount(core.config, { source, accountId }),
+      accountName: async (accountId) =>
+        (await connectedEventAccounts(core.config)).find((entry) => entry.accountId === accountId)?.account ?? null,
+      judge: ({ run, stepId, source }) =>
+        flowJudgeFor({
+          run,
+          stepId,
+          attemptId: `workflow-case-${randomUUID()}`,
+          switchGeneration:
+            (
+              database.database.prepare('SELECT switch_generation FROM event_settings WHERE singleton = 1').get() as
+                | { switch_generation: number }
+                | undefined
+            )?.switch_generation ?? 0,
+          source,
+        }),
+    };
     control = await (options.startControlServer ?? startControlServer)({
       endpoint: instance.endpoint,
       token,
-      handle: async (request) =>
-        handleControl(
+      handle: async (request) => {
+        // Held: the socket answers its status and a stop, and refuses the rest, saying why and what to do.
+        if (
+          held !== null &&
+          request.operation !== OWNER_CONTROL_WIRES.status &&
+          request.operation !== OWNER_CONTROL_WIRES.stop
+        ) {
+          throw new CommsError('CONFIG', `the event service is held: ${held.reason}`, {
+            hint: held.fix,
+            details: { reason: 'SERVICE_HELD' },
+          });
+        }
+        return handleControl(
           owner,
           lifecycle,
           database,
@@ -2092,7 +2726,10 @@ async function startOwnerWithLock(
           { service: agentSessions, queue: sessionQueue },
           workflows,
           git,
-        ),
+          caseDeps,
+          now,
+        );
+      },
       verifyEndpoint: () => verifyPrivateSocketDirectory(paths),
     });
     if (options.startControlServer === undefined) {
@@ -2100,11 +2737,13 @@ async function startOwnerWithLock(
       await verifyControlSocket(instance.endpoint);
     }
     await writeInstance(paths, instance);
+    if (held !== null) return owner;
     // The live listeners start before the first tick, so an approved subscriber can connect at once.
     await listeners.start();
     scheduler.start();
     deliveryActivity.start(options.tickMs ?? DELIVERY_ACTIVITY_INTERVAL_MS);
     takeOffers.start(options.takes?.sweepMs ?? TAKE_SWEEP_INTERVAL_MS);
+    retiredMasters.start(options.retiredMasterSweepMs ?? RETIRED_MASTER_SWEEP_INTERVAL_MS);
     // An item let go from the busy queue is passed on at once, not at the next tick; items a restart left waiting are
     // followed again. A tick of the owner's own: it waits for no workflow pass (0.37.0 §1).
     tickAfterRelease = () => {
@@ -2125,9 +2764,9 @@ export async function runEventOwner(options: EventOwnerOptions = {}): Promise<vo
   const owner = await startEventOwner({ ...options, stateDir });
   // A stop by request — the control socket's `stop`, as `agent-events stop`, the events_stop tool and the desktop app's
   // switch send it — unless a signal stopped it: a logout, a shutdown or a kill is not the person's decision.
-  let reason: LastStopReason = 'request';
+  let bySignal = false;
   const stop = () => {
-    reason = 'signal';
+    bySignal = true;
     void owner.stop();
   };
   signals.once('SIGINT', stop);
@@ -2139,17 +2778,36 @@ export async function runEventOwner(options: EventOwnerOptions = {}): Promise<vo
     signals.off('SIGTERM', stop);
     await owner.stop();
   }
-  // Reached only after a clean stop: a start that throws never gets here, and neither does a stop that does.
+  // Reached only after a clean stop: a start that throws never gets here, and neither does a stop that does. A stop
+  // by request that said it was for a restore says so.
+  const reason: LastStopReason = bySignal ? 'signal' : (owner.stoppedFor?.() ?? 'request');
   await writeLastStop(eventPaths(stateDir), reason);
 }
 
 const LAST_STOP_FILE = 'last-stop.json';
 
-/** Why the owner stopped: a stop request through its control socket, or a signal. */
-export type LastStopReason = 'request' | 'signal';
+/**
+ * `<state>/events/disable-on-start.json`, written by core's `backup restore` before it puts this database back, carrying
+ * the person's own settings as they were live (`EVENTS_KEPT_LIVE`): the owner, as it starts, takes it to a handled name,
+ * switches collection, every workflow, judge kind and subscriber off, writes those settings back, records the note as
+ * acted on in the database, and removes it — so one it cannot remove is acted on once.
+ */
+export const DISABLE_ON_START_FILE = 'disable-on-start.json';
+
+/** An error's message, for a log line. */
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 /**
- * The clean-stop marker (desktop 0.27.0, P2): `{"version":1,"pid":…,"at":"<ISO 8601>","reason":"request"|"signal"}`
+ * Why the owner stopped: a stop request through its control socket, a signal, or a stop request core's `backup restore`
+ * made (design 2026-11-20-backups-before-updates §4): the desktop app keeps its switch on for that one, and starts the
+ * service again once the restore is done.
+ */
+export type LastStopReason = 'request' | 'signal' | 'restore';
+
+/**
+ * The clean-stop marker (desktop 0.27.0, P2): `{"version":1,"pid":…,"at":"<ISO 8601>","reason":"request"|"signal"|"restore"}`
  * beside the database. A supervisor that no longer has this process as its child reads it to tell a stop from a crash:
  * a marker for the service's PID, newer than its start, with reason `request`, means the person stopped it; reason
  * `signal` — a logout, a shutdown, a kill — is not their decision, and the desktop app restarts it as after a crash.
@@ -2172,14 +2830,52 @@ async function writeLastStop(paths: EventPaths, reason: LastStopReason): Promise
 
 /** The person's reads that need the owner's clock or cipher (0.32.0), and Analyse (0.33.0). */
 interface OwnerReaders {
+  /** A started session's own lane and its turns (design 2026-11-21 §4), once composed. */
+  readonly nativeService?: (() => NativeSessionService | undefined) | undefined;
+  readonly nativeComposition?: (() => NativeComposition | undefined) | undefined;
+  /** The configuration, read for the workspaces there are: this service never writes it. */
+  readonly config: Pick<ConfigStore, 'load'>;
   readonly deliveries: DeliveryReader;
   readonly rules: RuleReader;
   readonly judges: JudgeReader;
   readonly analyse: RuleAnalyseService;
+  /** People match (discover people design §6): which found rows are probably one person, on the Analyse account. */
+  readonly people: PeopleMatchService;
+  /** Discover workflows (discover workflows design §5; kept findings design §5): what repeats in one group, kept. */
+  readonly discover: WorkflowDiscoverService;
+  /** Kept findings (design 2026-11-23 §6–§9): listed, opened, written up, removed, restored, made, and found. */
+  readonly findings: DiscoverFindingsService;
   /** Describe it (0.36.0 §11.4): the names a draft may use, a key's draft, and every draft read and checked. */
   readonly describe: WorkflowDescribeService;
+  /** AI accounts (workspaces design §12): where each may be used, and what would stop. */
+  readonly ai: {
+    list(): Promise<AiAccountsListedV1>;
+    uses(args: Readonly<Record<string, unknown>>): Promise<AiAccountUsesResultV1>;
+    adoptPlan(): Promise<TenantAdoptPlanV1>;
+    adoptApply(request: {
+      readonly dryRun: boolean;
+      readonly tenant?: string | undefined;
+      readonly enabling?: readonly { readonly id: string; readonly in: readonly string[] }[] | undefined;
+    }): Promise<TenantAdoptApplyResultV1>;
+  };
   /** Settings → Integrations → Linear (0.33.0): the workspace, teams and labels the person's Linear key can see. */
   readonly linear?: LinearIntegration | undefined;
+  /** A workspace's Linear connections (workspaces design WS25, §12). */
+  readonly linearConnections: LinearConnections;
+  /** The Linear app's approvals in flight (design 2026-11-26-linear-app-connect D2): memory only. */
+  readonly linearFlows?: LinearConnectFlows | undefined;
+  /** Discover people (design 2026-11-20 §3): one batch of a connection's Linear people, asked with its own key. */
+  readonly linearPeople: (args: Readonly<Record<string, unknown>>) => Promise<LinearPeopleResult>;
+}
+
+/** The started sessions' lane, or a refusal when this owner has none (design 2026-11-21 §4). */
+function nativeLane(readers: OwnerReaders | undefined): NativeSessionService {
+  const service = readers?.nativeService?.();
+  if (service === undefined)
+    throw new CommsError('APPROVAL_VOID', 'this event service runs no started sessions', {
+      details: { reason: 'SESSION_TOKEN_REFUSED' },
+    });
+  return service;
 }
 
 async function handleControl(
@@ -2202,7 +2898,13 @@ async function handleControl(
   sessions?: { readonly service: AgentSessionService; readonly queue: SessionQueue },
   workflows?: Pick<WorkflowEngine, 'cancel'>,
   git?: GitRunner,
+  /** A workflow's test cases (0.37.0 round 3 §2): their store, and what a run and the real examples read. */
+  cases: CaseControlDeps = { store: database },
+  /** The owner's clock: when `rule create` and `rule update` save a version (migration 44). */
+  now: () => number = Date.now,
 ): Promise<unknown> {
+  // `rule create` and `rule update` store a version saved on the owner's clock (migration 44).
+  const createRule = (store: typeof database, document: unknown): unknown => createRuleSavedAt(store, document, now);
   if (!isOwnerControlWireOperation(request.operation))
     throw new CommsError('USAGE', 'the local event control operation is not recognised');
   if (isB3ControlOperation(request.operation)) {
@@ -2235,17 +2937,29 @@ async function handleControl(
   switch (request.operation) {
     case OWNER_CONTROL_WIRES.status:
       return owner.status();
-    case OWNER_CONTROL_WIRES.stop:
+    case OWNER_CONTROL_WIRES.stop: {
+      // `for: 'restore'`: core's `backup restore` stopping it, so its marker says so (design 2026-11-20 §4).
+      const why = request.args.for;
+      if (why !== undefined && why !== 'restore') {
+        throw new CommsError('USAGE', 'a stop is asked for a restore, or for nothing given', {
+          details: { reason: 'STOP_FOR_UNKNOWN' },
+        });
+      }
       setTimeout(() => {
-        void owner.stop();
+        void owner.stop(why === 'restore' ? { for: 'restore' } : undefined);
       }, 0);
       return { stopping: true };
+    }
     case OWNER_CONTROL_WIRES.pause:
       return lifecycle.pause();
     case OWNER_CONTROL_WIRES.resume:
       return lifecycle.resume();
-    case OWNER_CONTROL_WIRES.disableAll:
-      return lifecycle.disableAll();
+    case OWNER_CONTROL_WIRES.disableAll: {
+      const status = await lifecycle.disableAll();
+      // Native sessions' running turns stop at once (review H1): the transaction spent their tokens and asked it.
+      readers?.nativeService?.()?.stopAll();
+      return status;
+    }
     case OWNER_CONTROL_WIRES.enableAll:
       return activations.prepareEnableAll();
     case OWNER_CONTROL_WIRES.doctor:
@@ -2262,9 +2976,15 @@ async function handleControl(
         const { integration: _integration, ...rest } = args;
         if (Object.keys(rest).length > 0)
           throw new CommsError('USAGE', 'integration show agent-sessions takes no options');
-        return requireSessions(sessions).service.show();
+        const shown = await requireSessions(sessions).service.show();
+        // Native sessions (design 2026-11-21 §9.4, §10): the programs, Start sessions, the limits and this hour's turns.
+        // The relay's part stays until native sessions have been tried (§11): the app still reads its switch from it.
+        const composed = readers?.nativeComposition?.();
+        return composed === undefined ? shown : { ...shown, ...(await nativeSessionsIntegration(composed, now())) };
       }
       if (readers?.linear === undefined) throw new CommsError('USAGE', 'integration show is not available');
+      // One connection's read uses that connection's key: only from the person's origin, as `linear uses` is.
+      if (Object.hasOwn(args, 'connection')) personRead(request, 'integration show linear --connection');
       return readers.linear.show(args);
     }
     case OWNER_CONTROL_WIRES.deliveryShow:
@@ -2279,22 +2999,22 @@ async function handleControl(
     // since it was bound (routing B3, B4); the person's — the CLI and the app — carries none, and sees everything.
     case OWNER_CONTROL_WIRES.queueItems: {
       const { caller, args } = splitCaller(request.args);
-      return queue.items(args, callerScope(lanes, caller));
+      return queue.items(args, await callerScope(lanes, caller));
     }
     case OWNER_CONTROL_WIRES.queueCounts:
-      return queue.counts(callerScope(lanes, splitCaller(request.args).caller));
+      return queue.counts(await callerScope(lanes, splitCaller(request.args).caller));
     // Who marked it goes into the item's history: the window a call names, or the person, who names none (§3.6).
     case OWNER_CONTROL_WIRES.queueDone: {
       const { caller } = splitCaller(request.args);
-      return queue.done(request.args.itemId, callerScope(lanes, caller), actorOf(caller));
+      return queue.done(request.args.itemId, await callerScope(lanes, caller), actorOf(caller));
     }
     case OWNER_CONTROL_WIRES.queueDismiss: {
       const { caller } = splitCaller(request.args);
-      return queue.dismiss(request.args.itemId, callerScope(lanes, caller), actorOf(caller));
+      return queue.dismiss(request.args.itemId, await callerScope(lanes, caller), actorOf(caller));
     }
     case OWNER_CONTROL_WIRES.queueReopen: {
       const { caller } = splitCaller(request.args);
-      return queue.reopen(request.args.itemId, callerScope(lanes, caller), actorOf(caller));
+      return queue.reopen(request.args.itemId, await callerScope(lanes, caller), actorOf(caller));
     }
     case OWNER_CONTROL_WIRES.queueClear:
       return queue.clear();
@@ -2304,13 +3024,28 @@ async function handleControl(
       const { caller } = splitCaller(request.args);
       return caller === undefined ? lanes.list() : lanes.listFor(caller);
     }
-    case OWNER_CONTROL_WIRES.laneBind:
+    case OWNER_CONTROL_WIRES.laneBind: {
       if (Object.hasOwn(request.args, 'caller'))
         throw new CommsError('APPROVAL_REQUIRED', 'binding a lane is for a person at a terminal, not an agent window');
+      // A workflow never sends to a session working in the home folder itself, or in a folder kept from sessions, so
+      // such a window is not bound (review of 03543e7ba, 3; the owner's word). Asked of the folder the window reported.
+      const folder = lanes.windowFolder(request.args.window);
+      const problem = folder === null ? null : await requireSessions(sessions).service.sessionFolderProblem(folder);
+      if (problem !== null)
+        throw new CommsError(
+          'BAD_DATA',
+          problem === 'home'
+            ? 'that window works in your home folder itself, and a workflow never sends to a session there: open it in a project folder and bind that one'
+            : "that window works in a folder no session is sent to: Agent Comms' own, your Downloads, Claude's or Codex's, or the relay's home",
+          { details: { reason: problem === 'home' ? 'SESSION_FOLDER_HOME' : 'AGENT_COMMS_FOLDER' } },
+        );
       return lanes.bind(request.args.lane, request.args.window);
+    }
     case OWNER_CONTROL_WIRES.laneUnbind:
       return lanes.unbind(request.args.lane, splitCaller(request.args).caller);
     case OWNER_CONTROL_WIRES.laneWhoami:
+      // A started session's turn presents its token, never a window's identity (design 2026-11-21 §4).
+      if (Object.hasOwn(request.args, 'sessionToken')) return nativeLane(readers).whoami(request.args.sessionToken);
       return lanes.whoami(requiredCaller(request.args));
     case OWNER_CONTROL_WIRES.laneWatch:
       return lanes.watch(request.args.lane, requiredCaller(request.args));
@@ -2319,8 +3054,11 @@ async function handleControl(
     case OWNER_CONTROL_WIRES.laneTaskCancel:
       return lanes.taskCancel(request.args.taskId, requiredCaller(request.args));
     case OWNER_CONTROL_WIRES.laneWait:
+      if (Object.hasOwn(request.args, 'sessionToken')) return nativeLane(readers).wait(request.args.sessionToken);
       return lanes.wait(request.args.lane, request.args.seconds, requiredCaller(request.args), request.signal);
     case OWNER_CONTROL_WIRES.laneItem:
+      if (Object.hasOwn(request.args, 'sessionToken'))
+        return nativeLane(readers).item(request.args.sessionToken, request.args.itemId);
       return lanes.item(request.args.itemId, requiredCaller(request.args));
     // What happened to each message (0.32.0 §3.6): the person's, from the CLI and the app; a caller is refused.
     case OWNER_CONTROL_WIRES.messagesList:
@@ -2346,12 +3084,85 @@ async function handleControl(
     case OWNER_CONTROL_WIRES.judgeShow:
       if (readers === undefined) throw new CommsError('USAGE', 'judge show is not available');
       return readers.judges.show(request.args);
-    case OWNER_CONTROL_WIRES.ruleAnalyse:
+    // Analyse spends the person's key or their own signed-in Claude or Codex: from their origin only, as Describe it
+    // (security review of 43e51afb, LOW 3).
+    case OWNER_CONTROL_WIRES.ruleAnalyse: {
       if (readers === undefined) throw new CommsError('USAGE', 'workflow analyse is not available');
-      return readers.analyse.analyse(personOnly(request.args, 'workflow analyse'), request.signal);
+      const args = personOnly(request.args, 'workflow analyse');
+      if (personSetupApprover(request.origin) === null)
+        throw new CommsError('APPROVAL_REQUIRED', 'Analyse is yours, from the app or your terminal', {
+          details: { reason: 'PERSON_SETUP_ONLY' },
+        });
+      return readers.analyse.analyse(args, request.signal);
+    }
+    // People match spends the person's key or their own signed-in Claude or Codex, and reads who a workspace talks with:
+    // from their origin only, as Analyse is; an agent window's call is refused, since no agent may decide who is who.
+    case OWNER_CONTROL_WIRES.peopleMatch: {
+      if (readers === undefined) throw new CommsError('USAGE', 'people match is not available');
+      const args = personOnly(request.args, 'people match');
+      if (personSetupApprover(request.origin) === null)
+        throw new CommsError('APPROVAL_REQUIRED', 'people match is yours, from the app or your terminal', {
+          details: { reason: 'PERSON_SETUP_ONLY' },
+        });
+      return readers.people.match(args, request.signal);
+    }
+    // Discover workflows sends the person's own messages to their key or their own signed-in Claude or Codex, and keeps
+    // what it finds: from their origin only, as people match is; an agent window's call is refused.
+    case OWNER_CONTROL_WIRES.workflowDiscover:
+    case OWNER_CONTROL_WIRES.workflowDiscoverWriteup: {
+      if (readers === undefined) throw new CommsError('USAGE', 'workflow discover is not available');
+      const args = personOnly(request.args, 'workflow discover');
+      if (personSetupApprover(request.origin) === null)
+        throw new CommsError('APPROVAL_REQUIRED', 'Discover workflows is yours, from the app or your terminal', {
+          details: { reason: 'PERSON_SETUP_ONLY' },
+        });
+      // The write-up of one finding (discover hand-over design §4): the same account, the same person-only gate.
+      if (request.operation === OWNER_CONTROL_WIRES.workflowDiscoverWriteup)
+        return readers.discover.writeup(args, request.signal);
+      return readers.discover.discover(args, request.signal);
+    }
+    // Kept findings hold the person's own messages and what an AI made of them: from their origin only, as Discover is;
+    // an agent window's call is refused.
+    case OWNER_CONTROL_WIRES.workflowFindingsList:
+    case OWNER_CONTROL_WIRES.workflowFindingShow:
+    case OWNER_CONTROL_WIRES.workflowFindingWriteup:
+    case OWNER_CONTROL_WIRES.workflowFindingRemove:
+    case OWNER_CONTROL_WIRES.workflowFindingRestore:
+    case OWNER_CONTROL_WIRES.workflowFindingMade:
+    case OWNER_CONTROL_WIRES.workflowFind: {
+      if (readers === undefined) throw new CommsError('USAGE', 'kept findings are not available');
+      const args = personOnly(request.args, 'a kept finding');
+      if (personSetupApprover(request.origin) === null)
+        throw new CommsError('APPROVAL_REQUIRED', "Discover's findings are yours, from the app or your terminal", {
+          details: { reason: 'PERSON_SETUP_ONLY' },
+        });
+      switch (request.operation) {
+        case OWNER_CONTROL_WIRES.workflowFindingsList:
+          return readers.findings.list(args);
+        case OWNER_CONTROL_WIRES.workflowFindingShow:
+          return readers.findings.show(args);
+        case OWNER_CONTROL_WIRES.workflowFindingWriteup:
+          return readers.findings.writeup(args, request.signal);
+        case OWNER_CONTROL_WIRES.workflowFindingRemove:
+          return readers.findings.remove(args);
+        case OWNER_CONTROL_WIRES.workflowFindingRestore:
+          return readers.findings.restore(args);
+        case OWNER_CONTROL_WIRES.workflowFindingMade:
+          return readers.findings.made(args);
+        default:
+          return readers.findings.find(args);
+      }
+    }
     // The person's own setup (owner decision 2026-10-26): its service accepts only the person's setup origin.
     case OWNER_CONTROL_WIRES.judgeSetup:
       return requireJudgeSetup(judgeSetup).setup(request.args, request.origin);
+    // Laya turned on by the person (screens rework §8): judge setup's path, from their origin only.
+    case OWNER_CONTROL_WIRES.layaSetup:
+      return requireJudgeSetup(judgeSetup).setupLaya(request.args, request.origin);
+    // Sending again a webhook delivery that gave up (screens rework §8): the person's own act, from their origin only.
+    case OWNER_CONTROL_WIRES.resendDelivery:
+      return requireJudgeSetup(judgeSetup).resendDelivery(request.args, request.origin);
+
     case OWNER_CONTROL_WIRES.approveRuleFromApp:
       return requireJudgeSetup(judgeSetup).approveRule(personOnly(request.args, 'workflow approve'), request.origin);
     // Switching the event service on from the app, after its preview (0.34.0 design B4): the person's, as a rule's is.
@@ -2360,12 +3171,262 @@ async function handleControl(
         personOnly(request.args, 'switching the event service on'),
         request.origin,
       );
+    // AI accounts (workspaces design §12): content-free, and it runs no program, for the person and an agent alike.
+    case OWNER_CONTROL_WIRES.aiAccountsList:
+      if (readers === undefined) throw new CommsError('USAGE', 'ai list is not available');
+      return readers.ai.list();
+    // What would stop names workflows, for the person's confirmation: an agent never reads it.
+    case OWNER_CONTROL_WIRES.aiUses: {
+      const args = personOnly(request.args, 'ai uses');
+      if (personSetupApprover(request.origin) === null)
+        throw new CommsError('APPROVAL_REQUIRED', 'what uses an AI account is for you, from the app or your terminal', {
+          details: { reason: 'PERSON_SETUP_ONLY' },
+        });
+      if (readers === undefined) throw new CommsError('USAGE', 'ai uses is not available');
+      return readers.ai.uses(args);
+    }
+    // Adoption's second half (workspaces design WS30): what its active workflows use, for the person's preview.
+    case OWNER_CONTROL_WIRES.eventsTenantAdopt: {
+      personOnly(request.args, 'workspace adopt');
+      if (personSetupApprover(request.origin) === null)
+        throw new CommsError('APPROVAL_REQUIRED', 'moving this Mac over is yours, from the app or your terminal', {
+          details: { reason: 'PERSON_SETUP_ONLY' },
+        });
+      if (readers === undefined) throw new CommsError('USAGE', 'workspace adopt is not available');
+      return readers.ai.adoptPlan();
+    }
+    // Counts, and no names: core asks them through its launcher, from an MCP server's process too (workspaces design §12).
+    case OWNER_CONTROL_WIRES.tenantUses: {
+      if (readers === undefined) throw new CommsError('USAGE', 'workspace uses is not available');
+      return tenantUses(database.database, await readers.config.load(), requiredText(request.args.tenant, 'workspace'));
+    }
+    // Adoption's Linear step (workspaces design WS30 step 6): the person's, even for its preview, which asks Linear.
+    case OWNER_CONTROL_WIRES.tenantAdoptApply: {
+      const args = personOnly(request.args, 'workspace adopt');
+      if (readers === undefined) throw new CommsError('USAGE', 'workspace adopt is not available');
+      const { ai } = readers;
+      const linear = (args.linear ?? {}) as { readonly tenant?: unknown };
+      if (linear.tenant !== undefined && typeof linear.tenant !== 'string')
+        throw new CommsError('USAGE', 'a workspace is named by its word');
+      const tenant = linear.tenant;
+      if (args.dryRun === true) {
+        personRead(request, 'workspace adopt');
+        return ai.adoptApply({ dryRun: true, tenant, enabling: enablingArgument(args.enabling) });
+      }
+      return requireJudgeSetup(judgeSetup).linearChange(
+        'tenantAdopt',
+        request.origin,
+        {},
+        () => ai.adoptApply({ dryRun: false, tenant }),
+        adoptionLeft,
+      );
+    }
+    // Linear connections (workspaces design §12). The list is for anyone, with no team and no key: only the person's own
+    // adds the teams. Each change is the person's, held to the origins and the audit a provider's key has.
+    case OWNER_CONTROL_WIRES.linearConnectionsList: {
+      if (readers === undefined) throw new CommsError('USAGE', 'linear list is not available');
+      const teams = request.args.teams === true;
+      if (teams) {
+        personRead(request, 'linear list --teams');
+        // Whose key a connection made before it was kept holds (account names design A5): asked of Linear for the
+        // person's own list alone, at most once a day each, and never for anyone else's.
+        await readers.linearConnections.fillMissingViewers();
+      }
+      return { connections: readers.linearConnections.list().map((each) => linearConnectionSummary(each, { teams })) };
+    }
+    case OWNER_CONTROL_WIRES.linearCheck: {
+      const args = personRead(request, 'linear add --check');
+      if (readers === undefined) throw new CommsError('USAGE', 'linear add is not available');
+      return readers.linearConnections.check(linearKeyArgument(args));
+    }
+    case OWNER_CONTROL_WIRES.linearAdd: {
+      const args = personOnly(request.args, 'linear add');
+      const tenant = requiredText(args.tenant, 'workspace');
+      // Approved in Linear (design 2026-11-26-linear-app-connect D3): a flow and who "you" are, in place of a key. One
+      // request carries a flow or a key, never both.
+      if (args.flowId !== undefined || args.meId !== undefined) {
+        if (args.hidden !== undefined)
+          throw new CommsError('USAGE', 'linear add takes a Linear approval or a key, never both');
+        const flowId = requiredText(args.flowId, 'approval id');
+        const meId = requiredText(args.meId, 'who you are in Linear');
+        return requireJudgeSetup(judgeSetup).linearChange('linearAdd', request.origin, { tenant }, async () => {
+          const flows = readers?.linearFlows;
+          if (readers === undefined || flows === undefined)
+            throw new CommsError('USAGE', 'linear add is not available');
+          const added = await readers.linearConnections.addApproved({
+            tenant,
+            name: requiredText(args.name, 'connection name'),
+            teamIds: linearTeamIds(args.teamIds),
+            meId,
+            flow: flows.approved(flowId, tenant),
+            person: true,
+          });
+          flows.drop(flowId);
+          return added;
+        });
+      }
+      return requireJudgeSetup(judgeSetup).linearChange('linearAdd', request.origin, { tenant }, async () => {
+        if (readers === undefined) throw new CommsError('USAGE', 'linear add is not available');
+        return readers.linearConnections.add({
+          tenant,
+          name: requiredText(args.name, 'connection name'),
+          key: linearKeyArgument(args),
+          teamIds: linearTeamIds(args.teamIds),
+          person: true,
+        });
+      });
+    }
+    // An app connection approved again (D3): the person's, held and audited as a key replaced is.
+    case OWNER_CONTROL_WIRES.linearApprove: {
+      const args = onlyArgs(personOnly(request.args, 'linear approve'), ['id', 'flowId'], 'linear approve');
+      const connection = requiredText(args.id, 'connection id');
+      const flowId = requiredText(args.flowId, 'approval id');
+      return requireJudgeSetup(judgeSetup).linearChange('linearApprove', request.origin, { connection }, async () => {
+        const flows = readers?.linearFlows;
+        if (readers === undefined || flows === undefined)
+          throw new CommsError('USAGE', 'linear approve is not available');
+        const existing = readers.linearConnections.get(connection);
+        if (existing === null) throw new CommsError('NOT_FOUND', 'there is no such Linear connection');
+        const approved = await readers.linearConnections.approve(connection, flows.approved(flowId, existing.tenant));
+        flows.drop(flowId);
+        return approved;
+      });
+    }
+    case OWNER_CONTROL_WIRES.linearKeySet: {
+      const args = personOnly(request.args, 'linear key');
+      const connection = requiredText(args.id, 'connection id');
+      return requireJudgeSetup(judgeSetup).linearChange('linearKey', request.origin, { connection }, async () => {
+        if (readers === undefined) throw new CommsError('USAGE', 'linear key is not available');
+        return readers.linearConnections.replaceKey(connection, linearKeyArgument(args));
+      });
+    }
+    case OWNER_CONTROL_WIRES.linearTeams: {
+      const args = personOnly(request.args, 'linear teams');
+      const connection = requiredText(args.id, 'connection id');
+      return requireJudgeSetup(judgeSetup).linearChange('linearTeams', request.origin, { connection }, async () => {
+        if (readers === undefined) throw new CommsError('USAGE', 'linear teams is not available');
+        return readers.linearConnections.setTeams(connection, linearTeamIds(args.teamIds));
+      });
+    }
+    case OWNER_CONTROL_WIRES.linearRemove: {
+      const args = personOnly(request.args, 'linear remove');
+      const connection = requiredText(args.id, 'connection id');
+      return requireJudgeSetup(judgeSetup).linearChange('linearRemove', request.origin, { connection }, async () => {
+        if (readers === undefined) throw new CommsError('USAGE', 'linear remove is not available');
+        await readers.linearConnections.remove(connection);
+        return { id: connection, removed: true };
+      });
+    }
+    case OWNER_CONTROL_WIRES.linearUses: {
+      const args = personRead(request, 'linear uses');
+      if (readers === undefined) throw new CommsError('USAGE', 'linear uses is not available');
+      const connection = requiredText(args.id, 'connection id');
+      const teamIds = args.teamIds === undefined ? undefined : linearTeamIds(args.teamIds);
+      return { id: connection, workflows: readers.linearConnections.uses(connection, teamIds) };
+    }
+    // Connect Linear with the organisation's Linear app (design 2026-11-26-linear-app-connect D2): the person's alone, from
+    // the app or their terminal, and never an agent window's. Start listens on the port the workspace's organisation
+    // profile names, for the app it names: the request says them, and the profile is read again here to be sure. The
+    // app's client secret, when the profile carries it, comes with the request, read from the person's secret store by
+    // their `linear connect`: kept in the flow's memory only, held to its shape and never said back.
+    case OWNER_CONTROL_WIRES.linearConnectStart: {
+      const args = onlyArgs(
+        personRead(request, 'linear connect'),
+        ['tenant', 'clientId', 'redirectPort', 'again', 'clientSecret'],
+        'linear connect',
+      );
+      const clientSecret = args.clientSecret;
+      if (clientSecret !== undefined && !isLinearAppSecret(clientSecret))
+        throw new CommsError('USAGE', 'that is not a Linear app’s client secret', {
+          details: { reason: 'LINEAR_NO_APP' },
+        });
+      const flows = readers?.linearFlows;
+      if (readers === undefined || flows === undefined)
+        throw new CommsError('USAGE', 'linear connect is not available');
+      const tenant = requiredText(args.tenant, 'workspace');
+      const config = await readers.config.load();
+      if (!readTenants(config).has(tenant)) throw new CommsError('NOT_FOUND', `no workspace called "${tenant}"`);
+      const app = workspaceLinearApp(config, tenant);
+      if (app === null) throw linearNoApp(tenant);
+      if (args.clientId !== app.clientId || args.redirectPort !== app.redirectPort) throw linearNoApp(tenant, true);
+      const again = args.again === undefined ? undefined : requiredText(args.again, 'connection id');
+      if (again !== undefined) {
+        const connection = readers.linearConnections.get(again);
+        if (connection === null || connection.tenant !== tenant)
+          throw new CommsError('NOT_FOUND', 'there is no such Linear connection');
+        if (connection.auth !== 'app')
+          throw new CommsError('USAGE', 'that Linear connection was made with a key: replace its key instead', {
+            details: { reason: 'LINEAR_KEY_CONNECTION' },
+          });
+      }
+      return flows.start({
+        tenant,
+        clientId: app.clientId,
+        redirectPort: app.redirectPort,
+        again,
+        ...(clientSecret === undefined ? {} : { clientSecret }),
+      });
+    }
+    case OWNER_CONTROL_WIRES.linearConnectWait: {
+      const args = onlyArgs(personRead(request, 'linear connect --wait'), ['flowId'], 'linear connect --wait');
+      const flows = readers?.linearFlows;
+      if (flows === undefined) throw new CommsError('USAGE', 'linear connect is not available');
+      return flows.wait(requiredText(args.flowId, 'approval id'), request.signal);
+    }
+    case OWNER_CONTROL_WIRES.linearConnectCancel: {
+      const args = onlyArgs(personRead(request, 'linear connect --cancel'), ['flowId'], 'linear connect --cancel');
+      const flows = readers?.linearFlows;
+      if (flows === undefined) throw new CommsError('USAGE', 'linear connect is not available');
+      return flows.cancel(requiredText(args.flowId, 'approval id'));
+    }
+    // Discover people (design 2026-11-20 §3, §9): who a connection's Linear workspace holds. It reads with that
+    // connection's key, and names people, so it is the person's alone: never an agent window's call, only their origin.
+    case OWNER_CONTROL_WIRES.linearPeople: {
+      const args = onlyArgs(personRead(request, 'linear people'), ['connection', 'since', 'cursor'], 'linear people');
+      if (readers === undefined) throw new CommsError('USAGE', 'linear people is not available');
+      return readers.linearPeople(args);
+    }
     case OWNER_CONTROL_WIRES.providerList:
       return requireJudgeSetup(judgeSetup).providerList();
     case OWNER_CONTROL_WIRES.providerKeySet:
       return requireJudgeSetup(judgeSetup).providerKeySet(request.args, request.origin);
     case OWNER_CONTROL_WIRES.providerKeyRemove:
       return requireJudgeSetup(judgeSetup).providerKeyRemove(request.args, request.origin);
+    // The person's commands over the sessions Agent Comms started (design 2026-11-21 §10): from their origin only. A
+    // loosening — Start sessions on, a limit raised, a held summary released — is refused from an origin nothing
+    // attests, as integration set's changes are.
+    case OWNER_CONTROL_WIRES.nativeSession: {
+      const args = personRead(request, 'session');
+      const composed = readers?.nativeComposition?.();
+      if (composed === undefined) throw new CommsError('USAGE', 'this event service runs no started sessions');
+      if (
+        personSetupApprover(request.origin) === 'desktop-app (unattested)' &&
+        nativeSessionLoosens(args, composed.sessions.settings())
+      )
+        throw new CommsError(
+          'APPROVAL_REQUIRED',
+          args.action === 'summary'
+            ? 'releasing a held summary is yours at your terminal'
+            : 'turning sessions on, or raising a limit, is yours at your terminal',
+          {
+            details: { reason: 'ORIGIN_UNATTESTED' },
+            hint:
+              args.action === 'summary'
+                ? 'agent-events session summary release, with the same run and step'
+                : 'agent-events integration set agent-sessions, with the same options',
+          },
+        );
+      return handleNativeSession(args, {
+        sessions: composed.sessions,
+        service: composed.service,
+        program: composed.program,
+        programCheck: composed.programCheck,
+        handOver: composed.handOver,
+        transcript: composed.transcript,
+        heldSummary: composed.heldSummary,
+        now,
+      });
+    }
     // Agent sessions (0.33.0 §3.5). Where the relay is is the person's to see and set; the busy queue is theirs to see
     // and drop from, and a bound window's call sees only its own lane's items (routing B4), as the queue's does.
     case OWNER_CONTROL_WIRES.integrationSet: {
@@ -2373,22 +3434,59 @@ async function handleControl(
       integrationName({ integration });
       return requireSessions(sessions).service.set(settings, request.origin);
     }
+    // A ticket for Claude Stream's add-working-folders link (discover projects design §7.3): the person's, from their
+    // origin, never a window's; the ticket goes back in the result alone.
+    case OWNER_CONTROL_WIRES.integrationFoldersTicket: {
+      const args = onlyArgs(
+        personRead(request, 'integration folders-ticket'),
+        ['integration'],
+        'integration folders-ticket',
+      );
+      if (args.integration !== 'agent-sessions')
+        throw new CommsError('USAGE', 'integration folders-ticket takes agent-sessions');
+      return requireSessions(sessions).service.foldersTicket();
+    }
     case OWNER_CONTROL_WIRES.sessionQueueList: {
       const { caller } = splitCaller(request.args);
       if (caller === undefined) return requireSessions(sessions).queue.list();
-      return requireSessions(sessions).queue.list({ lane: callerScope(lanes, caller)?.lane ?? null });
+      return requireSessions(sessions).queue.list({ lane: (await callerScope(lanes, caller))?.lane ?? null });
     }
     case OWNER_CONTROL_WIRES.sessionQueueDrop:
       return requireSessions(sessions).queue.drop(personOnly(request.args, 'session-queue drop').deliveryId);
+    // Active work's session reads (screens rework design 2026-11-16 §10): the person's, from their origin — no agent
+    // window, and no tool calls them — read through the service's own relay client for the screen only, never stored.
+    case OWNER_CONTROL_WIRES.relaySessionsList: {
+      onlyArgs(personRead(request, 'sessions list'), [], 'sessions list');
+      const service = requireSessions(sessions).service;
+      return relaySessionsList(() => service.relay());
+    }
+    case OWNER_CONTROL_WIRES.relaySessionShow:
+    case OWNER_CONTROL_WIRES.relaySessionEvents: {
+      const name = request.operation === OWNER_CONTROL_WIRES.relaySessionShow ? 'session show' : 'session events';
+      const args = onlyArgs(personRead(request, name), ['session'], name);
+      if (!isRelaySessionId(args.session))
+        throw new CommsError('USAGE', `${name} takes a relay session's sess_<uuid> id`);
+      const service = requireSessions(sessions).service;
+      return request.operation === OWNER_CONTROL_WIRES.relaySessionShow
+        ? relaySessionShow(() => service.relay(), args.session)
+        : relaySessionEvents(() => service.relay(), args.session);
+    }
     // Projects (0.36.0 §8.1): the person's alone, from their origin; their folders are checked inside the same allowed
     // roots and outside the same denied folders as a session's.
     case OWNER_CONTROL_WIRES.projectsList:
     case OWNER_CONTROL_WIRES.projectShow:
     case OWNER_CONTROL_WIRES.projectAdd:
     case OWNER_CONTROL_WIRES.projectUpdate:
+    case OWNER_CONTROL_WIRES.projectMove:
+    case OWNER_CONTROL_WIRES.projectFolder:
+    case OWNER_CONTROL_WIRES.projectUses:
     case OWNER_CONTROL_WIRES.projectRemove:
     case OWNER_CONTROL_WIRES.projectScan:
-      return projectControl({ store: database, sessions: requireSessions(sessions).service, git }, request);
+      if (readers === undefined) throw new CommsError('USAGE', 'projects are not available');
+      return projectControl(
+        { store: database, config: readers.config, sessions: requireSessions(sessions).service, git },
+        request,
+      );
     case OWNER_CONTROL_WIRES.catalogueList:
       return CATALOGUE.map((definition) => ({ type: definition.type, version: definition.version }));
     case OWNER_CONTROL_WIRES.catalogueShow: {
@@ -2432,11 +3530,36 @@ async function handleControl(
         { store: database, cancel: (runId, input) => requireWorkflows(workflows).cancel(runId, input) },
         request,
       );
+    // A workflow's test cases (0.37.0 round 3 §2.4): the person's alone, from their origin; no tool reaches them.
+    case OWNER_CONTROL_WIRES.workflowCasesList:
+    case OWNER_CONTROL_WIRES.workflowCaseShow:
+    case OWNER_CONTROL_WIRES.workflowCaseAdd:
+    case OWNER_CONTROL_WIRES.workflowCaseUpdate:
+    case OWNER_CONTROL_WIRES.workflowCaseRemove:
+    case OWNER_CONTROL_WIRES.workflowCasesForgetReal:
+    case OWNER_CONTROL_WIRES.workflowCasesRun:
+    case OWNER_CONTROL_WIRES.workflowExamples:
+      return caseControl(cases, request);
+    // A simpler version (0.37.0 round 3 §4.3): the changes that can't change what a document does; it writes nothing.
+    case OWNER_CONTROL_WIRES.workflowSimplify:
+      return simplifyDocument(database.database, request.args.document);
     // `workflow check` (0.36.0 §7.7): what is wrong with a document, every problem named; it writes nothing.
     case OWNER_CONTROL_WIRES.ruleCheck:
-      return checkRuleDocument(database.database, request.args.document);
+      return checkRuleDocument(
+        database.database,
+        request.args.document,
+        readers === undefined
+          ? undefined
+          : { config: await readers.config.load(), person: personSetupApprover(request.origin) !== null },
+      );
     case OWNER_CONTROL_WIRES.rulesList:
-      return ruleRows(database);
+      if (request.args.removed !== undefined && typeof request.args.removed !== 'boolean')
+        throw new CommsError('USAGE', 'removed is true or false');
+      return withWallStops(
+        database,
+        ruleRows(database, request.args.removed === true),
+        readers === undefined ? undefined : await readers.config.load(),
+      );
     case OWNER_CONTROL_WIRES.ruleShow: {
       if (readers === undefined) throw new CommsError('USAGE', 'workflow show is not available');
       // An agent window's call names the window: it gets no counts of a lane it is not bound to (review 0.32.0, 8).
@@ -2460,13 +3583,24 @@ async function handleControl(
         }),
       );
     case OWNER_CONTROL_WIRES.disableRule:
-    case OWNER_CONTROL_WIRES.removeRule:
       return disableRule(database, activations, requiredText(request.args.ruleId, 'workflow id'));
+    // Removing a workflow switches it off, removes its test cases (0.37.0 round 3 §2.2) and records its removal, in one
+    // transaction (0.37.0, migration 36): it leaves `workflows list`, and its versions stay.
+    case OWNER_CONTROL_WIRES.removeRule:
+      return removeRule(database, activations, requiredText(request.args.ruleId, 'workflow id'));
     case OWNER_CONTROL_WIRES.targetsList:
       return targetRows(database);
-    case OWNER_CONTROL_WIRES.addTarget:
+    case OWNER_CONTROL_WIRES.addTarget: {
+      if (readers === undefined) throw new CommsError('USAGE', 'target add is not available');
+      return addPlacedTarget(
+        database,
+        targetWithConnection(database.database, request.args.document, request.args.tenant),
+        request.args.tenant,
+        await readers.config.load(),
+      );
+    }
     case OWNER_CONTROL_WIRES.updateTarget:
-      return createTarget(database, request.args.document);
+      return updateTarget(database, request.args.document);
     case OWNER_CONTROL_WIRES.removeTarget:
       return removeTarget(database, activations, requiredText(request.args.targetId, 'target id'));
     case OWNER_CONTROL_WIRES.approveChallenge:
@@ -2546,7 +3680,10 @@ function requiredCaller(args: Readonly<Record<string, unknown>>): LaneWindowIden
 }
 
 /** What a caller may see of the queue: everything for the person, and an agent window's lane scope for a window. */
-function callerScope(lanes: LaneService, caller: LaneWindowIdentity | undefined): QueueScope | undefined {
+async function callerScope(
+  lanes: LaneService,
+  caller: LaneWindowIdentity | undefined,
+): Promise<QueueScope | undefined> {
   if (caller === undefined) return undefined;
   try {
     lanes.seen(caller);
@@ -2568,6 +3705,42 @@ function personOnly(args: Readonly<Record<string, unknown>>, name: string): Read
       `${name} is for a person, at a terminal or in the app, not an agent window`,
     );
   return args;
+}
+
+/** The arguments a wire takes, and no other: anything else is refused, naming it. */
+function onlyArgs(
+  args: Readonly<Record<string, unknown>>,
+  names: readonly string[],
+  wire: string,
+): Readonly<Record<string, unknown>> {
+  for (const key of Object.keys(args))
+    if (!names.includes(key)) throw new CommsError('USAGE', `${wire} takes no ${key}`);
+  return args;
+}
+
+/** A person's read of what names workflows or teams: no agent window, and only from the person's origin. */
+function personRead(request: AuthenticatedControlRequest, name: string): Readonly<Record<string, unknown>> {
+  const args = personOnly(request.args, name);
+  if (personSetupApprover(request.origin) === null)
+    throw new CommsError('APPROVAL_REQUIRED', `${name} is for you, from the app or your terminal`, {
+      details: { reason: 'PERSON_SETUP_ONLY' },
+    });
+  return args;
+}
+
+/** A key in a request, as a provider's is: one line, at most 4096 characters. Never said back. */
+function linearKeyArgument(args: Readonly<Record<string, unknown>>): string {
+  const { hidden } = args;
+  if (typeof hidden !== 'string' || hidden.length === 0) throw new CommsError('USAGE', 'the Linear key is required');
+  if (/[\r\n]/u.test(hidden) || hidden.length > 4096)
+    throw new CommsError('USAGE', 'a Linear key is one line of at most 4096 characters');
+  return hidden;
+}
+
+function linearTeamIds(value: unknown): readonly string[] {
+  if (!Array.isArray(value) || !value.every(isLinearId))
+    throw new CommsError('USAGE', 'teams are named by their Linear ids');
+  return value;
 }
 
 /** A queue change's actor: the agent window a call names, by its activity session key, or else the person. */
@@ -2623,34 +3796,160 @@ async function domainAwaited<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-function ruleRows(database: Awaited<ReturnType<typeof openEventDatabase>>): unknown[] {
-  return database.database
+/** A stored version's trigger accounts. One that cannot be read names none, and so belongs to no workspace. */
+function triggerAccounts(document: string): readonly string[] {
+  try {
+    const ids = (JSON.parse(document) as { source?: { accountIds?: unknown } }).source?.accountIds;
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Every workflow's versions. A removed workflow (0.37.0) is left out; with `includeRemoved` it is listed too, and every
+ * row says whether its workflow was removed. Without it, the rows are as they always were.
+ */
+function ruleRows(database: Awaited<ReturnType<typeof openEventDatabase>>, includeRemoved = false): unknown[] {
+  const stored = database.database
     .prepare(
-      'SELECT rule_id, version, digest, state, approval_id, authorization_activation_id FROM rule_versions ORDER BY rule_id, version',
+      'SELECT rule_id, version, digest, state, approval_id, authorization_activation_id, document FROM rule_versions ORDER BY rule_id, version',
     )
-    .all();
+    .all() as Array<{ readonly rule_id: string; readonly document: string }>;
+  // Each row says its trigger accounts, so a list can be held to one workspace (workspaces design WS13, WS18).
+  const rows = stored.map(({ document, ...row }) => ({ ...row, accountIds: triggerAccounts(document) }));
+  const removed = removedWorkflowIds(database.database);
+  return includeRemoved
+    ? rows.map((row) => ({ ...row, removed: removed.has(row.rule_id) }))
+    : rows.filter((row) => !removed.has(row.rule_id));
+}
+
+/**
+ * Each active row says what stops it, by kind and step and no more, worked out here and never stored (WS22): the moment the
+ * gap is fixed it is no longer stopped, with nothing to renew. With no configuration to read there is nothing to say.
+ */
+async function withWallStops(
+  database: Awaited<ReturnType<typeof openEventDatabase>>,
+  rows: readonly unknown[],
+  config: Config | undefined,
+): Promise<unknown[]> {
+  const context = config === undefined ? null : wallContext(database.database, config);
+  return Promise.all(
+    rows.map(async (row) => {
+      const {
+        rule_id: ruleId,
+        version,
+        state,
+      } = row as {
+        readonly rule_id: string;
+        readonly version: number;
+        readonly state: string;
+      };
+      if (context === null || state !== 'active') return { ...(row as object), stopped: null };
+      const stored = database.database
+        .prepare('SELECT document FROM rule_versions WHERE rule_id = ? AND version = ?')
+        .get(ruleId, version) as { readonly document: string };
+      let problems: readonly WallProblem[] = [];
+      try {
+        problems = await wallProblems(canonicalFullRuleDocument(JSON.parse(stored.document)), context);
+      } catch {
+        // A document this release cannot read cannot run, and has its own refusal at the fence.
+        problems = [];
+      }
+      const [problem] = problems;
+      if (problem === undefined) return { ...(row as object), stopped: null };
+      // Waiting for the first adoption, nothing has ended: the person is told, in the same place, that it comes back by itself.
+      const waiting = waitsForAdoption(database.database, problems);
+      return {
+        ...(row as object),
+        stopped: { kind: problem.kind, step: problem.step, ...(waiting ? { waitsForAdoption: true } : {}) },
+      };
+    }),
+  );
 }
 
 /**
  * The owner composes E2's artifact manager, so the rules it keeps carry B3 control v3's judge documents. A version that
  * narrows the active one carries its tightening's preview: what enabling it removes at once (action queue Q6).
  */
-function createRule(database: Awaited<ReturnType<typeof openEventDatabase>>, document: unknown): unknown {
+function createRuleSavedAt(
+  database: Awaited<ReturnType<typeof openEventDatabase>>,
+  document: unknown,
+  now: () => number,
+): unknown {
   return domain(() => {
-    const created = ImmutableVersions.forJudgeContract(database.database, 'b3-control-v3').createRule(document);
+    // Saved now, on the owner's clock (migration 44): what `rule show` says as the version's `savedAt`.
+    const created = ImmutableVersions.forJudgeContract(database.database, 'b3-control-v3').createRule(document, now());
     const tightening = tighteningPreviewFor(database.database, created.document);
     return tightening === undefined ? created : { ...created, tightening };
   });
 }
 
-function targetRows(database: Awaited<ReturnType<typeof openEventDatabase>>): unknown[] {
-  return database.database
-    .prepare('SELECT target_id, version, digest, revoked_at FROM target_versions ORDER BY target_id, version')
-    .all();
+/** What the CLI would enable in a real run, so adoption's preview doesn't list what adoption itself would fix. */
+function enablingArgument(value: unknown): readonly { readonly id: string; readonly in: readonly string[] }[] {
+  if (value === undefined) return [];
+  const good =
+    Array.isArray(value) &&
+    value.every((each: { readonly id?: unknown; readonly in?: unknown } | null) => {
+      const words = each?.in;
+      return typeof each?.id === 'string' && Array.isArray(words) && words.every((word) => typeof word === 'string');
+    });
+  if (!good) throw new CommsError('USAGE', 'enabling lists accounts and the workspaces they would be enabled in');
+  return value as readonly { readonly id: string; readonly in: readonly string[] }[];
 }
 
-function createTarget(database: Awaited<ReturnType<typeof openEventDatabase>>, document: unknown): unknown {
-  return domain(() => new ImmutableVersions(database.database).createTarget(document as never));
+/** Each target version, and the workspace it is in: a row with none is outside every one (WS19). */
+function targetRows(database: Awaited<ReturnType<typeof openEventDatabase>>): unknown[] {
+  const rows = database.database
+    .prepare('SELECT target_id, version, digest, revoked_at FROM target_versions ORDER BY target_id, version')
+    .all() as unknown as readonly { readonly target_id: string }[];
+  return rows.map((row) => ({ ...row, tenant: tenantOfItem(database.database, 'target', row.target_id) }));
+}
+
+/** A next version of a target that is there: it says nothing of where the target belongs, so it can't start one. */
+function updateTarget(database: Awaited<ReturnType<typeof openEventDatabase>>, document: unknown): unknown {
+  const { targetId, kind } = (typeof document === 'object' && document !== null ? document : {}) as {
+    readonly targetId?: unknown;
+    readonly kind?: unknown;
+  };
+  return domain(() =>
+    database.immediate(() => {
+      // One with no id at all is `createTarget`'s to refuse, in its own words.
+      if (typeof targetId === 'string')
+        assertUpdateKnowsItem(database.database, 'target', targetId, kind !== 'dry-run');
+      return new ImmutableVersions(database.database).createTarget(document as never);
+    }),
+  );
+}
+
+/**
+ * A new target and the row that says which workspace it is in (WS19), in one transaction. A dry-run target touches nothing
+ * outside, so it needs no workspace: the app's new workflow makes one before it knows where it will go.
+ */
+function addPlacedTarget(
+  database: Awaited<ReturnType<typeof openEventDatabase>>,
+  document: unknown,
+  given: unknown,
+  config: Config,
+): unknown {
+  const needsNone =
+    given === undefined &&
+    typeof document === 'object' &&
+    document !== null &&
+    (document as { readonly kind?: unknown }).kind === 'dry-run';
+  const tenant = needsNone ? null : chooseTenant(config, given);
+  return domain(() =>
+    database.immediate(() => {
+      // Before its own version is stored, which is the one thing about it that is not from before.
+      const { targetId } = (typeof document === 'object' && document !== null ? document : {}) as {
+        readonly targetId?: unknown;
+      };
+      if (tenant !== null && typeof targetId === 'string') assertAddCanPlace(database.database, 'target', targetId);
+      const created = new ImmutableVersions(database.database).createTarget(document as never);
+      if (tenant !== null) placeItem(database.database, 'target', created.objectId, tenant, Date.now());
+      return created;
+    }),
+  );
 }
 
 /**

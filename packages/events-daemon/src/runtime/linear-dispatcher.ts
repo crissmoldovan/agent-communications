@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { type ApprovalStore, CommsError, type ConfigStore, sha256Hex } from '@agentcomms/core';
+import { type ApprovalStore, CommsError, type ConfigStore, sha256Hex, tenantOfAccountId } from '@agentcomms/core';
 import { canonicalLinearChangeTarget, type LinearChangeTargetDocument } from '../domain/linear-change-target.ts';
-import { canonicalLinearTarget, type LinearTargetDocument, linearIssueId } from '../domain/linear-target.ts';
+import {
+  canonicalLinearTarget,
+  isLinearPriority,
+  type LinearTargetDocument,
+  linearIssueId,
+} from '../domain/linear-target.ts';
 import type { EventDatabase } from '../store/database.ts';
 import { type EventSecretStore, providerSecretOwner } from '../store/event-secrets.ts';
 import type { EventRecordCipher } from '../store/records.ts';
@@ -17,7 +22,13 @@ import {
 } from './delivery-claim.ts';
 import { type ActiveDisclosableRequest, assertDisclosable } from './disclosure-fence.ts';
 import type { DeliveryDispatchHandler, DispatchResult } from './dispatcher.ts';
-import { changeLinearIssue, type LinearChangeDeliveryRecord, linearChangeRecord } from './linear-change-dispatcher.ts';
+import {
+  changeLinearIssue,
+  type LinearActAs,
+  type LinearChangeDeliveryRecord,
+  linearAgentName,
+  linearChangeRecord,
+} from './linear-change-dispatcher.ts';
 import {
   type LinearClient,
   LinearGateRefused,
@@ -25,8 +36,12 @@ import {
   type LinearPhase,
   linearFailure,
 } from './linear-client.ts';
+import { connectionForTarget, hasLinearConnections, linearKey, linearKeySlot } from './linear-connections.ts';
+import type { LinearTokenTransport } from './linear-oauth.ts';
 import { purgeUnreferencedSystemTargets, removeRetainedDeliveryTargetReference } from './target-version-references.ts';
+import { endWallStoppedDelivery, isWallStopped } from './wall.ts';
 import type { WhatsAppVisibilityFence } from './whatsapp-visibility.ts';
+import { recordConversationIssueInTransaction } from './workflow/conversation-issues.ts';
 
 /*
  * The Linear target's delivery (0.33.0 design §3.4): one `issueCreate` through the pinned connection, with the person's
@@ -42,6 +57,11 @@ import type { WhatsAppVisibilityFence } from './whatsapp-visibility.ts';
  *
  * A workflow's Linear change (0.36, §6.7) is delivered here too, inside this same boundary: a comment on and an
  * update of the issue its run made (`linear-change-dispatcher.ts`), recorded as the issue it changed.
+ *
+ * The key is the target's Linear connection's (workspaces design WS26), read through `linearKey` with the workspace of the
+ * delivery's account. Removing the team or disconnecting applies at once: each phase looks again, and with no connection
+ * the delivery ends, content-free, with the reason. Until the old slot goes (Task 4.7), with no connection on this Mac and
+ * none named, it is the person's one key, as it was.
  */
 
 /** How many tries a Linear delivery gets before it fails for good. */
@@ -78,8 +98,11 @@ export interface LinearDispatcherOptions {
   readonly cipher: EventRecordCipher;
   readonly approvals: Pick<ApprovalStore, 'get'>;
   readonly config: Pick<ConfigStore, 'load'>;
-  readonly secrets: Pick<EventSecretStore, 'readLiveGenerations'>;
+  readonly secrets: Pick<EventSecretStore, 'readLiveGenerations'> &
+    Partial<Pick<EventSecretStore, 'storeGeneration' | 'reconcileRetiredGenerations'>>;
   readonly client: Pick<LinearClient, 'request'>;
+  /** Linear's token endpoint, through which an app connection's access is renewed (design 2026-11-26 D5). */
+  readonly tokens?: LinearTokenTransport | undefined;
   readonly now?: (() => number) | undefined;
   readonly leaseMs?: number | undefined;
   readonly fence?: ((request: ActiveDisclosableRequest) => Promise<unknown>) | undefined;
@@ -106,6 +129,19 @@ interface LinearKey {
   readonly generation: number;
   readonly secretDigest: string;
   readonly material: string;
+  /** The connection it is a key of, and the workspace it was read for; null for the old slot's. */
+  readonly connection: { readonly id: string; readonly tenant: string } | null;
+  /** An app connection's: what it creates is the app's, shown as the person's agent, and "me" is the person (D6). */
+  readonly actAs?: LinearActAs | undefined;
+}
+
+/** What the thread's record needs of a created issue's delivery beside the issue (§7.1). */
+interface LinearThreadIssue {
+  readonly tenant: string;
+  readonly accountId: string;
+  readonly conversation: string;
+  readonly connectionId: string;
+  readonly teamId: string;
 }
 
 /** A gate that stopped a try: its result is the dispatch's. */
@@ -120,6 +156,9 @@ class GateStop extends Error {
 }
 
 const IDENTIFIER = /^[A-Za-z0-9_]{1,32}-[0-9]{1,10}$/u;
+
+/** A target whose connection has gone, or that no connection in its workspace holds: it stops, and says so (WS26). */
+const NO_CONNECTION = 'LINEAR_NO_CONNECTION';
 
 /**
  * The issue as the delivery keeps it, or null when Linear's answer is not one. The address loses the title's words
@@ -144,7 +183,9 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
   readonly #cipher: EventRecordCipher;
   readonly #approvals: Pick<ApprovalStore, 'get'>;
   readonly #config: Pick<ConfigStore, 'load'>;
-  readonly #secrets: Pick<EventSecretStore, 'readLiveGenerations'>;
+  readonly #secrets: Pick<EventSecretStore, 'readLiveGenerations'> &
+    Partial<Pick<EventSecretStore, 'storeGeneration' | 'reconcileRetiredGenerations'>>;
+  readonly #tokens: LinearTokenTransport | undefined;
   readonly #client: Pick<LinearClient, 'request'>;
   readonly #now: () => number;
   readonly #leaseMs: number;
@@ -159,6 +200,7 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
     this.#approvals = options.approvals;
     this.#config = options.config;
     this.#secrets = options.secrets;
+    this.#tokens = options.tokens;
     this.#client = options.client;
     this.#now = options.now ?? Date.now;
     this.#leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
@@ -190,6 +232,10 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
         this.#purgeAccount(deliveryId, row.account_id);
         return { state: 'terminal', deliveryId };
       }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, deliveryId, this.#now()));
+        return { state: 'terminal', deliveryId };
+      }
       throw error;
     }
     if (claimed.kind !== 'claimed') return { state: claimed.kind, deliveryId };
@@ -207,7 +253,24 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
       this.#release(claim);
       throw error;
     }
-    const key = await this.#key();
+    let key: LinearKey | 'no-connection' | null;
+    try {
+      key = await this.#key(claim, target);
+    } catch (error) {
+      // An app connection whose approval Linear refused to renew waits, as for a missing key, until it is approved
+      // again (design 2026-11-26-linear-app-connect D5); one Linear could not renew it through, as for no answer.
+      const reason = error instanceof CommsError ? (error.details as { reason?: unknown } | undefined)?.reason : null;
+      if (reason === 'LINEAR_NEEDS_APPROVAL')
+        return this.#settle(claim, { kind: 'retry', code: 'LINEAR_NEEDS_APPROVAL', status: null });
+      if (reason === 'LINEAR_UNAVAILABLE')
+        return this.#settle(claim, { kind: 'retry', code: 'LINEAR_NETWORK', status: null });
+      this.#release(claim);
+      throw error;
+    }
+    if (key === 'no-connection') {
+      this.#cancelContentFree(claim, NO_CONNECTION);
+      return { state: 'terminal', deliveryId: claim.id };
+    }
     if (key === null) return this.#settle(claim, { kind: 'retry', code: 'LINEAR_KEY_MISSING', status: null });
     const whatsappMessageId = delivery(this.#store, claim.id)?.whatsapp_message_id ?? null;
     if (
@@ -233,6 +296,7 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
           deadline,
           failpoint: (point) =>
             this.#testFailpoint?.(point === 'after-lookup' ? 'after-lookup' : 'after-create', claim),
+          actAs: key.actAs,
         });
         return this.#settle(
           claim,
@@ -254,18 +318,34 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
       const existing = Array.isArray(nodes)
         ? nodes.find((node) => (node as { id?: unknown })?.id === issueId)
         : undefined;
+      // The thread's issue (design 2026-11-22-describe-linear §7.1): a create whose record carries the conversation,
+      // made through a connection, is recorded as it settles. Never a change's.
+      const thread =
+        record.conversation === undefined || key.connection === null
+          ? undefined
+          : {
+              tenant: key.connection.tenant,
+              accountId: claim.accountId,
+              conversation: record.conversation,
+              connectionId: key.connection.id,
+              teamId: document.team.id,
+            };
       if (existing !== undefined) {
         const issue = linearIssueRecord(existing);
         if (issue === null)
           return this.#settle(claim, { kind: 'retry', code: 'LINEAR_ANSWER_INVALID', status: lookup.status });
-        return this.#settle(claim, { kind: 'created', issue, status: lookup.status });
+        return this.#settle(claim, { kind: 'created', issue, status: lookup.status }, thread);
       }
-      const viewer = (lookup.data.viewer as { id?: unknown } | null)?.id;
+      // "Me" is the key's own user; on an app connection, whose `viewer` is the app, the person who approved it (D6).
+      const lookedUp = (lookup.data.viewer as { id?: unknown } | null)?.id;
+      const viewer = key.actAs?.meId ?? lookedUp;
       if (document.assignee === 'me' && typeof viewer !== 'string')
         return this.#settle(claim, { kind: 'retry', code: 'LINEAR_ANSWER_INVALID', status: lookup.status });
       // 2. The issue, created with its own id: a retry after a lost answer finds it in step 1.
       const assigneeId =
         document.assignee === null ? undefined : document.assignee === 'me' ? (viewer as string) : document.assignee.id;
+      // The project and starting state from the approved target, the priority and due date from the sealed record
+      // (design 2026-11-22-describe-linear §8.1), each only when set: an issue without them is sent as before.
       const input = {
         id: issueId,
         teamId: document.team.id,
@@ -273,6 +353,12 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
         description: record.description,
         ...(document.labels.length === 0 ? {} : { labelIds: document.labels.map((label) => label.id) }),
         ...(assigneeId === undefined ? {} : { assigneeId }),
+        ...(document.project === undefined ? {} : { projectId: document.project.id }),
+        ...(document.state === undefined ? {} : { stateId: document.state.id }),
+        ...(record.priority === undefined ? {} : { priority: record.priority.value }),
+        ...(record.dueDate === undefined ? {} : { dueDate: record.dueDate }),
+        // Made by the app, shown as "<name>’s agent (via <app>)": no icon is sent (D6).
+        ...(key.actAs === undefined ? {} : { createAsUser: key.actAs.createAsUser }),
       };
       const created = await this.#client.request({
         key: key.material,
@@ -287,7 +373,7 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
       const issue = result?.success === true ? linearIssueRecord(result.issue) : null;
       if (issue === null || issue.id !== issueId)
         return this.#settle(claim, { kind: 'failed', code: 'LINEAR_NOT_CREATED', status: created.status });
-      return this.#settle(claim, { kind: 'created', issue, status: created.status });
+      return this.#settle(claim, { kind: 'created', issue, status: created.status }, thread);
     } catch (error) {
       if (error instanceof LinearGateRefused && error.cause instanceof GateStop) return error.cause.result;
       if (error instanceof LinearGateRefused && isRemovedAccountError(error.cause)) {
@@ -355,6 +441,10 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
         this.#purgeAccount(claim.id, claim.accountId);
         throw new GateStop({ state: 'terminal', deliveryId: claim.id });
       }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, claim.id, this.#now()));
+        throw new GateStop({ state: 'terminal', deliveryId: claim.id });
+      }
       const stable = this.#store.immediate(() => this.#gateState(claim, target, key));
       if (stable !== null) throw new GateStop(stable);
       throw error;
@@ -404,16 +494,22 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
       sha256Hex(stored?.document ?? '') !== target.digest
     )
       return { state: 'terminal', deliveryId: claim.id };
-    // The person's key, as it was read: removed or replaced since, this try stops before its next phase.
-    const owner = providerSecretOwner('linear');
-    const current = database
-      .prepare(
-        `SELECT generation, secret_digest FROM event_secret_generations
-          WHERE owner_kind = 'provider' AND owner_id = ? AND owner_version = ? AND purpose = 'provider-key'
-            AND lifecycle = 'current'`,
-      )
-      .get(owner.id, owner.version) as { generation: number; secret_digest: string } | undefined;
-    if (current?.generation !== key.generation || current.secret_digest !== key.secretDigest) {
+    // A connection, as it is now: disconnected, or its team taken out, the workflow stops here and now (WS25).
+    if (
+      key.connection !== null &&
+      connectionForTarget(database, target.document, key.connection.tenant)?.id !== key.connection.id
+    ) {
+      this.#cancelInTransaction(claim, NO_CONNECTION);
+      return { state: 'terminal', deliveryId: claim.id };
+    }
+    // The person's key, as it was read: removed or replaced since, this try stops before its next phase. So does one read
+    // from the old slot once this Mac has moved over: from then on the slot decides nothing (§13).
+    const current = key.connection === null ? this.#slotKey() : linearKeySlot(database, key.connection.id);
+    if (
+      (key.connection === null && hasLinearConnections(database)) ||
+      current?.generation !== key.generation ||
+      current.secretDigest !== key.secretDigest
+    ) {
       // The delivery waits for its next try, which reads the key the slot holds then, or finds none.
       releaseDeliveryClaimInTransaction(database, claim);
       return { state: 'busy', deliveryId: claim.id };
@@ -421,16 +517,60 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
     return null;
   }
 
-  async #key(): Promise<LinearKey | null> {
-    const generations = await this.#secrets.readLiveGenerations({
-      owner: providerSecretOwner('linear'),
-      purpose: 'provider-key',
-      cipher: this.#cipher,
-    });
-    const current = generations.find((generation) => generation.lifecycle === 'current');
-    return current === undefined
-      ? null
-      : { generation: current.generation, secretDigest: current.secretDigest, material: current.material };
+  /** The old slot's generation: never the key. */
+  #slotKey(): { readonly generation: number; readonly secretDigest: string } | null {
+    const owner = providerSecretOwner('linear');
+    const row = this.#store.database
+      .prepare(
+        `SELECT generation, secret_digest FROM event_secret_generations
+          WHERE owner_kind = 'provider' AND owner_id = ? AND owner_version = ? AND purpose = 'provider-key'
+            AND lifecycle = 'current'`,
+      )
+      .get(owner.id, owner.version) as { generation: number; secret_digest: string } | undefined;
+    return row === undefined ? null : { generation: row.generation, secretDigest: row.secret_digest };
+  }
+
+  /**
+   * The key this delivery goes through, 'no-connection' when nothing in its workspace holds its target, or null when
+   * there is no key to read. A target that names a connection never falls back to the old slot.
+   */
+  async #key(claim: ClaimedDelivery, target: LoadedTarget): Promise<LinearKey | 'no-connection' | null> {
+    const database = this.#store.database;
+    if (target.document.connection === undefined && !hasLinearConnections(database)) {
+      const generations = await this.#secrets.readLiveGenerations({
+        owner: providerSecretOwner('linear'),
+        purpose: 'provider-key',
+        cipher: this.#cipher,
+      });
+      const current = generations.find((generation) => generation.lifecycle === 'current');
+      return current === undefined
+        ? null
+        : {
+            generation: current.generation,
+            secretDigest: current.secretDigest,
+            material: current.material,
+            connection: null,
+          };
+    }
+    const tenant = tenantOfAccountId(await this.#config.load(), claim.accountId);
+    const connection = connectionForTarget(database, target.document, tenant);
+    if (connection === null || tenant === null) return 'no-connection';
+    const key = await linearKey(
+      {
+        database,
+        secrets: this.#secrets,
+        cipher: this.#cipher,
+        renewal: { transport: this.#tokens, now: this.#now },
+      },
+      { tenant, connection: connection.id },
+    );
+    if (key === null) return null;
+    // An app connection acts as the app (design 2026-11-26-linear-app-connect D6): "<name>’s agent", and "me" the person.
+    const actAs =
+      connection.auth === 'app' && connection.me !== undefined
+        ? { createAsUser: linearAgentName(connection.me.name), meId: connection.me.id }
+        : undefined;
+    return { ...key, connection: { id: connection.id, tenant }, ...(actAs === undefined ? {} : { actAs }) };
   }
 
   #loadTarget(claim: ClaimedDelivery): LoadedTarget {
@@ -457,7 +597,11 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
   }
 
   /** A settled try, after the authority is read again; only the exact claim's owner can settle it. */
-  async #settle(claim: ClaimedDelivery, outcome: LinearDeliveryOutcome): Promise<DispatchResult> {
+  async #settle(
+    claim: ClaimedDelivery,
+    outcome: LinearDeliveryOutcome,
+    thread?: LinearThreadIssue | undefined,
+  ): Promise<DispatchResult> {
     let authorityLost = false;
     try {
       await this.#fence(this.#fenceRequest(claim));
@@ -469,7 +613,7 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
       if (isRemovedAccountError(error)) this.#purgeAccount(claim.id, claim.accountId);
       authorityLost = true;
     }
-    settleLinearOutcome({ store: this.#store, claim, outcome, now: this.#now(), authorityLost });
+    settleLinearOutcome({ store: this.#store, claim, outcome, now: this.#now(), authorityLost, thread });
     this.#testFailpoint?.('after-outcome', claim);
     const state = this.#store.database.prepare('SELECT state FROM deliveries WHERE id = ?').get(claim.id) as
       | { state: string }
@@ -513,17 +657,20 @@ export class LinearDispatcher implements DeliveryDispatchHandler {
   }
 
   /** Before any byte of the issue: the claimed record goes, terminal and content-free, never retried. */
-  #cancelContentFree(claim: ClaimedDelivery): void {
-    this.#store.immediate(() => {
-      const cancelled = this.#store.database
-        .prepare(
-          `UPDATE deliveries SET state = 'cancelled', encrypted_record = NULL, lease_until = NULL, next_at = NULL
-           WHERE id = ? AND state = 'disclosing' AND switch_generation = ?
-             AND attempt_id = ? AND lease_token = ? AND lease_until = ?`,
-        )
-        .run(claim.id, claim.switchGeneration, claim.attemptId, claim.leaseToken, claim.leaseUntil).changes;
-      if (cancelled === 1) dropRetainedTargetReference(this.#store.database, claim.id, this.#now());
-    });
+  #cancelContentFree(claim: ClaimedDelivery, code: string | null = null): void {
+    this.#store.immediate(() => this.#cancelInTransaction(claim, code));
+  }
+
+  #cancelInTransaction(claim: ClaimedDelivery, code: string | null): void {
+    const cancelled = this.#store.database
+      .prepare(
+        `UPDATE deliveries SET state = 'cancelled', encrypted_record = NULL, lease_until = NULL, next_at = NULL,
+                last_error_code = COALESCE(?, last_error_code)
+         WHERE id = ? AND state = 'disclosing' AND switch_generation = ?
+           AND attempt_id = ? AND lease_token = ? AND lease_until = ?`,
+      )
+      .run(code, claim.id, claim.switchGeneration, claim.attemptId, claim.leaseToken, claim.leaseUntil).changes;
+    if (cancelled === 1) dropRetainedTargetReference(this.#store.database, claim.id, this.#now());
   }
 }
 
@@ -537,6 +684,8 @@ export function settleLinearOutcome(input: {
   readonly outcome: LinearDeliveryOutcome;
   readonly now: number;
   readonly authorityLost?: boolean | undefined;
+  /** A created issue's conversation, for the thread's record (§7.1): only a create's, with its run's message. */
+  readonly thread?: LinearThreadIssue | undefined;
 }): boolean {
   return input.store.immediate(() => {
     const database = input.store.database;
@@ -547,7 +696,7 @@ export function settleLinearOutcome(input: {
     const row = database
       .prepare(
         `SELECT rule_id, rule_version, attempts, expires_at, state, switch_generation, attempt_id, lease_token,
-                lease_until, target_id, target_version
+                lease_until, target_id, target_version, target_kind, run_id
            FROM deliveries WHERE id = ?`,
       )
       .get(claim.id) as
@@ -563,6 +712,8 @@ export function settleLinearOutcome(input: {
           lease_until: number | null;
           target_id: string;
           target_version: number;
+          target_kind: string;
+          run_id: string | null;
         }
       | undefined;
     if (
@@ -604,6 +755,27 @@ export function settleLinearOutcome(input: {
         )
         .run(status, issue.id, issue.identifier, issue.url, ...owner).changes;
       if (delivered === 1) dropRetainedTargetReference(database, claim.id, input.now);
+      // The thread's issue (design 2026-11-22-describe-linear §7.1), in this transaction: only for a create a run made,
+      // whose record carried the conversation. A row that cannot be written never fails the delivery: a closed code
+      // is kept instead.
+      const thread = input.thread;
+      if (delivered === 1 && thread !== undefined && row.target_kind === 'linear' && row.run_id !== null)
+        try {
+          recordConversationIssueInTransaction(database, {
+            ...thread,
+            issue,
+            ruleId: row.rule_id,
+            runId: row.run_id,
+            now: input.now,
+          });
+        } catch {
+          database
+            .prepare(
+              `INSERT OR IGNORE INTO work_attempts (id, work_id, switch_generation, code, created_at)
+               VALUES (?, ?, ?, 'linear-conversation-unrecorded', ?)`,
+            )
+            .run(`${claim.attemptId}:conversation`, claim.id, claim.switchGeneration, input.now);
+        }
       return delivered === 1;
     }
     if (input.authorityLost) {
@@ -732,6 +904,10 @@ function deliveryLocation(id: string) {
   return { table: 'deliveries', column: 'encryptedRecord', key: [{ type: 'text' as const, value: id }] };
 }
 
+/** A sealed due date, as Linear's `TimelessDate` takes it, and a conversation's hash: HMAC-SHA-256, in hex. */
+const DUE_DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u;
+const CONVERSATION = /^[0-9a-f]{64}$/u;
+
 function parseRecord(value: Buffer): LinearDeliveryRecord | LinearChangeDeliveryRecord {
   try {
     const parsed = JSON.parse(value.toString('utf8')) as Partial<LinearDeliveryRecord>;
@@ -741,6 +917,21 @@ function parseRecord(value: Buffer): LinearDeliveryRecord | LinearChangeDelivery
       return change;
     }
     if (parsed.kind !== 'linear-issue' || typeof parsed.title !== 'string' || typeof parsed.description !== 'string')
+      throw new Error('invalid');
+    // The parts prepare computes from the message (§7.1), each in the one shape it seals, or left out.
+    const priority = parsed.priority;
+    if (
+      priority !== undefined &&
+      (!isLinearPriority(priority?.value) ||
+        !(priority.rule === null || (Number.isSafeInteger(priority.rule) && priority.rule >= 0)))
+    )
+      throw new Error('invalid');
+    if (parsed.dueDate !== undefined && !(typeof parsed.dueDate === 'string' && DUE_DATE.test(parsed.dueDate)))
+      throw new Error('invalid');
+    if (
+      parsed.conversation !== undefined &&
+      !(typeof parsed.conversation === 'string' && CONVERSATION.test(parsed.conversation))
+    )
       throw new Error('invalid');
     return parsed as LinearDeliveryRecord;
   } catch {

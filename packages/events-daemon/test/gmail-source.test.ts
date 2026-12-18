@@ -159,6 +159,14 @@ test('GML-B1: one mailbox cursor follows every history page and commits only aft
       assert.deepEqual(historyCalls, [undefined, 'second']);
       assert.deepEqual(fenced, ['rule-1@1', 'rule-sent@1']);
       assert.deepEqual(admitted, ['gmail.message.received']);
+      assert.deepEqual(
+        store.database
+          .prepare('SELECT thread_key FROM ingest')
+          .all()
+          .map((row) => ({ ...row })),
+        [{ thread_key: 'thread' }],
+        'the ingest row keeps the thread Gmail gave the message beside its ids',
+      );
       assert.equal(fullReads, 0, 'body materialisation is an explicit later projection path');
       assert.equal(
         (

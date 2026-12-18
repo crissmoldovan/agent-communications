@@ -16,6 +16,7 @@ import { openEventDatabase } from '../../src/store/database.ts';
 import { selectEventSecretStore } from '../../src/store/event-secrets.ts';
 import { type RawClient, type RawMessage, rawClient, resultText } from './raw-mcp.ts';
 import { shortTempDir } from './short-temp.ts';
+import { EVERY_AI_ACCOUNT, placeStoredRule } from './wall-fixture.ts';
 
 /**
  * A real owner with a fake Gmail mailbox, a lane the person approves, and agent windows that reach it through the
@@ -120,6 +121,8 @@ export async function cli(stateDir: string, argv: readonly string[], env: NodeJS
   });
   const code = await run(['--state-dir', stateDir, ...argv], {
     env,
+    // No app started this, and no home is given: nothing here looks for the real one.
+    desktopOrigin: async () => ({ ok: false, reason: 'not-started-by-the-app' }) as never,
     streams: {
       stdin,
       stdout: Object.assign(stdout, { isTTY: binding }),
@@ -137,6 +140,8 @@ export interface Mailbox {
 
 export interface LaneHarness {
   readonly stateDir: string;
+  /** This owner's configuration folder, its `config.json` written for one Gmail account, events/gmail. */
+  readonly configDir: string;
   readonly control: EventControlClient;
   readonly mailbox: Mailbox;
   readonly tick: () => Promise<void>;
@@ -152,11 +157,29 @@ export interface LaneHarness {
   readonly restart: (options?: Partial<EventOwnerOptions>) => Promise<void>;
 }
 
+/** The control client a test here uses: a workflow it enables has what the wall asks of it placed first, in `events`. */
+class PlacingControl extends EventControlClient {
+  readonly #stateDir: string;
+  constructor(stateDir: string) {
+    super({ stateDir, clientName: 'events-lane-story-e2e' });
+    this.#stateDir = stateDir;
+  }
+  override request(operation: string, args?: Readonly<Record<string, unknown>>): Promise<unknown> {
+    if (operation === 'rule-enable')
+      placeStoredRule(this.#stateDir, args?.ruleId as string, args?.version as number, 'events');
+    return super.request(operation, args);
+  }
+}
+
 export async function withLaneOwner(
   work: (harness: LaneHarness) => Promise<void>,
-  /** More owner options, for a test that needs a seam this harness does not set (Linear's client, agent sessions). */
-  options: Partial<EventOwnerOptions> = {},
+  /**
+   * More owner options, for a test that needs a seam this harness does not set (Linear's client, agent sessions).
+   * `aiAccountsOff` leaves every AI account enabled nowhere, for a test about enabling one.
+   */
+  more: Partial<EventOwnerOptions> & { readonly aiAccountsOff?: true } = {},
 ): Promise<void> {
+  const { aiAccountsOff, ...options } = more;
   const root = await shortTempDir('aev-lane-story-');
   const stateDir = join(root, 'state');
   const configDir = join(root, 'config');
@@ -175,6 +198,7 @@ export async function withLaneOwner(
     internalDomains: [],
     createdAt: '2026-10-26T08:00:00.000Z',
   };
+  if (aiAccountsOff !== true) (config as { aiAccounts?: unknown }).aiAccounts = EVERY_AI_ACCOUNT;
   await writeFile(join(configDir, 'config.json'), `${JSON.stringify(config)}\n`);
   const selected = await openEventDatabase({ stateDir });
   try {
@@ -223,6 +247,9 @@ export async function withLaneOwner(
       tickMs: 60_000,
       pollIntervalMs: 1,
       ...more,
+      // Claude Stream's switch on, through the owner's test seam: these stories drive the relay's sessions and steps
+      // against a loopback fake. Production keeps it off (design 2026-11-19 §1); a story of the switch off says `off`.
+      agentSessions: { claudeStream: 'on', ...more.agentSessions },
       gmailSourceFor: async () =>
         ({
           inboxId: ACCOUNT,
@@ -249,10 +276,11 @@ export async function withLaneOwner(
         }) as never,
     });
   let owner = await start(options);
-  const control = new EventControlClient({ stateDir, clientName: 'events-lane-story-e2e' });
+  const control = new PlacingControl(stateDir);
   const opened: Array<() => Promise<void>> = [];
   const harness: LaneHarness = {
     stateDir,
+    configDir,
     control,
     mailbox,
     tick: () => owner.tick(),
@@ -349,7 +377,7 @@ export async function setUp(
   targets: readonly Record<string, unknown>[],
   condition?: Record<string, unknown>,
 ): Promise<void> {
-  for (const target of targets) await harness.control.request('target-add', { document: target });
+  for (const target of targets) await harness.control.request('target-add', { document: target, tenant: 'events' });
   await harness.control.request('rule-create', { document: rule(1, targets, condition) });
   await harness.approve(1);
   const enabled = (await harness.control.request('enable-all')) as { approvalId: string };

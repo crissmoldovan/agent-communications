@@ -241,6 +241,7 @@ async function fixture(
   let ids = 0;
   let transportCalls = 0;
   const coordinator = new JudgeCoordinator({
+    judgeAccount: async () => undefined,
     store,
     taint,
     now: () => evaluatorNow,
@@ -1058,6 +1059,7 @@ test('E12 judge race: hosted-key rotation during DNS refuses the retired generat
       ).digest,
     };
     const resultPromise = new JudgeTestControl({
+      judgeAccount: async () => undefined,
       store,
       now: () => STAGED_AT,
       newId: () => 'reservation-e12-key-race',

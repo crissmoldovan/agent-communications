@@ -515,6 +515,7 @@ export async function runAdversarialCase(
         : undefined,
     );
     const coordinator = new ObservedJudgeCoordinator({
+      judgeAccount: async () => undefined,
       store,
       taint,
       transport,

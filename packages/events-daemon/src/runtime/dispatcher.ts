@@ -19,6 +19,7 @@ import { type ActiveDisclosableRequest, assertDisclosable } from './disclosure-f
 import { EventExpiry } from './expiry.ts';
 import { newLocalResetBarrier } from './reset.ts';
 import { purgeUnreferencedSystemTargets, removeRetainedDeliveryTargetReference } from './target-version-references.ts';
+import { endWallStoppedDelivery, holdDeliveryForAdoption, isWallAwaitingAdoption, isWallStopped } from './wall.ts';
 import type { WhatsAppVisibilityFence } from './whatsapp-visibility.ts';
 
 interface CurrentDeliveryRow {
@@ -60,6 +61,9 @@ export interface DryRunSummary {
   readonly earliestExpiry: number | null;
 }
 
+/** How long a delivery waiting for adoption is left before it is asked about again: long enough to keep a batch moving. */
+const ADOPTION_RETRY_MS = 60_000;
+
 export type DispatchResult =
   | { readonly state: 'delivered'; readonly deliveryId: string }
   | { readonly state: 'issued'; readonly deliveryId: string }
@@ -68,6 +72,7 @@ export type DispatchResult =
         | 'waiting-cap'
         | 'waiting-reset'
         | 'waiting-order'
+        | 'waiting-adoption'
         | 'paused'
         | 'busy'
         | 'missing'
@@ -165,7 +170,15 @@ export class DeliveryDispatcher {
           owner: { kind: 'subscriber', id: row.subscriber_id, version: row.subscriber_version },
         });
     }
-    const result = await this.#handler(row.target_key).dispatch(deliveryId);
+    let result: DispatchResult;
+    try {
+      result = await this.#handler(row.target_key).dispatch(deliveryId);
+    } catch (error) {
+      if (!isWallAwaitingAdoption(error)) throw error;
+      const until = this.#now() + ADOPTION_RETRY_MS;
+      this.#store.immediate(() => holdDeliveryForAdoption(this.#store.database, deliveryId, until));
+      result = { state: 'waiting-adoption', deliveryId };
+    }
     try {
       this.#onDispatched?.(deliveryId);
     } catch {
@@ -300,6 +313,10 @@ export class DryRunDispatcher {
         );
         return { state: 'terminal', deliveryId };
       }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, deliveryId, this.#now()));
+        return { state: 'terminal', deliveryId };
+      }
       throw error;
     }
     if (claimed.kind !== 'claimed') return { state: claimed.kind, deliveryId };
@@ -358,6 +375,10 @@ export class DryRunDispatcher {
         );
         return { state: 'terminal', deliveryId };
       }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, deliveryId, this.#now()));
+        return { state: 'terminal', deliveryId };
+      }
       releaseDeliveryClaim(this.#store, row);
       throw error;
     }
@@ -384,6 +405,10 @@ export class DryRunDispatcher {
             this.#now(),
           ),
         );
+        return { state: 'terminal', deliveryId };
+      }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, deliveryId, this.#now()));
         return { state: 'terminal', deliveryId };
       }
       releaseDeliveryClaim(this.#store, row);

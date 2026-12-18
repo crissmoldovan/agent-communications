@@ -1,11 +1,19 @@
 import type { FlowStep, JsonValue } from '@agentcomms/events';
-import type { LinearChangeTargetDocument } from '../../../domain/linear-change-target.ts';
+import { type LinearChangeTargetDocument, linearChangeSummarySteps } from '../../../domain/linear-change-target.ts';
 import type { EventDatabase } from '../../../store/database.ts';
 import { insertFlowDeliveryInTransaction, type PreparedFlowDelivery, prepareFlowDelivery } from '../../deliveries.ts';
 import { linearChangeKinds } from '../../linear-change-dispatcher.ts';
 import type { ProjectionCipher } from '../../projections.ts';
 import { openRunRecord } from '../context.ts';
-import type { FlowDeliveryRequest, Output, StepContext, StepExecutor, StepResult, WakeReason } from '../contracts.ts';
+import type {
+  FlowDeliveryRequest,
+  Output,
+  RunMessage,
+  StepContext,
+  StepExecutor,
+  StepResult,
+  WakeReason,
+} from '../contracts.ts';
 import type { FlowDeliveries } from '../engine.ts';
 
 /*
@@ -69,6 +77,14 @@ function deliveredOutput(store: EventDatabase, row: DeliveryRow, change: LinearC
       const chosen = store.database
         .prepare('SELECT relay_session_id, run_id FROM session_deliveries WHERE delivery_id = ?')
         .get(row.id) as { relay_session_id: string; run_id: string | null } | undefined;
+      // A session Agent Comms started (design 2026-11-21 §5.3): its turn is the one recorded for this delivery.
+      const native = store.database
+        .prepare(
+          `SELECT d.session_id, t.id AS turn FROM native_session_deliveries AS d
+             LEFT JOIN native_turns AS t ON t.id = d.delivery_id WHERE d.delivery_id = ?`,
+        )
+        .get(row.id) as { session_id: string; turn: string | null } | undefined;
+      if (native !== undefined) return { ...base, session: native.session_id, turn: native.turn, ahead: 0 };
       return { ...base, session: chosen?.relay_session_id ?? null, turn: chosen?.run_id ?? null, ahead: 0 };
     }
     case 'linear':
@@ -121,11 +137,34 @@ function targetOf(ctx: StepContext, step: DeliverStep) {
   );
 }
 
-async function request(ctx: StepContext): Promise<StepResult> {
+/**
+ * A summary a started session wrote, held before a step passes it outside (native sessions design 2026-11-21 §5.3):
+ * `send` when it may go, `held` while it waits for the person (`SUMMARY_HELD`), `dropped` once the person dropped it,
+ * and it goes empty. Left out, every summary goes as before.
+ */
+export type SummaryHold = (ctx: StepContext, waitSteps: readonly string[]) => Promise<'send' | 'held' | 'dropped'>;
+
+/** How often a step holding a summary looks again for the person's answer. */
+export const SUMMARY_HELD_POLL_MS = 60_000;
+
+async function request(ctx: StepContext, hold?: SummaryHold): Promise<StepResult> {
   if (ctx.step.kind !== 'deliver') return { kind: 'failed', code: 'STEP_KIND_MISMATCH' };
   const step = ctx.step;
   const target = targetOf(ctx, step);
   if (target === undefined) return { kind: 'failed', code: 'TARGET_UNKNOWN' };
+  // A Linear change whose comment carries a session's summary: matched against the secret patterns before it goes, and
+  // held when it looks like it holds a secret (a pattern match: one that does not look like it may still hold one).
+  if (target.kind === 'linear-change' && hold !== undefined) {
+    const waits = linearChangeSummarySteps(target as LinearChangeTargetDocument);
+    if (waits.length > 0 && (await hold(ctx, waits)) === 'held')
+      return {
+        kind: 'wait',
+        wait: 'time',
+        key: null,
+        wakeAt: Math.min(ctx.now() + SUMMARY_HELD_POLL_MS, ctx.run.expiresAt),
+        output: { held: 'SUMMARY_HELD' },
+      };
+  }
   const session = target.kind === 'session' && 'flow' in target.find ? chosenSession(ctx, step) : null;
   if (target.kind === 'session' && 'flow' in target.find && session === null)
     return { kind: 'settled', outcome: 'failed', output: { delivery: null } };
@@ -151,13 +190,16 @@ async function request(ctx: StepContext): Promise<StepResult> {
 }
 
 /** The deliver step's executor over the event service's store, which holds each delivery's outcome. */
-export function createDeliverExecutor(deps: { readonly store: EventDatabase }): StepExecutor<'deliver'> {
+export function createDeliverExecutor(deps: {
+  readonly store: EventDatabase;
+  readonly summaryHold?: SummaryHold | undefined;
+}): StepExecutor<'deliver'> {
   return {
     kind: 'deliver',
-    run: request,
+    run: (ctx) => request(ctx, deps.summaryHold),
     async resume(ctx: StepContext, wake: WakeReason): Promise<StepResult> {
       if (wake.kind === 'delivery') return settled(deps.store, wake.deliveryId, ctx);
-      return request(ctx);
+      return request(ctx, deps.summaryHold);
     },
   };
 }
@@ -170,6 +212,8 @@ export function createFlowDeliveries(deps: {
   readonly store: EventDatabase;
   readonly cipher: ProjectionCipher;
   readonly now: () => number;
+  /** The conversation's keyed hash, sealed into a Linear issue's record (design 2026-11-22-describe-linear §7.1). */
+  readonly conversationOf?: ((accountId: string, message: RunMessage) => Promise<string>) | undefined;
 }): FlowDeliveries {
   return {
     async prepare(input) {
@@ -200,6 +244,7 @@ export function createFlowDeliveries(deps: {
         output: (stepId) => input.context.output(stepId),
         installationId: deps.store.installationId,
         now: deps.now(),
+        conversationOf: deps.conversationOf,
       });
     },
     insertInTransaction(database, prepared) {

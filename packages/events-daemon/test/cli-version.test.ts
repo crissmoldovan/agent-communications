@@ -67,3 +67,34 @@ test('agent-events keeps the trailing --json every command documents, beside the
     await rm(root, { recursive: true, force: true });
   }
 });
+
+/*
+ * 0.37 round 3: `run` hands the owner every folder its flags or the environment pin. Given only its state folder, the
+ * owner read the configuration, its event secrets and WhatsApp from the home's own folders, so a test profile's event
+ * service saw the real installation's accounts.
+ */
+test('agent-events run starts the owner with the configuration and data folders it was pinned to, not only the state', async () => {
+  const started: unknown[] = [];
+  const runOwner = async (options: unknown) => {
+    started.push(options);
+  };
+  const quiet = { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() };
+  const flags = await run(
+    ['run', '--config-dir', '/profile/config', '--state-dir', '/profile/state', '--data-dir', '/profile/data'],
+    {
+      streams: quiet,
+      env: { HOME: '/example/someone' },
+      runOwner,
+    },
+  );
+  assert.equal(flags, 0);
+  assert.deepEqual(started[0], { stateDir: '/profile/state', configDir: '/profile/config', dataDir: '/profile/data' });
+  const fromEnv = await run(['run'], {
+    streams: quiet,
+    env: { HOME: '/example/someone', AGENT_COMMS_STATE_DIR: '/env/state' },
+    runOwner,
+  });
+  assert.equal(fromEnv, 0);
+  // Without flags the owner's own core resolves the configuration and data folders from its environment.
+  assert.deepEqual(started[1], { stateDir: '/env/state' });
+});

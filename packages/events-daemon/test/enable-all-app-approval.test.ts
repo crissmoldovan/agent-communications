@@ -315,6 +315,7 @@ test('the app switches the event service on: only the enable-all approval it was
     assert.deepEqual(lines.at(-1)?.ids, {
       approvalId: prepared.approvalId,
       approvedBy: 'desktop-app',
+      originCheck: 'claimed',
       ruleVersions: [`${RULE}@1`],
     });
     assert.doesNotMatch(JSON.stringify(lines), /challenge/iu);

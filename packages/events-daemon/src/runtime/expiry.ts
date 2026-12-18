@@ -7,6 +7,7 @@ import { expireQueueItems } from './queue-retention.ts';
 import { degradeResetBarrier } from './system-reset-outbox.ts';
 import { purgeUnreferencedSystemTargets, removeRetainedDeliveryTargetReference } from './target-version-references.ts';
 import { purgeWhatsAppStagedPayload } from './whatsapp-staged-payload.ts';
+import { sweepConversationIssuesInTransaction } from './workflow/conversation-issues.ts';
 
 export interface DeadLetterInput {
   readonly deliveryId: string;
@@ -341,6 +342,8 @@ export class EventExpiry {
       const runHistory = purgeRunHistoryInTransaction(database, now);
       // Analyse's sending domains end with the projection's deadline (security review of 0.33.0, finding 9).
       database.prepare('DELETE FROM decision_sender_domains WHERE expires_at <= ?').run(now);
+      // The thread's issues end 90 days after each was made (design 2026-11-22-describe-linear §7.2).
+      sweepConversationIssuesInTransaction(database, now);
       const sourceStages = this.#expireSourceStages(database, now);
       return {
         deliveries,

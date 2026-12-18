@@ -12,6 +12,7 @@ import { WriterQuiescer } from '../src/runtime/writer-quiescer.ts';
 import { MailboxLock } from '../src/sources/mailbox-lock.ts';
 import { openEventDatabase } from '../src/store/database.ts';
 import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
+import { EVERY_AI_ACCOUNT } from './support/wall-fixture.ts';
 
 const ACCOUNT_ID = 'ibx_AAAAAAAAAAAAAAAA';
 const target = { targetId: 'target-review-authority', version: 1, kind: 'dry-run' as const, retentionMs: 60_000 };
@@ -91,6 +92,7 @@ async function fixture(
     internalDomains: [],
     createdAt: '2026-10-14T00:00:00.000Z',
   };
+  (configDocument as { aiAccounts?: unknown }).aiAccounts = EVERY_AI_ACCOUNT;
   await writeFile(join(configDir, 'config.json'), `${JSON.stringify(configDocument)}\n`);
   const store = await openEventDatabase({ stateDir });
   const versions = new ImmutableVersions(store.database);
@@ -367,7 +369,12 @@ test('E4 review: prepare rechecks the complete pointer plan before intent and af
             .prepare("UPDATE active_versions SET current_cutover_id = NULL WHERE kind = 'rule' AND object_id = ?")
             .run(rule.ruleId);
         };
-        if (phase === 'before-intent') afterConfigLoad = driftPlan;
+        // The first configuration read, whichever check asks: the plan moves once.
+        if (phase === 'before-intent')
+          afterConfigLoad = () => {
+            afterConfigLoad = undefined;
+            driftPlan();
+          };
         else afterDisclosureCreated = driftPlan;
         await assert.rejects(
           () =>

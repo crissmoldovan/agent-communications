@@ -273,7 +273,7 @@ test('E6-A: global-only mode is reserved for the exact fixed TypeSafe endpoint',
   for (const url of ['https://receiver.example.test/hook', 'http://127.0.0.1:11434/v1/systemone']) {
     await assert.rejects(
       () => preparePinnedConnection({ url, addressMode: 'global-only', resolver }),
-      (error: unknown) => error instanceof Error && /global-only.*TypeSafe|TypeSafe.*global-only/i.test(error.message),
+      (error: unknown) => error instanceof Error && /global-only.*judge endpoints/i.test(error.message),
       url,
     );
   }

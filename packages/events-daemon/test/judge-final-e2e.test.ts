@@ -57,6 +57,8 @@ function ownerIds(outcome: 'match' | 'hold') {
 
 async function startSystemOneFake(value: number) {
   const requests: Buffer[] = [];
+  // Approval asks a local server where its model runs (keys review, finding 5): bodyless reads, kept apart from the judge's.
+  const reads: string[] = [];
   const receiver = await startLoopbackReceiver((socket) => {
     let request = Buffer.alloc(0);
     let answered = false;
@@ -70,6 +72,11 @@ async function startSystemOneFake(value: number) {
       const complete = boundary + 4 + length;
       if (request.length < complete) return;
       answered = true;
+      if (header.startsWith('GET ')) {
+        reads.push(request.toString('utf8'));
+        socket.end('HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+        return;
+      }
       requests.push(request.subarray(0, complete));
       const body = Buffer.from(
         JSON.stringify({
@@ -88,7 +95,7 @@ async function startSystemOneFake(value: number) {
       );
     });
   });
-  return { ...receiver, requests };
+  return { ...receiver, requests, reads };
 }
 
 async function ownerFixture(outcome: 'match' | 'hold') {
@@ -100,7 +107,11 @@ async function ownerFixture(outcome: 'match' | 'hold') {
   const configDir = join(root, 'config');
   const ids = ownerIds(outcome);
   await mkdir(configDir, { recursive: true });
-  await writeFile(join(configDir, 'config.json'), `${JSON.stringify({ version: 1, secrets: { store: 'file' } })}\n`);
+  // A judge is asked only where its AI account is enabled (workspaces design WS20.3).
+  await writeFile(
+    join(configDir, 'config.json'),
+    `${JSON.stringify({ version: 1, secrets: { store: 'file' }, aiAccounts: { ollama: { in: 'all' } } })}\n`,
+  );
   const email = `owner-${outcome}@example.test`;
   const subject = `Synthetic owner ${outcome} event`;
   const google = await startFakeGoogle({
@@ -564,6 +575,7 @@ async function evaluate(
   };
   let sequence = 0;
   const coordinator = new JudgeCoordinator({
+    judgeAccount: async () => undefined,
     store: setup.store,
     now: () => NOW,
     newId: () => `reservation-e13-${++sequence}`,
@@ -864,6 +876,7 @@ test('E13 final doctor reports kind, budget, reservations, hold clocks, a missin
         { kind: 'typesafe', state: 'disabled', version: null },
         { kind: 'laya', state: 'unavailable', code: 'E2_REQUIRED' },
         { kind: 'local-endpoint', state: 'enabled', version: 1 },
+        { kind: 'decision-model', state: 'disabled', version: null },
       ],
       'doctor exposes the exact kind pointer state and typed Laya E2 boundary',
     );
@@ -942,6 +955,11 @@ test('E13 final owner E2E: Gmail source reaches a local judge match through cont
       setup.subject,
       'the production owner match',
     );
+    assert.ok(setup.systemOne.reads.length > 0, 'approval asked the server where its model runs');
+    for (const read of setup.systemOne.reads) {
+      assert.match(read, /^GET \/api\/(?:version|tags) /u, 'by its read routes alone');
+      assert.ok(!read.includes(setup.subject), 'and with nothing of a message');
+    }
     const delivered = (await control.request('dryrun-list')) as readonly { readonly state?: string }[];
     assert.equal(delivered.length, 1, 'the matched owner path reaches its local dry-run target');
 

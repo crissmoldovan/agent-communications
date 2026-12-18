@@ -10,9 +10,11 @@ import {
   type MappedValue,
 } from '@agentcomms/events';
 import type { CanonicalFullRuleDocument } from '../domain/activation-documents.ts';
-import type { LayaJudgeDocument } from '../domain/judges.ts';
-import { JUDGE_KIND_LAYA, JUDGE_KIND_TYPESAFE } from '../domain/lifecycle.ts';
+import { subscriptionRouteOfJudge } from '../domain/judge-routes.ts';
+import type { CanonicalJudgeDocument, LayaJudgeDocument } from '../domain/judges.ts';
+import { isHostedJudgeKind, JUDGE_KIND_LAYA } from '../domain/lifecycle.ts';
 import type { EventDatabase } from '../store/database.ts';
+import type { HostedJudgeKeyFor, JudgeAccountCheck } from './ai-keys.ts';
 import {
   finalizeJudgeTransportRefusal,
   JudgeBudgetError,
@@ -20,13 +22,14 @@ import {
   JudgeReservationIoGate,
   reserveJudgeWork,
 } from './judge-budget.ts';
-import {
-  type HostedJudgeCredential,
-  JudgeTransport,
-  type JudgeTransportResult,
-  prepareJudgeTransportRequest,
-} from './judge-transport.ts';
+import { type HostedJudgeCredential, JudgeTransport, type JudgeTransportResult } from './judge-transport.ts';
 import { layaJudgeExecutorFor } from './laya/worker-supervisor.ts';
+import { type LocalModelCheck, prepareJudgeRequestHere } from './local-judge-check.ts';
+import {
+  prepareSubscriptionJudgementHere,
+  SUBSCRIPTION_JUDGE_RUNNER,
+  type SubscriptionJudgeRunner,
+} from './subscription-judge.ts';
 import { type EventTaintRecorder, sanitiseSenderFields } from './untrusted.ts';
 
 const QUESTION_NAME = 'decision';
@@ -59,10 +62,14 @@ export interface JudgeCoordinatorOptions {
   readonly transport?: JudgeTransport | undefined;
   readonly now?: (() => number) | undefined;
   readonly newId?: (() => string) | undefined;
+  /** Whether this judge's AI account is enabled in the run's workspace (WS20.3). Refused, nothing else happens. */
+  readonly judgeAccount: JudgeAccountCheck;
   /** B3's secret slot is read only at the hosted request boundary and is never retained here. */
-  readonly hostedApiKeyFor?:
-    | ((input: { readonly judgeId: string; readonly judgeVersion: number }) => Promise<HostedJudgeCredential | null>)
-    | undefined;
+  readonly hostedApiKeyFor?: HostedJudgeKeyFor | undefined;
+  /** What a local judge's server says of its model, asked before a case's fields go to it: the owner process's one. */
+  readonly localModels?: Pick<LocalModelCheck, 'staysHere'> | undefined;
+  /** What runs a judge on the person's own subscription (owner decision 2026-11-18): the owner process's one. */
+  readonly subscriptions?: Pick<SubscriptionJudgeRunner, 'execute'> | undefined;
 }
 
 export type JudgeCoordinatorResult =
@@ -125,7 +132,7 @@ function uncertainOutcome(rule: CanonicalFullRuleDocument, value: number): 'matc
   return value >= uncertainFloor && agentic.onUncertain === 'hold' ? 'hold' : 'no-match';
 }
 
-function closedReason(result: JudgeTransportResult): string {
+function closedReason(result: JudgeTransportResult | { readonly kind: 'refused'; readonly code: string }): string {
   if (result.kind === 'answer') return 'completed';
   return result.code.toLowerCase().replaceAll('_', '-');
 }
@@ -142,7 +149,10 @@ export class JudgeCoordinator {
   readonly #transport: JudgeTransport;
   readonly #now: () => number;
   readonly #newId: () => string;
+  readonly #judgeAccount: JudgeAccountCheck;
   readonly #hostedApiKeyFor: NonNullable<JudgeCoordinatorOptions['hostedApiKeyFor']>;
+  readonly #localModels: Pick<LocalModelCheck, 'staysHere'> | undefined;
+  readonly #subscriptions: Pick<SubscriptionJudgeRunner, 'execute'>;
 
   constructor(options: JudgeCoordinatorOptions) {
     this.#store = options.store;
@@ -150,7 +160,10 @@ export class JudgeCoordinator {
     this.#transport = options.transport ?? new JudgeTransport();
     this.#now = options.now ?? Date.now;
     this.#newId = options.newId ?? (() => crypto.randomUUID());
+    this.#judgeAccount = options.judgeAccount;
     this.#hostedApiKeyFor = options.hostedApiKeyFor ?? (async () => null);
+    this.#localModels = options.localModels;
+    this.#subscriptions = options.subscriptions ?? SUBSCRIPTION_JUDGE_RUNNER;
   }
 
   async evaluate(input: {
@@ -173,6 +186,14 @@ export class JudgeCoordinator {
     }
     if (envelope === null) return { kind: 'not-applicable' };
 
+    // Before the Laya and hosted branches, so a local judge and a Laya judge meet it with no key in play, and before the
+    // taint flush and the reservation, so a refused judge reaches nothing and is charged nothing.
+    try {
+      await this.#judgeAccount({ accountId: input.accountId, judge: agentic.judge });
+    } catch {
+      return { kind: 'closed', reason: 'ai-account-not-enabled', reservationId: null };
+    }
+
     // Flush is deliberately before the reservation: a failed event-origin taint write has no transport bytes and no
     // durable judge charge.  Callers recheck account/lifecycle after this await before committing a result.
     await this.#taint.record({
@@ -186,19 +207,28 @@ export class JudgeCoordinator {
     // that guard a socket guard it.
     if (agentic.judge.kind === JUDGE_KIND_LAYA) return this.#evaluateLaya(input, agentic.judge, envelope);
 
+    // A decision model on the person's own subscription (owner decision 2026-11-18): the signed-in program on this Mac,
+    // with no key in play, under the same reservation, gate and settlement as a hosted call.
+    if (subscriptionRouteOfJudge(agentic.judge) !== undefined)
+      return this.#evaluateSubscription(input, agentic.judge, envelope);
+
     // The hosted key is material only at this boundary.  It participates in the exact request bytes, so a rule never
     // reserves the body while the sealed writer later sends a longer Authorization-bearing HTTP request.
     let hostedApiKey: HostedJudgeCredential | null | undefined;
     try {
-      hostedApiKey =
-        agentic.judge.kind === JUDGE_KIND_TYPESAFE
-          ? await this.#hostedApiKeyFor({ judgeId: agentic.judge.judgeId, judgeVersion: agentic.judge.version })
-          : undefined;
+      hostedApiKey = isHostedJudgeKind(agentic.judge.kind)
+        ? await this.#hostedApiKeyFor({
+            judgeId: agentic.judge.judgeId,
+            judgeVersion: agentic.judge.version,
+            judge: agentic.judge,
+            accountId: input.accountId,
+          })
+        : undefined;
     } catch {
       return { kind: 'closed', reason: 'hosted-key-unavailable', reservationId: null };
     }
     if (
-      agentic.judge.kind === JUDGE_KIND_TYPESAFE &&
+      isHostedJudgeKind(agentic.judge.kind) &&
       (hostedApiKey === null ||
         hostedApiKey === undefined ||
         !Number.isSafeInteger(hostedApiKey.generation) ||
@@ -216,7 +246,8 @@ export class JudgeCoordinator {
       maxOutputTokens: agentic.maxOutputTokens,
       ...(hostedApiKey === null || hostedApiKey === undefined ? {} : { hostedApiKey }),
     } as const;
-    const prepared = prepareJudgeTransportRequest(call);
+    // A local judge's server is asked first, and one that runs the model elsewhere closes it here (keys review, finding 5).
+    const prepared = await prepareJudgeRequestHere(call, this.#localModels);
     if ('kind' in prepared) return { kind: 'closed', reason: closedReason(prepared), reservationId: null };
 
     let reservation: JudgeReservation;
@@ -323,6 +354,127 @@ export class JudgeCoordinator {
         valueLabel: result.valueLabel,
       },
     };
+  }
+
+  /**
+   * A judge on the person's own subscription, in E's order: the deterministic prefilter, the minimised envelope and the
+   * taint flush have run; the request is the exact stdin bytes, bounded before any reservation; E reserves them; the
+   * reservation enters its I/O synchronously just before the program starts, and is checked again just before the
+   * message is written; only a parsed probability comes back. Every failure is a closed reason and no-match: deferring
+   * it would hold the source scope's cursor until the program is back. Only a pause leaves the work for its resume.
+   */
+  async #evaluateSubscription(
+    input: EvaluationInput,
+    judge: CanonicalJudgeDocument,
+    envelope: JudgeInput,
+  ): Promise<JudgeCoordinatorResult> {
+    const agentic = input.rule.agentic;
+    if (agentic === undefined) return { kind: 'not-applicable' };
+    const prepared = prepareSubscriptionJudgementHere(
+      {
+        judge,
+        state: envelope.state,
+        instructions: agentic.question,
+        maxInputTokens: agentic.maxInputTokens,
+        maxOutputTokens: agentic.maxOutputTokens,
+      },
+      this.#store.database,
+    );
+    if ('kind' in prepared) return { kind: 'closed', reason: closedReason(prepared), reservationId: null };
+    // The exact stdin bytes the program reads: what is reserved is what is sent.
+    const stdin = prepared.request;
+
+    let reservation: JudgeReservation;
+    try {
+      reservation = reserveJudgeWork({
+        store: this.#store,
+        id: this.#newId(),
+        workId: `judge:${input.eventId}:${input.ruleId}:${input.ruleVersion}`,
+        scope: {
+          scope: 'source-owned',
+          source: input.rule.source.channel,
+          accountId: input.accountId,
+          eventId: input.eventId,
+          ruleId: input.ruleId,
+          ruleVersion: input.ruleVersion,
+          judgeId: judge.judgeId,
+          judgeVersion: judge.version,
+        },
+        judge,
+        limits: {
+          callsPerRollingHour: agentic.callsPerRollingHour,
+          inputTokensPerRolling30Days: agentic.inputTokensPerRolling30Days,
+          concurrency: agentic.concurrency,
+          maxInputTokens: agentic.maxInputTokens,
+        },
+        finalEnvelope: stdin,
+        switchGeneration: input.switchGeneration,
+        now: this.#now(),
+      });
+    } catch (error) {
+      const code =
+        error instanceof Error && 'code' in error ? String((error as JudgeBudgetError).code) : 'budget-refused';
+      if (code === 'JUDGE_PAUSED') return { kind: 'deferred', reservationId: null };
+      if (code === 'JUDGE_WORK_OWNER_HELD') return { kind: 'owner-held' };
+      return { kind: 'closed', reason: code, reservationId: null };
+    }
+
+    const ioGate = new JudgeReservationIoGate({
+      store: this.#store,
+      reservationId: reservation.id,
+      judgeKind: judge.kind,
+      now: this.#now,
+    });
+    const result = await this.#subscriptions.execute(
+      prepared,
+      {
+        // A hosted judge's reservation enters at its first physical action; here that is the program's start.
+        beforeStart: () => ioGate.finalGate('dns'),
+        beforeWrite: () => ioGate.finalGate('write'),
+      },
+      { root: this.#store.paths.root },
+    );
+    if (result.kind === 'answer') {
+      // Read through the uncertain band as every judge's value is.
+      const outcome = uncertainOutcome(input.rule, result.value);
+      return {
+        kind: 'completed',
+        outcome,
+        value: result.value,
+        valueLabel: result.valueLabel,
+        actualInputTokens: result.inputTokens ?? stdin.byteLength,
+        reservationId: reservation.id,
+        metadata: {
+          judgeId: judge.judgeId,
+          judgeVersion: judge.version,
+          provider: judge.provider,
+          model: judge.model,
+          promptTemplate: judge.promptTemplate,
+          threshold: agentic.threshold,
+          value: result.value,
+          valueLabel: result.valueLabel,
+        },
+      };
+    }
+    finalizeJudgeTransportRefusal({
+      store: this.#store,
+      reservationId: reservation.id,
+      result: result.code === 'PROGRAM_DEADLINE_EXCEEDED' ? 'timeout' : 'unknown',
+      now: this.#now(),
+    });
+    if (ioGate.firstGateError !== undefined) {
+      if (ioGate.firstGateError instanceof JudgeBudgetError && ioGate.firstGateError.code === 'JUDGE_PAUSED')
+        return { kind: 'deferred', reservationId: reservation.id };
+      return {
+        kind: 'closed',
+        reason:
+          ioGate.firstGateError instanceof Error && 'code' in ioGate.firstGateError
+            ? String((ioGate.firstGateError as JudgeBudgetError).code)
+            : 'authority-changed',
+        reservationId: reservation.id,
+      };
+    }
+    return { kind: 'closed', reason: closedReason(result), reservationId: reservation.id };
   }
 
   /**

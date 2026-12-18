@@ -38,7 +38,10 @@ export function assertNotMcpServer(
     | 'projects'
     | 'runs'
     | 'describe'
+    | 'cases'
     | 'approve'
+    | 'people'
+    | 'discover'
     | 'secret' = 'read',
 ): void {
   const marker = env[MCP_SERVER_MARKER];
@@ -83,19 +86,19 @@ export function assertNotMcpServer(
     setup: {
       message:
         "setting up a judge or a provider's key is for a person, at a terminal or in the app — the event service's MCP server cannot do it",
-      hint: 'An agent can ask the person to set it up in the app: Events → Judges, Settings → AI providers, or Settings → Integrations for Linear.',
+      hint: 'An agent can ask the person to set it up in the app: Judges, AI accounts, or the workspace’s Linear page for Linear.',
     },
     // Settings → Integrations (0.33.0 design §3.4): what the person's Linear key can see is their own read.
     integration: {
       message:
         "what your Linear key can see is for a person, at a terminal or in the app — the event service's MCP server cannot read it",
-      hint: 'events_provider_list says whether a Linear key is kept; the person connects Linear in Settings → Integrations.',
+      hint: 'events_provider_list says whether a Linear key is kept; the person connects Linear on the workspace’s Linear page.',
     },
     // Analyse (0.33.0 §3.3): what a rule did and the suggestions for it are the person's, when they ask for them.
     analyse: {
       message:
         "analysing a workflow is for a person, at a terminal or in the app — the event service's MCP server cannot do it",
-      hint: 'An agent can ask the person to press Analyse on the workflow in the app: Events → Workflows.',
+      hint: 'An agent can ask the person to press Analyse on the workflow in the app: Workflows.',
     },
     // Agent sessions (0.33.0 §3.5): where the person's claude-stream relay is, and its token's home, are the person's.
     relay: {
@@ -124,19 +127,40 @@ export function assertNotMcpServer(
     projects: {
       message:
         "projects are for a person, at a terminal or in the app — the event service's MCP server cannot read or change them",
-      hint: 'An agent can ask the person to add or change a project in the app: Events → Projects.',
+      hint: 'An agent can ask the person to add or change a project in the app: Projects.',
     },
     // A workflow's runs (0.36.0 §7.6): the person's to list, show and cancel; an agent has no tool for any of them.
     runs: {
       message:
         "a workflow's runs are for a person, at a terminal or in the app — the event service's MCP server cannot read or cancel them",
-      hint: "An agent can ask the person to look at a workflow's runs in the app: Events → Workflows, its Runs.",
+      hint: "An agent can ask the person to look at a workflow's runs in the app: Workflows, its Runs.",
     },
     // Describe it (0.36.0 §11.4): the person's words drafted on their own Claude or key; an agent has no tool for it.
     describe: {
       message:
         "describing a workflow is for a person, at a terminal or in the app — the event service's MCP server cannot do it",
       hint: 'An agent can write a workflow itself, with workflow create, and the person approves it; or ask the person to use Describe it in the designer.',
+    },
+    // People match (discover people design §6): who is who is the person's to decide, and its input is who a workspace
+    // talks with; an agent has no tool for it.
+    people: {
+      message:
+        "matching people is for a person, at a terminal or in the app — the event service's MCP server cannot do it",
+      hint: 'An agent can ask the person to use Discover people in the app: People.',
+    },
+    // Discover workflows (discover workflows design §8): it sends the person's own messages to an AI account, and Not
+    // useful changes what it shows them; an agent has no tool for either.
+    discover: {
+      message:
+        "discovering workflows is for a person, at a terminal or in the app — the event service's MCP server cannot do it",
+      hint: 'An agent can ask the person to use Discover workflows in the app: Workflows.',
+    },
+    // A workflow's test cases and real examples (0.37.0 round 3 §2.4, §3.5): a case can hold a real message, so they
+    // are the person's alone; an agent has no tool for any of them.
+    cases: {
+      message:
+        "a workflow's test cases are for a person, at a terminal or in the app — the event service's MCP server cannot read, change or run them",
+      hint: "An agent can try a workflow on a catalogue example with workflow test, or ask the person to use the workflow's Test panel in the app.",
     },
   } as const;
   throw new CommsError('APPROVAL_REQUIRED', refusals[action].message, {

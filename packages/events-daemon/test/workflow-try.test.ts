@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFile, realpath, rm } from 'node:fs/promises';
+import { mkdirSync } from 'node:fs';
+import { mkdir, readFile, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { PassThrough } from 'node:stream';
@@ -17,10 +18,13 @@ import { renderB3ApprovalPreviewV1 } from '../src/operations/b3-contract.ts';
 import { createRetainedRuleTestControl } from '../src/runtime/b3-retained-control.ts';
 import { eventPaths } from '../src/runtime/paths.ts';
 import { EventProjectionStore } from '../src/runtime/projections.ts';
+import { readProject } from '../src/runtime/projects.ts';
 import { RelayClient, readRelayToken } from '../src/runtime/relay-client.ts';
+import { bindWallHome } from '../src/runtime/wall.ts';
 import { composeWorkflows } from '../src/runtime/workflow/compose.ts';
 import type { StepContext, StepExecutor, StepResult, WakeReason } from '../src/runtime/workflow/contracts.ts';
 import type { FlowTestResultV1, RuleCheckResultV1 } from '../src/runtime/workflow/flow-test.ts';
+import { createRouteExecutor } from '../src/runtime/workflow/steps/route.ts';
 import { openEventDatabase } from '../src/store/database.ts';
 import { FakeRelay } from './support/fake-relay.ts';
 import {
@@ -38,6 +42,7 @@ import {
 } from './support/lane-harness.ts';
 import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
 import { OWNER_EXAMPLE } from './support/step-context.ts';
+import { EVERY_AI_ACCOUNT, placeWhatItNames, STAND_IN_FOLDER, withRealFolders } from './support/wall-fixture.ts';
 
 assertLoopbackSeal();
 
@@ -73,7 +78,7 @@ function standIn(
 
 async function enable(harness: LaneHarness, document: Record<string, unknown>): Promise<void> {
   for (const target of document.targets as Record<string, unknown>[])
-    await harness.control.request('target-add', { document: target });
+    await harness.control.request('target-add', { document: target, tenant: 'events' });
   await harness.control.request('rule-create', { document });
   await harness.approve(document.version as number);
   const enabled = (await harness.control.request('enable-all')) as { approvalId: string };
@@ -83,7 +88,7 @@ async function enable(harness: LaneHarness, document: Record<string, unknown>): 
 
 /** The owner example (spec §4.4) on the fake mailbox: its targets and flow, its message's text its subject. */
 function ownerExample(): Record<string, unknown> & { flow: FlowDocumentV1 } {
-  const example = structuredClone(OWNER_EXAMPLE) as unknown as Record<string, unknown> & {
+  const example = withRealFolders(structuredClone(OWNER_EXAMPLE)) as unknown as Record<string, unknown> & {
     flow: { steps: Record<string, Record<string, unknown>> };
   };
   // Which project? chooses by hints alone here, so its judge version need not be stored.
@@ -122,11 +127,13 @@ function seedProjects(harness: LaneHarness): void {
   try {
     for (const name of ['acme-site', 'billing']) {
       database
-        .prepare('INSERT INTO projects (id, name, repo, created_at, updated_at) VALUES (?, ?, ?, 1, 1)')
+        .prepare(
+          "INSERT INTO projects (id, name, repo, tenant, created_at, updated_at) VALUES (?, ?, ?, 'events', 1, 1)",
+        )
         .run(name, name, `github.com/acme/${name}`);
       database
         .prepare("INSERT INTO project_folders (folder, project_id, kind) VALUES (?, ?, 'checkout')")
-        .run(`/example/home/work/${name}`, name);
+        .run(withRealFolders(`/example/home/work/${name}`), name);
     }
   } finally {
     database.close();
@@ -176,6 +183,7 @@ test('B7: workflow check answers ok for the owner example and lists FLOW_CYCLE f
   skip: WINDOWS_SKIP,
 }, async () => {
   await withLaneOwner(async (harness) => {
+    seedProjects(harness);
     const before = written(harness);
     const example = ownerExample();
     assert.deepEqual(
@@ -233,6 +241,8 @@ test('B7: workflow test --outcome find=busy takes the busy path; every effect sa
       assert.match(texts(step(id)?.would ?? []), /^Would have /u, `${id} says what it would have done`);
     // The prompt and the issue as they would have been written: the sender's words inside the envelope, or quoted.
     assert.match(step('give')?.prompt ?? '', /id="workflow-test">\nSubject\n<\/untrusted-content boundary="/u);
+    // WS35: a try's prompt says its workspace too, as the delivery's would, in the fixed frame.
+    assert.match(step('give')?.prompt ?? '', /\n\nThis is about the workspace events\.\n\n/u);
     assert.equal(step('issue')?.issue?.title, 'Sender asks about acme-site');
     assert.match(step('issue')?.issue?.description ?? '', /From outside: written by the sender/u);
     assert.deepEqual(written(harness), before, 'a test makes no run, no delivery and no event');
@@ -331,6 +341,8 @@ test('B7: test-retained runs route and find for real and starts nothing', { skip
   delete routeStep.emit;
   const stateDir = join(root, 'state');
   const store = await openEventDatabase({ stateDir });
+  // As an owner says it as it opens its database: a home folder no project here is at. Unsaid, the wall refuses to read.
+  bindWallHome(store.database, async () => ({ real: join(root, 'no-home'), unheld: [] }));
   try {
     const document = canonicalFullRuleDocument({
       ...example,
@@ -377,12 +389,21 @@ test('B7: test-retained runs route and find for real and starts nothing', { skip
       .prepare(`INSERT INTO ingest_rules (event_id, rule_id, rule_version, decision_deadline, encrypted_projection)
         VALUES ('event-retained', ?, 1, ?, ?)`)
       .run(RULE, Date.now() + DAY, Buffer.from(JSON.stringify({ event })));
+    // A try answers for real only for a workflow the wall lets through: this one's account and all it names are in `events`.
+    placeWhatItNames(store.database, document, 'events');
     const engine = composeWorkflows(
       {
         store,
         cipher: cipher as never,
         approvals: { get: async () => undefined } as never,
-        config: { load: async () => ({}) } as never,
+        config: {
+          load: async () => ({
+            version: 2,
+            inboxes: { 'events/gmail': { id: ACCOUNT } },
+            accounts: {},
+            aiAccounts: EVERY_AI_ACCOUNT,
+          }),
+        } as never,
         notifier: async () => ({ raised: false, reason: 'a test' }),
       },
       [{ executors: [route, find, start] }],
@@ -398,9 +419,11 @@ test('B7: test-retained runs route and find for real and starts nothing', { skip
     assert.match(texts(tried.steps[0]?.would ?? []), /^Answers chosen: acme-site$/u, 'route answered for real');
     assert.match(texts(tried.steps[1]?.would ?? []), /^Answers none$/u, 'find answered for real');
     assert.match(texts(tried.steps[2]?.would ?? []), /^Would have started a Claude Code session /u);
+    // A flow that starts or finds a session knows its sender too (native sessions design 2026-11-21 §5.2): the example's
+    // From address, which Gmail did not vouch for.
     assert.deepEqual(calls, [
       'route wfr_00000000000000000000000000',
-      'find wfr_00000000000000000000000000 {"id":"message-1","thread":"thread-1"}',
+      'find wfr_00000000000000000000000000 {"id":"message-1","thread":"thread-1","sender":{"id":"sender@example.com","verified":false}}',
     ]);
     assert.ok(relay.requests.some((request) => request.method === 'GET' && request.path === '/v1/sessions'));
     assert.ok(
@@ -418,6 +441,105 @@ test('B7: test-retained runs route and find for real and starts nothing', { skip
     await relay.stop();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// A try on a retained message (finding 10): the workflow may be one the wall stops, and the person's words about a project
+// in another workspace are not for its judge.
+
+const WALLED_CONFIG = {
+  version: 2,
+  inboxes: { 'acme/gmail': { id: ACCOUNT }, 'northwind/gmail': { id: 'ibx_NORTHNORTHNORTHN' } },
+  accounts: {},
+  aiAccounts: EVERY_AI_ACCOUNT,
+};
+
+async function tryingRoute(
+  tenant: string,
+  config: { load(): Promise<unknown> } = { load: async () => WALLED_CONFIG },
+): Promise<{ readonly questions: readonly string[]; readonly tried: FlowTestResultV1 }> {
+  const root = await realpath(await shortTempDir('aev-try-wall-'));
+  const store = await openEventDatabase({ stateDir: join(root, 'state') });
+  // As an owner says it as it opens its database: a home folder no project here is at. Unsaid, the wall refuses to read.
+  bindWallHome(store.database, async () => ({ real: join(root, 'no-home'), unheld: [] }));
+  try {
+    const folder = join(root, 'merger');
+    mkdirSync(folder);
+    store.database
+      .prepare(
+        `INSERT INTO projects (id, name, repo, profile, tenant, created_at, updated_at)
+         VALUES ('merger', 'The merger', NULL, 'The person’s private words about this client', ?, 1, 1)`,
+      )
+      .run(tenant);
+    store.database
+      .prepare("INSERT INTO project_folders (folder, project_id, kind) VALUES (?, 'merger', 'folder')")
+      .run(folder);
+    const judge = (OWNER_EXAMPLE.flow.steps.route as unknown as { judge: unknown }).judge;
+    const routeStep = {
+      kind: 'route',
+      by: ['judge'],
+      judge,
+      inputs: [],
+      candidates: [{ projectId: 'merger', name: 'The merger', folders: [folder], worktreeRoot: null }],
+      next: {},
+    };
+    const document = {
+      ...rule(1, []),
+      flow: { flowVersion: 1, start: 'route', limits: limits(), steps: { route: routeStep } },
+    };
+    const questions: string[] = [];
+    const engine = composeWorkflows(
+      {
+        store,
+        cipher: {} as never,
+        approvals: { get: async () => undefined } as never,
+        config: config as never,
+        notifier: async () => ({ raised: false, reason: 'a test' }),
+        judgeFor: () => async (_ask: unknown, _inputs: unknown, question: string) => {
+          questions.push(question);
+          return { kind: 'answer', said: 'no', score: 0.1 } as never;
+        },
+      } as never,
+      [
+        {
+          executors: [createRouteExecutor({ project: (id) => readProject(store.database, id) })],
+        },
+      ],
+    );
+    const event = {
+      ...(catalogueEntry('gmail.message.received', 1) as unknown as { value: { examples: Record<string, unknown>[] } })
+        .value.examples[1],
+      subject: 'Please change the banner',
+    };
+    const tried = await engine.tryRetained({ rule: document as never, event, eventId: 'event-retained' });
+    return { questions, tried };
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test('a try asks no judge about a project the wall stops this workflow from reaching', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const { questions, tried } = await tryingRoute('northwind');
+  assert.deepEqual(questions, [], 'the project’s name and profile went nowhere');
+  assert.doesNotMatch(JSON.stringify(tried), /private words/u);
+  assert.deepEqual(tried.path, ['route'], 'and the try still walks, with the outcome named for the step');
+});
+
+test('a try that can’t read the wall asks nothing either', { skip: WINDOWS_SKIP }, async () => {
+  const { questions } = await tryingRoute('acme', {
+    load: async () => {
+      throw new Error('no configuration here');
+    },
+  });
+  assert.deepEqual(questions, []);
+});
+
+test('a try on a workflow the wall lets through asks as ever', { skip: WINDOWS_SKIP }, async () => {
+  const { questions } = await tryingRoute('acme');
+  assert.equal(questions.length, 1);
+  assert.match(questions[0] ?? '', /private words/u, 'the control: this is what the first test would have sent');
 });
 
 type Notice = Parameters<Notifier>[0];
@@ -442,6 +564,7 @@ test('B7: a shadow version records a dry run for each effect and raise, and its 
   // A start step's folder is checked at activation (C5): inside a folder the person allowed.
   const allowed = await realpath(await shortTempDir('aev-try-shadow-'));
   const folder = join(allowed, 'x');
+  await mkdir(folder);
   const document = {
     ...rule(1, [dryRun]),
     flow: {
@@ -453,7 +576,7 @@ test('B7: a shadow version records a dry run for each effect and raise, and its 
       steps: {
         look: {
           kind: 'find-session',
-          in: { folder: '/example/home/work/x' },
+          in: { folder: STAND_IN_FOLDER },
           provider: 'claude',
           next: { none: 'tell' },
         },
@@ -555,7 +678,7 @@ test("a shadow run's ticked events, of the steps it runs and of the run, are dry
       steps: {
         look: {
           kind: 'find-session',
-          in: { folder: '/example/home/work/x' },
+          in: { folder: STAND_IN_FOLDER },
           provider: 'claude',
           emit: ['not-found'],
           next: { none: 'check' },
@@ -666,7 +789,7 @@ test('B7: the approval preview of a flow lists describeFlow’s numbered lines',
     const example = ownerExample();
     seedProjects(harness);
     for (const target of example.targets as Record<string, unknown>[])
-      await harness.control.request('target-add', { document: target });
+      await harness.control.request('target-add', { document: target, tenant: 'events' });
     await harness.control.request('rule-create', { document: example });
     const planned = (await harness.control.request('rule-enable', { ruleId: RULE, version: 1 })) as {
       approvalId: string;

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import {
+  type BackupMasterKeysNeed,
   canonicalJson,
   FileSecretStore,
   KeychainSecretStore,
@@ -14,6 +15,7 @@ import {
   sha256Hex,
   withFileLock,
 } from '@agentcomms/core';
+import { linearConnectionOwner } from '../domain/linear-connections.ts';
 import { EVENT_SECRET_PROVIDERS, type EventSecretProvider } from '../domain/providers.ts';
 import type { WebhookSubscriberDocument } from '../domain/webhook-subscriber.ts';
 import { canonicalSecretWebhookUrl, type WebhookTargetDocument } from '../domain/webhook-target.ts';
@@ -52,6 +54,25 @@ export interface OpenEventSecretStoreOptions {
   readonly configDir: string;
   readonly keyring?: KeyringModule | null | undefined;
   readonly stores?: Partial<Record<EventSecretStoreKind, SecretStore>> | undefined;
+  /**
+   * What the kept backups need of the master keys (core's `eventMasterKeysKept`, design 2026-11-20-backups-before-updates
+   * §2): a retired master key one of them needs is kept, never to seal again. The owner reads its own data folder's
+   * backups; left out — a test that keeps no backups — no backup needs any.
+   */
+  readonly backupsNeed?: (() => Promise<BackupMasterKeysNeed>) | undefined;
+}
+
+/** What `sweepRetiredMasters` did with each retired master key, by its id. */
+export interface RetiredMasterSweep {
+  /** Deleted: its row, its use counts and its key. No live record and no kept backup named it. */
+  readonly destroyed: readonly string[];
+  /**
+   * Kept, retired: a kept backup needs it, or a live record is still sealed under it — a rotation cut short, or the new
+   * master a restore starts. It never seals again.
+   */
+  readonly kept: readonly string[];
+  /** Not deleted, with why: it could not be checked. It stays retired, unless its row went and its key would not. */
+  readonly failed: readonly { readonly keyId: string; readonly why: string }[];
 }
 
 export interface EventSecretMigrationOptions {
@@ -71,8 +92,16 @@ export interface EventSecretMigrationResult {
   readonly code?: 'SELECTED_COPY_CHANGED_AFTER_MIGRATION' | undefined;
 }
 
-export type EventSecretOwnerKind = 'target' | 'subscriber' | 'judge' | 'provider';
-export type EventSecretPurpose = 'secret-url' | 'webhook-signing' | 'sse-bearer' | 'judge-key' | 'provider-key';
+export type EventSecretOwnerKind = 'target' | 'subscriber' | 'judge' | 'provider' | 'linear-connection';
+export type EventSecretPurpose =
+  | 'secret-url'
+  | 'webhook-signing'
+  | 'sse-bearer'
+  | 'judge-key'
+  | 'provider-key'
+  | 'linear-key'
+  /** An app connection's token bundle (design 2026-11-26-linear-app-connect D4): `{ access, refresh, expiresAt }`. */
+  | 'linear-app';
 
 export {
   EVENT_SECRET_PROVIDER_WORDS,
@@ -198,7 +227,8 @@ function assertPurpose(owner: EventSecretOwner, purpose: EventSecretPurpose): vo
     (owner.kind === 'subscriber' &&
       (purpose === 'sse-bearer' || purpose === 'webhook-signing' || purpose === 'secret-url')) ||
     (owner.kind === 'judge' && purpose === 'judge-key') ||
-    (owner.kind === 'provider' && purpose === 'provider-key');
+    (owner.kind === 'provider' && purpose === 'provider-key') ||
+    (owner.kind === 'linear-connection' && (purpose === 'linear-key' || purpose === 'linear-app'));
   if (!valid) {
     throw new EventSecretError(
       'EVENT_SECRET_REFERENCE',
@@ -212,12 +242,18 @@ function asStoredGeneration(row: Record<string, unknown>): StoredGeneration {
   const purpose = row.purpose;
   const lifecycle = row.lifecycle;
   if (
-    (ownerKind !== 'target' && ownerKind !== 'subscriber' && ownerKind !== 'judge' && ownerKind !== 'provider') ||
+    (ownerKind !== 'target' &&
+      ownerKind !== 'subscriber' &&
+      ownerKind !== 'judge' &&
+      ownerKind !== 'provider' &&
+      ownerKind !== 'linear-connection') ||
     (purpose !== 'secret-url' &&
       purpose !== 'webhook-signing' &&
       purpose !== 'sse-bearer' &&
       purpose !== 'judge-key' &&
-      purpose !== 'provider-key') ||
+      purpose !== 'provider-key' &&
+      purpose !== 'linear-key' &&
+      purpose !== 'linear-app') ||
     (lifecycle !== 'current' && lifecycle !== 'overlap' && lifecycle !== 'retired') ||
     typeof row.owner_id !== 'string' ||
     typeof row.owner_version !== 'number' ||
@@ -274,6 +310,27 @@ async function referencesFor(
     references.push(value);
   }
   return [...new Set(references)].sort();
+}
+
+/** Every master key a live packed record names; refused, so nothing is deleted, when a record cannot be read for it. */
+async function liveRecordKeyIds(database: DatabaseSync): Promise<ReadonlySet<string>> {
+  const { RECORD_LAYOUTS } = await import('./records.ts');
+  const named = new Set<string>();
+  for (const layout of RECORD_LAYOUTS) {
+    const records = database
+      .prepare(`SELECT ${layout.sqlColumn} AS record FROM ${layout.table} WHERE ${layout.sqlColumn} IS NOT NULL`)
+      .all() as Array<{ record: unknown }>;
+    for (const { record } of records) {
+      if (!(record instanceof Uint8Array))
+        throw new EventSecretError('RETIRED_MASTER_REFERENCED', 'a packed record column is not a BLOB');
+      try {
+        named.add(packedRecordKeyId(record));
+      } catch {
+        throw new EventSecretError('RETIRED_MASTER_REFERENCED', 'a packed record cannot be proven independent');
+      }
+    }
+  }
+  return named;
 }
 
 function selectedKind(database: DatabaseSync): EventSecretStoreKind | null {
@@ -358,6 +415,7 @@ export class EventSecretStore {
   #store: SecretStore;
   readonly #selectorWasAbsent: boolean;
   readonly #openStore: (kind: EventSecretStoreKind) => Promise<SecretStore>;
+  readonly #backupsNeed: () => Promise<BackupMasterKeysNeed>;
 
   constructor(
     database: DatabaseSync,
@@ -366,6 +424,7 @@ export class EventSecretStore {
     store: SecretStore,
     selectorWasAbsent: boolean,
     openStore: (kind: EventSecretStoreKind) => Promise<SecretStore>,
+    backupsNeed: () => Promise<BackupMasterKeysNeed> = async () => new Set(),
   ) {
     this.#database = database;
     this.#paths = paths;
@@ -373,6 +432,7 @@ export class EventSecretStore {
     this.#store = store;
     this.#selectorWasAbsent = selectorWasAbsent;
     this.#openStore = openStore;
+    this.#backupsNeed = backupsNeed;
   }
 
   get kind(): EventSecretStoreKind {
@@ -450,7 +510,13 @@ export class EventSecretStore {
 
   /**
    * A retired master may be physically deleted only once every packed record
-   * and encrypted opaque-reference column proves it no longer names that key.
+   * and encrypted opaque-reference column proves it no longer names that key —
+   * and only once no kept backup was taken under it (design
+   * 2026-11-20-backups-before-updates §2): while one was, it stays retired, its
+   * row and its key kept, so that backup's sealed rows still open; it never
+   * seals again (`currentMaster` takes only a master not retired), and
+   * `sweepRetiredMasters` deletes it once no kept backup needs it. Its use
+   * counts go either way, so no backup taken from here on names it.
    * The caller owns the writer-quiescer exclusive lease; this method retains
    * the secrets lock for the entire scan and deletion.
    */
@@ -458,7 +524,7 @@ export class EventSecretStore {
     readonly keyId: string;
     readonly cipher: EventSecretReferenceCipher;
     readonly quiescer: WriterQuiescer;
-  }): Promise<void> {
+  }): Promise<'destroyed' | 'kept'> {
     input.quiescer.assertExclusive();
     return this.withLock(async () => {
       this.assertSelectedBackend();
@@ -505,6 +571,16 @@ export class EventSecretStore {
         // Counter rows retain no content and cannot name a key after the scan
         // proved every packed record has moved off it.
         this.#database.prepare('DELETE FROM nonce_counters WHERE key_id = ?').run(input.keyId);
+        this.#database.exec('COMMIT');
+      } catch (error) {
+        this.#database.exec('ROLLBACK');
+        throw error;
+      }
+      // Asked only once its counts are gone: a backup taken from here on does not name it (core's `eventMasterKeysOf`),
+      // and one taken before is in the backups folder by now — whole, or being taken, which keeps every key.
+      if (await this.#neededByBackups(input.keyId)) return 'kept';
+      this.#database.exec('BEGIN IMMEDIATE');
+      try {
         this.#database
           .prepare('DELETE FROM event_secret_masters WHERE key_id = ? AND retired_at IS NOT NULL')
           .run(input.keyId);
@@ -515,7 +591,79 @@ export class EventSecretStore {
       }
       if (!(await this.#store.delete(row.secret_ref)))
         throw new EventSecretError('RETIRED_MASTER_REFERENCED', 'the retired event master could not be deleted');
+      return 'destroyed';
     });
+  }
+
+  /**
+   * Deletes every retired master no live record names and no kept backup needs, as `destroyRetiredMaster` deletes one:
+   * what a rotation kept for a backup goes once that backup has — pruned, or removed by Delete everything. One still
+   * needed, or still named, stays retired; one that cannot be checked stays too. The owner runs it as it starts and
+   * whenever `retiredMastersDue` changes. The caller owns the writer-quiescer exclusive lease.
+   */
+  async sweepRetiredMasters(input: {
+    readonly cipher: EventSecretReferenceCipher;
+    readonly quiescer: WriterQuiescer;
+  }): Promise<RetiredMasterSweep> {
+    input.quiescer.assertExclusive();
+    return this.withLock(async () => {
+      const retired = this.#retiredMasterIds();
+      const destroyed: string[] = [];
+      const kept: string[] = [];
+      const failed: Array<{ keyId: string; why: string }> = [];
+      if (retired.length === 0) return { destroyed, kept, failed };
+      // What live records are sealed under: a key a restore's new master left them under stays, as it must, and is not
+      // a failure to say at every start.
+      const named = await liveRecordKeyIds(this.#database);
+      for (const keyId of retired) {
+        if (named.has(keyId)) {
+          kept.push(keyId);
+          continue;
+        }
+        try {
+          if ((await this.destroyRetiredMaster({ keyId, ...input })) === 'destroyed') destroyed.push(keyId);
+          else kept.push(keyId);
+        } catch (error) {
+          failed.push({ keyId, why: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      return { destroyed, kept, failed };
+    });
+  }
+
+  /**
+   * The retired masters `sweepRetiredMasters` would try to delete — those no kept backup needs — as one word, or null
+   * when there are none: cheap, with no lease, so the owner takes the exclusive lease only when this changes.
+   */
+  async retiredMastersDue(): Promise<string | null> {
+    const retired = this.#retiredMasterIds();
+    if (retired.length === 0) return null;
+    const need = await this.#backupsNeedOrAll();
+    if (need === 'all') return null;
+    const due = retired.filter((keyId) => !need.has(keyId));
+    return due.length === 0 ? null : due.join(' ');
+  }
+
+  #retiredMasterIds(): string[] {
+    return (
+      this.#database
+        .prepare('SELECT key_id FROM event_secret_masters WHERE retired_at IS NOT NULL ORDER BY created_at, key_id')
+        .all() as Array<{ key_id: string }>
+    ).map((row) => row.key_id);
+  }
+
+  /** What the kept backups need; `all` — nothing deleted — when it cannot be read. */
+  async #backupsNeedOrAll(): Promise<BackupMasterKeysNeed> {
+    try {
+      return await this.#backupsNeed();
+    } catch {
+      return 'all';
+    }
+  }
+
+  async #neededByBackups(keyId: string): Promise<boolean> {
+    const need = await this.#backupsNeedOrAll();
+    return need === 'all' || need.has(keyId);
   }
 
   /**
@@ -1106,6 +1254,14 @@ export class EventSecretStore {
         throw new EventSecretError('EVENT_SECRET_OWNER_STALE', 'the AI provider key slot owner is not exact');
       return;
     }
+    if (owner.kind === 'linear-connection') {
+      // A connection lives as long as its row: its slot's owner is fixed, and disconnecting one leaves nothing to read.
+      const exact = linearConnectionOwner(owner.id);
+      const row = this.#database.prepare('SELECT 1 AS present FROM linear_connections WHERE id = ?').get(owner.id);
+      if (row === undefined || owner.version !== exact.version || owner.digest !== exact.digest)
+        throw new EventSecretError('EVENT_SECRET_OWNER_STALE', 'the Linear connection is no longer live');
+      return;
+    }
     const table =
       owner.kind === 'target'
         ? 'target_versions'
@@ -1192,6 +1348,7 @@ export async function openEventSecretStore(options: OpenEventSecretStoreOptions)
     await storeFor(options, kind),
     recorded === null,
     (requested) => storeFor(options, requested),
+    options.backupsNeed,
   );
 }
 

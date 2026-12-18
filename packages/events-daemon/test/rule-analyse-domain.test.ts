@@ -9,20 +9,23 @@ import {
 } from '../src/domain/analyse-model.ts';
 import { ANALYSE_PROMPTS } from '../src/domain/analyse-prompts.ts';
 import {
+  ANALYSE_MAX_MODEL_PARTS,
   ANALYSE_SENT,
+  analysedSteps,
   deterministicSuggestions,
   type JudgedFact,
   mappedFieldNames,
   modelCounts,
   modelInput,
   modelPartsOf,
+  modelPartsPlan,
   type QueueFact,
   type RuleAnalyseFacts,
   readModelAnswer,
   redactConditionLiterals,
   summariseAnalyseFacts,
 } from '../src/domain/rule-analyse.ts';
-import { readHttpResponse } from '../src/runtime/analyse-transport.ts';
+import { readHttpResponse } from '../src/network/http-response.ts';
 
 /*
  * Analyse's pure half (0.33.0 design §3.3): the counts, the three suggestions made with no model, the parts a model may
@@ -600,4 +603,259 @@ test('ANALYSE: an HTTP response is framed by its length, its chunks or its close
     status: 401,
     body: bytes(''),
   });
+});
+
+/** A judge step's or a route's judge, as `rule()`'s own, with its own question and bar. */
+const ask = (question: string, threshold = 0.7) => ({
+  ...(rule().agentic as Record<string, unknown>),
+  question,
+  inputs: ['/subject'],
+  threshold,
+});
+
+/**
+ * A branched workflow (design 2026-10-29-describe-test-bench §4.4): a condition, a judge, a route by judge, a session
+ * started, and a judge no path reaches. Each step carries a label a model must never see.
+ */
+function branched(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return rule({
+    flow: {
+      flowVersion: 1,
+      start: 'gate-check',
+      steps: {
+        'stray-judge': { kind: 'judge', label: 'SENTINEL-LABEL', ask: ask('Is it from a person?'), next: {} },
+        'gate-check': {
+          kind: 'condition',
+          label: 'SENTINEL-LABEL',
+          when: { path: '/subject', op: 'exists' },
+          next: { yes: 'judge-billing', no: 'end' },
+        },
+        'judge-billing': {
+          kind: 'judge',
+          label: 'SENTINEL-LABEL',
+          ask: ask('Is the sender asking about a bill?', 0.6),
+          next: { yes: 'pick-project', otherwise: 'end' },
+        },
+        'pick-project': {
+          kind: 'route',
+          candidates: [{ projectId: 'prj_one', name: 'One', folders: ['/tmp/one'], worktreeRoot: null }],
+          by: ['judge'],
+          judge: ask('This written question is never asked: a route asks about each project.'),
+          inputs: ['/subject'],
+          next: { chosen: 'begin', otherwise: 'end' },
+        },
+        begin: { kind: 'start-session', in: { project: 'pick-project' }, provider: 'claude', mode: 'manual', next: {} },
+        ...extra,
+      },
+      limits: {
+        runsPerHour: 10,
+        concurrentRuns: 2,
+        sessionsPerHour: 2,
+        worktreesPerDay: 5,
+        linearWritesPerHour: 30,
+        eventsPerHour: 120,
+        runMs: 259_200_000,
+      },
+    },
+  });
+}
+
+test('ANALYSE: a flow’s judge, route and condition steps are read after the top, in the order the text prints them', () => {
+  assert.deepEqual(
+    analysedSteps(branched()).map((step) => [step.id, step.kind]),
+    [
+      ['gate-check', 'condition'],
+      ['judge-billing', 'judge'],
+      ['pick-project', 'route'],
+      // A step no path reaches comes last, by id; a session started is not read.
+      ['stray-judge', 'judge'],
+    ],
+  );
+  assert.deepEqual(analysedSteps(rule()), [], 'a straight workflow has no steps to read');
+  // A draft whose arrows the graph can't follow is still read, by id; an id a step can't have is not.
+  assert.deepEqual(
+    analysedSteps(
+      rule({
+        flow: {
+          start: 7,
+          steps: {
+            zeta: { kind: 'condition', next: 'nowhere' },
+            alpha: { kind: 'judge', ask: ask('a?') },
+            Upper: { kind: 'judge', ask: ask('b?') },
+            end: { kind: 'judge', ask: ask('c?') },
+          },
+        },
+      }),
+    ).map((step) => step.id),
+    ['alpha', 'zeta'],
+  );
+  // The model parts: the top's, then each judge step's question, named by its step. A route's written question is not.
+  const plan = modelPartsPlan(branched());
+  assert.deepEqual(
+    plan.parts.map((part) => [part.part, part.current, part.at, part.step]),
+    [
+      ['judge.question', 'Is this asking me to pay or send something?', {}, undefined],
+      ['judge.question', 'Is the sender asking about a bill?', { step: 'judge-billing' }, 'judge-billing'],
+      ['judge.question', 'Is it from a person?', { step: 'stray-judge' }, 'stray-judge'],
+    ],
+  );
+  assert.equal(plan.leftOut, 0);
+});
+
+test('ANALYSE: the cap on model calls holds across the top and the steps, cuts the last, and says how many', () => {
+  const many = Object.fromEntries(
+    ['a', 'b', 'c', 'd', 'e'].map((id) => [`judge-${id}`, { kind: 'judge', ask: ask(`Question ${id}?`), next: {} }]),
+  );
+  const doc = branched(many);
+  const plan = modelPartsPlan(doc);
+  // 1 at the top, then judge-billing, then the five unreached judges and stray-judge by id: 8 in all, 6 asked.
+  assert.equal(plan.parts.length, ANALYSE_MAX_MODEL_PARTS);
+  assert.equal(plan.leftOut, 2);
+  assert.deepEqual(
+    plan.parts.map((part) => part.step ?? 'top'),
+    ['top', 'judge-billing', 'judge-a', 'judge-b', 'judge-c', 'judge-d'],
+  );
+  assert.deepEqual(modelPartsPlan(doc), plan, 'the same document is cut the same way');
+  assert.deepEqual(modelPartsOf(doc), plan.parts);
+});
+
+test('ANALYSE: a judge step’s question goes with its own judge and its own counts, never its id or label', () => {
+  const doc = branched();
+  const counts = summariseAnalyseFacts(
+    facts({
+      steps: {
+        read: analysedSteps(doc),
+        runs: [
+          { step: 'judge-billing', outcome: 'yes', score: 0.8 },
+          { step: 'judge-billing', outcome: 'no', score: 0.2 },
+          { step: 'gate-check', outcome: 'yes', score: null },
+          { step: 'pick-project', outcome: 'chosen', score: null },
+        ],
+        queue: [],
+      },
+    }),
+    wrap,
+  );
+  assert.deepEqual(counts.steps, [
+    { step: 'gate-check', kind: 'condition', runs: 1, outcomes: { yes: 1, no: 0 }, lowest: null, highest: null },
+    {
+      step: 'judge-billing',
+      kind: 'judge',
+      runs: 2,
+      outcomes: { yes: 1, no: 1, unsure: 0 },
+      lowest: 0.2,
+      highest: 0.8,
+    },
+    {
+      step: 'pick-project',
+      kind: 'route',
+      runs: 1,
+      outcomes: { chosen: 1, none: 0, unsure: 0 },
+      lowest: null,
+      highest: null,
+    },
+    {
+      step: 'stray-judge',
+      kind: 'judge',
+      runs: 0,
+      outcomes: { yes: 0, no: 0, unsure: 0 },
+      lowest: null,
+      highest: null,
+    },
+  ]);
+  assert.equal(summariseAnalyseFacts(facts(), wrap).steps, undefined, 'a straight workflow’s counts are as before');
+  const step = modelPartsPlan(doc).parts.find((part) => part.step === 'judge-billing');
+  assert.ok(step !== undefined);
+  const text = modelInput(doc, step, counts);
+  const input = JSON.parse(text) as { rule: { judge: unknown }; now: string; counts: Record<string, unknown> };
+  assert.deepEqual(input.rule.judge, {
+    question: 'Is the sender asking about a bill?',
+    looksAt: ['/subject'],
+    yesAt: 0.6,
+    ifUnsure: 'leave it out',
+  });
+  assert.equal(input.now, 'Is the sender asking about a bill?');
+  assert.deepEqual(input.counts.step, {
+    kind: 'judge',
+    runs: 2,
+    outcomes: { yes: 1, no: 1, unsure: 0 },
+    lowest: 0.2,
+    highest: 0.8,
+  });
+  assert.equal(input.counts.steps, undefined, 'no list of steps, which would name them');
+  for (const never of ['judge-billing', 'gate-check', 'pick-project', 'stray-judge', 'SENTINEL-LABEL'])
+    assert.equal(text.includes(never), false, `a model is never sent ${never}`);
+  // The top's question still goes with the top's judge, and no step's counts.
+  const [top] = modelPartsPlan(doc).parts;
+  assert.ok(top !== undefined);
+  const topInput = JSON.parse(modelInput(doc, top, counts)) as { rule: { judge: { yesAt: number } }; counts: object };
+  assert.equal(topInput.rule.judge.yesAt, 0.7);
+  assert.deepEqual(Object.keys(topInput.counts).includes('step'), false);
+  assert.match(ANALYSE_SENT, /its judges' questions/u);
+  assert.match(ANALYSE_SENT, /how its steps answered/u);
+});
+
+test('ANALYSE: a step that answered the same way every time is said, and a judge step gets a bar its kept items give', () => {
+  const doc = branched();
+  const runs = [
+    ...Array.from({ length: 5 }, () => ({ step: 'gate-check', outcome: 'yes', score: null })),
+    ...Array.from({ length: 4 }, () => ({ step: 'pick-project', outcome: 'none', score: null })),
+    ...[0.9, 0.86, 0.75, 0.72, 0.3].map((score) => ({
+      step: 'judge-billing',
+      outcome: score >= 0.6 ? 'yes' : 'no',
+      score,
+    })),
+  ];
+  const queue = [
+    { step: 'judge-billing', state: 'done' as const, score: 0.9 },
+    { step: 'judge-billing', state: 'done' as const, score: 0.86 },
+    { step: 'judge-billing', state: 'dismissed' as const, score: 0.75 },
+    { step: 'judge-billing', state: 'dismissed' as const, score: 0.72 },
+    { step: 'judge-billing', state: 'open' as const, score: 0.99 },
+  ];
+  const suggestions = deterministicSuggestions(doc, facts({ steps: { read: analysedSteps(doc), runs, queue } }), {
+    hasHistory: true,
+    wrapDomain: wrap,
+  }).filter((entry) => entry.step !== undefined);
+  assert.deepEqual(
+    suggestions.map((entry) => [entry.step, entry.part, entry.before, entry.after]),
+    [
+      ['gate-check', 'general', null, null],
+      ['judge-billing', 'judge.threshold', 'yes at 0.6, if unsure drop', 'yes at 0.8, if unsure drop'],
+    ],
+    'in the printed order; four runs of the route are not enough to say it',
+  );
+  const [same, bar] = suggestions;
+  assert.match(
+    same?.why ?? '',
+    /^This condition said yes on every one of the 5 runs that reached it in the last 30 days/u,
+  );
+  assert.deepEqual(same?.evidence, { by: 'counts', windowDays: 30, runs: 5, outcome: 'yes' });
+  assert.deepEqual(bar?.evidence, {
+    by: 'counts',
+    windowDays: 30,
+    kept: 2,
+    dismissed: 2,
+    lowestKept: 0.86,
+    highestDismissed: 0.75,
+    threshold: 0.6,
+  });
+  // A fifth run of the route, still none, is said; one other answer among them is not.
+  const route = (outcomes: readonly string[]) =>
+    deterministicSuggestions(
+      doc,
+      facts({
+        steps: {
+          read: analysedSteps(doc),
+          runs: outcomes.map((outcome) => ({ step: 'pick-project', outcome, score: null })),
+          queue: [],
+        },
+      }),
+      { hasHistory: true, wrapDomain: wrap },
+    ).filter((entry) => entry.step !== undefined);
+  assert.match(
+    route(['none', 'none', 'none', 'none', 'none'])[0]?.why ?? '',
+    /^This step chose no project on every one of the 5 runs/u,
+  );
+  assert.deepEqual(route(['none', 'none', 'none', 'none', 'chosen']), []);
 });

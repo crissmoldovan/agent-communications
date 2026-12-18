@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { approvalViewForAgent } from '../src/mcp/agent-approval-view.ts';
@@ -7,6 +9,7 @@ import { ruleShowForAgent, withRouteFoldersHidden } from '../src/runtime/rule-sh
 import { cli, DAVID, type LaneHarness, rule, structured, tool, withLaneOwner } from './support/lane-harness.ts';
 import { resultText } from './support/raw-mcp.ts';
 import { WINDOWS_SKIP } from './support/short-temp.ts';
+import { STAND_IN_FOLDER } from './support/wall-fixture.ts';
 
 /*
  * Security review of 0.36.0, M3: a route step binds each project's folders and worktree root into the workflow by
@@ -16,10 +19,11 @@ import { WINDOWS_SKIP } from './support/short-temp.ts';
  * `foldersHidden` (the whole entry, its summary too, holds no folder); the person's own view is unchanged.
  */
 
-const ACME_FOLDER = '/example/home/work/acme-site';
-const BILLING_FOLDER = '/example/home/work/billing';
-const BILLING_TREES = '/example/home/work/billing-trees';
+const ACME_FOLDER = join(STAND_IN_FOLDER, 'acme-site');
+const BILLING_FOLDER = join(STAND_IN_FOLDER, 'billing');
+const BILLING_TREES = join(STAND_IN_FOLDER, 'billing-trees');
 const FOLDERS = [ACME_FOLDER, BILLING_FOLDER, BILLING_TREES];
+for (const folder of FOLDERS) mkdirSync(folder);
 const WORKFLOW = 'which-project';
 
 const candidates = [
@@ -76,7 +80,9 @@ function addProjects(harness: LaneHarness): void {
   try {
     for (const candidate of candidates) {
       database
-        .prepare('INSERT INTO projects (id, name, repo, created_at, updated_at) VALUES (?, ?, ?, 1, 1)')
+        .prepare(
+          "INSERT INTO projects (id, name, repo, tenant, created_at, updated_at) VALUES (?, ?, ?, 'events', 1, 1)",
+        )
         .run(candidate.projectId, candidate.name, `github.com/example/${candidate.projectId}`);
       for (const folder of candidate.folders)
         database

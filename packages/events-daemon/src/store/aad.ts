@@ -18,6 +18,17 @@ const PRIMARY_KEY_COMPONENT_COUNTS = {
   'event_stream_log.encryptedRecord': 1,
   // A workflow run's mapped values (workflows design §4.3, W7), purged when the run ends.
   'workflow_runs.encryptedRecord': 1,
+  // A test case copied from a real message (0.37.0 round 3 §2.2): its name and message, and its last result.
+  'workflow_test_cases.encryptedRecord': 1,
+  'workflow_test_cases.encryptedLast': 1,
+  // Native sessions (design 2026-11-21 §2, §4): the key the sender's hash is made with, and each item of a started
+  // session's own lane — what the sender wrote, enveloped, and the turn's prompt.
+  'native_session_key.encryptedKey': 1,
+  'native_session_items.encryptedItem': 1,
+  // The thread's issue (design 2026-11-22-describe-linear §7.1): the key a conversation's hash is made with.
+  'linear_conversation_key.encryptedKey': 1,
+  // Kept findings (design 2026-11-23 §4): what Discover found — its texts, messages, refs and write-up — by its id.
+  'discover_findings.encryptedRecord': 1,
 } as const;
 
 export type AadComponent =

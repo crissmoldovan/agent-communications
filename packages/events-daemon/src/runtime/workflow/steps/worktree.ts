@@ -25,11 +25,11 @@ import { chosenCandidate } from './session-place.ts';
  * would. The person's global config is theirs, and its LFS runs at the checkout.
  *
  * The jail: the checkout is one of the version's approved folders, and still the project's; the root — the candidate's
- * worktree root, else `<checkout>-wt` beside it — is no symlink, its own realpath, inside the relay's allowed roots and
- * outside Agent Comms' folders; the path is the root and one slug. After git, `realpath(path)` must be the path, or the
- * worktree is removed (without `--force`) and the step refused. The branch is a template of closed slots only — the
- * run, a step's closed output, a chained run's trigger data — folded to `[a-z0-9/-]` and at most 60 characters, so it
- * never holds what a sender wrote; activation refuses any other slot (`checkFlow`).
+ * worktree root, else `<checkout>-wt` beside it — is no symlink, its own realpath, inside the folders a session may
+ * work in and outside Agent Comms' folders; the path is the root and one slug. After git, `realpath(path)` must be the
+ * path, or the worktree is removed (without `--force`) and the step refused. The branch is a template of closed slots
+ * only — the run, a step's closed output, a chained run's trigger data — folded to `[a-z0-9/-]` and at most 60
+ * characters, so it never holds what a sender wrote; activation refuses any other slot (`checkFlow`).
  *
  * Idempotency: `workflow_worktrees` records the path, branch and run before git runs. A retry that finds its row adopts
  * the worktree its earlier attempt made; a branch that exists and this run did not make is refused. Cleanup, when the
@@ -49,10 +49,15 @@ export interface WorktreeStepDeps {
   readonly git: GitRunner;
   /** A project as it is now, or null when it is gone. */
   readonly project: (projectId: string) => ProjectV1 | null;
-  /** The folders a session may work in: the relay's allowed roots, else the person's. */
+  /** The folders a session may work in: the person's (the relay's roots count only while Claude Stream is on). */
   readonly sessionRoots: () => Promise<readonly string[]>;
   /** Agent Comms' own folders. */
   readonly deniedFolders: () => readonly string[];
+  /**
+   * Every folder kept from sessions: Agent Comms' own, Downloads, `claude`'s and `codex`'s, the relay's home (review of
+   * 03543e7ba, 4). A worktree root is never one, nor holds one.
+   */
+  readonly keptOutFolders: () => Promise<readonly string[]>;
 }
 
 const SLOT = /\{\{([^{}]*)\}\}/gu;
@@ -155,7 +160,7 @@ function refusedByConfig(branch: string | null, refusal: RepoConfigRefusal): Ste
 }
 
 /** The first of `folders` whose own config the gate refuses, and why; null when it refuses none. */
-async function gated(git: GitRunner, ...folders: string[]): Promise<RepoConfigRefusal | null> {
+export async function gated(git: GitRunner, ...folders: string[]): Promise<RepoConfigRefusal | null> {
   for (const folder of folders) {
     const refusal = await repoConfigRefusal(git, folder);
     if (refusal !== null) return refusal;
@@ -163,14 +168,15 @@ async function gated(git: GitRunner, ...folders: string[]): Promise<RepoConfigRe
   return null;
 }
 
-async function isRealFolder(path: string): Promise<boolean> {
+/** Whether `path` is a real folder, no link, and its own real path. */
+export async function isRealFolder(path: string): Promise<boolean> {
   const found = await lstat(path).catch(() => undefined);
   if (found === undefined || found.isSymbolicLink() || !found.isDirectory()) return false;
   return (await realpath(path).catch(() => null)) === path;
 }
 
 /** The worktrees git lists for a checkout: each path and its branch. */
-async function worktreesOf(
+export async function worktreesOf(
   git: GitRunner,
   checkout: string,
 ): Promise<readonly { path: string; branch: string | null }[]> {
@@ -218,7 +224,7 @@ async function worktree(ctx: StepContext, deps: WorktreeStepDeps): Promise<StepR
   if (dirname(path) !== root || basename(path).length === 0) return refuse(branch, 'PATH', earlier !== undefined);
 
   // The jail: the root is a real folder of its own, inside the allowed roots, outside Agent Comms' folders.
-  const denied = deps.deniedFolders();
+  const denied = [...deps.deniedFolders(), ...(await deps.keptOutFolders())];
   if (denied.some((folder) => isInside(root, folder) || isInside(folder, root)))
     return refuse(branch, 'AGENT_COMMS_FOLDER', earlier !== undefined);
   const roots = await deps.sessionRoots();

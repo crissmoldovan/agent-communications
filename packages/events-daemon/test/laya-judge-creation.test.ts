@@ -41,6 +41,7 @@ import {
 } from './support/laya-artifacts.ts';
 import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
 import { noRealHome } from './support/temp-home.ts';
+import { EVERY_AI_ACCOUNT } from './support/wall-fixture.ts';
 
 assertLoopbackSeal();
 
@@ -314,6 +315,7 @@ test('E2 Laya judge test: where Laya is not offered, a Laya judge test names Lay
       layaJudge({ model: laya.manifestId }),
     );
     const tested = await new JudgeTestControl({
+      judgeAccount: async () => undefined,
       store,
       taint: {
         record: async () => {
@@ -518,6 +520,7 @@ test('E2 Laya judge preview: a rule activation naming a Laya judge shows its tem
     };
     const configDir = join(rig.root, 'config');
     await mkdir(configDir, { recursive: true });
+    (config as { aiAccounts?: unknown }).aiAccounts = EVERY_AI_ACCOUNT;
     await writeFile(join(configDir, 'config.json'), `${JSON.stringify(config)}\n`);
     const judge = layaJudge({ model: laya.manifestId });
     await rig.operator.handle({ operation: 'addJudge', args: { document: judge } });
@@ -675,6 +678,7 @@ async function ruleActivation(hooks: {
     internalDomains: [],
     createdAt: '2026-10-20T00:00:00.000Z',
   };
+  (config as { aiAccounts?: unknown }).aiAccounts = EVERY_AI_ACCOUNT;
   await writeFile(join(configDir, 'config.json'), `${JSON.stringify(config)}\n`);
   const laya = await syntheticLaya();
   const mac = switchableMac();

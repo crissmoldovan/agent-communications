@@ -26,6 +26,7 @@
   },
   "files": [
     "dist",
+    "describe-plugin",
     "laya-enablement-disclosures.json",
     "laya-manifest.json",
     "laya-runtime.json",

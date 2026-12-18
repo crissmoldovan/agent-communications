@@ -28,6 +28,8 @@ async function cli(argv: readonly string[], env: NodeJS.ProcessEnv, options: { r
   if (options.typed !== undefined) stdin.write(`${options.typed}\n`);
   const code = await run(argv, {
     env,
+    // Off a terminal the CLI asks whether the Agent Comms app started it (screens rework §8): here it did not.
+    desktopOrigin: async () => ({ ok: false, reason: 'not-agent-comms' }),
     streams: {
       stdin,
       stdout: Object.assign(stdout, { isTTY: tty }),
@@ -114,7 +116,8 @@ test('LANE-D: lane bind is a person’s, at an interactive terminal, who types t
     }
     const piped = await cli(bind, {});
     assert.equal(piped.code, 10, piped.err);
-    assert.match(piped.err, /binding a lane needs an interactive terminal/u);
+    // A pipe the Agent Comms app did not start (B1's note of 2026-11-16): the app is the other place a person binds.
+    assert.match(piped.err, /only a person can bind a lane: in the Agent Comms app, or at an interactive terminal/u);
     const wrong = await cli(bind, {}, { typed: 'billing' });
     assert.equal(wrong.code, 10, wrong.err);
     assert.match(wrong.err, /the name typed was not david, so nothing was bound/u);

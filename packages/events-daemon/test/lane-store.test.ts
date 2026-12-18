@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { test } from 'node:test';
-import { CommsError, canonicalJson, sha256Hex } from '@agentcomms/core';
+import { CommsError, canonicalJson, emptyConfig, sha256Hex, type TakeHolder, TakeStore } from '@agentcomms/core';
 import type { LaneWindowIdentity } from '../src/domain/lanes.ts';
-import { LaneService } from '../src/runtime/lanes.ts';
+import { type LaneFolderRefusal, LaneService } from '../src/runtime/lanes.ts';
 import { QueueStore } from '../src/runtime/queue.ts';
+import { handOffSubjectOfEvent, TakeOffers } from '../src/runtime/take-offers.ts';
 import { type EventDatabase, openEventDatabase } from '../src/store/database.ts';
 import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
 
@@ -118,24 +119,37 @@ function seed(
     readonly targetId: string;
     readonly arrivedAt: number;
     readonly state?: 'open' | 'done' | 'dismissed';
+    /** What the item's event is, when a test is about which message it names: a Slack message of its own otherwise. */
+    readonly event?: { readonly type: string; readonly key: string } | undefined;
+    readonly accountId?: string | undefined;
   },
 ): string {
   sequence += 1;
   const tag = String(sequence).padStart(5, '0');
   const id = `qi_${tag.padStart(26, '0')}`;
+  const accountId = input.accountId ?? SLACK;
   store.database
     .prepare(
       `INSERT INTO ingest (event_id, installation_id, type, version, account_id, dedupe_key, occurred_at, observed_at, staged_at)
-       VALUES (?, ?, 'slack.message.posted', 1, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`,
     )
-    .run(`event-${tag}`, store.installationId, SLACK, tag, input.arrivedAt, input.arrivedAt, input.arrivedAt);
+    .run(
+      `event-${tag}`,
+      store.installationId,
+      input.event?.type ?? 'slack.message.posted',
+      accountId,
+      input.event?.key ?? tag,
+      input.arrivedAt,
+      input.arrivedAt,
+      input.arrivedAt,
+    );
   store.database
     .prepare(
       `INSERT INTO decisions
          (id, event_id, account_id, rule_id, rule_version, outcome, metadata_expires_at, metadata_state)
        VALUES (?, ?, ?, ?, 1, 'matched', ?, 'retained')`,
     )
-    .run(`decision-${tag}`, `event-${tag}`, SLACK, input.ruleId, NOW + 90 * DAY);
+    .run(`decision-${tag}`, `event-${tag}`, accountId, input.ruleId, NOW + 90 * DAY);
   store.database
     .prepare(
       `INSERT INTO deliveries
@@ -146,7 +160,7 @@ function seed(
     .run(
       `delivery-${tag}`,
       `decision-${tag}`,
-      SLACK,
+      accountId,
       input.ruleId,
       `queue:${input.targetId}:1`,
       input.targetId,
@@ -167,7 +181,7 @@ function seed(
       `event-${tag}`,
       input.ruleId,
       input.targetId,
-      SLACK,
+      accountId,
       input.state ?? 'open',
       appendedAt,
       input.arrivedAt,
@@ -186,11 +200,14 @@ async function withLanes(
     readonly lanes: LaneService;
     readonly queue: QueueStore;
     readonly clock: { value: number };
+    /** The folders no session is sent to, by the refusal each gets: none unless a test adds one. */
+    readonly refusedFolders: Map<string, LaneFolderRefusal>;
   }) => Promise<void>,
 ): Promise<void> {
   const stateDir = await shortTempDir('events-lane-store-');
   const store = await openEventDatabase({ stateDir });
   const clock = { value: NOW };
+  const refusedFolders = new Map<string, LaneFolderRefusal>();
   const queue = new QueueStore({
     store,
     cipher: { decrypt: async (_location: unknown, bytes: Uint8Array) => Buffer.from(bytes) },
@@ -201,13 +218,21 @@ async function withLanes(
     fence: async () => ({ switchGeneration: 3 }),
     now: () => clock.value,
   });
-  const lanes = new LaneService({ store, queue, now: () => clock.value, recheckMs: 20, home: '/example/home' });
+  const lanes = new LaneService({
+    store,
+    queue,
+    now: () => clock.value,
+    recheckMs: 20,
+    home: '/example/home',
+    workspaceOf: (accountId) => (accountId === SLACK ? 'team' : null),
+    folderRefusal: async (folder) => refusedFolders.get(folder) ?? null,
+  });
   try {
     store.database.exec('UPDATE event_settings SET enabled = 1, switch_generation = 3');
     activate(store, rule('david-on-slack', laneTarget('david')));
     activate(store, rule('billing-on-slack', laneTarget('billing')));
     activate(store, rule('plain-on-slack', plainTarget));
-    await work({ store, lanes, queue, clock });
+    await work({ store, lanes, queue, clock, refusedFolders });
   } finally {
     lanes.close();
     store.close();
@@ -302,11 +327,15 @@ test('LANE-B: who the bound window is — the session id when either side has on
     assert.equal(lanes.whoami(DAVID).lane, 'david');
     // The binding recorded the window's grouped key with its session id: a caller needs both (review finding 2).
     assert.equal(lanes.whoami({ ...DAVID, activityKey: '9999999999999999' }).lane, null, 'the session id alone');
-    assert.equal(lanes.scopeFor({ ...DAVID, sessionId: null }).lane, null, 'the key alone');
+    assert.equal((await lanes.scopeFor({ ...DAVID, sessionId: null })).lane, null, 'the key alone');
     assert.equal(lanes.whoami(GROUPED_ONLY).lane, 'billing');
-    assert.equal(lanes.scopeFor({ ...GROUPED_ONLY, grouped: false }).lane, null, 'only a grouped key identifies');
     assert.equal(
-      lanes.scopeFor({ ...GROUPED_ONLY, sessionId: OTHER.sessionId }).lane,
+      (await lanes.scopeFor({ ...GROUPED_ONLY, grouped: false })).lane,
+      null,
+      'only a grouped key identifies',
+    );
+    assert.equal(
+      (await lanes.scopeFor({ ...GROUPED_ONLY, sessionId: OTHER.sessionId })).lane,
       null,
       'a window with a session id is not a session-less binding’s',
     );
@@ -385,26 +414,27 @@ test('LANE-B: a window not bound to a lane sees none of its items in the queue t
     clock.value = NOW + 10_000;
 
     const ids = async (window: LaneWindowIdentity | undefined) =>
-      (await queue.items({ state: 'all' }, window === undefined ? undefined : lanes.scopeFor(window))).items
+      (await queue.items({ state: 'all' }, window === undefined ? undefined : await lanes.scopeFor(window))).items
         .map((item) => item.id)
         .sort();
     assert.deepEqual(await ids(undefined), [before, plain, billing, after].sort(), 'the person sees everything');
     assert.deepEqual(await ids(OTHER), [plain], 'an unbound window sees no lane’s items');
     assert.deepEqual(await ids(DAVID), [plain, after].sort(), 'the bound window sees its lane since it was bound');
     const lanesOf = Object.fromEntries(
-      (await queue.items({ state: 'all' }, lanes.scopeFor(DAVID))).items.map((item) => [item.id, item.lane]),
+      (await queue.items({ state: 'all' }, await lanes.scopeFor(DAVID))).items.map((item) => [item.id, item.lane]),
     );
     assert.deepEqual(lanesOf, { [plain]: null, [after]: 'david' }, 'each item names its lane, or none');
 
-    const counts = (window: LaneWindowIdentity) => queue.counts(lanes.scopeFor(window));
-    assert.equal(counts(OTHER).open, 1);
-    assert.equal(counts(DAVID).open, 2);
+    const otherScope = await lanes.scopeFor(OTHER);
+    const davidScope = await lanes.scopeFor(DAVID);
+    assert.equal(queue.counts(otherScope).open, 1);
+    assert.equal(queue.counts(davidScope).open, 2);
     assert.equal(queue.counts().open, 4);
     for (const hidden of [before, billing, after])
-      assert.throws(() => queue.done(hidden, lanes.scopeFor(OTHER)), refused('NOT_FOUND', /no such queue item/u));
-    assert.throws(() => queue.done(before, lanes.scopeFor(DAVID)), refused('NOT_FOUND', /no such queue item/u));
-    assert.equal(queue.done(after, lanes.scopeFor(DAVID)).item.state, 'done');
-    assert.equal(queue.reopen(after, lanes.scopeFor(DAVID)).item.state, 'open');
+      assert.throws(() => queue.done(hidden, otherScope), refused('NOT_FOUND', /no such queue item/u));
+    assert.throws(() => queue.done(before, davidScope), refused('NOT_FOUND', /no such queue item/u));
+    assert.equal(queue.done(after, davidScope).item.state, 'done');
+    assert.equal(queue.reopen(after, davidScope).item.state, 'open');
   });
 });
 
@@ -464,49 +494,50 @@ test('LANE-B: a watch is a task that completes on the next new item with a conte
   await withLanes(async ({ store, lanes, clock }) => {
     lanes.seen(DAVID);
     lanes.seen(OTHER);
-    assert.throws(
+    await assert.rejects(
       () => lanes.watch('david', DAVID),
       refused('APPROVAL_REQUIRED', /lane david is not bound to this window/u),
     );
     lanes.bind('david', DAVID.sessionId as string);
-    assert.throws(() => lanes.watch('david', OTHER), refused('APPROVAL_REQUIRED', /not bound to this window/u));
+    await assert.rejects(() => lanes.watch('david', OTHER), refused('APPROVAL_REQUIRED', /not bound to this window/u));
     seed(store, { ruleId: 'david-on-slack', targetId: 'lane-david', arrivedAt: NOW - DAY });
 
-    const task = lanes.watch('david', DAVID);
+    const task = await lanes.watch('david', DAVID);
     assert.equal(task.status, 'working', 'an item from before the binding wakes nothing (B3)');
     assert.match(task.taskId, /^lt_[0-9a-f]{32}$/u);
-    assert.throws(() => lanes.taskGet(task.taskId, OTHER), refused('NOT_FOUND', /no such watch/u));
+    await assert.rejects(() => lanes.taskGet(task.taskId, OTHER), refused('NOT_FOUND', /no such watch/u));
     clock.value = NOW + 5_000;
     const item = seed(store, { ruleId: 'david-on-slack', targetId: 'lane-david', arrivedAt: NOW + 4_000 });
     lanes.notifyAppended();
-    const done = lanes.taskGet(task.taskId, DAVID);
+    const done = await lanes.taskGet(task.taskId, DAVID);
     assert.equal(done.status, 'completed');
     assert.deepEqual(done.pointer, {
       lane: 'david',
       item,
       channel: 'slack',
       rule: { id: 'david-on-slack' },
+      workspace: 'team',
       waiting: 1,
-      text: `1 new item in lane david (Slack, workflow david-on-slack): read it with events_lane_item, item ${item}. Then call events_watch for lane david again to keep watching.`,
+      text: `1 new item in lane david (Slack, workflow david-on-slack, workspace team): read it with events_lane_item, item ${item}. Then call events_watch for lane david again to keep watching.`,
     });
     assert.doesNotMatch(JSON.stringify(done), new RegExp(`${SECRET_TEXT}|${SECRET_NAME}`, 'u'), 'no sender text');
-    assert.deepEqual(lanes.taskGet(task.taskId, DAVID), done, 'a completed task stays as it was');
+    assert.deepEqual(await lanes.taskGet(task.taskId, DAVID), done, 'a completed task stays as it was');
 
-    const next = lanes.watch('david', DAVID);
+    const next = await lanes.watch('david', DAVID);
     assert.equal(next.status, 'working', 'the window is not woken twice for one item');
     const second = seed(store, { ruleId: 'david-on-slack', targetId: 'lane-david', arrivedAt: NOW + 4_500 });
     const third = seed(store, { ruleId: 'david-on-slack', targetId: 'lane-david', arrivedAt: NOW + 4_600 });
-    const woke = lanes.taskGet(next.taskId, DAVID);
+    const woke = await lanes.taskGet(next.taskId, DAVID);
     assert.equal(woke.status, 'completed');
     assert.equal(woke.pointer?.item, second);
     assert.equal(woke.pointer?.waiting, 2);
-    const atOnce = lanes.watch('david', DAVID);
+    const atOnce = await lanes.watch('david', DAVID);
     assert.equal(atOnce.status, 'completed', 'a watch completes at once when an item is waiting');
     assert.equal(atOnce.pointer?.item, third);
 
-    const cancelled = lanes.watch('david', DAVID);
+    const cancelled = await lanes.watch('david', DAVID);
     assert.deepEqual(lanes.taskCancel(cancelled.taskId, DAVID), {});
-    assert.equal(lanes.taskGet(cancelled.taskId, DAVID).status, 'cancelled');
+    assert.equal((await lanes.taskGet(cancelled.taskId, DAVID)).status, 'cancelled');
   });
 });
 
@@ -516,16 +547,16 @@ test('LANE-B: unbinding cancels the lane’s tasks, and the service stopping end
   await withLanes(async ({ lanes }) => {
     lanes.seen(DAVID);
     lanes.bind('david', DAVID.sessionId as string);
-    const task = lanes.watch('david', DAVID);
+    const task = await lanes.watch('david', DAVID);
     lanes.unbind('david');
-    const ended = lanes.taskGet(task.taskId, DAVID);
+    const ended = await lanes.taskGet(task.taskId, DAVID);
     assert.equal(ended.status, 'cancelled');
     assert.match(ended.statusMessage ?? '', /unbound/u);
     lanes.bind('david', DAVID.sessionId as string);
-    const again = lanes.watch('david', DAVID);
+    const again = await lanes.watch('david', DAVID);
     const waiting = lanes.wait('david', 30, DAVID);
     lanes.close();
-    assert.throws(() => lanes.taskGet(again.taskId, DAVID), refused('NOT_FOUND', /no such watch/u));
+    await assert.rejects(() => lanes.taskGet(again.taskId, DAVID), refused('NOT_FOUND', /no such watch/u));
     await assert.rejects(waiting, refused('NOT_FOUND', /stopped/u));
   });
 });
@@ -554,6 +585,37 @@ test('LANE-B: a long-poll returns the pointer on a new item, or waiting at the e
     const unbound = lanes.wait('david', 30, DAVID);
     lanes.unbind('david');
     await assert.rejects(unbound, refused('APPROVAL_REQUIRED', /not bound to this window/u), 'unbinding ends a wait');
+  });
+});
+
+// Review of f5fceb588: a lane's window working where no session is sent is handed nothing, whenever that began.
+test('LANE-B: a watch and a long-poll made before their window’s folder was kept from sessions end with the reason when an item comes, and name nothing', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withLanes(async ({ store, lanes, clock, refusedFolders }) => {
+    lanes.seen(DAVID);
+    lanes.bind('david', DAVID.sessionId as string);
+    const task = await lanes.watch('david', DAVID);
+    const waiting = lanes.wait('david', 30, DAVID);
+    // Its first look is made, so the folder is asked again only when an item comes.
+    await new Promise((resolve) => setImmediate(resolve));
+    refusedFolders.set(DAVID.folder as string, 'AGENT_COMMS_FOLDER');
+    assert.equal(await lanes.laneRefusal('david'), 'AGENT_COMMS_FOLDER', 'what the queue boundary dead-letters by');
+    assert.equal(await lanes.laneRefusal('billing'), null, 'a lane bound to nothing refuses nothing');
+    assert.equal((await lanes.scopeFor(DAVID)).lane, null, 'its queue tools show no lane item');
+    clock.value = NOW + 5_000;
+    const item = seed(store, { ruleId: 'david-on-slack', targetId: 'lane-david', arrivedAt: NOW + 4_000 });
+    lanes.notifyAppended();
+    const reason = /lane david hands nothing to this window: it works in a folder no session is sent to/u;
+    await assert.rejects(waiting, refused('APPROVAL_REQUIRED', reason));
+    const ended = await lanes.taskGet(task.taskId, DAVID);
+    assert.equal(ended.status, 'cancelled');
+    assert.match(ended.statusMessage ?? '', reason);
+    assert.equal(ended.pointer, undefined);
+    const woken = store.database
+      .prepare('SELECT count(*) AS count FROM queue_item_history WHERE item_id = ?')
+      .get(item) as { count: number };
+    assert.equal(woken.count, 0, 'no wake was recorded for the item');
   });
 });
 
@@ -589,20 +651,20 @@ test('LANE-B: a report cannot change the session id recorded for an activity key
     const bound = lanes.bind('david', DAVID.activityKey);
     assert.equal(bound.binding.window.sessionId, DAVID.sessionId);
     assert.equal(bound.binding.window.activityKey, DAVID.activityKey);
-    assert.equal(lanes.scopeFor(DAVID).lane, 'david');
+    assert.equal((await lanes.scopeFor(DAVID)).lane, 'david');
     for (const other of [
       { ...OTHER, activityKey: DAVID.activityKey },
       { ...DAVID, activityKey: OTHER.activityKey },
       { ...DAVID, grouped: false },
       { ...DAVID, sessionId: null },
     ])
-      assert.equal(lanes.scopeFor(other).lane, null, `${JSON.stringify(other)} is not the bound window`);
+      assert.equal((await lanes.scopeFor(other)).lane, null, `${JSON.stringify(other)} is not the bound window`);
     // A binding made by session id for a window with no grouped key needs the session id alone.
     lanes.unbind('david');
     const sessionOnly = { ...OTHER, activityKey: 'cccccccccccccccc', grouped: false };
     lanes.seen(sessionOnly);
     assert.equal(lanes.bind('david', OTHER.sessionId as string).binding.window.activityKey, null);
-    assert.equal(lanes.scopeFor({ ...sessionOnly, activityKey: 'dddddddddddddddd' }).lane, 'david');
+    assert.equal((await lanes.scopeFor({ ...sessionOnly, activityKey: 'dddddddddddddddd' })).lane, 'david');
   });
 });
 
@@ -620,7 +682,7 @@ test('LANE-B: with more than 500 open items a window still wakes on each next on
     clock.value = NOW + 10 * 60_000;
     const woken: string[] = [];
     for (let index = 0; index < 520; index += 1) {
-      const task = lanes.watch('david', DAVID);
+      const task = await lanes.watch('david', DAVID);
       assert.equal(task.status, 'completed', `wake ${index + 1} of 520`);
       woken.push(task.pointer?.item as string);
       if (index === 0) assert.equal(task.pointer?.waiting, 520, 'the count is every open item waiting');
@@ -628,11 +690,11 @@ test('LANE-B: with more than 500 open items a window still wakes on each next on
     assert.equal(new Set(woken).size, 520, 'no item woke the window twice');
     assert.deepEqual(new Set(woken), seeded, 'and every one woke it, oldest first');
     assert.deepEqual(woken, [...seeded], 'in the order they arrived');
-    const next = lanes.watch('david', DAVID);
+    const next = await lanes.watch('david', DAVID);
     assert.equal(next.status, 'working', 'nothing new: the watch waits');
     const fresh = seed(store, { ruleId: 'david-on-slack', targetId: 'lane-david', arrivedAt: NOW + 5 * 60_000 });
     lanes.notifyAppended();
-    const done = lanes.taskGet(next.taskId, DAVID);
+    const done = await lanes.taskGet(next.taskId, DAVID);
     assert.equal(done.status, 'completed');
     assert.equal(done.pointer?.item, fresh, 'the 521st item wakes it');
     assert.equal(done.pointer?.waiting, 1);
@@ -640,7 +702,7 @@ test('LANE-B: with more than 500 open items a window still wakes on each next on
     const first = woken[0] as string;
     store.database.prepare("UPDATE queue_items SET state = 'done' WHERE id = ?").run(first);
     store.database.prepare("UPDATE queue_items SET state = 'open' WHERE id = ?").run(first);
-    assert.equal(lanes.watch('david', DAVID).status, 'working');
+    assert.equal((await lanes.watch('david', DAVID)).status, 'working');
   });
 });
 
@@ -663,6 +725,156 @@ test('LANE-B: a long-poll ends at once when its signal aborts, and the next item
     clock.value = NOW + 5_000;
     const item = seed(store, { ruleId: 'david-on-slack', targetId: 'lane-david', arrivedAt: NOW + 4_000 });
     lanes.notifyAppended();
-    assert.equal(lanes.watch('david', DAVID).pointer?.item, item, 'the cancelled wait took nothing');
+    assert.equal((await lanes.watch('david', DAVID)).pointer?.item, item, 'the cancelled wait took nothing');
   });
+});
+
+test('F3: two open items of one message in one lane: the hand-off ends only when the last of them closes', async () => {
+  await withLanes(async ({ store, lanes, queue, clock }) => {
+    const stateDir = await shortTempDir('events-lane-handoff-');
+    try {
+      const takes = new TakeStore(stateDir, { now: () => new Date(clock.value), running: () => true });
+      const offers = new TakeOffers({
+        store,
+        takes,
+        config: { load: async () => emptyConfig() },
+        now: () => clock.value,
+      });
+      lanes.seen(DAVID);
+      lanes.bind('david', DAVID.sessionId);
+      // A message Gmail reports again under a newer history id is one message, whatever else differs: two events, two items.
+      const accountId = 'ibx_AAAAAAAAAAAAAAAA';
+      const message = { channel: 'gmail' as const, accountId, id: 'm-one', thread: null };
+      const twice = ['1', '2'].map((history) =>
+        seed(store, {
+          ruleId: 'david-on-slack',
+          targetId: 'lane-david',
+          arrivedAt: NOW + 5_000,
+          accountId,
+          event: { type: 'gmail.message.received', key: JSON.stringify([history, 'm-one', 'received']) },
+        }),
+      );
+      const session: TakeHolder = {
+        key: DAVID.activityKey,
+        grouped: DAVID.grouped,
+        process: 'a1a1a1a1a1a1',
+        sessionId: DAVID.sessionId,
+        parent: null,
+        folder: DAVID.folder,
+        client: DAVID.client,
+      };
+      await takes.recordHandOff({
+        message,
+        to: { sessionId: DAVID.sessionId, key: DAVID.activityKey, parent: null, folder: null, client: null },
+        at: clock.value,
+      });
+      const working = [{ accountId, id: 'm-one', how: 'handed' }];
+      assert.deepEqual(await takes.workingOn(session), working);
+      queue.done(twice[0]);
+      await offers.itemClosed(twice[0] as string);
+      assert.deepEqual(await takes.workingOn(session), working, 'the other item of that message is still open');
+      queue.dismiss(twice[1]);
+      await offers.itemClosed(twice[1] as string);
+      assert.deepEqual(await takes.workingOn(session), [], 'the last close ends it');
+    } finally {
+      await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+});
+
+test('F5: a hand-off is for any event that names an account and reaches a lane, takeable or not, by the event’s own key', async () => {
+  await withLanes(async ({ store, lanes, clock }) => {
+    const stateDir = await shortTempDir('events-lane-handoff-');
+    try {
+      const takes = new TakeStore(stateDir, { now: () => new Date(clock.value), running: () => true });
+      const offers = new TakeOffers({
+        store,
+        takes,
+        config: { load: async () => emptyConfig() },
+        now: () => clock.value,
+      });
+      lanes.seen(DAVID);
+      lanes.bind('david', DAVID.sessionId);
+      const session: TakeHolder = {
+        key: DAVID.activityKey,
+        grouped: DAVID.grouped,
+        process: 'a1a1a1a1a1a1',
+        sessionId: DAVID.sessionId,
+        parent: null,
+        folder: DAVID.folder,
+        client: DAVID.client,
+      };
+      const accountId = 'acc_AAAAAAAAAAAAAAAA';
+      const emailId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+      const events: readonly (readonly [string, string, string])[] = [
+        ['whatsapp.message.received', '123@s.whatsapp.net/MSG1', '123@s.whatsapp.net/MSG1'],
+        ['gmail.message.labelled', JSON.stringify(['7', 'm-labelled', 'labelled']), 'm-labelled'],
+        ['gmail.message.sent', JSON.stringify(['8', 'm-sent', 'sent']), 'm-sent'],
+        [
+          'resend.email.status_changed',
+          JSON.stringify([emailId, 'sent', 'delivered', '2026-11-06T09:00:00.000Z']),
+          emailId,
+        ],
+      ];
+      for (const [type, key, id] of events) {
+        const item = seed(store, {
+          ruleId: 'david-on-slack',
+          targetId: 'lane-david',
+          arrivedAt: NOW + 5_000,
+          accountId,
+          event: { type, key },
+        });
+        const delivery = store.database.prepare('SELECT delivery_id FROM queue_items WHERE id = ?').get(item) as {
+          delivery_id: string;
+        };
+        await offers.handOffToLane(delivery.delivery_id, 'david');
+        assert.deepEqual(
+          (await takes.workingOn(session)).filter((message) => message.id === id),
+          [{ accountId, id, how: 'handed' }],
+          type,
+        );
+      }
+      assert.deepEqual(
+        await takes.list({ accountId }),
+        [],
+        'takes stay as they are: none of these is one, or an offer',
+      );
+      // And to a session target, the same: an event a take is not about still reaches a session.
+      const native = '7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+      const item = seed(store, {
+        ruleId: 'plain-on-slack',
+        targetId: 'plain-queue',
+        arrivedAt: NOW + 6_000,
+        accountId,
+        event: { type: 'whatsapp.message.received', key: '123@s.whatsapp.net/MSG2' },
+      });
+      const delivery = store.database.prepare('SELECT delivery_id FROM queue_items WHERE id = ?').get(item) as {
+        delivery_id: string;
+      };
+      await offers.handOffToSession(
+        delivery.delivery_id,
+        {
+          id: 'rs_whatsapp',
+          provider: 'claude',
+          createdAt: '2026-10-26T09:00:00.000Z',
+          nativeSessionId: native,
+          cwd: '/example/acme',
+        },
+        clock.value,
+      );
+      assert.deepEqual(await takes.workingOn({ ...session, key: 'cccccccccccccccc', sessionId: native }), [
+        { accountId, id: '123@s.whatsapp.net/MSG2', how: 'handed' },
+      ]);
+    } finally {
+      await rm(stateDir, { recursive: true, force: true });
+    }
+  });
+});
+
+test('F5: an event key that names no message becomes an id of its own, and no key’s words reach the file', () => {
+  const made = handOffSubjectOfEvent('calendar.event.moved', 'a sender wrote: this key!', 'acc_AAAAAAAAAAAAAAAA');
+  assert.match(made?.id ?? '', /^event:[0-9a-f]{64}$/u);
+  assert.equal(made?.channel, 'calendar');
+  assert.equal(handOffSubjectOfEvent('gmail.message.sent', 'not json', null), null, 'no account, no hand-off');
+  assert.equal(handOffSubjectOfEvent('gmail.message.sent', 'not json', 'someone'), null);
 });

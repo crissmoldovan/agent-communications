@@ -1,12 +1,16 @@
 import { createHash } from 'node:crypto';
 import {
+  type AuditLog,
   type ConfigStore,
+  type HandOffSubject,
   isClaudeCodeSessionId,
+  isHandOffAccount,
   NOTICE_TITLE,
   type Notifier,
   offerWaitMs,
   offerWaitsUntil,
   readTakingSettings,
+  TAKE_ID_PATTERN,
   TAKE_OFFER_MS,
   TAKE_OFFER_WAIT_MS,
   type TakeHolder,
@@ -21,6 +25,7 @@ import {
 import { type LaneWindowIdentity, sqlTargetLane } from '../domain/lanes.ts';
 import type { EventDatabase } from '../store/database.ts';
 import { parseEventSource } from './event-source.ts';
+import type { RelaySessionV1 } from './relay-client.ts';
 
 /**
  * Taking messages in the event service (design 2026-10-26-taking-messages, T3, T4 and §8). The service opens core on its
@@ -35,6 +40,12 @@ import { parseEventSource } from './event-source.ts';
  *   the next sweep, and one whose window is never woken for it lapses by itself at the account's reminder window
  *   (core's `offerWait`; security review of 0.35.0, M5) — a wake after that names no offer. Only accounts that ask a session to take a message first (`taking.required`) are offered anything:
  *   with it off, an offer would refuse other sessions' acts, and nothing changes until the person turns taking on (§14).
+ * - **Hand-offs (workspaces WS36).** A delivery writes a hand-off for the window it goes to, whether or not the account
+ *   asks for takes: a record beside the offer that refuses nobody, which only the send's check reads. It lasts until its
+ *   lane item is done or dismissed (`itemClosed`), its take is done or handed back (core), and 24 hours at the most. It
+ *   is **not** best-effort, as an offer is: it is written before the session or window is told, and one that cannot be
+ *   written holds the delivery back, for its retry, with an audit line. A session told with no hand-off would meet no
+ *   preflight, and nothing would say so.
  * - **The words the session reads.** The prompt's fixed frame and the lane's pointer carry one fixed line of ours with
  *   the offer's clock time — only once the offer is known to be written, or about to be with a time already chosen.
  * - **The "nobody took it" sweep (§8), once a minute.** For each account with taking required, every
@@ -58,6 +69,8 @@ export const TAKEABLE_EVENT_TYPES: readonly [
 
 /** How often the sweep runs (§8). */
 export const TAKE_SWEEP_INTERVAL_MS = 60_000;
+/** How long after a prompt the relay is asked for a started session's id, each after the last: the sweep then has it. */
+const HAND_OFF_LOOKS_MS: readonly number[] = Object.freeze([1_000, 2_000, 4_000, 8_000, 15_000, 30_000]);
 /** How far back the sweep looks for a message nobody took: a reminder about one older than a day reminds nobody. */
 export const TAKE_SWEEP_LOOKBACK_MS: number = 24 * 60 * 60_000;
 
@@ -92,6 +105,17 @@ function waitingLapse(record: TakeRecord, waitMs: number): number {
   return until === null ? Number.POSITIVE_INFINITY : Date.parse(until);
 }
 
+/** A delivery's last error when its hand-off could not be written: it waits, and is tried again. */
+export const HANDOFF_UNWRITTEN = 'HANDOFF_UNWRITTEN';
+
+/** A hand-off that could not be written, so the session or window must not be told: its audit line is already written. */
+export class HandOffUnwritten extends Error {
+  constructor(cause: unknown) {
+    super('the hand-off could not be written', { cause });
+    this.name = 'HandOffUnwritten';
+  }
+}
+
 /** An offer a delivery makes: the message, the window, the rule and delivery it came with, and until when. */
 export interface PlannedOffer {
   readonly message: TakeMessage;
@@ -115,6 +139,24 @@ export interface SessionOfferPort {
   ): Promise<PlannedOffer | null>;
   /** Writes a planned offer, after its delivery commits. Never throws. */
   write(offer: PlannedOffer): Promise<boolean>;
+  /**
+   * WS36: this delivery is about to tell this relay session of its message: its hand-off is written first, whether or not
+   * the account asks for takes. A session whose id its provider has not reported yet is written as the relay session
+   * that stands for it, and its id is learned later (`identifyHandOffs`). Throws `HandOffUnwritten` when it cannot be
+   * written, and the prompt must not be posted. None for an event that names no account.
+   */
+  handOffToSession(deliveryId: string, session: RelaySessionV1, at: number): Promise<void>;
+  /**
+   * WS36: a prompt was posted to a session whose id its provider may not have reported yet: look for it now, and again
+   * shortly. Never throws.
+   */
+  followHandOffs(): void;
+  /**
+   * WS36: this delivery is about to put its message in this lane: the hand-off to the lane's bound window is written
+   * first, before the item commits and so before anything can wake the window. Throws `HandOffUnwritten` when it cannot
+   * be, and the item must not be appended. None when no window will be woken for it, or the event names no account.
+   */
+  handOffToLane(deliveryId: string, lane: string): Promise<void>;
   /** A lane item a delivery committed: offered to the lane's bound window while it waits. Never throws. */
   offerLaneItem(deliveryId: string): Promise<void>;
 }
@@ -155,11 +197,32 @@ export interface TakeSweepReport {
 
 export interface TakeOffersOptions {
   readonly store: EventDatabase;
-  readonly takes: Pick<TakeStore, 'offer' | 'handOffer' | 'lapseOffer' | 'lapse' | 'list' | 'views'>;
+  readonly takes: Pick<
+    TakeStore,
+    | 'offer'
+    | 'handOffer'
+    | 'lapseOffer'
+    | 'lapse'
+    | 'list'
+    | 'views'
+    | 'recordHandOff'
+    | 'endHandOff'
+    | 'handOffRelaySessions'
+    | 'settleRelaySession'
+  >;
   readonly config: Pick<ConfigStore, 'load'>;
   /** Raises the sweep's notices; none is raised without one. */
   readonly notify?: Notifier | undefined;
   readonly now?: (() => number) | undefined;
+  /** Where a hand-off that could not be written is said, by its account and delivery. */
+  readonly audit?: Pick<AuditLog, 'append'> | undefined;
+  /**
+   * What the relay says of one of its sessions now: its id once its provider has reported one, or null when it has gone.
+   * Throws when the relay cannot be asked, and the next look tries again. Left out, an id is never learned.
+   */
+  readonly relaySession?:
+    | ((id: string) => Promise<{ readonly nativeSessionId?: string | undefined } | null>)
+    | undefined;
 }
 
 interface LaneEntry {
@@ -175,6 +238,7 @@ interface DeliveryMessageRow {
   readonly dedupe_key: string;
   readonly account_id: string;
   readonly rule_id: string;
+  readonly occurred_at: number;
 }
 
 interface LaneItemRow extends DeliveryMessageRow {
@@ -217,6 +281,36 @@ export function takeMessageOfEvent(type: string, dedupeKey: string, accountId: s
   }
 }
 
+/**
+ * What a hand-off of this event is about (workspaces WS36): any event that names an account, whether or not a session
+ * could take it. The provider's id of the message where the event's key names one, so a reply to it can be told from a
+ * reply to something else; otherwise an id made from the key itself, so no sender's word can ride in one. Null for an
+ * event that names no account.
+ */
+export function handOffSubjectOfEvent(type: string, dedupeKey: string, accountId: unknown): HandOffSubject | null {
+  if (!isHandOffAccount(accountId)) return null;
+  const source = parseEventSource(type, dedupeKey);
+  const named =
+    source === null
+      ? null
+      : source.channel === 'gmail'
+        ? source.messageId
+        : source.channel === 'slack'
+          ? `${source.channelId}/${source.ts}`
+          : source.channel === 'whatsapp'
+            ? `${source.chatId}/${source.messageId}`
+            : source.emailId;
+  const word = /^[a-z][a-z0-9-]{0,31}/u.exec(type)?.[0];
+  return {
+    channel: source?.channel ?? word ?? 'event',
+    accountId,
+    id:
+      named !== null && TAKE_ID_PATTERN.test(named)
+        ? named
+        : `event:${createHash('sha256').update(dedupeKey).digest('hex')}`,
+  };
+}
+
 /** The words of a sweep's notice: the account and counts, never a sender, a subject or a session (§8). */
 export function unclaimedNoticeText(input: {
   readonly account: string;
@@ -249,6 +343,23 @@ function recordFileOf(key: string): string {
   return `${createHash('sha256').update(key).digest('hex')}.json`;
 }
 
+/** The window a lane is bound to, as an offer or a hand-off reserves a message for it. */
+function windowOfBinding(binding: BindingRow): TakeWindow {
+  return {
+    sessionId: binding.session_id,
+    key: binding.activity_key,
+    parent: null,
+    folder: binding.folder,
+    client:
+      binding.client_name === null
+        ? null
+        : {
+            name: binding.client_name,
+            ...(binding.client_version === null ? {} : { version: binding.client_version }),
+          },
+  };
+}
+
 function deliveryOf(record: TakeRecord): string | null {
   const by = record.offer?.by;
   return by === undefined || 'person' in by ? null : by.delivery;
@@ -260,6 +371,9 @@ export class TakeOffers implements SessionOfferPort, LaneOfferPort {
   readonly #config: Pick<ConfigStore, 'load'>;
   readonly #notify: Notifier | undefined;
   readonly #now: () => number;
+  readonly #audit: Pick<AuditLog, 'append'> | undefined;
+  readonly #relaySession: TakeOffersOptions['relaySession'];
+  #following: ReturnType<typeof setTimeout> | undefined;
   /** Lane offers written and still waiting for their window's wake, by item id. Rebuilt by `reconcile`. */
   readonly #lane = new Map<string, LaneEntry>();
   /** Each message a notice named, by its key, with the time its clock started: one notice per message (§11). */
@@ -274,6 +388,8 @@ export class TakeOffers implements SessionOfferPort, LaneOfferPort {
     this.#config = options.config;
     this.#notify = options.notify;
     this.#now = options.now ?? Date.now;
+    this.#audit = options.audit;
+    this.#relaySession = options.relaySession;
   }
 
   // ── Offers ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -311,26 +427,138 @@ export class TakeOffers implements SessionOfferPort, LaneOfferPort {
     }
   }
 
+  async handOffToSession(deliveryId: string, session: RelaySessionV1, at: number): Promise<void> {
+    const known = isClaudeCodeSessionId(session.nativeSessionId) ? session.nativeSessionId : null;
+    await this.#writeHandOff(
+      deliveryId,
+      { sessionId: known, key: null, parent: null, folder: session.cwd, client: null },
+      at,
+      { session: session.id, provider: session.provider },
+    );
+  }
+
+  /**
+   * Asks the relay about every session a live hand-off went to, and writes down what it says: an id its provider has now
+   * reported, or a new one after a resume, or a session that has gone. Run at start, by the sweep, and shortly after a
+   * prompt is posted, so a restart loses nothing and a started session is named as soon as it can be. Never throws: a
+   * relay that cannot be asked is asked again on the next look, and until then the send's check says it can't tell.
+   */
+  async identifyHandOffs(): Promise<void> {
+    if (this.#relaySession === undefined) return;
+    for (const relaySession of await this.#takes.handOffRelaySessions()) {
+      try {
+        const session = await this.#relaySession(relaySession);
+        if (session === null) await this.#takes.settleRelaySession(relaySession, null);
+        else if (isClaudeCodeSessionId(session.nativeSessionId))
+          await this.#takes.settleRelaySession(relaySession, session.nativeSessionId);
+      } catch {
+        // The next look asks again.
+      }
+    }
+  }
+
+  followHandOffs(): void {
+    if (this.#stopped || this.#following !== undefined) return;
+    const look = (left: readonly number[]): void => {
+      this.#following = undefined;
+      void this.identifyHandOffs().finally(() => {
+        const [wait, ...rest] = left;
+        if (wait === undefined || this.#stopped) return;
+        this.#following = setTimeout(() => look(rest), wait);
+        this.#following.unref?.();
+      });
+    };
+    look(HAND_OFF_LOOKS_MS);
+  }
+
+  /**
+   * Native sessions §6.3 (WS36): a session Agent Comms started is handed to the person, who opens it with all their
+   * tools. Each message it was given — the one that started its run, and each later run's it took a turn for — is
+   * recorded as handed to its id, in its worktree, so a send from it out of another workspace asks the person first.
+   * A session a rule's session target started outside a flow has no run: its messages are its turns' deliveries'.
+   * Throws `HandOffUnwritten`, with its audit line, when one cannot be written: the session must not be opened yet.
+   */
+  async handOffToStartedSession(input: {
+    readonly sessionId: string;
+    readonly folder: string;
+    readonly runs: readonly string[];
+    readonly deliveries?: readonly string[] | undefined;
+    readonly at: number;
+  }): Promise<void> {
+    const to: TakeWindow = { sessionId: input.sessionId, key: null, parent: null, folder: input.folder, client: null };
+    const subjects = [
+      ...[...new Set(input.deliveries ?? [])].map((deliveryId) => ({
+        row: this.#deliveryMessage(deliveryId),
+        ids: { deliveryId },
+      })),
+      ...[...new Set(input.runs)].map((runId) => ({ row: this.#runMessage(runId), ids: { runId } })),
+    ];
+    for (const { row, ids } of subjects) {
+      const message = row === null ? null : handOffSubjectOfEvent(row.type, row.dedupe_key, row.account_id);
+      if (row === null || message === null) continue;
+      try {
+        await this.#takes.recordHandOff({ message, to, at: input.at });
+      } catch (error) {
+        await this.#audit
+          ?.append({
+            inboxId: row.account_id,
+            operation: 'takes.hand-off',
+            outcome: 'failed',
+            surface: 'daemon',
+            ids,
+            reason: 'the hand-off could not be written, so the session handed to the person is not to be opened yet',
+          })
+          .catch(() => undefined);
+        throw new HandOffUnwritten(error);
+      }
+    }
+  }
+
+  async handOffToLane(deliveryId: string, lane: string): Promise<void> {
+    const row = this.#deliveryMessage(deliveryId);
+    const binding = this.#binding(lane);
+    // The lane's window is woken only for items that arrived after it was bound (routing B3).
+    if (row === null || binding === null || row.occurred_at <= binding.since) return;
+    await this.#writeHandOff(deliveryId, windowOfBinding(binding), this.#now());
+  }
+
+  /** The hand-off of this delivery's message to this window, written now, or `HandOffUnwritten` with its audit line. */
+  async #writeHandOff(
+    deliveryId: string,
+    to: TakeWindow,
+    at: number,
+    relay?: { readonly session: string; readonly provider: string } | undefined,
+  ): Promise<void> {
+    const row = this.#deliveryMessage(deliveryId);
+    const message = row === null ? null : handOffSubjectOfEvent(row.type, row.dedupe_key, row.account_id);
+    if (row === null || message === null) return;
+    try {
+      await this.#takes.recordHandOff({ message, to, at, ...(relay === undefined ? {} : { relay }) });
+    } catch (error) {
+      await this.#audit
+        ?.append({
+          inboxId: row.account_id,
+          operation: 'takes.hand-off',
+          outcome: 'failed',
+          surface: 'daemon',
+          ids: { deliveryId },
+          reason: 'the hand-off could not be written, so the session is not told and the delivery is tried again',
+        })
+        .catch(() => undefined);
+      throw new HandOffUnwritten(error);
+    }
+  }
+
   async offerLaneItem(deliveryId: string): Promise<void> {
     try {
-      const found = this.#laneItem(deliveryId);
+      const found = this.#laneDelivery(deliveryId);
       if (found === null) return;
-      const { row, binding, message } = found;
+      const { row, binding } = found;
+      const window = windowOfBinding(binding);
+      const message = takeMessageOfEvent(row.type, row.dedupe_key, row.account_id);
+      if (message === null) return;
       const config = await this.#config.load();
       if (!takingFor(config, message.accountId).required) return;
-      const window: TakeWindow = {
-        sessionId: binding.session_id,
-        key: binding.activity_key,
-        parent: null,
-        folder: binding.folder,
-        client:
-          binding.client_name === null
-            ? null
-            : {
-                name: binding.client_name,
-                ...(binding.client_version === null ? {} : { version: binding.client_version }),
-              },
-      };
       const by = { rule: row.rule_id, delivery: deliveryId };
       const written = await this.#takes.offer(message, window, by, null);
       // Only this delivery's offer, still waiting for its window, waits for the wake.
@@ -351,11 +579,106 @@ export class TakeOffers implements SessionOfferPort, LaneOfferPort {
     }
   }
 
+  /**
+   * WS36: the person, or the lane's window, marked this lane item done or dismissed. The hand-off of its lane's bound
+   * session ends, unless another open item of the same message is still in that lane. No other session's: the same
+   * message handed to another lane, or to a session target, is that session's work. Told after the state commits, from a
+   * call that returns at once, so it reads what it needs now and ends the record behind it. Never throws: a hand-off left
+   * behind ends with its 24 hours, and a window no longer bound keeps its own until then.
+   */
+  async itemClosed(itemId: string): Promise<void> {
+    try {
+      const item = this.#laneItemOf(itemId);
+      if (item === null) return;
+      const binding = this.#binding(item.lane);
+      if (binding === null || this.#stillOpenInLane(item)) return;
+      await this.#takes.endHandOff(item.message, { sessionId: binding.session_id, key: binding.activity_key });
+    } catch {
+      // Its 24 hours end it.
+    }
+  }
+
+  /**
+   * WS36: a lane item was opened again, so the work on its message is not over: it is handed to its lane's bound window
+   * again, with a fresh 24 hours. Told after the state commits, as a close is. Its own failure stops nothing, since the
+   * item is already open, so it is said in the audit instead. None when no window can be woken for it (routing B3).
+   */
+  async itemReopened(itemId: string): Promise<void> {
+    try {
+      const item = this.#laneItemOf(itemId);
+      if (item === null) return;
+      const binding = this.#binding(item.lane);
+      if (binding === null || item.arrivedAt <= binding.since) return;
+      try {
+        await this.#takes.recordHandOff({ message: item.message, to: windowOfBinding(binding), at: this.#now() });
+      } catch {
+        await this.#audit
+          ?.append({
+            inboxId: item.message.accountId,
+            operation: 'takes.hand-off',
+            outcome: 'failed',
+            surface: 'daemon',
+            ids: { itemId },
+            reason: 'the hand-off of a reopened item could not be written, so its session meets no preflight for it',
+          })
+          .catch(() => undefined);
+      }
+    } catch {
+      // A reopen stands whatever this finds; its next delivery or wake writes again.
+    }
+  }
+
+  /** A lane's item: what a hand-off of it is about and its lane, or null for an item in no lane or of no account. */
+  #laneItemOf(itemId: string): {
+    readonly id: string;
+    readonly lane: string;
+    readonly message: HandOffSubject;
+    readonly arrivedAt: number;
+  } | null {
+    const row = this.#store.database
+      .prepare(
+        `SELECT i.type, i.dedupe_key, qi.account_id, qi.arrived_at, ${sqlTargetLane('tv.document')} AS lane
+           FROM queue_items qi
+           JOIN ingest i ON i.event_id = qi.event_id
+           LEFT JOIN target_versions tv ON tv.target_id = qi.target_id AND tv.version = qi.target_version
+          WHERE qi.id = ?`,
+      )
+      .get(itemId) as
+      | { type: string; dedupe_key: string; account_id: string; arrived_at: number; lane: string | null }
+      | undefined;
+    if (row === undefined || row.lane === null) return null;
+    const message = handOffSubjectOfEvent(row.type, row.dedupe_key, row.account_id);
+    return message === null ? null : { id: itemId, lane: row.lane, message, arrivedAt: row.arrived_at };
+  }
+
+  /** Whether another open item of this item's message waits in its lane: the window's work on it is not over. */
+  #stillOpenInLane(item: { readonly id: string; readonly lane: string; readonly message: HandOffSubject }): boolean {
+    const open = this.#store.database
+      .prepare(
+        `SELECT i.type, i.dedupe_key
+           FROM queue_items qi
+           JOIN ingest i ON i.event_id = qi.event_id
+           LEFT JOIN target_versions tv ON tv.target_id = qi.target_id AND tv.version = qi.target_version
+          WHERE qi.state = 'open' AND qi.id != ? AND qi.account_id = ? AND ${sqlTargetLane('tv.document')} = ?`,
+      )
+      .all(item.id, item.message.accountId, item.lane) as Array<{ type: string; dedupe_key: string }>;
+    return open.some(
+      (row) => handOffSubjectOfEvent(row.type, row.dedupe_key, item.message.accountId)?.id === item.message.id,
+    );
+  }
+
   handedToLane(
     itemId: string,
     window: { readonly sessionId: string | null; readonly activityKey: string | null },
     at: number,
   ): string | null {
+    // WS36: woken for it, the window is working on it from now: however long it waited, its 24 hours count from here.
+    const handed = this.#laneItemOf(itemId);
+    if (handed !== null) {
+      const to = { sessionId: window.sessionId, key: window.activityKey, parent: null, folder: null, client: null };
+      // Its delivery wrote one before it could wake anything: this only moves its 24 hours on, and a wake cannot wait.
+      void this.#takes.recordHandOff({ message: handed.message, to, at }).catch(() => undefined);
+    }
     const entry = this.#lane.get(itemId);
     if (entry === undefined || !sameWindow(entry.window, window)) return null;
     this.#lane.delete(itemId);
@@ -424,11 +747,25 @@ export class TakeOffers implements SessionOfferPort, LaneOfferPort {
     return takingFor(await this.#config.load(), accountId).required;
   }
 
+  /** The message a workflow run is about: the event that started it, by its type, key and account. */
+  #runMessage(runId: string): DeliveryMessageRow | null {
+    return (
+      (this.#store.database
+        .prepare(
+          `SELECT i.type, i.dedupe_key, i.account_id, r.rule_id, i.occurred_at
+             FROM workflow_runs r
+             JOIN ingest i ON i.event_id = r.event_id
+            WHERE r.id = ?`,
+        )
+        .get(runId) as DeliveryMessageRow | undefined) ?? null
+    );
+  }
+
   #deliveryMessage(deliveryId: string): DeliveryMessageRow | null {
     return (
       (this.#store.database
         .prepare(
-          `SELECT i.type, i.dedupe_key, i.account_id, d.rule_id
+          `SELECT i.type, i.dedupe_key, i.account_id, d.rule_id, i.occurred_at
              FROM deliveries d
              JOIN decisions decision ON decision.id = d.decision_id
              JOIN ingest i ON i.event_id = decision.event_id
@@ -442,10 +779,18 @@ export class TakeOffers implements SessionOfferPort, LaneOfferPort {
   #laneItem(
     deliveryId: string,
   ): { readonly row: LaneItemRow; readonly binding: BindingRow; readonly message: TakeMessage } | null {
+    const found = this.#laneDelivery(deliveryId);
+    const message =
+      found === null ? null : takeMessageOfEvent(found.row.type, found.row.dedupe_key, found.row.account_id);
+    return found === null || message === null ? null : { ...found, message };
+  }
+
+  /** A delivery's lane item and the lane's binding, when the item is one that binding's window is woken for. */
+  #laneDelivery(deliveryId: string): { readonly row: LaneItemRow; readonly binding: BindingRow } | null {
     const row = this.#store.database
       .prepare(
         `SELECT qi.id AS item_id, qi.state AS item_state, (qi.encrypted_record IS NOT NULL) AS kept, qi.expires_at,
-                qi.arrived_at, qi.appended_at, i.type, i.dedupe_key, qi.account_id, qi.rule_id,
+                qi.arrived_at, qi.appended_at, i.type, i.dedupe_key, qi.account_id, qi.rule_id, i.occurred_at,
                 ${sqlTargetLane('tv.document')} AS lane
            FROM queue_items qi
            JOIN ingest i ON i.event_id = qi.event_id
@@ -458,8 +803,7 @@ export class TakeOffers implements SessionOfferPort, LaneOfferPort {
     const binding = this.#binding(row.lane);
     // The lane's window is woken only for items that arrived after it was bound (routing B3).
     if (binding === null || row.arrived_at <= binding.since || row.appended_at <= binding.since) return null;
-    const message = takeMessageOfEvent(row.type, row.dedupe_key, row.account_id);
-    return message === null ? null : { row, binding, message };
+    return { row, binding };
   }
 
   #binding(lane: string): BindingRow | null {
@@ -478,6 +822,8 @@ export class TakeOffers implements SessionOfferPort, LaneOfferPort {
    * Run at start and by every sweep, so a restart loses no offer's clock. Returns how many lapsed.
    */
   async reconcile(records?: readonly TakeRecord[]): Promise<number> {
+    // A restart loses no hand-off: a session named only by the relay when it stopped is looked for again now (WS36).
+    await this.identifyHandOffs();
     let lapsed = 0;
     const listed = records ?? (await this.#records());
     const config = await this.#config.load().catch(() => null);
@@ -553,6 +899,8 @@ export class TakeOffers implements SessionOfferPort, LaneOfferPort {
     this.#stopped = true;
     if (this.#timer !== undefined) clearInterval(this.#timer);
     this.#timer = undefined;
+    if (this.#following !== undefined) clearTimeout(this.#following);
+    this.#following = undefined;
     await this.#sweeping?.catch(() => undefined);
   }
 

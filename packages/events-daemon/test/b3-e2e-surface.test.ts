@@ -82,7 +82,8 @@ async function cli(
   const stderr = collect(streams.stderr as PassThrough);
   const code = await run(['--state-dir', stateDir, ...argv], {
     streams,
-    env: {},
+    // A key removed clears what it was enabled in, so the command reads a configuration: never the real home's.
+    env: { HOME: stateDir },
     ...(options.owner === undefined ? {} : { b3Registrar: { owner: options.owner } }),
     ...(options.readSecret === undefined ? {} : { readSecret: options.readSecret }),
   });
@@ -111,6 +112,18 @@ function exceptionArguments(row: Capability): readonly string[] {
   // never reaches a model, nor this Mac's own `claude`.
   if (row.id === 'events-daemon.rule.describe') return ['--provider', 'openrouter'];
   return row.argv ?? [];
+}
+
+/**
+ * What the person types when a terminal exception asks, so the command goes on to the owner rather than wait for a line
+ * that never comes: lane bind asks for the lane's name, its first argument; delivery resend for the delivery's short id,
+ * its first 8 characters; Describe it reads the person's words.
+ */
+function typedAtTerminal(row: Capability): string | undefined {
+  if (row.id === 'events-daemon.lane.bind') return exceptionArguments(row)[0];
+  if (row.id === 'events-daemon.delivery.resend') return exceptionArguments(row)[0]?.slice(0, 8);
+  if (row.id === 'events-daemon.rule.describe') return 'When acme writes, tell me';
+  return undefined;
 }
 
 async function daemonRows(): Promise<readonly Capability[]> {
@@ -164,6 +177,7 @@ const JUDGE_SURFACE_RESULTS: Readonly<Record<string, unknown>> = {
     { kind: 'typesafe', state: 'disabled', version: null },
     { kind: 'laya', state: 'unavailable', code: 'E2_EXTERNAL_REFERENCE_BLOCKED' },
     { kind: 'local-endpoint', state: 'disabled', version: null },
+    { kind: 'decision-model', state: 'disabled', version: null },
   ],
   // capabilities.json drives this row with `--version 2`, so a subcommand's own version reaching the operation is
   // proved by a value no default could supply.
@@ -835,13 +849,7 @@ test('B3 e2e keeps every terminal exception out of MCP and refuses forged secret
       for (const row of rows) {
         const result = await cli([...commandWords(row), ...exceptionArguments(row)], stateDir, {
           human: true,
-          // lane bind asks the person to type the lane's name, its first argument.
-          typed:
-            row.id === 'events-daemon.lane.bind'
-              ? exceptionArguments(row)[0]
-              : row.id === 'events-daemon.rule.describe'
-                ? 'When acme writes, tell me'
-                : undefined,
+          typed: typedAtTerminal(row),
           endInput: row.id === 'events-daemon.rule.describe',
           readSecret: async () => 'https://receiver.invalid/synthetic-hidden-value',
         });

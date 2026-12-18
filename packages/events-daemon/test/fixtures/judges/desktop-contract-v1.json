@@ -1,6 +1,6 @@
 {
   "schemaVersion": "desktop-contract-v1",
-  "about": "The events daemon's half of the desktop app's Laya contract (E2 Task 11, desktop design DA16). `calls` are the words the app's allow-list builds; `statusVectors` are `judge model status` as the real owner answers it through its control peer, each with the Laya entry of `judge kinds list` at that moment. The app's src/test/fixtures/events-judge-model-status.<name>.json are copies of each vector's result.",
+  "about": "The events daemon's half of the desktop app's Laya contract (E2 Task 11, desktop design DA16). `calls` are the words the app's allow-list builds (from 0.37.0 also `judge setup laya`, the app's own enable on a Mac, screens rework §8); `statusVectors` are `judge model status` as the real owner answers it through its control peer, each with the Laya entry of `judge kinds list` at that moment. The app's src/test/fixtures/events-judge-model-status.<name>.json are copies of each vector's result.",
   "calls": [
     {
       "call": "eventsJudgeModelStatus",
@@ -22,6 +22,13 @@
       "words": ["judge", "kind", "enable", "laya"],
       "json": false,
       "terminal": true
+    },
+    {
+      "call": "layaSetup",
+      "operation": "layaSetup",
+      "words": ["judge", "setup", "laya"],
+      "json": true,
+      "terminal": false
     }
   ],
   "disable": {

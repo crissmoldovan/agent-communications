@@ -23,6 +23,7 @@ import { freePort } from './support/live-events.ts';
 import { type LoopbackReceiver, startLoopbackReceiver } from './support/loopback-receiver.ts';
 import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
 import { standInHome, standInSecrets } from './support/stand-ins.ts';
+import { EVERY_AI_ACCOUNT, placeStoredRule } from './support/wall-fixture.ts';
 
 assertLoopbackSeal();
 
@@ -347,6 +348,7 @@ async function withOwner(work: (harness: Harness) => Promise<void>, options: Har
     'https://github.com/example/billing.git',
   );
   const config = emptyConfig();
+  (config as { aiAccounts?: unknown }).aiAccounts = EVERY_AI_ACCOUNT;
   config.accounts[ALIAS] = {
     id: ACCOUNT_ID,
     platform: 'slack',
@@ -386,7 +388,8 @@ async function withOwner(work: (harness: Harness) => Promise<void>, options: Har
     slackSourceFor: async ({ accountId }) => slack.source(accountId),
     linearClient: linear.clientOptions(),
     // The relay's default homes are looked for under the stand-in home, never the person's.
-    agentSessions: { homeDirectory: home.homeDirectory, reconcileMs: 60_000 },
+    // Claude Stream on, through the test seam: this story drives the relay against a loopback fake (production: off).
+    agentSessions: { homeDirectory: home.homeDirectory, reconcileMs: 60_000, claudeStream: 'on' },
     takes: { notify: null },
     ...options.owner,
     ...more,
@@ -597,7 +600,12 @@ async function connect(harness: Harness): Promise<void> {
     projectDocument('acme-site', harness.acme, { slackConversations: [CONVERSATION] }),
     projectDocument('billing', harness.billing, {}),
   ])
-    json(await harness.cli(['project', 'add', '-'], { stdin: JSON.stringify(project), desktopOrigin: ATTESTED_APP }));
+    json(
+      await harness.cli(['project', 'add', '-', '--workspace', 'acme'], {
+        stdin: JSON.stringify(project),
+        desktopOrigin: ATTESTED_APP,
+      }),
+    );
 }
 
 /** Creates each workflow and its targets, and approves each at the terminal with its challenge. */
@@ -608,9 +616,10 @@ async function approveWorkflows(harness: Harness, documents: readonly Doc[]): Pr
       const key = `${target.targetId}@${target.version}`;
       if (added.has(key)) continue;
       added.add(key);
-      await harness.control.request('target-add', { document: target });
+      await harness.control.request('target-add', { document: target, tenant: 'acme' });
     }
     await harness.control.request('rule-create', { document });
+    placeStoredRule(harness.stateDir, document.ruleId as string, document.version as number, 'acme');
     const planned = (await harness.control.request('rule-enable', {
       ruleId: document.ruleId,
       version: document.version,
@@ -639,8 +648,16 @@ interface Subscribed {
  */
 async function subscribe(harness: Harness, hook: Receiver): Promise<Subscribed> {
   const port = await freePort();
-  json(await harness.cli(['subscriber', 'add', '-'], { stdin: JSON.stringify(liveSubscriber(port)) }));
-  json(await harness.cli(['subscriber', 'add', '-'], { stdin: JSON.stringify(hookSubscriber(hook.url)) }));
+  json(
+    await harness.cli(['subscriber', 'add', '-', '--workspace', 'acme'], {
+      stdin: JSON.stringify(liveSubscriber(port)),
+    }),
+  );
+  json(
+    await harness.cli(['subscriber', 'add', '-', '--workspace', 'acme'], {
+      stdin: JSON.stringify(hookSubscriber(hook.url)),
+    }),
+  );
   const token = await harness.cli(['subscriber', 'token', 'create', 'events-dashboard', '--version', '1'], {
     tty: true,
     json: false,

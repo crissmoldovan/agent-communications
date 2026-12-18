@@ -115,6 +115,7 @@ async function fixture(rule: ReturnType<typeof queueRule>) {
       config: { load: async () => ({ inboxes: { 'events/gmail': { id: ACCOUNT, provider: 'gmail' } }, accounts: {} }) },
       now: () => clock,
       fence: async () => ({ switchGeneration: 7 }),
+      laneRefusal: async () => null,
       ...options,
     } as unknown as ConstructorParameters<typeof QueueDispatcher>[0]);
   return { stateDir, store, insert, dispatcher };

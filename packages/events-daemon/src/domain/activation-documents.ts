@@ -173,7 +173,7 @@ export interface CanonicalFullRuleDocument {
 }
 
 /** The fields a workflow document may hold, and no other (workflows design W19's hardening). */
-const RULE_DOCUMENT_KEYS: readonly string[] = [
+export const RULE_DOCUMENT_KEYS: readonly string[] = [
   'ruleId',
   'version',
   'source',

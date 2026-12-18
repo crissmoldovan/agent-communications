@@ -18,6 +18,7 @@ import type { StepResult } from '../src/runtime/workflow/contracts.ts';
 import { flowJudge } from '../src/runtime/workflow/judge-call.ts';
 import { createRunInTransaction, prepareFlowRun, readRun, runViewOf } from '../src/runtime/workflow/runs.ts';
 import { judgeExecutor } from '../src/runtime/workflow/steps/judge.ts';
+import { createTeamExecutor } from '../src/runtime/workflow/steps/team.ts';
 import { openEventDatabase } from '../src/store/database.ts';
 import { openEventSecretStore, selectEventSecretStore } from '../src/store/event-secrets.ts';
 import { EventRecordCipher } from '../src/store/records.ts';
@@ -143,7 +144,10 @@ function socket(requests: Buffer[], bytes: Buffer | null) {
 }
 
 /** A store with the judge, its kind and a budget active, the workflow active, and one live run of it. */
-async function fixture(stepAsk: Record<string, unknown> = ask()) {
+async function fixture(
+  stepAsk: Record<string, unknown> = ask(),
+  document: Record<string, unknown> = flowRule(stepAsk),
+) {
   const stateDir = await shortTempDir('events-b3-flow-judge-');
   const store = await openEventDatabase({ stateDir });
   store.database.exec('UPDATE event_settings SET enabled = 1, switch_generation = 7 WHERE singleton = 1');
@@ -164,7 +168,8 @@ async function fixture(stepAsk: Record<string, unknown> = ask()) {
     global: { callsPerRollingHour: 10, inputTokensPerRolling30Days: 100_000, concurrency: 1 },
     providers: [{ provider: 'ollama', callsPerRollingHour: 10, inputTokensPerRolling30Days: 100_000, concurrency: 1 }],
   });
-  versions.createRule(flowRule(stepAsk));
+  for (const target of document.targets as Record<string, unknown>[]) versions.createTarget(target);
+  versions.createRule(document);
   store.database.exec(
     `INSERT INTO active_versions (kind, object_id, version, current_cutover_id, activated_at) VALUES ('judge-kind', 'local-endpoint', 1, 'kind-b3', ${NOW});
      INSERT INTO active_versions (kind, object_id, version, current_cutover_id, activated_at) VALUES ('judge-budget', 'judge-budget', 1, 'budget-b3', ${NOW});
@@ -183,7 +188,7 @@ async function fixture(stepAsk: Record<string, unknown> = ask()) {
        VALUES ('decision-b3', ?, ?, 'rule-b3', 1, 'matched', ?, 'retained')`,
     )
     .run(eventId, ACCOUNT, NOW + HOUR);
-  const rule = canonicalFullRuleDocument(flowRule(stepAsk));
+  const rule = canonicalFullRuleDocument(document);
   const prepared = await prepareFlowRun({
     cipher,
     rule,
@@ -232,6 +237,7 @@ async function judgeOnce(
     sealedRecord: row.encrypted_record,
     outputs: new Map(),
     judge: flowJudge({
+      judgeAccount: async () => undefined,
       store: setup.store,
       attempt: {
         run: runViewOf(row),
@@ -440,4 +446,94 @@ test('B3: disabling a flow judge’s kind cancels the runs that ask it', { skip:
     assert.equal(row?.end_code, 'AUTHORIZATION_REVOKED');
     assert.equal(row?.encrypted_record, null);
   });
+});
+
+/*
+ * Which team? (design 2026-11-22-describe-linear §6.1): its judge is bound and charged as a route's — the same
+ * reservation, ledger and gate, its authority the live run and the judge its team step asks.
+ */
+test('§6.1: a team step’s judge is charged as a route’s, one call per team, through the live run’s authority', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const connection = { id: 'lnc_acmeACMEacmeACME', organization: '8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21' };
+  const teams = [
+    { id: '0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11', key: 'ACME', about: 'Bugs in the website and the app' },
+    { id: '1c7b7f1f-9b9f-4d66-8e8d-7b2d1f9c9d22', key: 'CLI', about: 'Requests from clients' },
+  ];
+  const base = flowRule();
+  const document = {
+    ...base,
+    targets: teams.map((team) => ({
+      targetId: `issue-${team.key.toLowerCase()}`,
+      version: 1,
+      kind: 'linear',
+      team: { id: team.id, key: team.key },
+      connection,
+      title: { text: '{{text}}' },
+      description: { text: '' },
+      labels: [],
+      assignee: null,
+    })),
+    flow: {
+      ...(base.flow as Record<string, unknown>),
+      start: 'pick',
+      steps: {
+        pick: {
+          kind: 'team',
+          candidates: teams.map((team) => ({
+            outcome: team.key.toLowerCase(),
+            connection,
+            team: { id: team.id, key: team.key },
+            about: team.about,
+          })),
+          judge: ask(),
+          inputs: ['/text'],
+          next: { acme: 'file-acme', cli: 'file-cli' },
+        },
+        'file-acme': { kind: 'deliver', target: { targetId: 'issue-acme', version: 1 }, next: {} },
+        'file-cli': { kind: 'deliver', target: { targetId: 'issue-cli', version: 1 }, next: {} },
+      },
+    },
+  };
+  const setup = await fixture(ask(), document);
+  try {
+    const requests: Buffer[] = [];
+    const row = readRun(setup.store.database, setup.runId);
+    const step = setup.rule.flow?.steps.pick;
+    if (row === undefined || step === undefined) throw new Error('the run and its team step are there');
+    const attempt = { id: 'attempt-1', number: 1 };
+    const context = stepContextFor({
+      store: setup.store,
+      cipher: setup.cipher,
+      run: runViewOf(row),
+      rule: setup.rule,
+      stepId: 'pick',
+      step,
+      attempt,
+      now: () => NOW,
+      sealedRecord: row.encrypted_record,
+      outputs: new Map(),
+      judge: flowJudge({
+        judgeAccount: async () => undefined,
+        store: setup.store,
+        attempt: { run: runViewOf(row), stepId: 'pick', attemptId: attempt.id, switchGeneration: 7, source: 'gmail' },
+        transport: answering(requests, 0.9),
+        now: () => NOW,
+      }),
+      fence: async () => undefined,
+    });
+    // Both teams said yes at 0.9: too close to call, but each was asked, and answered.
+    assert.deepEqual(await createTeamExecutor().run(context), {
+      kind: 'settled',
+      outcome: 'unsure',
+      output: { teamKey: null, reason: 'judge', score: 0.9 },
+    });
+    assert.equal(requests.length, 2, 'one call per team');
+    const sent = Buffer.concat(requests).toString('utf8');
+    assert.ok(sent.includes('Is this message for this team: Bugs in the website and the app?'));
+    assert.ok(!sent.includes(connection.id) && !sent.includes(teams[0]?.id as string), 'no Linear id reaches it');
+  } finally {
+    setup.store.close();
+    await rm(setup.stateDir, { recursive: true, force: true });
+  }
 });

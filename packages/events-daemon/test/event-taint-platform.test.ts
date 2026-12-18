@@ -248,6 +248,7 @@ test('E7 taint platform: real Slack and WhatsApp coordinators persist the channe
       };
       const requests: Buffer[] = [];
       const result = await new JudgeCoordinator({
+        judgeAccount: async () => undefined,
         store: fixture.store,
         taint,
         now: () => NOW,
@@ -277,15 +278,8 @@ test('E7 taint platform: real Slack and WhatsApp coordinators persist the channe
         `${input.channel}: the platform-scoped taint key was visible at the TCP boundary`,
       );
       assert.equal(requests.length, 1, `${input.channel}: one request follows the taint flush`);
-      assert.deepEqual(
-        result,
-        {
-          kind: 'closed',
-          reason: 'network-failure',
-          reservationId: `reservation-${input.channel}-platform-taint`,
-        },
-        `${input.channel}: the real coordinator closes the synthetic socket after the taint-gated transport path`,
-      );
+      assert.equal(result.kind, 'completed', `${input.channel}: the answer after the taint flush is read as an answer`);
+      assert.equal(result.reservationId, `reservation-${input.channel}-platform-taint`);
       assert.equal(
         await taintStore.checkHandle({ platform: 'gmail', ...input.handle }),
         false,

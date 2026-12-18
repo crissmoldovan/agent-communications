@@ -537,6 +537,34 @@ test('E12 scope: the audit matrix and explicit Task 10 deferral are structural, 
   }
 });
 
+test('E12 scope: the Linear approval listener may take createServer from node:http, and nothing else may', () => {
+  const LISTENER = 'packages/events-daemon/src/runtime/linear-oauth.ts';
+  const ALLOWED = "import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';\n";
+  assert.deepEqual(verifyPhaseEJudgeSource({ file: LISTENER, source: `${ALLOWED}createServer(() => {});\n` }), []);
+  assert.deepEqual(
+    verifyPhaseEJudgeSource({ file: LISTENER, source: `${ALLOWED}import { request } from 'node:http';\n` }),
+    [`${LISTENER}: judge paths must not import node:http or node:https`],
+    'a second node:http import in the listener is refused',
+  );
+  assert.deepEqual(
+    verifyPhaseEJudgeSource({ file: LISTENER, source: "import { createServer, request } from 'node:http';\n" }),
+    [`${LISTENER}: judge paths must not import node:http or node:https`],
+    'the listener may take createServer and its types, not request',
+  );
+  assert.deepEqual(
+    verifyPhaseEJudgeSource({ file: LISTENER, source: `${ALLOWED}import { request } from 'node:https';\n` }),
+    [`${LISTENER}: judge paths must not import node:http or node:https`],
+  );
+  assert.deepEqual(verifyPhaseEJudgeSource({ file: LISTENER, source: `${ALLOWED}http.request(url);\n` }), [
+    `${LISTENER}: judge paths must not call http.request`,
+  ]);
+  assert.deepEqual(
+    verifyPhaseEJudgeSource({ file: 'packages/events-daemon/src/runtime/holds.ts', source: ALLOWED }),
+    ['packages/events-daemon/src/runtime/holds.ts: judge paths must not import node:http or node:https'],
+    'the exception is the listener file alone',
+  );
+});
+
 test('E12 scope: judge paths reject alternate HTTP clients and every lifecycle purge caller is structural', async () => {
   assert.deepEqual(
     verifyPhaseEJudgeSource({

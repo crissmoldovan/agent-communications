@@ -1,0 +1,9 @@
+{
+  "name": "agentcomms-describe",
+  "description": "Agent Comms' Describe it skills: write a workflow in the person's own words, find what it refers to with read-only look-ups, propose test cases from real messages, and know how messages arrive on each channel. Nothing here sends, drafts, changes or approves anything.",
+  "author": {
+    "name": "Criss Moldovan"
+  },
+  "homepage": "https://github.com/crissmoldovan/agent-communications",
+  "license": "MIT"
+}

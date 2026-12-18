@@ -4,6 +4,7 @@ import { senderDomainOf } from '../domain/sender-domain.ts';
 import type { EventDatabase } from '../store/database.ts';
 import { fixedDeadline } from '../store/retention.ts';
 import { assertLiveEventAccount, isRemovedAccountError, purgeRemovedAccountWork } from './account-fence.ts';
+import { assertJudgeAccount, type HostedJudgeKeyFor } from './ai-keys.ts';
 import { commitDecisionOutbox, type DecisionFailpoint, StaleDecisionError } from './decisions.ts';
 import { prepareDeliveries } from './deliveries.ts';
 import type { ActiveDisclosableRequest, DisclosureSnapshot } from './disclosure-fence.ts';
@@ -12,11 +13,11 @@ import { type ChainStart, chainRequestFor, chainStartFor, isAwaitingChain } from
 import { sqliteTransactionNow } from './holds.ts';
 import { JudgeCoordinator } from './judge-coordinator.ts';
 import { recoverJudgeReservation } from './judge-recovery.ts';
-import type { HostedJudgeCredential } from './judge-transport.ts';
 import { evaluateRuleProjection, matchesRuleCondition } from './mapping.ts';
 import { EventProjectionStore, type ProjectionCipher } from './projections.ts';
 import { keepSenderDomain, senderDomainLocation } from './sender-domains.ts';
 import type { EventTaintRecorder } from './untrusted.ts';
+import { isWallStopped } from './wall.ts';
 import { runMessageOf } from './workflow/run-message.ts';
 import { prepareFlowRun } from './workflow/runs.ts';
 import { WriterQuiescer, withEventWriterLease } from './writer-quiescer.ts';
@@ -37,9 +38,7 @@ export interface EventEvaluatorOptions {
   /** The production coordinator is injectable only so sealed loopback fixtures can use a real transport. */
   readonly judgeCoordinator?: JudgeCoordinator | undefined;
   /** Read only at the hosted judge boundary; the evaluator neither retains nor exposes this material. */
-  readonly hostedJudgeKeyFor?:
-    | ((input: { readonly judgeId: string; readonly judgeVersion: number }) => Promise<HostedJudgeCredential | null>)
-    | undefined;
+  readonly hostedJudgeKeyFor?: HostedJudgeKeyFor | undefined;
   /** The owner-wide writer lease spans projection decryption through every encrypted decision or delivery commit. */
   readonly writerQuiescer?: WriterQuiescer | undefined;
 }
@@ -92,6 +91,11 @@ export class EventEvaluator {
         taint: options.taint,
         now: this.#now,
         newId: this.#newId,
+        // With no configuration to read there is no workspace to read it in, and a judge is refused.
+        judgeAccount: async (input) => {
+          if (options.config === undefined) throw new CommsError('CONFIG', 'evaluation has no configuration');
+          await assertJudgeAccount(options.config, input);
+        },
         ...(options.hostedJudgeKeyFor === undefined ? {} : { hostedApiKeyFor: options.hostedJudgeKeyFor }),
       });
     if (options.fence) this.#fence = options.fence;
@@ -265,6 +269,33 @@ export class EventEvaluator {
           ),
         );
         return 'terminal';
+      }
+      // Past the wall (WS22): a message that arrives while it is stopped is decided, content-free, and dropped for it.
+      if (isWallStopped(error)) {
+        const now = this.#now();
+        return this.#commit(() =>
+          commitDecisionOutbox(
+            this.#store,
+            {
+              id: this.#newId(),
+              eventId: input.eventId,
+              accountId: ingest.account_id,
+              ruleId: input.ruleId,
+              ruleVersion: input.ruleVersion,
+              outcome: 'wall-stopped',
+              metadataExpiresAt: fixedDeadline(now, rule.retention.decisionMetadataMs),
+              switchGeneration: this.#switchGeneration(),
+              ...(chain === undefined ? {} : { chain: { at: now } }),
+              ...(row.whatsappMessageId === null || row.whatsappVisibilityVersion === null
+                ? {}
+                : {
+                    whatsapp: { messageId: row.whatsappMessageId, visibilityVersion: row.whatsappVisibilityVersion },
+                  }),
+              deliveries: [],
+            },
+            this.#failpoint,
+          ),
+        );
       }
       if (error instanceof CommsError) return 'pending';
       throw error;

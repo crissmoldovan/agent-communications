@@ -5,15 +5,22 @@ import {
   type DisclosureBinding,
   type DisclosureVersionKind,
   neutralise,
+  SESSION_LINE_KINDS,
+  SESSION_LINES_MAX,
+  SESSION_RUN_OUTCOMES,
+  SESSION_TOOL_VERBS,
 } from '@agentcomms/core';
 import {
   describeFlow,
   describeRule,
   isJsonValue,
   type JsonValue,
+  SIMPLIFY_RULES,
   STEP_KINDS,
+  STEP_OUTCOMES,
   WORKFLOW_EVENT_CATALOGUE_V1,
 } from '@agentcomms/events';
+import { identityEmail } from '../domain/account-identity.ts';
 import {
   type ActivationDocumentV1,
   type CanonicalFullRuleDocument,
@@ -29,13 +36,43 @@ import {
   targetLane,
 } from '../domain/activation-documents.ts';
 import { ACTIVATION_FAILURE_CODES, type ActivationFailureCode } from '../domain/activation-failure-codes.ts';
-import { ANALYSE_PROVIDERS, ANALYSE_ROUTES, type AnalyseProvider } from '../domain/analyse-model.ts';
+import type { AiAccountsListedV1, AiAccountUsesResultV1 } from '../domain/ai-accounts.ts';
+import {
+  ANALYSE_CHOICES,
+  ANALYSE_PROVIDERS,
+  ANALYSE_ROUTES,
+  type AnalyseChoice,
+  isAnalyseChoice,
+} from '../domain/analyse-model.ts';
 import {
   DESCRIBE_LIMITS,
   type DescribeProvider,
   isDescribeProvider,
   type WorkflowDescribeResultV1,
 } from '../domain/describe-brief.ts';
+import {
+  KEPT_FINDING_ID,
+  KEPT_LIMITS,
+  KEPT_TEXT_FIELDS,
+  type KeptFindingChangeResult,
+  type KeptFindingMadeRequest,
+  type KeptFindingRequest,
+  type KeptFindingShowResult,
+  type KeptFindingsListRequest,
+  type KeptFindingsListResult,
+  type KeptFindingWriteupRequest,
+  type KeptFindingWriteupResult,
+  type WorkflowFindRequest,
+  type WorkflowFindResult,
+} from '../domain/discover-findings.ts';
+import { boundFlowJudges } from '../domain/flow.ts';
+import {
+  JUDGE_SUBSCRIPTION_ROUTES,
+  judgeRouteFor,
+  judgeRouteHosts,
+  judgeRouteKeeps,
+  judgeSubscriptionRouteFor,
+} from '../domain/judge-routes.ts';
 import { PERSON_CHANGE_APPROVERS, type SetupJudgeKind } from '../domain/judge-setup.ts';
 import type { CanonicalJudgeDocument, JevProvider } from '../domain/judges.ts';
 import {
@@ -47,26 +84,44 @@ import {
   type LaneListResultV1,
   type LaneUnbindResultV1,
 } from '../domain/lanes.ts';
-import { JUDGE_KIND_LOCAL_ENDPOINT, JUDGE_KIND_TYPESAFE } from '../domain/lifecycle.ts';
+import {
+  isHostedJudgeKind,
+  JUDGE_KIND_DECISION_MODEL,
+  JUDGE_KIND_LAYA,
+  JUDGE_KIND_LOCAL_ENDPOINT,
+  JUDGE_KIND_TYPESAFE,
+} from '../domain/lifecycle.ts';
 import { linearChangeTargetDisclosure } from '../domain/linear-change-target.ts';
-import { isLinearId, linearTargetDisclosure } from '../domain/linear-target.ts';
+import type { LinearConnectionSummaryV1, LinearConnectionV1 } from '../domain/linear-connections.ts';
+import { isLinearId, isLinearPriority, isLinearStateType, linearTargetDisclosure } from '../domain/linear-target.ts';
 import {
   CHAIN_DECISION_OUTCOMES,
   HOLD_ENDED_DECISION_OUTCOMES,
   isEventId,
   isMessagesCursor,
+  isThreadKey,
   MESSAGE_DECISION_OUTCOMES,
   MESSAGE_DELIVERY_STATES,
   MESSAGE_TARGET_KINDS,
   MESSAGES_LIST_MAX_LIMIT,
   type MessageShowResultV1,
   type MessagesListResultV1,
+  WALL_DECISION_OUTCOMES,
 } from '../domain/messages.ts';
+import {
+  PEOPLE_MATCH_FAILURES,
+  PEOPLE_MATCH_LIMITS,
+  PEOPLE_MATCH_REASONS,
+  PEOPLE_MATCH_ROW_ID,
+  type PeopleMatchRequest,
+  type PeopleMatchResult,
+} from '../domain/people-match.ts';
 import {
   PROJECT_SCAN_SKIP_REASONS,
   type ProjectRemoveResultV1,
   type ProjectScanResultV1,
   type ProjectsListResultV1,
+  type ProjectUsesResultV1,
   type ProjectV1,
 } from '../domain/projects.ts';
 import { type EventSecretProvider, isEventSecretProvider } from '../domain/providers.ts';
@@ -80,8 +135,37 @@ import {
   type QueueChannel,
   type QueueStateFilter,
 } from '../domain/queue-target.ts';
-import { ANALYSE_WINDOW_DAYS, RULE_ANALYSE_PARTS, type RuleAnalyseResultV1 } from '../domain/rule-analyse.ts';
-import type { AgentSessionsIntegrationV1 } from '../runtime/agent-sessions.ts';
+import {
+  ANALYSE_STEP_KINDS,
+  ANALYSE_WINDOW_DAYS,
+  RULE_ANALYSE_PARTS,
+  type RuleAnalyseResultV1,
+} from '../domain/rule-analyse.ts';
+import {
+  WORKFLOW_DISCOVER_AUTHOR_ID,
+  WORKFLOW_DISCOVER_FACT_ID,
+  WORKFLOW_DISCOVER_FAILURES,
+  WORKFLOW_DISCOVER_FINDINGS_MAX,
+  WORKFLOW_DISCOVER_ITEM_ID,
+  WORKFLOW_DISCOVER_KEY,
+  WORKFLOW_DISCOVER_LIMITS,
+  WORKFLOW_DISCOVER_STEPS,
+  WORKFLOW_DISCOVER_TEXT_FIELDS,
+  type WorkflowDiscoverRequest,
+  type WorkflowDiscoverResult,
+} from '../domain/workflow-discover.ts';
+import {
+  type WorkflowWriteupRequest,
+  type WorkflowWriteupResult,
+  WRITEUP_DIDS_MOST,
+  WRITEUP_ITEMS_MOST,
+  WRITEUP_NEED_KINDS,
+  WRITEUP_PART_LINES,
+  WRITEUP_PARTS,
+  WRITEUP_TEXT_FIELDS,
+} from '../domain/workflow-discover-writeup.ts';
+import { ADD_WORKING_FOLDERS_LINKS, FOLDERS_TICKET } from '../domain/working-folders-link.ts';
+import type { AgentSessionsFoldersTicketV1, AgentSessionsIntegrationV1 } from '../runtime/agent-sessions.ts';
 import {
   type B3ControlWireOperation,
   type DesktopControlWireOperation,
@@ -93,13 +177,29 @@ import type { WorkflowEventsListResultV1, WorkflowEventsShowResultV1 } from '../
 import type {
   EnableAllApprovalResultV1,
   JudgeSetupResultV1,
+  LayaSetupResultV1,
   ProviderKeyResultV1,
   ProviderListResultV1,
   RuleApprovalResultV1,
   SubscriptionApprovalResultV1,
 } from '../runtime/judge-setup.ts';
 import type { JudgeShowResultV1 } from '../runtime/judge-show.ts';
+import type { LinearConnectionCheckV1 } from '../runtime/linear-connections.ts';
 import type { IntegrationShowResultV1 } from '../runtime/linear-integration.ts';
+import type { LinearAppCheckV1, LinearConnectStartV1 } from '../runtime/linear-oauth.ts';
+import type { LinearPeopleResult } from '../runtime/linear-people.ts';
+import { type AgentSessionsShownV1, NATIVE_PROGRAM_STATUSES } from '../runtime/native-programs.ts';
+import {
+  NATIVE_LIMIT_RANGES,
+  NATIVE_LIST_MAX,
+  NATIVE_SHOW_CHANGED_MAX,
+  NATIVE_SHOW_HELD_MAX,
+  NATIVE_SHOW_REFUSED_MAX,
+  NATIVE_SHOW_TURNS_MAX,
+  type NativeSessionResultV1,
+} from '../runtime/native-session-control.ts';
+import { NATIVE_HELD_MAX } from '../runtime/native-sessions.ts';
+import type { ProjectFolderState } from '../runtime/projects.ts';
 import type {
   QueueClearResultV1,
   QueueCountsResultV1,
@@ -110,7 +210,29 @@ import type {
 } from '../runtime/queue.ts';
 import type { TighteningPreview } from '../runtime/queue-tightening.ts';
 import type { SessionQueueDropResultV1, SessionQueueListResultV1 } from '../runtime/session-queue.ts';
+import {
+  isRelaySessionId,
+  type RelaySessionEventsResultV1,
+  type RelaySessionShowResultV1,
+  type RelaySessionsListResultV1,
+} from '../runtime/session-reads.ts';
 import type { DeliveryRepresentation } from '../runtime/target-delivery.ts';
+import type { TenantAdoptPlanV1, TenantUsesV1 } from '../runtime/tenant-control.ts';
+import {
+  CASE_ID,
+  CASE_LIMITS,
+  type CasesRunRequestV1,
+  type CasesRunResultV1,
+  EXAMPLES_LIMIT,
+  parseCaseInput,
+  parseCaseMessage,
+  parseRealSource,
+  REAL_JUDGE_CALLS_MAX,
+  type WorkflowCaseInputV1,
+  type WorkflowCasesListResultV1,
+  type WorkflowCaseV1,
+} from '../runtime/workflow/cases.ts';
+import type { ExamplesRequestV1, ExamplesResultV1 } from '../runtime/workflow/examples.ts';
 import type { FlowTestResultV1, RuleCheckResultV1 } from '../runtime/workflow/flow-test.ts';
 import {
   RUN_EVENT_STATES,
@@ -125,8 +247,10 @@ import {
   type RunState,
   type RunsListResultV1,
 } from '../runtime/workflow/run-show.ts';
+import type { WorkflowSimplifyResultV1 } from '../runtime/workflow/simplify.ts';
 import { renderLayaJudgePreviewV3 } from './b3-control-v3.ts';
 import type { DoctorReportV1 } from './doctor.ts';
+import type { NativeSessionRequest } from './native-sessions.ts';
 
 /**
  * The data-only promise B3 makes before any public B3 registration exists. Task 5 consumes these rows when it wires
@@ -441,6 +565,13 @@ type B3ApprovalViewReadyV1 = {
    * where it goes and whether it gets what senders wrote. Present only for a subscription.
    */
   readonly subscription?: { readonly subscriber: SubscriberDocument; readonly words: string } | undefined;
+  /**
+   * The sessions a pending version starts (native sessions design 2026-11-21 §8, §9.2): each start step's lines, which
+   * the person reads before Approve. Present only for a version that starts one, in the person's view.
+   */
+  readonly nativeSessions?:
+    | { readonly steps: readonly { readonly step: string; readonly lines: readonly string[] }[] }
+    | undefined;
   /** One complete owner-built selector for each target in a pending rule preview; enable-all has none. */
   readonly pendingTargetSelectors: readonly B3PendingTargetSelectorV1[];
   readonly challenge: {
@@ -570,6 +701,12 @@ type B3DeliveryRetryResultV1 = Readonly<{
   deliveryId: string;
   nextAt: number;
 }>;
+/** A webhook delivery that gave up, sent again by the person (screens rework §8): due now, with one more try. */
+type B3DeliveryResendResultV1 = Readonly<{
+  kind: 'delivery-resent';
+  deliveryId: string;
+  nextAt: number;
+}>;
 type B3DeliveryDropResultV1 = Readonly<{
   kind: Extract<B3OwnerResultKind, 'delivery-dropped'>;
   deliveryId: string;
@@ -640,6 +777,7 @@ type B3OrdinaryControlResultsByOperationV1 = {
   readonly 'dryrun-list': readonly JsonValue[];
   readonly 'dryrun-show': B3DryRunShowResultV1;
   readonly 'delivery-show': DeliveryShowResultV1;
+  readonly 'delivery-resend': B3DeliveryResendResultV1;
   readonly 'queue-list': QueueListResultV1;
   readonly 'queue-show': Readonly<{ item: QueueItemV1 }>;
   readonly 'queue-items': QueueItemsResultV1;
@@ -654,19 +792,50 @@ type B3OrdinaryControlResultsByOperationV1 = {
   readonly 'messages-list': MessagesListResultV1;
   readonly 'message-show': MessageShowResultV1;
   readonly 'judge-setup': JudgeSetupResultV1;
+  readonly 'laya-setup': LayaSetupResultV1;
   readonly 'rule-approve': RuleApprovalResultV1;
   readonly 'enable-all-approve': EnableAllApprovalResultV1;
+  /** Content-free: who a subscription is signed in as is added only by the person's own CLI, never on the wire. */
+  readonly 'ai-accounts-list': AiAccountsListedV1;
+  readonly 'ai-accounts-uses': AiAccountUsesResultV1;
+  readonly 'tenant-adopt-plan': TenantAdoptPlanV1;
+  readonly 'linear-connections-list': { readonly connections: readonly LinearConnectionSummaryV1[] };
+  readonly 'linear-connection-check': LinearConnectionCheckV1;
+  readonly 'linear-connection-add': LinearConnectionV1;
+  readonly 'linear-connection-key': LinearConnectionV1;
+  readonly 'linear-connection-teams': LinearConnectionV1;
+  /** An app connection approved again (design 2026-11-26-linear-app-connect D3). */
+  readonly 'linear-connection-approve': LinearConnectionV1;
+  readonly 'linear-connection-remove': { readonly id: string; readonly removed: true };
+  readonly 'linear-connection-uses': {
+    readonly id: string;
+    readonly workflows: readonly { readonly ruleId: string }[];
+  };
+  /** Discover people (design 2026-11-20 §3): a batch of who a connection's Linear workspace holds; names enveloped. */
+  readonly 'linear-people': LinearPeopleResult;
+  /**
+   * Connect Linear with the organisation's Linear app (design 2026-11-26-linear-app-connect D2): Linear's approval page
+   * for the person's browser; what the approval sees, never a token; and a flow ended.
+   */
+  readonly 'linear-connect-start': LinearConnectStartV1;
+  readonly 'linear-connect-wait': LinearAppCheckV1;
+  readonly 'linear-connect-cancel': { readonly flowId: string; readonly cancelled: true };
   readonly 'provider-list': ProviderListResultV1;
   readonly 'provider-key-set': ProviderKeyResultV1;
   readonly 'provider-key-remove': ProviderKeyResultV1;
-  readonly 'integration-show': IntegrationShowResultV1 | AgentSessionsIntegrationV1;
+  readonly 'integration-show': IntegrationShowResultV1 | AgentSessionsShownV1;
   readonly 'projects-list': ProjectsListResultV1;
   readonly 'project-show': ProjectV1;
   readonly 'project-add': ProjectV1;
   readonly 'project-update': ProjectV1;
+  readonly 'project-move': ProjectV1;
+  readonly 'project-folder': ProjectFolderState;
+  readonly 'project-uses': ProjectUsesResultV1;
+  readonly 'tenant-uses': TenantUsesV1;
   readonly 'project-remove': ProjectRemoveResultV1;
   readonly 'project-scan': ProjectScanResultV1;
   readonly 'integration-set': AgentSessionsIntegrationV1;
+  readonly 'integration-folders-ticket': AgentSessionsFoldersTicketV1;
   readonly 'session-queue-list': SessionQueueListResultV1;
   readonly 'session-queue-drop': SessionQueueDropResultV1;
   readonly 'rule-analyse': RuleAnalyseResultV1;
@@ -680,6 +849,36 @@ type B3OrdinaryControlResultsByOperationV1 = {
   readonly 'subscriber-approve': SubscriptionApprovalResultV1;
   readonly 'workflow-events-list': WorkflowEventsListResultV1;
   readonly 'workflow-events-show': WorkflowEventsShowResultV1;
+  /** A workflow's test cases (0.37.0 round 3 §2.4): the person's, from the app or their terminal. */
+  readonly 'workflow-cases-list': WorkflowCasesListResultV1;
+  readonly 'workflow-case-show': WorkflowCaseV1;
+  readonly 'workflow-case-add': WorkflowCaseV1;
+  readonly 'workflow-case-update': WorkflowCaseV1;
+  readonly 'workflow-case-remove': Readonly<{ caseId: string; removed: true }>;
+  readonly 'workflow-cases-forget-real': Readonly<{ ruleId: string; forgotten: number }>;
+  readonly 'workflow-cases-run': CasesRunResultV1;
+  readonly 'workflow-examples': ExamplesResultV1;
+  readonly 'workflow-simplify': WorkflowSimplifyResultV1;
+  /** People match (discover people design 2026-11-20 §6): groups of row ids, no account, or a closed failure. */
+  readonly 'people-match': PeopleMatchResult;
+  /** Discover workflows (discover workflows design 2026-11-22 §5, §6): findings, no account, or a closed failure. */
+  readonly 'workflow-discover': WorkflowDiscoverResult;
+  /** The write-up of one finding (discover hand-over design 2026-11-22 §4): what was seen, no account, or a failure. */
+  readonly 'workflow-discover-writeup': WorkflowWriteupResult;
+  /** Kept findings (kept findings design 2026-11-23 §6–§9, §12): listed, opened, written up, changed, and found. */
+  readonly 'workflow-findings-list': KeptFindingsListResult;
+  readonly 'workflow-finding-show': KeptFindingShowResult;
+  readonly 'workflow-finding-writeup': KeptFindingWriteupResult;
+  readonly 'workflow-finding-remove': KeptFindingChangeResult;
+  readonly 'workflow-finding-restore': KeptFindingChangeResult;
+  readonly 'workflow-finding-made': KeptFindingChangeResult;
+  readonly 'workflow-find': WorkflowFindResult;
+  /** Active work's session reads (screens rework design 2026-11-16 §10): the person's, for the screen only. */
+  readonly 'relay-sessions-list': RelaySessionsListResultV1;
+  readonly 'relay-session-show': RelaySessionShowResultV1;
+  readonly 'relay-session-events': RelaySessionEventsResultV1;
+  /** The sessions Agent Comms started (native sessions design 2026-11-21 §10): the person's, by the request's action. */
+  readonly 'native-session': NativeSessionResultV1;
 };
 
 /**
@@ -759,7 +958,7 @@ export interface B3ControlRequestArgumentsV1 {
   readonly targetTest: { readonly targetId: string; readonly targetVersion: number };
   readonly targetResume: { readonly targetId: string; readonly targetVersion: number };
   readonly subscribersList: Record<string, never>;
-  readonly addSubscriber: { readonly document: SubscriberDocument };
+  readonly addSubscriber: { readonly document: SubscriberDocument; readonly tenant?: string | undefined };
   readonly updateSubscriber: { readonly document: SubscriberDocument };
   readonly removeSubscriber: { readonly subscriberId: string };
   readonly judgesList: Record<string, never>;
@@ -811,7 +1010,8 @@ export interface B3DesktopControlRequestArgumentsV1 extends B3ControlRequestArgu
   readonly 'catalogue-show': { readonly type: string };
   readonly 'sources-list': Record<string, never>;
   readonly 'source-show': { readonly source: string };
-  readonly 'rules-list': Record<string, never>;
+  /** With `removed` (0.37.0), removed workflows too, every row saying whether its workflow was removed. */
+  readonly 'rules-list': { readonly removed?: boolean | undefined };
   /** With `version` (0.36.0), that one version alone. */
   readonly 'rule-show': { readonly ruleId: string; readonly version?: number | undefined };
   readonly 'rule-create': { readonly document: CanonicalFullRuleDocument };
@@ -820,7 +1020,7 @@ export interface B3DesktopControlRequestArgumentsV1 extends B3ControlRequestArgu
   readonly 'rule-disable': { readonly ruleId: string };
   readonly 'rule-remove': { readonly ruleId: string };
   readonly 'targets-list': Record<string, never>;
-  readonly 'target-add': { readonly document: TargetDocument };
+  readonly 'target-add': { readonly document: TargetDocument; readonly tenant?: string | undefined };
   readonly 'target-update': { readonly document: TargetDocument };
   readonly 'target-remove': { readonly targetId: string };
   readonly approve: { readonly approvalId: string; readonly answer: string };
@@ -828,6 +1028,8 @@ export interface B3DesktopControlRequestArgumentsV1 extends B3ControlRequestArgu
   readonly 'dryrun-show': { readonly deliveryId: string };
   /** One delivery's details (0.32.0, owner feedback §3.5): the person's, from the CLI and the app. */
   readonly 'delivery-show': { readonly deliveryId: string };
+  /** Sending again a webhook delivery that gave up (screens rework §8): the person's, from their origin only. */
+  readonly 'delivery-resend': { readonly deliveryId: string };
   readonly 'queue-list': B3QueueListArgumentsV1;
   readonly 'queue-show': { readonly itemId: string };
   readonly 'queue-items': Omit<B3QueueListArgumentsV1, 'since'>;
@@ -853,6 +1055,8 @@ export interface B3DesktopControlRequestArgumentsV1 extends B3ControlRequestArgu
     readonly url?: string | undefined;
     readonly model?: string | undefined;
   };
+  /** Laya turned on by the person (screens rework §8): judge setup's path, which takes no other argument. */
+  readonly 'laya-setup': { readonly kind: typeof JUDGE_KIND_LAYA };
   /**
    * A rule's activation, approved by the person in the app after its preview (0.33.0 design §3.1): the approval `rule
    * enable` prepared, and the digest the preview showed. No challenge is in it: the owner issues and answers its own.
@@ -863,12 +1067,51 @@ export interface B3DesktopControlRequestArgumentsV1 extends B3ControlRequestArgu
    * approval `enable-all` prepared, and the digest the preview showed. No challenge is in it, as for `rule-approve`.
    */
   readonly 'enable-all-approve': { readonly approvalId: string; readonly digest: string };
+  readonly 'ai-accounts-list': Record<string, never>;
+  readonly 'ai-accounts-uses': { readonly account: string; readonly tenant?: string | undefined };
+  readonly 'tenant-adopt-plan': Record<string, never>;
+  /**
+   * Linear connections (workspaces design §12). A key goes to the CLI on its stdin, as a provider's does, so none is here.
+   */
+  readonly 'linear-connections-list': { readonly teams?: true | undefined };
+  readonly 'linear-connection-check': Record<string, never>;
+  readonly 'linear-connection-add': {
+    readonly tenant: string;
+    readonly name: string;
+    readonly teamIds: readonly string[];
+    /** Approved in Linear (design 2026-11-26-linear-app-connect D3): the approval, and who "you" are; both or neither. */
+    readonly flowId?: string | undefined;
+    readonly meId?: string | undefined;
+  };
+  readonly 'linear-connection-approve': { readonly id: string; readonly flowId: string };
+  readonly 'linear-connection-key': { readonly id: string };
+  readonly 'linear-connection-teams': { readonly id: string; readonly teamIds: readonly string[] };
+  readonly 'linear-connection-remove': { readonly id: string };
+  readonly 'linear-connection-uses': { readonly id: string; readonly teamIds?: readonly string[] | undefined };
+  readonly 'linear-people': {
+    readonly connection: string;
+    readonly since: string;
+    readonly cursor?: string | undefined;
+  };
+  /**
+   * The workspace's profile names the app (core's `linear-app`); `again` approves an app connection again. The app's
+   * client secret, when the profile carries it, comes too — read by the person's own `linear connect` from their secret
+   * store, as a key comes to `linear add` on its stdin — so, like a key, none is here.
+   */
+  readonly 'linear-connect-start': {
+    readonly tenant: string;
+    readonly clientId: string;
+    readonly redirectPort: number;
+    readonly again?: string | undefined;
+  };
+  readonly 'linear-connect-wait': { readonly flowId: string };
+  readonly 'linear-connect-cancel': { readonly flowId: string };
   readonly 'provider-list': Record<string, never>;
   readonly 'provider-key-set': { readonly provider: EventSecretProvider };
   readonly 'provider-key-remove': { readonly provider: EventSecretProvider };
   /** Settings → Integrations (0.33.0 design §3.4): what the person's Linear key can see, and one team's labels. */
   readonly 'integration-show':
-    | { readonly integration: 'linear'; readonly team?: string | undefined }
+    | { readonly integration: 'linear'; readonly team?: string | undefined; readonly connection?: string | undefined }
     | { readonly integration: 'agent-sessions' };
   /**
    * Projects (0.36.0 workflows design §8.1): the person's alone, from the app or their terminal. A document is
@@ -876,8 +1119,15 @@ export interface B3DesktopControlRequestArgumentsV1 extends B3ControlRequestArgu
    */
   readonly 'projects-list': Record<string, never>;
   readonly 'project-show': { readonly projectId: string };
-  readonly 'project-add': { readonly document: Readonly<Record<string, JsonValue>> };
+  readonly 'project-add': {
+    readonly document: Readonly<Record<string, JsonValue>>;
+    readonly tenant?: string | undefined;
+  };
   readonly 'project-update': { readonly document: Readonly<Record<string, JsonValue>> };
+  readonly 'project-move': { readonly projectId: string; readonly tenant: string };
+  readonly 'project-folder': { readonly path: string; readonly tenant?: string | undefined };
+  readonly 'project-uses': { readonly projectId: string };
+  readonly 'tenant-uses': { readonly tenant: string };
   readonly 'project-remove': { readonly projectId: string };
   readonly 'project-scan': { readonly roots?: readonly string[] | undefined };
   /**
@@ -891,8 +1141,62 @@ export interface B3DesktopControlRequestArgumentsV1 extends B3ControlRequestArgu
     readonly allowFolders?: readonly string[] | undefined;
     readonly removeFolders?: readonly string[] | undefined;
   };
+  /** Claude Stream's add-working-folders link and a single-use ticket for it (discover projects design §7.3). */
+  readonly 'integration-folders-ticket': { readonly integration: 'agent-sessions' };
   readonly 'session-queue-list': Record<string, never>;
   readonly 'session-queue-drop': { readonly deliveryId: string };
+  /**
+   * A workflow's test cases (0.37.0 round 3 §2.4): a workflow's by its id, one case by its id, and a case as it is added
+   * or replaced — read again by the owner, which refuses anything but the person's origin.
+   */
+  readonly 'workflow-cases-list': { readonly ruleId: string };
+  readonly 'workflow-case-show': { readonly caseId: string };
+  readonly 'workflow-case-add': { readonly ruleId: string; readonly input: WorkflowCaseInputV1 };
+  readonly 'workflow-case-update': { readonly caseId: string; readonly input: WorkflowCaseInputV1 };
+  readonly 'workflow-case-remove': { readonly caseId: string };
+  readonly 'workflow-cases-forget-real': { readonly ruleId: string };
+  /** The cases to run and the document to run them on (null: the workflow's latest version), §2.3. */
+  readonly 'workflow-cases-run': { readonly ruleId?: string | undefined; readonly request: CasesRunRequestV1 };
+  /** Real examples (§3.5): the workflow whose trigger they are classified by, and the record or the app's hits. */
+  readonly 'workflow-examples': { readonly request: ExamplesRequestV1 };
+  /** A simpler version (§4.3): any document, its changes found; nothing is written. */
+  readonly 'workflow-simplify': { readonly document: Readonly<Record<string, JsonValue>> };
+  /**
+   * People match (discover people design §6): the workspace in view, Run on when picked, the rows — an opaque id, names,
+   * handles as a kind and words, counts — and the kept-apart pairs by row id. No message, subject or Slack or Linear id.
+   */
+  readonly 'people-match': PeopleMatchRequest;
+  /**
+   * Discover workflows (discover workflows design §5): the workspace in view, Run on when picked, one group — its kind,
+   * key and name — and its authors, items and facts, each by an opaque id. No Slack or Gmail id and no ts: a key is
+   * SHA-256 hex and a time ISO 8601. Not useful and its Undo: the workspace and the finding's fingerprint.
+   */
+  readonly 'workflow-discover': WorkflowDiscoverRequest;
+  /**
+   * The write-up of one finding (discover hand-over design §4): the workspace, Run on when picked, the finding's three
+   * texts, and its group, authors, items (at most 50) and facts in Discover's shapes, each by an opaque id.
+   */
+  readonly 'workflow-discover-writeup': WorkflowWriteupRequest;
+  /**
+   * Kept findings (kept findings design §12): the workspace, and a kept finding's id; the write-up Run on when picked,
+   * made the workflow made from it, and find the words, at most 500 characters.
+   */
+  readonly 'workflow-findings-list': KeptFindingsListRequest;
+  readonly 'workflow-finding-show': KeptFindingRequest;
+  readonly 'workflow-finding-writeup': KeptFindingWriteupRequest;
+  readonly 'workflow-finding-remove': KeptFindingRequest;
+  readonly 'workflow-finding-restore': KeptFindingRequest;
+  readonly 'workflow-finding-made': KeptFindingMadeRequest;
+  readonly 'workflow-find': WorkflowFindRequest;
+  /** Active work's session reads (§10): the relay's sessions, and one session by its `sess_` id. */
+  readonly 'relay-sessions-list': Record<string, never>;
+  readonly 'relay-session-show': { readonly session: string };
+  readonly 'relay-session-events': { readonly session: string };
+  /**
+   * The sessions Agent Comms started (native sessions design 2026-11-21 §10): one wire, its action — list, show, stop,
+   * hand over, a held summary's answer, or the switch and the limits — and what that action names.
+   */
+  readonly 'native-session': NativeSessionRequest;
   /**
    * Analyse (0.33.0 design §3.3): the person's view of one rule, or a draft of it from the editor, and the provider its
    * model runs on when they pick one. It writes nothing.
@@ -909,7 +1213,8 @@ export interface B3DesktopControlRequestArgumentsV1 extends B3ControlRequestArgu
   readonly 'rule-analyse': {
     readonly ruleId: string;
     readonly draft?: Readonly<Record<string, JsonValue>> | undefined;
-    readonly provider?: AnalyseProvider | undefined;
+    readonly provider?: AnalyseChoice | undefined;
+    readonly tenant?: string | undefined;
   };
   /** A workflow's runs (0.36.0 §7.6): the person's to list, show and cancel, from the app or their terminal. */
   readonly 'runs-list': { readonly ruleId?: string | undefined; readonly state?: RunState | undefined };
@@ -922,6 +1227,7 @@ export interface B3DesktopControlRequestArgumentsV1 extends B3ControlRequestArgu
    * when they pick one; and, from the CLI that ran their own `claude`, its answer and model to be read and checked.
    */
   readonly 'workflow-describe': {
+    readonly tenant?: string | undefined;
     readonly request: {
       readonly words: string;
       readonly example?: string | undefined;
@@ -1269,16 +1575,102 @@ function assertDeliveryShow(value: Readonly<Record<string, unknown>>): void {
   }
 }
 
+function assertLinearOrganization(value: unknown): void {
+  assertClosedRecord(value, ['id', 'name', 'urlKey'], 'a Linear workspace');
+  if (!isLinearId(value.id)) throw new TypeError("a Linear workspace's id is a Linear id");
+  for (const field of ['name', 'urlKey']) assertText(value[field], `a Linear workspace's ${field}`);
+}
+
+/** A name Linear gave, as Discover people answers it: inside the untrusted-content envelope, or none. */
+function assertEnvelopedOrNull(value: unknown, name: string): void {
+  if (value !== null && (typeof value !== 'string' || !value.startsWith('<untrusted-content ')))
+    throw new TypeError(`${name} is enveloped, or null`);
+}
+
+/** A batch of `linear people` (design 2026-11-20 §3): closed, every name enveloped, and nothing an issue says. */
+function assertLinearPeople(value: Readonly<Record<string, unknown>>): void {
+  assertText(value.connection, 'the Linear connection read');
+  assertClosedRecord(value.organization, ['id', 'name'], "a Linear connection's workspace");
+  if (!isLinearId(value.organization.id)) throw new TypeError("a Linear workspace's id is a Linear id");
+  assertEnvelopedOrNull(value.organization.name, "a Linear workspace's name");
+  if (value.organization.name === null) throw new TypeError("a Linear workspace's name is enveloped");
+  assertNonNegativeInteger(value.issuesRead, 'the issues read');
+  if (value.cursor !== null) assertText(value.cursor, 'where the next batch begins');
+  if (!Array.isArray(value.people)) throw new TypeError('a batch of Linear people lists them');
+  for (const person of value.people) {
+    assertClosedRecord(
+      person,
+      ['userId', 'name', 'displayName', 'email', 'member', 'issues', 'lastAt'],
+      'a person Linear names',
+    );
+    if (!isLinearId(person.userId)) throw new TypeError("a Linear person's id is a Linear id");
+    assertEnvelopedOrNull(person.name, "a Linear person's name");
+    assertEnvelopedOrNull(person.displayName, "a Linear person's display name");
+    if (person.email !== null) assertText(person.email, "a Linear person's address");
+    if (typeof person.member !== 'boolean') throw new TypeError('a Linear person says whether they are a member');
+    assertNonNegativeInteger(person.issues, "a Linear person's issues");
+    if (person.lastAt !== null) assertText(person.lastAt, 'when a Linear person was last on an issue');
+  }
+  assertClosedRecord(value.leftOut, ['apps', 'inactive', 'self'], 'who a batch of Linear people left out');
+  for (const field of ['apps', 'inactive', 'self'])
+    assertNonNegativeInteger(value.leftOut[field], `the Linear people left out as ${field}`);
+}
+
+function assertLinearTeams(value: unknown): void {
+  if (!Array.isArray(value)) throw new TypeError('a Linear connection lists its teams');
+  for (const team of value) {
+    assertClosedRecord(team, ['id', 'key', 'name'], 'a Linear team');
+    if (!isLinearId(team.id)) throw new TypeError('a Linear team id is a Linear id');
+    for (const field of ['key', 'name']) assertText(team[field], `a Linear team ${field}`);
+  }
+}
+
+/** Whose key a connection holds, as Linear says (design 2026-11-10-account-names §3): optional, and for the person only. */
+/** A Linear approval's id, as `linear connect` prints it. */
+function assertLinearFlowId(value: unknown): void {
+  if (typeof value !== 'string' || !/^lfl_[2-7A-HJKMNP-TV-Z]{16}$/u.test(value))
+    throw new TypeError('a Linear approval is named by its lfl_ id');
+}
+
+function assertLinearViewer(value: Readonly<Record<string, unknown>>): void {
+  if (!Object.hasOwn(value, 'viewer')) return;
+  assertClosedRecord(value.viewer, ['email', 'name'], 'whose Linear key it is');
+  if (identityEmail(value.viewer.email) === null) throw new TypeError("a Linear key's person has an email");
+  assertText(value.viewer.name, "a Linear key's person's name");
+}
+
+/**
+ * How a Linear connection was made, whether its approval holds, and who "you" are in Linear on an app connection (design
+ * 2026-11-26-linear-app-connect D9). With `optional`, as the person's list may leave them out; a connection's own result
+ * always says the first two.
+ */
+function assertLinearAuth(value: Readonly<Record<string, unknown>>, optional = false): void {
+  if (!(optional && !Object.hasOwn(value, 'auth')) && value.auth !== 'key' && value.auth !== 'app')
+    throw new TypeError('a Linear connection is made with a key or approved in Linear');
+  if (
+    !(optional && !Object.hasOwn(value, 'authState')) &&
+    value.authState !== 'ready' &&
+    value.authState !== 'needs-approval'
+  )
+    throw new TypeError("a Linear connection's approval is ready or needs approving again");
+  if (!Object.hasOwn(value, 'me')) return;
+  if (value.auth !== 'app') throw new TypeError('only an app connection says who you are in Linear');
+  assertClosedRecord(value.me, ['id', 'name'], 'who you are in Linear');
+  if (!isLinearId(value.me.id)) throw new TypeError("who you are in Linear is a Linear user's id");
+  assertText(value.me.name, 'your name in Linear');
+}
+
 /**
  * `integration show linear` (0.33.0 design §3.4): whether a Linear key is kept, the workspace and teams it sees, and one
  * team's labels when asked. Ids are Linear's; names are the workspace's own, one line each.
  */
 function assertIntegrationShow(value: Readonly<Record<string, unknown>>): void {
-  assertClosedRecord(
-    value,
-    ['integration', 'connected', 'workspace', 'teams', ...(Object.hasOwn(value, 'labels') ? ['labels'] : [])],
-    'an integration show result',
-  );
+  // A team's lists (design 2026-11-22-describe-linear §4.1) come with its labels, all four or none.
+  const lists = ['labels', 'states', 'projects', 'members'].filter((key) => Object.hasOwn(value, key));
+  assertClosedRecord(value, ['integration', 'connected', 'workspace', 'teams', ...lists], 'an integration show result');
+  const grown = lists.length > 1 || (lists.length === 1 && lists[0] !== 'labels');
+  if (grown && lists.length !== 4)
+    throw new TypeError("an integration show result gives a team's labels, states, projects and members together");
   if (value.integration !== 'linear') throw new TypeError('an integration show result names Linear');
   if (typeof value.connected !== 'boolean')
     throw new TypeError('an integration show result says whether it is connected');
@@ -1299,11 +1691,32 @@ function assertIntegrationShow(value: Readonly<Record<string, unknown>>): void {
     if (!isLinearId(label.id)) throw new TypeError('a Linear label id is a Linear id');
     assertText(label.name, 'a Linear label name');
   }
+  if (!grown) return;
+  const listed = (list: unknown, keys: readonly string[], name: string, max: number) => {
+    if (!Array.isArray(list) || list.length > max)
+      throw new TypeError(`an integration show result lists at most ${max} ${name}s`);
+    for (const entry of list) {
+      assertClosedRecord(entry, keys, `a Linear ${name}`);
+      if (!isLinearId(entry.id)) throw new TypeError(`a Linear ${name} id is a Linear id`);
+      assertText(entry.name, `a Linear ${name} name`);
+    }
+    return list as readonly Record<string, unknown>[];
+  };
+  for (const state of listed(value.states, ['id', 'name', 'type', 'position'], 'state', 100)) {
+    if (!isLinearStateType(state.type)) throw new TypeError("a Linear state's type is one of Linear's six");
+    if (typeof state.position !== 'number' || !Number.isFinite(state.position))
+      throw new TypeError("a Linear state's position is a number");
+  }
+  for (const project of listed(value.projects, ['id', 'name', 'state'], 'project', 100))
+    if (typeof project.state !== 'string' || !/^[a-z][a-z_-]{0,31}$/u.test(project.state))
+      throw new TypeError("a Linear project's state is its status's type");
+  for (const member of listed(value.members, ['id', 'name', 'active'], 'member', 250))
+    if (typeof member.active !== 'boolean') throw new TypeError('a Linear member says whether they are active');
 }
 
 /** `judge setup`'s result (owner decision 2026-10-26): what it set up and approved, and never a key. */
 function assertJudgeSetupResult(value: Readonly<Record<string, unknown>>): void {
-  if (value.kind !== JUDGE_KIND_TYPESAFE && value.kind !== JUDGE_KIND_LOCAL_ENDPOINT)
+  if (!isHostedJudgeKind(value.kind) && value.kind !== JUDGE_KIND_LOCAL_ENDPOINT)
     throw new TypeError('a judge setup kind is unknown');
   if (value.enabled !== true || typeof value.enabledNow !== 'boolean')
     throw new TypeError('a judge setup result says the kind is on');
@@ -1336,18 +1749,72 @@ function assertJudgeSetupResult(value: Readonly<Record<string, unknown>>): void 
     throw new TypeError('a judge setup is approved by the person, in the app or at a terminal');
 }
 
-/** `integration show|set agent-sessions` (0.33.0 §3.5): the settings and what the relay said; never its token. */
+/** The native part's fields (design 2026-11-21 §9.4): this release always says all four; an owner from before, none. */
+const NATIVE_INTEGRATION_FIELDS: readonly string[] = Object.freeze([
+  'programs',
+  'startSessions',
+  'limits',
+  'turnsThisHour',
+]);
+const NATIVE_PROGRAM_VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,6}$/u;
+
+/** Settings' programs: Claude Code's row, then Codex's, each content-free. */
+function assertNativePrograms(value: unknown): void {
+  if (!Array.isArray(value) || value.length !== 2) throw new TypeError("the programs are Claude Code's and Codex's");
+  value.forEach((program: unknown, at) => {
+    assertClosedRecord(program, ['id', 'version', 'signedIn', 'status', 'checked'], 'a program');
+    if (program.id !== (at === 0 ? 'claude' : 'codex')) throw new TypeError('the programs are Claude Code, then Codex');
+    unlessNull(program.version, (version) => {
+      if (typeof version !== 'string' || !NATIVE_PROGRAM_VERSION.test(version))
+        throw new TypeError("a program's version is its numbers");
+    });
+    unlessNull(program.signedIn, (signedIn) => {
+      if (typeof signedIn !== 'boolean') throw new TypeError('a program is signed in, or not, or it could not say');
+    });
+    assertNativeWord(program.status, NATIVE_PROGRAM_STATUSES, "a program's status");
+    if ((program.id === 'codex') !== (program.status === 'not-offered'))
+      throw new TypeError('Codex, and only Codex, is not offered');
+    if (
+      !Array.isArray(program.checked) ||
+      program.checked.length > 32 ||
+      program.checked.some((version) => typeof version !== 'string' || !NATIVE_PROGRAM_VERSION.test(version)) ||
+      (program.id === 'codex' && program.checked.length > 0)
+    )
+      throw new TypeError("a program's checked versions are its numbers, and Codex has none");
+  });
+}
+
+/**
+ * `integration show|set agent-sessions` (0.33.0 §3.5): the settings and what the relay said; never its token. From
+ * native sessions (design 2026-11-21 §9.4), `integration show` adds the programs, the switch, the limits and this hour's
+ * turns, all four or none.
+ */
 function assertAgentSessionsIntegration(value: Readonly<Record<string, unknown>>): void {
-  assertClosedRecord(value, ['integration', 'settings', 'relay', 'waiting'], 'the agent sessions integration');
+  const native = NATIVE_INTEGRATION_FIELDS.some((key) => Object.hasOwn(value, key));
+  assertClosedRecord(
+    value,
+    ['integration', 'settings', 'relay', 'waiting', ...(native ? NATIVE_INTEGRATION_FIELDS : [])],
+    'the agent sessions integration',
+  );
+  if (native) {
+    assertNativePrograms(value.programs);
+    assertNativeSettingsResult({ startSessions: value.startSessions, limits: value.limits });
+    assertNonNegativeInteger(value.turnsThisHour, 'the turns started this hour');
+  }
   if (value.integration !== 'agent-sessions') throw new TypeError('an integration result names agent-sessions');
   assertClosedRecord(value.settings, ['relayHome', 'relayPort', 'allowedFolders'], 'agent session settings');
   assertNullable(value.settings.relayHome, assertText, 'the relay home setting');
   assertNullable(value.settings.relayPort, assertPositiveInteger, 'the relay port setting');
   if (!Array.isArray(value.settings.allowedFolders) || value.settings.allowedFolders.some((f) => typeof f !== 'string'))
     throw new TypeError('the allowed folders are a list of folders');
+  // `rootsIgnored` and `addFoldersLink` (discover projects design §7.3): this release always says them; an owner from before
+  // it does not, and its result stays valid.
+  const sinceDiscover = ['rootsIgnored', 'addFoldersLink'].filter(
+    (key) => isRecord(value.relay) && Object.hasOwn(value.relay, key),
+  );
   assertClosedRecord(
     value.relay,
-    ['found', 'home', 'source', 'url', 'ready', 'version', 'allowedRoots', 'problem'],
+    ['found', 'home', 'source', 'url', 'ready', 'version', 'allowedRoots', 'problem', ...sinceDiscover],
     'the relay as found',
   );
   const relay = value.relay;
@@ -1364,11 +1831,35 @@ function assertAgentSessionsIntegration(value: Readonly<Record<string, unknown>>
     (!Array.isArray(relay.allowedRoots) || relay.allowedRoots.some((r) => typeof r !== 'string'))
   )
     throw new TypeError("the relay's allowed roots are a list of folders");
+  if (relay.rootsIgnored !== undefined && relay.rootsIgnored !== null && relay.rootsIgnored !== 'too-wide')
+    throw new TypeError("the relay's roots are ignored as too wide, or not at all");
+  // Only one of Claude Stream's two apps' own links, exactly, or none (discover projects design §7.3).
+  if (
+    relay.addFoldersLink !== null &&
+    !(ADD_WORKING_FOLDERS_LINKS as readonly unknown[]).includes(relay.addFoldersLink)
+  )
+    throw new TypeError("the link to add working folders is Claude Stream's own, or none");
   assertNonNegativeInteger(value.waiting, 'the items waiting for a busy session');
 }
 
+const PROJECT_FOLDER_STATE_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  'in-project': ['state', 'projectId'],
+  moved: ['state', 'projectId', 'folder'],
+  'not-placed': ['state', 'projectId'],
+  'other-workspace': ['state', 'project', 'tenant'],
+  checkout: ['state', 'repo'],
+  'inside-checkout': ['state', 'checkout', 'repo'],
+  plain: ['state'],
+  'outside-roots': ['state', 'relayRoots'],
+  'not-allowed': ['state', 'why'],
+});
+
+/** The states a folder keeps as its own answer while a project at the home folder holds it, beside `heldBy: 'home'`. */
+const HELD_BY_HOME_STATES: readonly string[] = Object.freeze(['checkout', 'inside-checkout', 'plain', 'outside-roots']);
+
 const PROJECT_RESULT_FIELDS: readonly string[] = Object.freeze([
   'projectId',
+  'tenant',
   'name',
   'repo',
   'profile',
@@ -1381,15 +1872,92 @@ const PROJECT_RESULT_FIELDS: readonly string[] = Object.freeze([
 ]);
 
 /** One project (0.36.0 §8.1), as `project show` gives it: closed, its folders absolute. */
-function assertProject(value: unknown): void {
-  const withSessions = isRecord(value) && (Object.hasOwn(value, 'sessions') || Object.hasOwn(value, 'sessionsReason'));
+/** An envelope a session read wrote: the untrusted-content envelope, and nothing outside it. */
+function assertSessionEnvelope(value: unknown, name: string): void {
+  if (
+    typeof value !== 'string' ||
+    !/^<untrusted-content boundary="[A-Za-z0-9_-]{1,64}" field="session-[a-z]{1,16}">\n[\s\S]*\n<\/untrusted-content boundary="[A-Za-z0-9_-]{1,64}">$/u.test(
+      value,
+    )
+  )
+    throw new TypeError(`${name} is enveloped`);
+}
+
+/** A relay session as Active work's reads show it (§10): ids, closed words and times; its title enveloped. */
+function assertRelaySessionShown(value: unknown): void {
   assertClosedRecord(
     value,
-    withSessions ? [...PROJECT_RESULT_FIELDS, 'sessions', 'sessionsReason'] : PROJECT_RESULT_FIELDS,
+    ['session', 'provider', 'nativeSession', 'state', 'folder', 'title', 'createdAt'],
+    'a relay session',
+  );
+  if (!isRelaySessionId(value.session)) throw new TypeError('a relay session is named by its sess_ id');
+  if (typeof value.provider !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/u.test(value.provider))
+    throw new TypeError("a relay session's provider is a word");
+  if (
+    value.nativeSession !== null &&
+    (typeof value.nativeSession !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(value.nativeSession))
+  )
+    throw new TypeError("a relay session's own id is a UUID");
+  if (!['busy', 'idle', 'watched', 'elsewhere'].includes(value.state as string))
+    throw new TypeError("a relay session's state is a closed word");
+  if (value.folder !== null && (typeof value.folder !== 'string' || !value.folder.startsWith('/')))
+    throw new TypeError("a relay session's folder is absolute");
+  if (value.title !== null) assertSessionEnvelope(value.title, "a relay session's title");
+  if (value.createdAt !== null) assertIsoTime(value.createdAt, "a relay session's start");
+}
+
+/** A session's turn, content-free. */
+function assertRelayTurn(value: unknown): void {
+  assertClosedRecord(value, ['run', 'status', 'startedAt', 'endedAt'], "a session's turn");
+  if (typeof value.run !== 'string' || !/^run_[0-9a-f-]{36}$/u.test(value.run))
+    throw new TypeError("a session's turn is named by its run_ id");
+  if (!['running', 'completed', 'failed', 'cancelled', 'interrupted', 'other'].includes(value.status as string))
+    throw new TypeError("a turn's status is a closed word");
+  for (const field of ['startedAt', 'endedAt'] as const)
+    if (value[field] !== null) assertIsoTime(value[field], `a turn's ${field}`);
+}
+
+/** One line of a session's area: closed words, our own key and time, and every text enveloped. */
+function assertSessionLine(value: unknown): void {
+  if (!isRecord(value)) throw new TypeError("a session's line is an object");
+  const optional = ['verb', 'text', 'partial', 'failed', 'running', 'outcome'].filter((key) =>
+    Object.hasOwn(value, key),
+  );
+  assertClosedRecord(value, ['key', 'at', 'kind', ...optional], "a session's line");
+  if (typeof value.key !== 'string' || !/^[a-z]{1,8}-[0-9]{1,16}$/u.test(value.key))
+    throw new TypeError("a session's line has a key of its reader's");
+  if (value.at !== null) assertIsoTime(value.at, "a session's line time");
+  if (!(SESSION_LINE_KINDS as readonly unknown[]).includes(value.kind))
+    throw new TypeError("a session's line is of a closed kind");
+  if (value.verb !== undefined && !(SESSION_TOOL_VERBS as readonly unknown[]).includes(value.verb))
+    throw new TypeError("a tool's verb is a closed word");
+  if (value.outcome !== undefined && !(SESSION_RUN_OUTCOMES as readonly unknown[]).includes(value.outcome))
+    throw new TypeError("a turn's end is a closed word");
+  if (value.text !== undefined) assertSessionEnvelope(value.text, "a session's line text");
+  for (const flag of ['partial', 'failed', 'running'] as const)
+    if (value[flag] !== undefined && value[flag] !== true) throw new TypeError(`a line's ${flag} is only ever true`);
+}
+
+function assertProject(value: unknown): void {
+  const withSessions = isRecord(value) && (Object.hasOwn(value, 'sessions') || Object.hasOwn(value, 'sessionsReason'));
+  const withProblems = isRecord(value) && Object.hasOwn(value, 'folderProblems');
+  const unplaced = isRecord(value) && Object.hasOwn(value, 'unplaced');
+  assertClosedRecord(
+    value,
+    [
+      ...PROJECT_RESULT_FIELDS,
+      ...(withSessions ? ['sessions', 'sessionsReason'] : []),
+      ...(withProblems ? ['folderProblems'] : []),
+      ...(unplaced ? ['unplaced'] : []),
+    ],
     'a project',
   );
+  if (unplaced && value.unplaced !== true) throw new TypeError('an unplaced project says so, or says nothing');
   if (withSessions) assertProjectSessions(value.sessions, value.sessionsReason);
-  for (const field of ['projectId', 'name', 'repo']) assertText(value[field], `a project's ${field}`);
+  if (withProblems) assertProjectFolderProblems(value.folderProblems);
+  for (const field of ['projectId', 'tenant', 'name']) assertText(value[field], `a project's ${field}`);
+  assertNullable(value.repo, assertText, "a project's repo");
   if (typeof value.profile !== 'string') throw new TypeError("a project's profile is text");
   if (value.profileBy !== null && value.profileBy !== 'person')
     throw new TypeError("a project's profile is the person's");
@@ -1403,12 +1971,29 @@ function assertProject(value: unknown): void {
     assertClosedRecord(folder, ['folder', 'kind', 'defaultBranch', 'worktreeRoot'], "a project's folder");
     if (typeof folder.folder !== 'string' || !folder.folder.startsWith('/'))
       throw new TypeError("a project's folder is absolute");
-    if (folder.kind !== 'checkout' && folder.kind !== 'worktree')
-      throw new TypeError("a project's folder is a checkout or a worktree");
+    if (folder.kind !== 'checkout' && folder.kind !== 'worktree' && folder.kind !== 'folder')
+      throw new TypeError("a project's folder is a checkout, a worktree or a plain folder");
     assertNullable(folder.defaultBranch, assertText, "a folder's default branch");
     assertNullable(folder.worktreeRoot, assertText, "a checkout's worktree root");
   }
   for (const field of ['createdAt', 'updatedAt']) assertNonNegativeInteger(value[field], `a project's ${field}`);
+}
+
+/** A project's folders that are no longer the folder: closed, each saying where it leads, if anywhere. */
+function assertProjectFolderProblems(problems: unknown): void {
+  if (!Array.isArray(problems) || problems.length === 0)
+    throw new TypeError("a project's folder problems are a list, left out when there are none");
+  for (const problem of problems) {
+    assertClosedRecord(problem, ['folder', 'state', 'leadsTo'], "a project's folder problem");
+    if (typeof problem.folder !== 'string' || !problem.folder.startsWith('/'))
+      throw new TypeError("a project's folder is absolute");
+    if (
+      problem.state === 'moved'
+        ? typeof problem.leadsTo !== 'string'
+        : (problem.state !== 'gone' && problem.state !== 'two-workspaces') || problem.leadsTo !== null
+    )
+      throw new TypeError('a folder has moved, and says where to, or has gone, or is held by two workspaces');
+  }
 }
 
 /** The relay sessions working in a project: closed, with no title; or null, with the relay's closed reason. */
@@ -1525,6 +2110,33 @@ function assertRunEntry(value: Readonly<Record<string, unknown>>, name: string):
 }
 
 /** A flow's try (0.36.0 §7.7): the path, and for each step its outcome, its would, its prompt and issue, and its events. */
+/**
+ * The issue a try's Linear step would make (design 2026-11-22-describe-linear §9): its title and description, and every
+ * part it would carry — the team's key; the project, state, assignee and due date, each text or null; the priority and
+ * the index of the rule that set it, or null; and its labels' names.
+ */
+function assertTryIssue(value: unknown): void {
+  assertClosedRecord(
+    value,
+    ['title', 'description', 'team', 'project', 'state', 'priority', 'labels', 'assignee', 'due'],
+    "a try's issue",
+  );
+  assertText(value.title, "a try's issue title");
+  assertText(value.description, "a try's issue description");
+  assertText(value.team, "a try's issue team");
+  for (const part of ['project', 'state', 'assignee'] as const)
+    if (value[part] !== null) assertText(value[part], `a try's issue ${part}`);
+  if (value.due !== null && !(typeof value.due === 'string' && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/u.test(value.due)))
+    throw new TypeError("a try's issue is due on a day, YYYY-MM-DD, or null");
+  if (value.priority !== null) {
+    assertClosedRecord(value.priority, ['value', 'rule'], "a try's issue priority");
+    if (!isLinearPriority(value.priority.value)) throw new TypeError("a try's issue priority is 0 to 4");
+    if (value.priority.rule !== null) assertNonNegativeInteger(value.priority.rule, "a try's priority rule");
+  }
+  if (!Array.isArray(value.labels)) throw new TypeError("a try's issue lists its labels' names");
+  for (const label of value.labels) assertText(label, "a try's issue label");
+}
+
 function assertFlowTestResult(value: Readonly<Record<string, unknown>>, operation: string): void {
   assertClosedRecord(value, ['ruleId', 'version', 'path', 'steps'], `a ${operation} result for a flow`);
   assertText(value.ruleId, "a try's workflow");
@@ -1552,17 +2164,86 @@ function assertFlowTestResult(value: Readonly<Record<string, unknown>>, operatio
         throw new TypeError("a would's part is plain, a value or untrusted text");
     }
     if (Object.hasOwn(step, 'prompt')) assertText(step.prompt, "a try's prompt");
-    if (Object.hasOwn(step, 'issue')) {
-      assertClosedRecord(step.issue, ['title', 'description'], "a try's issue");
-      assertText(step.issue.title, "a try's issue title");
-      assertText(step.issue.description, "a try's issue description");
-    }
+    if (Object.hasOwn(step, 'issue')) assertTryIssue(step.issue);
     if (!Array.isArray(step.events)) throw new TypeError("a try's events are a list");
     for (const event of step.events) {
       assertClosedRecord(event, ['type', 'data'], 'an event a try would raise');
       assertText(event.type, "an event's type");
       if (!isRecord(event.data) || !isJsonValue(event.data)) throw new TypeError("an event's data is a JSON object");
     }
+  }
+}
+
+/** A kept case's fields (0.37.0 round 3 §2.1): the input's, and its ids, times and last result. */
+const WORKFLOW_CASE_FIELDS: readonly string[] = Object.freeze([
+  'id',
+  'ruleId',
+  'name',
+  'message',
+  'answers',
+  'realJudges',
+  'expect',
+  'source',
+  'createdAt',
+  'updatedAt',
+  'last',
+]);
+
+/** A kept test case: its input as the owner's own reader takes one, its ids, times and last result. */
+function assertWorkflowCase(value: unknown): void {
+  assertClosedRecord(value, WORKFLOW_CASE_FIELDS, 'a test case');
+  if (typeof value.id !== 'string' || !CASE_ID.test(value.id)) throw new TypeError("a case's id is c_ and 16 hex");
+  assertText(value.ruleId, "a case's workflow");
+  const { id: _id, ruleId: _ruleId, createdAt, updatedAt, last, ...input } = value;
+  try {
+    parseCaseInput(input);
+  } catch (error) {
+    throw new TypeError(`a test case is malformed: ${(error as Error).message}`);
+  }
+  assertText(createdAt, 'when a case was added');
+  assertText(updatedAt, 'when a case was changed');
+  if (last !== null) assertCaseResult(last);
+}
+
+/** One case's run (0.37.0 round 3 §2.3): where it ran, its path and steps as a try's, and whether it passed. */
+function assertCaseResult(value: unknown): void {
+  // `unmet`, the trigger's clauses a case that didn't start missed, is there only then (owner feedback 2026-11-04).
+  const optional = isRecord(value) && Object.hasOwn(value, 'unmet') ? ['unmet'] : [];
+  assertClosedRecord(
+    value,
+    [
+      'caseId',
+      'name',
+      'ranOn',
+      'started',
+      'path',
+      'steps',
+      'passed',
+      'wentWrongAt',
+      'error',
+      'realJudgeCalls',
+      ...optional,
+    ],
+    "a case's result",
+  );
+  if (value.caseId !== null && (typeof value.caseId !== 'string' || !CASE_ID.test(value.caseId)))
+    throw new TypeError("a case's result names its case, or none");
+  assertText(value.name, "a case result's name");
+  assertClosedRecord(value.ranOn, ['version', 'digest'], 'what a case ran on');
+  assertNullable(value.ranOn.version, assertPositiveInteger, 'the version a case ran on');
+  if (typeof value.ranOn.digest !== 'string' || !/^[0-9a-f]{64}$/u.test(value.ranOn.digest))
+    throw new TypeError('the document a case ran on is named by its digest');
+  for (const field of ['started', 'passed'])
+    if (typeof value[field] !== 'boolean') throw new TypeError(`a case result says whether it ${field}`);
+  assertFlowTestResult({ ruleId: 'case', version: 1, path: value.path, steps: value.steps } as never, 'case');
+  assertNullable(value.wentWrongAt, assertText, 'where a case went wrong');
+  assertNullable(value.error, assertText, "a case's error");
+  assertNonNegativeInteger(value.realJudgeCalls, 'how many real judge calls a case made');
+  if (Object.hasOwn(value, 'unmet')) {
+    const unmet = value.unmet;
+    if (!Array.isArray(unmet) || unmet.length === 0 || unmet.length > 10 || unmet.some((clause) => !isRecord(clause)))
+      throw new TypeError("a case's missed clauses are one to ten of its trigger's");
+    if (value.started !== false) throw new TypeError('only a case that did not start missed any of its trigger');
   }
 }
 
@@ -1694,25 +2375,27 @@ const MESSAGE_HISTORY_KINDS = ['woken', 'read', 'done', 'dismissed', 'reopened']
  * One message's story (0.32.0 spec §3.6): ids, times in milliseconds and closed words; `kept` is the only sender text,
  * and each of its strings is an untrusted-content envelope.
  */
+const MESSAGE_ENTRY_FIELDS: readonly string[] = [
+  'eventId',
+  'type',
+  'channel',
+  'accountId',
+  'occurredAt',
+  'observedAt',
+  'source',
+  'decisions',
+  'deliveries',
+  'queueItem',
+  'kept',
+];
+
 function assertMessageEntry(value: unknown, name: string): void {
-  assertClosedRecord(
-    value,
-    [
-      'eventId',
-      'type',
-      'channel',
-      'accountId',
-      'occurredAt',
-      'observedAt',
-      'source',
-      'decisions',
-      'deliveries',
-      'queueItem',
-      'kept',
-    ],
-    name,
-  );
+  // A message's thread (0.37, sub-navigation design T1) is additive: an owner from before it answers without one.
+  const threaded = isRecord(value) && Object.hasOwn(value, 'thread');
+  assertClosedRecord(value, threaded ? [...MESSAGE_ENTRY_FIELDS, 'thread'] : MESSAGE_ENTRY_FIELDS, name);
   if (!isEventId(value.eventId)) throw new TypeError(`${name} has a malformed event id`);
+  if (threaded && value.thread !== null && !isThreadKey(value.thread))
+    throw new TypeError(`${name} has a malformed thread`);
   for (const field of ['type', 'channel', 'accountId']) assertText(value[field], `${name} ${field}`);
   for (const field of ['occurredAt', 'observedAt']) assertNonNegativeInteger(value[field], `${name} ${field}`);
   if (value.source !== null) {
@@ -1731,7 +2414,8 @@ function assertMessageEntry(value: unknown, name: string): void {
     if (
       !MESSAGE_DECISION_OUTCOMES.includes(decision.outcome as never) &&
       !HOLD_ENDED_DECISION_OUTCOMES.includes(decision.outcome as never) &&
-      !CHAIN_DECISION_OUTCOMES.includes(decision.outcome as never)
+      !CHAIN_DECISION_OUTCOMES.includes(decision.outcome as never) &&
+      !WALL_DECISION_OUTCOMES.includes(decision.outcome as never)
     )
       throw new TypeError(`${name} decision has an unknown outcome`);
     if (decision.judge !== null) {
@@ -1799,6 +2483,26 @@ function assertTighteningPreview(value: unknown): void {
   if (value.notice !== undefined) assertText(value.notice, 'a tightening notice');
 }
 
+const LINEAR_CONNECTION_RESULT_FIELDS = [
+  'id',
+  'tenant',
+  'name',
+  'organization',
+  'teams',
+  'auth',
+  'authState',
+  'createdAt',
+  'updatedAt',
+];
+/** The person's Linear results that may say whose key it is: each is theirs alone. */
+const LINEAR_VIEWER_RESULTS: ReadonlySet<string> = new Set([
+  'linear-connection-check',
+  'linear-connection-add',
+  'linear-connection-key',
+  'linear-connection-teams',
+  'linear-connection-approve',
+]);
+
 const B3_ORDINARY_RESULT_FIELDS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   status: ['owner', 'enabled', 'paused', 'switchGeneration', 'activationIntents'],
   stop: ['stopping'],
@@ -1838,11 +2542,28 @@ const B3_ORDINARY_RESULT_FIELDS: Readonly<Record<string, readonly string[]>> = O
   'lane-bind': ['lane', 'binding'],
   'lane-unbind': ['lane', 'unbound'],
   'delivery-show': ['delivery', 'decision', 'event', 'target', 'dryRun'],
+  'delivery-resend': ['kind', 'deliveryId', 'nextAt'],
   'messages-list': ['messages', 'next'],
   'message-show': ['message'],
   'judge-setup': ['kind', 'enabled', 'enabledNow', 'judge', 'budget', 'key', 'destination', 'approvedBy'],
+  'laya-setup': ['kind', 'enabled', 'enabledNow', 'destination', 'approvedBy'],
   'rule-approve': ['approvalId', 'ruleId', 'version', 'approved', 'approvedBy', 'completion'],
   'enable-all-approve': ['approvalId', 'approved', 'approvedBy', 'ruleVersions', 'completion'],
+  'ai-accounts-list': ['accounts'],
+  'ai-accounts-uses': ['account', 'workflows'],
+  'tenant-adopt-plan': ['uses', 'keys'],
+  'linear-connections-list': ['connections'],
+  'linear-connection-check': ['organization', 'teams', 'connectedIn'],
+  'linear-connection-add': LINEAR_CONNECTION_RESULT_FIELDS,
+  'linear-connection-key': LINEAR_CONNECTION_RESULT_FIELDS,
+  'linear-connection-teams': LINEAR_CONNECTION_RESULT_FIELDS,
+  'linear-connection-approve': LINEAR_CONNECTION_RESULT_FIELDS,
+  'linear-connection-remove': ['id', 'removed'],
+  'linear-connection-uses': ['id', 'workflows'],
+  'linear-people': ['connection', 'organization', 'issuesRead', 'cursor', 'people', 'leftOut'],
+  'linear-connect-start': ['flowId', 'url', 'expiresAt'],
+  'linear-connect-wait': ['flowId', 'organization', 'teams', 'connectedIn', 'people', 'suggestedMeId'],
+  'linear-connect-cancel': ['flowId', 'cancelled'],
   'provider-list': ['providers'],
   'provider-key-set': ['provider', 'hasKey', 'judges'],
   'provider-key-remove': ['provider', 'hasKey', 'judges'],
@@ -1851,9 +2572,14 @@ const B3_ORDINARY_RESULT_FIELDS: Readonly<Record<string, readonly string[]>> = O
   'project-show': PROJECT_RESULT_FIELDS,
   'project-add': PROJECT_RESULT_FIELDS,
   'project-update': PROJECT_RESULT_FIELDS,
+  'project-move': PROJECT_RESULT_FIELDS,
+  'project-folder': ['state'],
+  'project-uses': ['projectId', 'tenant', 'workflows'],
+  'tenant-uses': ['projects', 'targets', 'subscribers', 'linear', 'workflows', 'unreadableLinear'],
   'project-remove': ['projectId', 'removed'],
   'project-scan': ['roots', 'repos', 'skipped'],
   'integration-set': ['integration', 'settings', 'relay', 'waiting'],
+  'integration-folders-ticket': ['link', 'ticket', 'expiresAt'],
   'session-queue-list': ['items'],
   'session-queue-drop': ['deliveryId', 'dropped'],
   'rule-analyse': ['ruleId', 'analysed', 'counts', 'suggestions', 'model'],
@@ -1867,6 +2593,30 @@ const B3_ORDINARY_RESULT_FIELDS: Readonly<Record<string, readonly string[]>> = O
   'subscriber-approve': ['approvalId', 'subscriberId', 'version', 'approved', 'approvedBy', 'completion'],
   'workflow-events-list': ['catalogueVersion', 'schemas'],
   'workflow-events-show': ['catalogueVersion', 'schema', 'standard', 'own', 'outputs'],
+  'workflow-cases-list': ['ruleId', 'cases'],
+  'workflow-case-show': WORKFLOW_CASE_FIELDS,
+  'workflow-case-add': WORKFLOW_CASE_FIELDS,
+  'workflow-case-update': WORKFLOW_CASE_FIELDS,
+  'workflow-case-remove': ['caseId', 'removed'],
+  'workflow-cases-forget-real': ['ruleId', 'forgotten'],
+  'workflow-cases-run': ['results', 'passed', 'failed', 'realJudgeCalls'],
+  'workflow-examples': ['candidates', 'looked'],
+  'workflow-simplify': ['proposals', 'all'],
+  'people-match': ['kind', 'provider', 'groups'],
+  'workflow-discover': ['kind', 'provider', 'findings', 'notKept'],
+  'workflow-discover-writeup': ['kind', 'provider', 'writeup'],
+  'workflow-findings-list': ['kind', 'findings'],
+  'workflow-finding-show': ['kind', 'finding'],
+  'workflow-finding-writeup': ['kind', 'provider', 'writeup'],
+  'workflow-finding-remove': ['kind', 'id', 'changed'],
+  'workflow-finding-restore': ['kind', 'id', 'changed'],
+  'workflow-finding-made': ['kind', 'id', 'changed'],
+  'workflow-find': ['kind', 'mode', 'note', 'workflows', 'findings'],
+  'relay-sessions-list': ['relay', 'sessions', 'more'],
+  'relay-session-show': ['session', 'runs', 'waitingForYou'],
+  'relay-session-events': ['session', 'turn', 'waitingForYou', 'lines', 'partial'],
+  // One of six closed shapes, by the request's action (`assertNativeSessionResult`).
+  'native-session': ['sessions', 'more'],
   'dryrun-show': [
     'deliveryId',
     'ruleId',
@@ -1954,9 +2704,20 @@ function assertRuleAnalyseResult(value: Readonly<Record<string, unknown>>): void
   if (value.analysed.source !== 'stored' && value.analysed.source !== 'draft')
     throw new TypeError('an analysis analysed a stored version or a draft');
   const counts = value.counts;
+  // A workflow with a flow adds `steps`, how each step it reads answered (design 2026-10-29-describe-test-bench §4.4).
   assertClosedRecord(
     counts,
-    ['windowDays', 'since', 'decisions', 'outcomes', 'judge', 'domainsKnown', 'domains', 'queue'],
+    [
+      'windowDays',
+      'since',
+      'decisions',
+      'outcomes',
+      'judge',
+      'domainsKnown',
+      'domains',
+      'queue',
+      ...(isRecord(counts) && Object.hasOwn(counts, 'steps') ? ['steps'] : []),
+    ],
     'analysed counts',
   );
   if (counts.windowDays !== ANALYSE_WINDOW_DAYS) throw new TypeError('analysed counts cover 30 days');
@@ -1987,9 +2748,37 @@ function assertRuleAnalyseResult(value: Readonly<Record<string, unknown>>): void
   for (const field of ['open', 'done', 'dismissed']) assertNonNegativeInteger(counts.queue[field], field);
   assertNullableNumber(counts.queue.lowestDone, 'the lowest kept score');
   assertNullableNumber(counts.queue.highestDismissed, 'the highest dismissed score');
+  if (counts.steps !== undefined) {
+    if (!Array.isArray(counts.steps)) throw new TypeError("analysed steps' counts are a list");
+    for (const entry of counts.steps) {
+      assertClosedRecord(entry, ['step', 'kind', 'runs', 'outcomes', 'lowest', 'highest'], "an analysed step's counts");
+      assertAnalysedStepId(entry.step);
+      if (!(ANALYSE_STEP_KINDS as readonly unknown[]).includes(entry.kind))
+        throw new TypeError('an analysed step is a judge, a route or a condition');
+      assertNonNegativeInteger(entry.runs, "a step's runs");
+      const outcomes = STEP_OUTCOMES[entry.kind as (typeof ANALYSE_STEP_KINDS)[number]];
+      assertClosedRecord(entry.outcomes, outcomes, "an analysed step's outcomes");
+      for (const outcome of outcomes) assertNonNegativeInteger(entry.outcomes[outcome], outcome);
+      assertNullableNumber(entry.lowest, "a step's lowest number");
+      assertNullableNumber(entry.highest, "a step's highest number");
+    }
+  }
   if (!Array.isArray(value.suggestions)) throw new TypeError('suggestions are a list');
   for (const suggestion of value.suggestions) {
-    assertClosedRecord(suggestion, ['part', 'before', 'after', 'why', 'evidence'], 'a suggestion');
+    // A suggestion about a part inside the flow names its step; one about the top has none, as before.
+    assertClosedRecord(
+      suggestion,
+      [
+        'part',
+        ...(isRecord(suggestion) && Object.hasOwn(suggestion, 'step') ? ['step'] : []),
+        'before',
+        'after',
+        'why',
+        'evidence',
+      ],
+      'a suggestion',
+    );
+    if (suggestion.step !== undefined) assertAnalysedStepId(suggestion.step);
     if (!(RULE_ANALYSE_PARTS as readonly unknown[]).includes(suggestion.part))
       throw new TypeError('a suggestion names a part of the workflow');
     for (const field of ['before', 'after'])
@@ -2000,11 +2789,31 @@ function assertRuleAnalyseResult(value: Readonly<Record<string, unknown>>): void
       throw new TypeError('a suggestion says what it rests on');
   }
   const model = value.model;
-  assertClosedRecord(model, ['provider', 'name', 'model', 'ran', 'reason', 'noKey', 'sent', 'parts'], 'the model part');
-  if (model.provider !== null && !(ANALYSE_PROVIDERS as readonly unknown[]).includes(model.provider))
+  assertClosedRecord(
+    model,
+    [
+      'provider',
+      'name',
+      'model',
+      'ran',
+      'reason',
+      'noKey',
+      'sent',
+      ...(isRecord(model) && Object.hasOwn(model, 'partsLeftOut') ? ['partsLeftOut'] : []),
+      'parts',
+    ],
+    'the model part',
+  );
+  if (model.partsLeftOut !== undefined) assertPositiveInteger(model.partsLeftOut, 'the parts left out');
+  if (model.provider !== null && !(ANALYSE_CHOICES as readonly unknown[]).includes(model.provider))
     throw new TypeError("the model's provider is one of Analyse's");
   if (typeof model.ran !== 'boolean') throw new TypeError('the model part says whether it ran');
-  if (model.reason !== null && model.reason !== 'NO_KEY' && model.reason !== 'NO_MODEL_PARTS')
+  if (
+    model.reason !== null &&
+    model.reason !== 'NO_KEY' &&
+    model.reason !== 'NO_MODEL_PARTS' &&
+    model.reason !== 'AI_ACCOUNT_NOT_ENABLED'
+  )
     throw new TypeError('the model part says why it did not run in closed words');
   if (
     !Array.isArray(model.noKey) ||
@@ -2017,6 +2826,12 @@ function assertRuleAnalyseResult(value: Readonly<Record<string, unknown>>): void
     assertClosedRecord(part, ['part', 'at', 'outcome'], "a model's part");
     assertText(part.outcome, "a model part's outcome");
   }
+}
+
+/** A flow step's id, as Analyse names one: `^[a-z][a-z0-9-]{0,31}$`. */
+function assertAnalysedStepId(value: unknown): void {
+  if (typeof value !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/u.test(value))
+    throw new TypeError("an analysed step is named by its step's id");
 }
 
 function assertText(value: unknown, name: string): asserts value is string {
@@ -2131,6 +2946,651 @@ function assertWorkflowEventSchemaEntry(value: unknown, name: string): void {
     throw new TypeError(`${name} is Appendix W.3's, exactly`);
 }
 
+/**
+ * People match's result (discover people design §6): groups, each 2 to 5 distinct row ids with a closed reason and a
+ * confidence from 0.6 to 1, at most 50, most sure first, on an Analyse choice; or no account; or a closed failure.
+ */
+function assertPeopleMatchResult(value: unknown): void {
+  if (!isRecord(value)) throw new TypeError('a people match result must be a closed object');
+  if (value.kind === 'no-account') {
+    assertClosedRecord(value, ['kind'], 'a people match result with no account');
+    return;
+  }
+  if (value.kind === 'failed') {
+    assertClosedRecord(value, ['kind', 'code'], 'a failed people match');
+    if (!(PEOPLE_MATCH_FAILURES as readonly unknown[]).includes(value.code))
+      throw new TypeError('a failed people match says why in a closed word');
+    return;
+  }
+  assertClosedRecord(value, ['kind', 'provider', 'groups'], 'a people match result');
+  if (value.kind !== 'groups') throw new TypeError('a people match result is groups, no account, or failed');
+  if (!isAnalyseChoice(value.provider)) throw new TypeError('a people match ran on one of Analyse’s choices');
+  if (!Array.isArray(value.groups) || value.groups.length > PEOPLE_MATCH_LIMITS.maxGroups)
+    throw new TypeError(`a people match answers at most ${PEOPLE_MATCH_LIMITS.maxGroups} groups`);
+  let before = Number.POSITIVE_INFINITY;
+  for (const group of value.groups) {
+    assertClosedRecord(group, ['rows', 'reason', 'confidence'], 'a people match group');
+    if (
+      !Array.isArray(group.rows) ||
+      group.rows.length < PEOPLE_MATCH_LIMITS.minGroupRows ||
+      group.rows.length > PEOPLE_MATCH_LIMITS.maxGroupRows ||
+      group.rows.some((id) => typeof id !== 'string' || !PEOPLE_MATCH_ROW_ID.test(id)) ||
+      new Set(group.rows).size !== group.rows.length
+    )
+      throw new TypeError('a people match group is 2 to 5 distinct row ids');
+    if (!(PEOPLE_MATCH_REASONS as readonly unknown[]).includes(group.reason))
+      throw new TypeError('a people match group gives a closed reason');
+    if (
+      typeof group.confidence !== 'number' ||
+      !Number.isFinite(group.confidence) ||
+      group.confidence < PEOPLE_MATCH_LIMITS.minConfidence ||
+      group.confidence > 1 ||
+      group.confidence > before
+    )
+      throw new TypeError('a people match group is 0.6 to 1 sure, most sure first');
+    before = group.confidence;
+  }
+}
+
+/** One of a finding's three texts, as it leaves the event service: the envelope, under its own field, and nothing outside. */
+function assertDiscoverText(value: unknown, field: string, name: string): void {
+  if (
+    typeof value !== 'string' ||
+    !new RegExp(
+      `^<untrusted-content boundary="[A-Za-z0-9_-]{1,64}" field="${field}">\\n[\\s\\S]*\\n</untrusted-content boundary="[A-Za-z0-9_-]{1,64}">$`,
+      'u',
+    ).test(value)
+  )
+    throw new TypeError(`${name} is enveloped`);
+}
+
+/**
+ * Discover workflows' result (discover workflows design §5; kept findings design 2026-11-23 §5): at most three findings,
+ * each its fingerprint, its three texts enveloped, 3 to 50 distinct item or fact ids (none in two findings), up to 10
+ * distinct author ids, 1 to 6 of the closed steps, whether it is timed, the workflow it covers or null, and where it is
+ * kept — a kept finding's id and whether it was found again, or null — most items first, on an Analyse choice, with
+ * `notKept` null or `NO_KEY`; or no account; or a closed failure.
+ */
+function assertWorkflowDiscoverResult(value: unknown): void {
+  if (!isRecord(value)) throw new TypeError('a discover result must be a closed object');
+  if (value.kind === 'no-account') {
+    assertClosedRecord(value, ['kind'], 'a discover result with no account');
+    return;
+  }
+  if (value.kind === 'failed') {
+    assertClosedRecord(value, ['kind', 'code'], 'a failed discover');
+    if (!(WORKFLOW_DISCOVER_FAILURES as readonly unknown[]).includes(value.code))
+      throw new TypeError('a failed discover says why in a closed word');
+    return;
+  }
+  assertClosedRecord(value, ['kind', 'provider', 'findings', 'notKept'], 'a discover result');
+  if (value.kind !== 'findings') throw new TypeError('a discover result is findings, no account, or failed');
+  if (!isAnalyseChoice(value.provider)) throw new TypeError('a discover ran on one of Analyse’s choices');
+  if (value.notKept !== null && value.notKept !== 'NO_KEY')
+    throw new TypeError('a discover says nothing was kept only with NO_KEY');
+  if (!Array.isArray(value.findings) || value.findings.length > WORKFLOW_DISCOVER_FINDINGS_MAX)
+    throw new TypeError(`a discover answers at most ${WORKFLOW_DISCOVER_FINDINGS_MAX} findings`);
+  const evidence = new Set<string>();
+  let before = Number.POSITIVE_INFINITY;
+  for (const finding of value.findings) {
+    assertClosedRecord(
+      finding,
+      ['fingerprint', 'title', 'you', 'words', 'items', 'from', 'steps', 'timed', 'covers', 'kept'],
+      'a finding',
+    );
+    if (typeof finding.fingerprint !== 'string' || !WORKFLOW_DISCOVER_KEY.test(finding.fingerprint))
+      throw new TypeError("a finding's fingerprint is SHA-256 hex");
+    assertDiscoverText(finding.title, WORKFLOW_DISCOVER_TEXT_FIELDS.title, "a finding's title");
+    assertDiscoverText(finding.you, WORKFLOW_DISCOVER_TEXT_FIELDS.you, 'what a finding says you did');
+    assertDiscoverText(finding.words, WORKFLOW_DISCOVER_TEXT_FIELDS.words, "a finding's words");
+    if (
+      !Array.isArray(finding.items) ||
+      finding.items.length < WORKFLOW_DISCOVER_LIMITS.minFindingItems ||
+      finding.items.length > WORKFLOW_DISCOVER_LIMITS.maxFindingItems ||
+      finding.items.some(
+        (id) => typeof id !== 'string' || !(WORKFLOW_DISCOVER_ITEM_ID.test(id) || WORKFLOW_DISCOVER_FACT_ID.test(id)),
+      ) ||
+      new Set(finding.items).size !== finding.items.length
+    )
+      throw new TypeError('a finding is 3 to 50 distinct item or fact ids');
+    for (const id of finding.items as string[]) {
+      if (evidence.has(id)) throw new TypeError('an item or fact is in one finding only');
+      evidence.add(id);
+    }
+    if (finding.items.length > before) throw new TypeError('findings come most items first');
+    before = finding.items.length;
+    if (
+      !Array.isArray(finding.from) ||
+      finding.from.length > WORKFLOW_DISCOVER_LIMITS.maxFindingFrom ||
+      finding.from.some((id) => typeof id !== 'string' || !WORKFLOW_DISCOVER_AUTHOR_ID.test(id)) ||
+      new Set(finding.from).size !== finding.from.length
+    )
+      throw new TypeError('a finding comes from at most 10 distinct author ids');
+    if (
+      !Array.isArray(finding.steps) ||
+      finding.steps.length < WORKFLOW_DISCOVER_LIMITS.minSteps ||
+      finding.steps.length > WORKFLOW_DISCOVER_LIMITS.maxSteps ||
+      finding.steps.some((step) => !(WORKFLOW_DISCOVER_STEPS as readonly unknown[]).includes(step))
+    )
+      throw new TypeError("a finding's steps are 1 to 6 of the closed eight");
+    if (typeof finding.timed !== 'boolean') throw new TypeError('a finding says whether it is timed');
+    if (finding.covers !== null) assertText(finding.covers, 'the workflow a finding covers');
+    if (finding.kept !== null) {
+      assertClosedRecord(finding.kept, ['id', 'again'], 'where a finding is kept');
+      if (typeof finding.kept.id !== 'string' || !KEPT_FINDING_ID.test(finding.kept.id))
+        throw new TypeError('a kept finding is named by its fnd_ id');
+      if (typeof finding.kept.again !== 'boolean')
+        throw new TypeError('a kept finding says whether it was found again');
+    }
+  }
+}
+
+/** A write-up's count (discover hand-over design §4): made by the event service, `n` of `of` messages or sessions. */
+function assertWriteupCount(value: unknown): void {
+  if (value === null) return;
+  assertClosedRecord(value, ['n', 'of', 'kind'], "a write-up line's count");
+  assertNonNegativeInteger(value.n, "a count's n");
+  assertNonNegativeInteger(value.of, "a count's of");
+  if ((value.n as number) > (value.of as number)) throw new TypeError('a count is at most what was sent');
+  if (value.kind !== 'messages' && value.kind !== 'sessions')
+    throw new TypeError('a count is of messages or of sessions, never both');
+}
+
+/**
+ * The write-up's result (discover hand-over design §4): seven parts, each its lines within the part's bounds — every
+ * text enveloped as a `writeup-line`, every count null or the event service's, a `needs` line one of the six needs —
+ * and at most 50 examples, each a distinct `i…` id, whether the person acted, and a `did` enveloped or null, at most
+ * twelve of them; `newest` null or how many messages were asked the second time; on an Analyse choice. Or no account,
+ * or a closed failure.
+ */
+function assertWorkflowWriteupResult(value: unknown): void {
+  if (!isRecord(value)) throw new TypeError('a write-up result must be a closed object');
+  if (value.kind === 'no-account') {
+    assertClosedRecord(value, ['kind'], 'a write-up result with no account');
+    return;
+  }
+  if (value.kind === 'failed') {
+    assertClosedRecord(value, ['kind', 'code'], 'a failed write-up');
+    if (!(WORKFLOW_DISCOVER_FAILURES as readonly unknown[]).includes(value.code))
+      throw new TypeError('a failed write-up says why in a closed word');
+    return;
+  }
+  assertClosedRecord(value, ['kind', 'provider', 'writeup'], 'a write-up result');
+  if (value.kind !== 'writeup') throw new TypeError('a write-up result is a write-up, no account, or failed');
+  if (!isAnalyseChoice(value.provider)) throw new TypeError('a write-up ran on one of Analyse’s choices');
+  assertWriteup(value.writeup);
+}
+
+/** A write-up's seven parts, examples and `newest`, every text enveloped and every count the event service's own. */
+function assertWriteup(writeup: unknown): void {
+  assertClosedRecord(writeup, ['parts', 'examples', 'newest'], 'a write-up');
+  assertClosedRecord(writeup.parts, [...WRITEUP_PARTS], "a write-up's parts");
+  const parts = writeup.parts as Record<string, unknown>;
+  for (const part of WRITEUP_PARTS) {
+    const lines = parts[part];
+    const { fewest, most } = WRITEUP_PART_LINES[part];
+    if (!Array.isArray(lines) || lines.length < fewest || lines.length > most)
+      throw new TypeError(`a write-up's ${part} is ${fewest} to ${most} lines`);
+    for (const line of lines) {
+      assertClosedRecord(line, part === 'needs' ? ['text', 'count', 'need'] : ['text', 'count'], 'a write-up line');
+      assertDiscoverText(line.text, WRITEUP_TEXT_FIELDS.line, "a write-up line's text");
+      assertWriteupCount(line.count);
+      if (part === 'needs' && !(WRITEUP_NEED_KINDS as readonly unknown[]).includes(line.need))
+        throw new TypeError('a needs line says what it would need in one of six words');
+    }
+  }
+  if (!Array.isArray(writeup.examples) || writeup.examples.length > WRITEUP_ITEMS_MOST)
+    throw new TypeError(`a write-up has at most ${WRITEUP_ITEMS_MOST} examples`);
+  const seen = new Set<string>();
+  let dids = 0;
+  for (const example of writeup.examples) {
+    assertClosedRecord(example, ['id', 'acted', 'did'], 'a write-up example');
+    if (typeof example.id !== 'string' || !WORKFLOW_DISCOVER_ITEM_ID.test(example.id) || seen.has(example.id))
+      throw new TypeError("an example is one of the request's items, once");
+    seen.add(example.id);
+    if (typeof example.acted !== 'boolean') throw new TypeError('an example says whether the person acted');
+    if (example.did !== null) {
+      assertDiscoverText(example.did, WRITEUP_TEXT_FIELDS.did, 'what the person did differently');
+      dids += 1;
+    }
+  }
+  if (dids > WRITEUP_DIDS_MOST) throw new TypeError(`at most ${WRITEUP_DIDS_MOST} examples say what was different`);
+  if (writeup.newest !== null) {
+    assertNonNegativeInteger(writeup.newest, 'how many messages the write-up used');
+    if ((writeup.newest as number) > WRITEUP_ITEMS_MOST)
+      throw new TypeError(`a write-up uses at most ${WRITEUP_ITEMS_MOST} messages`);
+  }
+}
+
+const KEPT_ROW_FIELDS = [
+  'id',
+  'title',
+  'source',
+  'place',
+  'count',
+  'last',
+  'firstFoundAt',
+  'foundAt',
+  'mark',
+  'made',
+] as const;
+
+/** A kept finding's id: `fnd_` and 16 hex. */
+function assertKeptFindingId(value: unknown, name: string): void {
+  if (typeof value !== 'string' || !KEPT_FINDING_ID.test(value)) throw new TypeError(`${name} is a fnd_ id`);
+}
+
+/**
+ * One kept finding's row (kept findings design §11): its id, its title and place enveloped, its source, how many
+ * distinct messages and acts (at most 2,000), the newest one's time, when first and last found, its mark and the
+ * workflow made from it.
+ */
+function assertKeptFindingRow(value: unknown, extra: readonly string[] = []): asserts value is Record<string, unknown> {
+  assertClosedRecord(value, [...KEPT_ROW_FIELDS, ...extra], 'a kept finding');
+  assertKeptFindingId(value.id, "a kept finding's id");
+  assertDiscoverText(value.title, WORKFLOW_DISCOVER_TEXT_FIELDS.title, "a kept finding's title");
+  if (!['slack', 'mail', 'sessions'].includes(value.source as string))
+    throw new TypeError('a kept finding came from Slack, mail or sessions');
+  assertDiscoverText(value.place, KEPT_TEXT_FIELDS.place, "a kept finding's place");
+  assertNonNegativeInteger(value.count, 'how many messages a kept finding was seen in');
+  if ((value.count as number) > KEPT_LIMITS.itemKeys)
+    throw new TypeError(`a kept finding counts at most ${KEPT_LIMITS.itemKeys}`);
+  assertNullable(value.last, assertIsoTime, "a kept finding's newest message");
+  assertIsoTime(value.firstFoundAt, 'when a finding was first found');
+  assertIsoTime(value.foundAt, 'when a finding was last found');
+  if (value.mark !== null && value.mark !== 'new' && value.mark !== 'again')
+    throw new TypeError("a kept finding's mark is new, again or none");
+  assertNullable(value.made, assertText, 'the workflow made from a finding');
+}
+
+/** One example of a kept finding (design §8): its channel, account and ref, and every text enveloped. */
+function assertKeptExample(value: unknown): void {
+  assertClosedRecord(value, ['channel', 'account', 'ref', 'place', 'author', 'at', 'answered', 'did'], 'an example');
+  if (value.channel !== 'slack' && value.channel !== 'mail') throw new TypeError('an example is from Slack or mail');
+  assertText(value.account, "an example's account");
+  assertClosedRecord(value.ref, ['sourceId', 'userId', 'files'], "an example's ref");
+  const ref = value.ref;
+  if (typeof ref.sourceId !== 'string' || ref.sourceId.length === 0 || [...ref.sourceId].length > 200)
+    throw new TypeError("an example's message id is 1 to 200 characters");
+  assertNullable(ref.userId, assertText, "an example's author id");
+  if (!Array.isArray(ref.files) || ref.files.length > 10) throw new TypeError('an example names at most 10 files');
+  for (const file of ref.files) assertDiscoverText(file, KEPT_TEXT_FIELDS.file, "an example's file");
+  assertDiscoverText(value.place, KEPT_TEXT_FIELDS.place, "an example's place");
+  if (value.author !== null) assertDiscoverText(value.author, KEPT_TEXT_FIELDS.author, "an example's author");
+  assertIsoTime(value.at, "an example's time");
+  if (value.answered !== null)
+    assertDiscoverText(value.answered, KEPT_TEXT_FIELDS.answered, 'what an example answered');
+  assertDiscoverText(value.did, KEPT_TEXT_FIELDS.did, 'what the person did');
+}
+
+/** `workflow findings list` (design §11): every kept finding not removed, by its row. */
+function assertKeptFindingsList(value: unknown): void {
+  assertClosedRecord(value, ['kind', 'findings'], 'a findings list');
+  if (value.kind !== 'findings') throw new TypeError('a findings list is findings');
+  if (!Array.isArray(value.findings)) throw new TypeError('a findings list is a list of kept findings');
+  const seen = new Set<unknown>();
+  for (const row of value.findings) {
+    assertKeptFindingRow(row);
+    if (seen.has(row.id)) throw new TypeError('a kept finding is listed once');
+    seen.add(row.id);
+  }
+}
+
+/** `workflow finding show` (design §8): the finding with its texts, steps, authors, provider, write-up and examples. */
+function assertKeptFindingShow(value: unknown): void {
+  if (isRecord(value) && value.kind === 'missing') {
+    assertClosedRecord(value, ['kind'], 'a missing finding');
+    return;
+  }
+  assertClosedRecord(value, ['kind', 'finding'], 'a finding shown');
+  if (value.kind !== 'finding') throw new TypeError('a finding shown is a finding, or missing');
+  const finding = value.finding;
+  assertKeptFindingRow(finding, ['you', 'words', 'steps', 'from', 'provider', 'writeup', 'examples']);
+  assertDiscoverText(finding.you, WORKFLOW_DISCOVER_TEXT_FIELDS.you, 'what a kept finding says you did');
+  assertDiscoverText(finding.words, WORKFLOW_DISCOVER_TEXT_FIELDS.words, "a kept finding's words");
+  if (
+    !Array.isArray(finding.steps) ||
+    finding.steps.length < WORKFLOW_DISCOVER_LIMITS.minSteps ||
+    finding.steps.length > WORKFLOW_DISCOVER_LIMITS.maxSteps ||
+    finding.steps.some((step) => !(WORKFLOW_DISCOVER_STEPS as readonly unknown[]).includes(step))
+  )
+    throw new TypeError("a kept finding's steps are 1 to 6 of the closed eight");
+  if (!Array.isArray(finding.from) || finding.from.length > WORKFLOW_DISCOVER_LIMITS.maxFindingFrom)
+    throw new TypeError('a kept finding comes from at most 10 people');
+  for (const author of finding.from) {
+    assertClosedRecord(author, ['name', 'bot'], 'who a kept finding came from');
+    assertDiscoverText(author.name, KEPT_TEXT_FIELDS.from, 'a name a kept finding came from');
+    if (typeof author.bot !== 'boolean') throw new TypeError('who a finding came from says whether a bot');
+  }
+  if (finding.provider !== null && !isAnalyseChoice(finding.provider))
+    throw new TypeError('a kept finding was found on one of Analyse’s choices');
+  if (finding.writeup !== null) assertWriteup(finding.writeup);
+  if (!Array.isArray(finding.examples) || finding.examples.length > KEPT_LIMITS.itemsPerFinding)
+    throw new TypeError(`a kept finding has at most ${KEPT_LIMITS.itemsPerFinding} examples`);
+  for (const example of finding.examples) assertKeptExample(example);
+}
+
+/** Remove, restore and made (design §6, §9): done, with whether anything changed, or missing. */
+function assertKeptFindingChange(value: unknown): void {
+  if (isRecord(value) && value.kind === 'missing') {
+    assertClosedRecord(value, ['kind'], 'a missing finding');
+    return;
+  }
+  assertClosedRecord(value, ['kind', 'id', 'changed'], 'a finding changed');
+  if (value.kind !== 'done') throw new TypeError('a finding changed is done, or missing');
+  assertKeptFindingId(value.id, "a changed finding's id");
+  if (typeof value.changed !== 'boolean') throw new TypeError('a finding changed says whether anything did');
+}
+
+/** `workflow find` (design §7): meaning or words, why words only, and each group's ids closest first, near or null. */
+function assertWorkflowFind(value: unknown): void {
+  assertClosedRecord(value, ['kind', 'mode', 'note', 'workflows', 'findings'], 'a find');
+  if (value.kind !== 'found') throw new TypeError('a find is found');
+  if (value.mode !== 'meaning' && value.mode !== 'words') throw new TypeError('a find is by meaning or words');
+  if (value.note !== null && !['no-model', 'not-local', 'not-running'].includes(value.note as string))
+    throw new TypeError('a find says why it matched words only in a closed word');
+  if (value.mode === 'meaning' && value.note !== null) throw new TypeError('a find by meaning has no note');
+  for (const group of ['workflows', 'findings'] as const) {
+    const hits = value[group];
+    if (!Array.isArray(hits)) throw new TypeError(`a find's ${group} are a list`);
+    let before = Number.POSITIVE_INFINITY;
+    for (const hit of hits) {
+      assertClosedRecord(hit, ['id', 'near'], 'a find hit');
+      if (group === 'findings') assertKeptFindingId(hit.id, 'a found finding');
+      else assertText(hit.id, 'a found workflow');
+      if (value.mode === 'words') {
+        if (hit.near !== null) throw new TypeError('a find by words says no nearness');
+      } else {
+        if (typeof hit.near !== 'number' || !Number.isFinite(hit.near) || hit.near < -1 || hit.near > 1)
+          throw new TypeError('a find by meaning says how near, as a cosine');
+        if (hit.near > before) throw new TypeError('a find by meaning lists the nearest first');
+        before = hit.near;
+      }
+    }
+  }
+}
+
+const NATIVE_SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const NATIVE_RUN_ID = /^wfr_[0-9a-hjkmnp-tv-z]{26}$/u;
+const NATIVE_STEP_ID = /^[a-z][a-z0-9-]{0,31}$/u;
+/** A closed reason a session or turn ended or was refused with (§7.10): an upper-case word. */
+const NATIVE_REASON = /^[A-Z][A-Z0-9_]{1,63}$/u;
+const NATIVE_TOOL = /^[A-Za-z0-9_.:-]{1,128}$/u;
+const NATIVE_WORKTREE_KINDS: readonly string[] = Object.freeze(['detached', 'branch']);
+const NATIVE_MODES: readonly string[] = Object.freeze(['plan', 'manual', 'acceptEdits']);
+const NATIVE_STATES: readonly string[] = Object.freeze(['recording', 'ready', 'handed-over', 'ended', 'refused']);
+const NATIVE_TURN_STATES: readonly string[] = Object.freeze(['waiting', 'running', 'ended']);
+const NATIVE_TURN_OUTCOMES: readonly string[] = Object.freeze(['completed', 'failed', 'stopped']);
+const NATIVE_REPORTED: readonly string[] = Object.freeze(['done', 'needs-the-person', 'not-mine', 'blocked']);
+const NATIVE_CHANGES: readonly string[] = Object.freeze(['made', 'changed', 'removed']);
+const NATIVE_CHANGED_KINDS: readonly string[] = Object.freeze(['guarded', 'runs', 'ci', 'other']);
+
+/** Checks a value a started session's answer may leave null. */
+function unlessNull(value: unknown, check: (present: unknown) => void): void {
+  if (value !== null) check(value);
+}
+
+function assertNativeWord(value: unknown, words: readonly string[], name: string): void {
+  if (typeof value !== 'string' || !words.includes(value)) throw new TypeError(`${name} is a closed word`);
+}
+
+function assertNativeReason(value: unknown, name: string): void {
+  if (typeof value !== 'string' || !NATIVE_REASON.test(value)) throw new TypeError(`${name} is a closed reason`);
+}
+
+/**
+ * A started session's record as the person's commands show it (§10): ids, closed words, counts; never the sender. What
+ * its last turn that ran reported and was refused, and whether a summary of it is held (§9.3), came later: the event
+ * service always says them, and a record without them is still one.
+ */
+function assertNativeSessionShown(value: unknown): void {
+  const later = ['lastReported', 'lastRefused', 'summaryHeld', 'heldRuns'].filter(
+    (key) => isRecord(value) && Object.hasOwn(value, key),
+  );
+  assertClosedRecord(
+    value,
+    [
+      'id',
+      'workflow',
+      'version',
+      'run',
+      'workspace',
+      'project',
+      'worktree',
+      'worktreeKind',
+      'mode',
+      'state',
+      'reason',
+      'senderVerified',
+      'turns',
+      'running',
+      'lastOutcome',
+      'handedOver',
+      // How many turns wait and when the running one began (§9.4): this release says both; one from before, neither.
+      ...(isRecord(value) && (Object.hasOwn(value, 'waiting') || Object.hasOwn(value, 'turnStartedAt'))
+        ? ['waiting', 'turnStartedAt']
+        : []),
+      ...later,
+    ],
+    'a started session',
+  );
+  if (Object.hasOwn(value, 'waiting')) {
+    assertNonNegativeInteger(value.waiting, "a started session's waiting turns");
+    unlessNull(value.turnStartedAt, (at) => assertIsoTime(at, "a started session's running turn's start"));
+  }
+  if (typeof value.id !== 'string' || !NATIVE_SESSION_UUID.test(value.id))
+    throw new TypeError('a started session is named by its UUID');
+  assertText(value.workflow, "a started session's workflow");
+  assertPositiveInteger(value.version, "a started session's workflow version");
+  // A session a rule's session target started outside a flow (native sessions design 2026-11-21 §5.1) has no run.
+  if (value.run !== null && (typeof value.run !== 'string' || !NATIVE_RUN_ID.test(value.run)))
+    throw new TypeError('a started session names its run by its wfr_ id, or null when no run started it');
+  if (typeof value.workspace !== 'string' || value.workspace.length === 0 || value.workspace.length > 64)
+    throw new TypeError("a started session's workspace is a word");
+  assertText(value.project, "a started session's project");
+  if (typeof value.worktree !== 'string' || !value.worktree.startsWith('/'))
+    throw new TypeError("a started session's worktree is absolute");
+  assertNativeWord(value.worktreeKind, NATIVE_WORKTREE_KINDS, "a started session's worktree kind");
+  assertNativeWord(value.mode, NATIVE_MODES, "a started session's mode");
+  assertNativeWord(value.state, NATIVE_STATES, "a started session's state");
+  unlessNull(value.reason, (reason) => assertNativeReason(reason, "a started session's reason"));
+  for (const flag of ['senderVerified', 'running', 'handedOver'] as const)
+    if (typeof value[flag] !== 'boolean') throw new TypeError(`a started session's ${flag} is true or false`);
+  assertNonNegativeInteger(value.turns, "a started session's turns");
+  if (Object.hasOwn(value, 'lastReported'))
+    unlessNull(value.lastReported, (reported) =>
+      assertNativeWord(reported, NATIVE_REPORTED, "a started session's last reported word"),
+    );
+  if (Object.hasOwn(value, 'lastRefused'))
+    assertNonNegativeInteger(value.lastRefused, "how many uses a started session's last turn was refused");
+  if (Object.hasOwn(value, 'summaryHeld') && typeof value.summaryHeld !== 'boolean')
+    throw new TypeError("a started session's summaryHeld is true or false");
+  // The runs whose summary of it waits for the person (§5.3): wfr_ ids, each once, a few at most.
+  if (Object.hasOwn(value, 'heldRuns')) {
+    const runs = value.heldRuns;
+    if (
+      !Array.isArray(runs) ||
+      runs.length > NATIVE_HELD_MAX ||
+      new Set(runs).size !== runs.length ||
+      runs.some((run) => typeof run !== 'string' || !NATIVE_RUN_ID.test(run))
+    )
+      throw new TypeError(`a started session names at most ${NATIVE_HELD_MAX} runs that hold a summary, each once`);
+  }
+  unlessNull(value.lastOutcome, (outcome) => {
+    if (!NATIVE_TURN_OUTCOMES.includes(outcome as string))
+      assertNativeReason(outcome, "a started session's last outcome");
+  });
+}
+
+/** A turn as `session show` shows a started session's: content-free, its times ISO. */
+function assertNativeTurnShown(value: unknown): void {
+  assertClosedRecord(
+    value,
+    [
+      'id',
+      'run',
+      'step',
+      'state',
+      'outcome',
+      'reason',
+      'reported',
+      'changedCount',
+      'refusedCount',
+      'startedAt',
+      'endedAt',
+    ],
+    "a started session's turn",
+  );
+  assertText(value.id, "a turn's delivery id");
+  // A turn of a session a rule's session target started outside a flow has neither, and says null for both.
+  if (value.run === null || value.step === null) {
+    if (value.run !== null || value.step !== null) throw new TypeError('a turn has a run and a step, or neither');
+  } else {
+    if (typeof value.run !== 'string' || !NATIVE_RUN_ID.test(value.run))
+      throw new TypeError('a turn names its run by its wfr_ id');
+    if (typeof value.step !== 'string' || !NATIVE_STEP_ID.test(value.step))
+      throw new TypeError('a turn names its step by its id');
+  }
+  assertNativeWord(value.state, NATIVE_TURN_STATES, "a turn's state");
+  unlessNull(value.outcome, (outcome) => assertNativeWord(outcome, NATIVE_TURN_OUTCOMES, "a turn's outcome"));
+  unlessNull(value.reason, (reason) => assertNativeReason(reason, "a turn's reason"));
+  unlessNull(value.reported, (reported) => assertNativeWord(reported, NATIVE_REPORTED, "a turn's reported word"));
+  assertNonNegativeInteger(value.changedCount, 'how many files a turn changed');
+  assertNonNegativeInteger(value.refusedCount, 'how many uses a turn was refused');
+  for (const field of ['startedAt', 'endedAt'] as const)
+    unlessNull(value[field], (at) => assertIsoTime(at, `a turn's ${field}`));
+}
+
+/**
+ * What `native-session` answers (§10), by its action: a list, one session's record, a stop, a hand-over, a held
+ * summary's answer, or the switch and the limits. Every path a session chose is enveloped; nothing names the sender.
+ */
+function assertNativeSessionResult(value: unknown): void {
+  if (!isRecord(value)) throw new TypeError('a native-session result must be a closed object');
+  if (Object.hasOwn(value, 'sessions')) {
+    assertClosedRecord(value, ['sessions', 'more'], 'a list of started sessions');
+    if (!Array.isArray(value.sessions) || value.sessions.length > NATIVE_LIST_MAX)
+      throw new TypeError(`a list of started sessions holds at most ${NATIVE_LIST_MAX}`);
+    for (const session of value.sessions) assertNativeSessionShown(session);
+    if (typeof value.more !== 'boolean') throw new TypeError('a list of started sessions says whether there are more');
+    return;
+  }
+  if (Object.hasOwn(value, 'turns')) {
+    // Its summary, its transcript's tail (§10) and its held summaries (§5.3) came later: the event service always says
+    // them.
+    const later = ['summary', 'transcript', 'held'].filter((key) => Object.hasOwn(value, key));
+    assertClosedRecord(value, ['session', 'turns', 'changed', 'refused', ...later], "a started session's record");
+    assertNativeSessionShown(value.session);
+    if (!Array.isArray(value.turns) || value.turns.length > NATIVE_SHOW_TURNS_MAX)
+      throw new TypeError(`a started session shows at most ${NATIVE_SHOW_TURNS_MAX} turns`);
+    for (const turn of value.turns) assertNativeTurnShown(turn);
+    if (!Array.isArray(value.changed) || value.changed.length > NATIVE_SHOW_CHANGED_MAX)
+      throw new TypeError(`a turn shows at most ${NATIVE_SHOW_CHANGED_MAX} changed files`);
+    for (const file of value.changed) {
+      assertClosedRecord(file, ['path', 'change', 'kind'], 'a changed file');
+      unlessNull(file.path, (path) => assertSessionEnvelope(path, "a changed file's path"));
+      assertNativeWord(file.change, NATIVE_CHANGES, "a file's change");
+      assertNativeWord(file.kind, NATIVE_CHANGED_KINDS, "a changed file's kind");
+    }
+    if (!Array.isArray(value.refused) || value.refused.length > NATIVE_SHOW_REFUSED_MAX)
+      throw new TypeError(`a turn shows at most ${NATIVE_SHOW_REFUSED_MAX} refused uses`);
+    for (const use of value.refused) {
+      assertClosedRecord(use, ['tool', 'path'], 'a refused use');
+      if (typeof use.tool !== 'string' || !NATIVE_TOOL.test(use.tool))
+        throw new TypeError("a refused use's tool is a tool's name");
+      unlessNull(use.path, (path) => assertSessionEnvelope(path, "a refused use's path"));
+    }
+    if (Object.hasOwn(value, 'summary'))
+      unlessNull(value.summary, (summary) => assertSessionEnvelope(summary, "a started session's summary"));
+    if (Object.hasOwn(value, 'held')) {
+      // Each summary held for the person, by its run and step, with the text that step would send, enveloped.
+      if (!Array.isArray(value.held) || value.held.length > NATIVE_SHOW_HELD_MAX)
+        throw new TypeError(`a started session shows at most ${NATIVE_SHOW_HELD_MAX} held summaries`);
+      for (const hold of value.held) {
+        assertClosedRecord(hold, ['run', 'step', 'summary'], 'a held summary');
+        if (typeof hold.run !== 'string' || !NATIVE_RUN_ID.test(hold.run))
+          throw new TypeError('a held summary names its run by its wfr_ id');
+        if (typeof hold.step !== 'string' || !NATIVE_STEP_ID.test(hold.step))
+          throw new TypeError('a held summary names its step by its id');
+        unlessNull(hold.summary, (summary) => assertSessionEnvelope(summary, "a held summary's text"));
+      }
+    }
+    if (!Object.hasOwn(value, 'transcript')) return;
+    // Its transcript's tail (§10), as `activity transcript` reads one: lines, or why there are none.
+    const transcript = value.transcript;
+    assertClosedRecord(transcript, ['found', 'reason', 'lines', 'partial', 'lastAt'], "a started session's transcript");
+    if (typeof transcript.found !== 'boolean') throw new TypeError('a transcript says whether it was found');
+    if (
+      transcript.found
+        ? transcript.reason !== null
+        : !['NO_TRANSCRIPT', 'REFUSED'].includes(transcript.reason as string)
+    )
+      throw new TypeError('a transcript not read says why, in a closed word, and one read says nothing');
+    if (!Array.isArray(transcript.lines) || transcript.lines.length > SESSION_LINES_MAX)
+      throw new TypeError(`a transcript's tail holds at most ${SESSION_LINES_MAX} lines`);
+    for (const line of transcript.lines) assertSessionLine(line);
+    if (typeof transcript.partial !== 'boolean')
+      throw new TypeError("a transcript's lines say whether they are partial");
+    unlessNull(transcript.lastAt, (at) => assertIsoTime(at, "a transcript's newest record"));
+    return;
+  }
+  const session = () => {
+    if (typeof value.session !== 'string' || !NATIVE_SESSION_UUID.test(value.session))
+      throw new TypeError('a started session is named by its UUID');
+  };
+  if (Object.hasOwn(value, 'stopped')) {
+    assertClosedRecord(value, ['session', 'stopped'], 'a stop');
+    session();
+    if (typeof value.stopped !== 'boolean') throw new TypeError('a stop says whether a turn was stopped');
+    return;
+  }
+  if (Object.hasOwn(value, 'handedOver') && value.handedOver === false) {
+    // A hand-over checked (§6.1): what it would open, with nothing handed over, so always a program to open it with.
+    assertClosedRecord(value, ['session', 'handedOver', 'worktree', 'program'], 'a hand-over checked');
+    session();
+    if (typeof value.worktree !== 'string' || !value.worktree.startsWith('/'))
+      throw new TypeError("a hand-over's worktree is absolute");
+    if (typeof value.program !== 'string' || !value.program.startsWith('/'))
+      throw new TypeError("a hand-over checked names its program's absolute path");
+    return;
+  }
+  if (Object.hasOwn(value, 'handedOver')) {
+    assertClosedRecord(value, ['session', 'handedOver', 'worktree', 'program', 'waitingForYou'], 'a hand-over');
+    session();
+    if (value.handedOver !== true) throw new TypeError('a hand-over answers only once it is handed over');
+    if (typeof value.worktree !== 'string' || !value.worktree.startsWith('/'))
+      throw new TypeError("a hand-over's worktree is absolute");
+    unlessNull(value.program, (program) => {
+      if (typeof program !== 'string' || !program.startsWith('/'))
+        throw new TypeError("a hand-over's program is an absolute path");
+    });
+    assertNonNegativeInteger(value.waitingForYou, 'how many items a hand-over left for the person');
+    return;
+  }
+  if (Object.hasOwn(value, 'settled')) {
+    assertClosedRecord(value, ['run', 'step', 'settled'], "a held summary's answer");
+    if (typeof value.run !== 'string' || !NATIVE_RUN_ID.test(value.run))
+      throw new TypeError('a held summary names its run by its wfr_ id');
+    if (typeof value.step !== 'string' || !NATIVE_STEP_ID.test(value.step))
+      throw new TypeError('a held summary names its step by its id');
+    if (typeof value.settled !== 'boolean') throw new TypeError("a held summary's answer says whether it settled one");
+    return;
+  }
+  assertNativeSettingsResult(value);
+}
+
+/** The switch and the limits, as `integration set agent-sessions` answers them and `integration show` says them. */
+function assertNativeSettingsResult(value: unknown): void {
+  assertClosedRecord(value, ['startSessions', 'limits'], "started sessions' settings");
+  if (value.startSessions !== 'on' && value.startSessions !== 'off') throw new TypeError('Start sessions is on or off');
+  assertClosedRecord(value.limits, Object.keys(NATIVE_LIMIT_RANGES), "started sessions' limits");
+  for (const [name, [low, high]] of Object.entries(NATIVE_LIMIT_RANGES)) {
+    const limit = value.limits[name];
+    if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < low || limit > high)
+      throw new TypeError(`${name} is a whole number from ${low} to ${high}`);
+  }
+}
+
 function assertB3OrdinaryControlResultV1(operation: B3DesktopControlOperation, value: unknown): void {
   if (B3_ORDINARY_RESULT_ARRAY_OPERATIONS.has(operation)) {
     if (Array.isArray(value) && value.every(isJsonValue)) return;
@@ -2143,6 +3603,26 @@ function assertB3OrdinaryControlResultV1(operation: B3DesktopControlOperation, v
     assertB3PreparedActivation(value, operation);
     return;
   }
+  // Removing Linear's key also counts the connections that keep one of their own (keys review, finding 7).
+  if (operation === 'provider-key-remove' && isRecord(value) && 'connectionsWithKey' in value) {
+    const { connectionsWithKey, ...receipt } = value;
+    if (receipt.provider !== 'linear') throw new TypeError('only removing Linear’s key counts the connections');
+    assertNonNegativeInteger(connectionsWithKey, 'a count of Linear connections that keep a key');
+    assertB3OrdinaryControlResultV1(operation, receipt);
+    return;
+  }
+  // Whose key a Linear connection holds is optional, and only ever the person's (design 2026-11-10-account-names §3).
+  if (
+    LINEAR_VIEWER_RESULTS.has(operation) &&
+    isRecord(value) &&
+    (Object.hasOwn(value, 'viewer') || Object.hasOwn(value, 'me'))
+  ) {
+    const { viewer, me, ...rest } = value;
+    if (viewer !== undefined) assertLinearViewer({ viewer });
+    if (me !== undefined) assertLinearAuth({ auth: rest.auth, authState: rest.authState, me });
+    assertB3OrdinaryControlResultV1(operation, rest);
+    return;
+  }
   if ((operation === 'rule-create' || operation === 'rule-update') && isRecord(value) && 'tightening' in value) {
     const { tightening, ...version } = value;
     assertTighteningPreview(tightening);
@@ -2150,13 +3630,76 @@ function assertB3OrdinaryControlResultV1(operation: B3DesktopControlOperation, v
     return;
   }
   // A project shown or listed carries the sessions working in it, which add and update do not: its own closed check.
-  if (operation === 'project-show' || operation === 'project-add' || operation === 'project-update') {
+  if (
+    operation === 'project-show' ||
+    operation === 'project-add' ||
+    operation === 'project-update' ||
+    operation === 'project-move'
+  ) {
     assertProject(value);
     return;
   }
   if (operation === 'integration-show' && isRecord(value)) {
     if (value.integration === 'agent-sessions') assertAgentSessionsIntegration(value);
     else assertIntegrationShow(value);
+    return;
+  }
+  // People match's answer is one of three closed shapes, by its kind.
+  if (operation === 'people-match') {
+    assertPeopleMatchResult(value);
+    return;
+  }
+  // Discover workflows' answer is one of three closed shapes, by its kind.
+  if (operation === 'workflow-discover') {
+    assertWorkflowDiscoverResult(value);
+    return;
+  }
+  // The write-up's answer is one of three closed shapes, by its kind.
+  if (operation === 'workflow-discover-writeup') {
+    assertWorkflowWriteupResult(value);
+    return;
+  }
+  // Kept findings (kept findings design §6–§9): each wire's closed shapes.
+  if (operation === 'workflow-findings-list') {
+    assertKeptFindingsList(value);
+    return;
+  }
+  if (operation === 'workflow-finding-show') {
+    assertKeptFindingShow(value);
+    return;
+  }
+  if (operation === 'workflow-finding-writeup') {
+    if (isRecord(value) && value.kind === 'missing') assertClosedRecord(value, ['kind'], 'a missing finding');
+    else assertWorkflowWriteupResult(value);
+    return;
+  }
+  if (
+    operation === 'workflow-finding-remove' ||
+    operation === 'workflow-finding-restore' ||
+    operation === 'workflow-finding-made'
+  ) {
+    assertKeptFindingChange(value);
+    return;
+  }
+  if (operation === 'workflow-find') {
+    assertWorkflowFind(value);
+    return;
+  }
+  // A started session's command answers one of six closed shapes, by its action.
+  if (operation === 'native-session') {
+    assertNativeSessionResult(value);
+    return;
+  }
+  // A folder's state is one of a closed few, each with its own fields.
+  if (operation === 'project-folder') {
+    const known = isRecord(value) ? PROJECT_FOLDER_STATE_FIELDS[value.state as string] : undefined;
+    if (known === undefined) throw new TypeError('a project folder result says what the folder is');
+    // `heldBy: 'home'` (review of 03543e7ba, 2): a project at the home folder groups it; only beside a folder's own state.
+    const held =
+      isRecord(value) && Object.hasOwn(value, 'heldBy') && HELD_BY_HOME_STATES.includes(value.state as string);
+    assertClosedRecord(value, held ? [...known, 'heldBy'] : known, 'a project folder result');
+    if (held && value.heldBy !== 'home')
+      throw new TypeError('a project folder is held by the home project, or not said');
     return;
   }
   if ((operation === 'ruleTest' || operation === 'ruleTestRetained') && isRecord(value) && 'path' in value) {
@@ -2291,6 +3834,11 @@ function assertB3OrdinaryControlResultV1(operation: B3DesktopControlOperation, v
     case 'delivery-show':
       assertDeliveryShow(value);
       return;
+    case 'delivery-resend':
+      if (value.kind !== 'delivery-resent') throw new TypeError('a delivery resend result has an unknown result kind');
+      assertText(value.deliveryId, 'a resent delivery id');
+      assertNonNegativeInteger(value.nextAt, 'a resent delivery next try');
+      return;
     case 'messages-list':
       if (!Array.isArray(value.messages)) throw new TypeError('a messages list result needs its messages');
       if (value.messages.length > MESSAGES_LIST_MAX_LIMIT) throw new TypeError('a messages list page is too long');
@@ -2303,6 +3851,13 @@ function assertB3OrdinaryControlResultV1(operation: B3DesktopControlOperation, v
       return;
     case 'judge-setup':
       assertJudgeSetupResult(value);
+      return;
+    case 'laya-setup':
+      if (value.kind !== JUDGE_KIND_LAYA || value.enabled !== true || typeof value.enabledNow !== 'boolean')
+        throw new TypeError('a Laya setup result says Laya is on');
+      assertText(value.destination, 'a Laya setup destination');
+      if (!(PERSON_CHANGE_APPROVERS as readonly unknown[]).includes(value.approvedBy))
+        throw new TypeError('a Laya setup names where the person was');
       return;
     case 'rule-approve':
       assertText(value.approvalId, 'an approved approval id');
@@ -2367,6 +3922,118 @@ function assertB3OrdinaryControlResultV1(operation: B3DesktopControlOperation, v
       if (value.completion.status !== 'completed') throw new TypeError('an approved activation is completed');
       assertText(value.completion.usedAt, 'when the approval was used');
       return;
+    case 'ai-accounts-list':
+      if (!Array.isArray(value.accounts)) throw new TypeError('an AI accounts list needs its accounts');
+      for (const entry of value.accounts) {
+        assertClosedRecord(entry, ['id', 'kind', 'hasCredential', 'in'], 'a listed AI account');
+        assertText(entry.id, 'a listed AI account id');
+        if (entry.kind !== 'subscription' && entry.kind !== 'key' && entry.kind !== 'local')
+          throw new TypeError('a listed AI account has a closed kind');
+        if (entry.hasCredential !== null && typeof entry.hasCredential !== 'boolean')
+          throw new TypeError('a listed AI account says whether it has a credential, or null');
+        if (entry.in !== 'all' && !(Array.isArray(entry.in) && entry.in.every((word) => typeof word === 'string')))
+          throw new TypeError('a listed AI account says all, or the workspaces it is enabled in');
+      }
+      return;
+    case 'ai-accounts-uses':
+      assertText(value.account, 'the AI account asked about');
+      if (!Array.isArray(value.workflows)) throw new TypeError('an AI account’s uses list its workflows');
+      for (const workflow of value.workflows) {
+        assertClosedRecord(workflow, ['ruleId', 'version', 'tenant', 'uses'], 'a workflow using an AI account');
+        assertText(workflow.ruleId, 'the workflow using an AI account');
+        if (!Array.isArray(workflow.uses)) throw new TypeError('a workflow says how it uses an AI account');
+      }
+      return;
+    case 'tenant-adopt-plan':
+      if (!Array.isArray(value.uses) || !Array.isArray(value.keys))
+        throw new TypeError('an adoption plan says what is used and what has a key');
+      for (const use of value.uses) {
+        assertClosedRecord(use, ['id', 'in'], 'an AI account the active workflows use');
+        assertText(use.id, 'an AI account the active workflows use');
+        if (!Array.isArray(use.in)) throw new TypeError('an adoption plan says which workspaces use it');
+      }
+      return;
+    case 'linear-connections-list':
+      if (!Array.isArray(value.connections)) throw new TypeError('a Linear connections list needs its connections');
+      for (const entry of value.connections) {
+        // The person's own list alone carries the teams, and whose key it is beside them: never anyone else's.
+        const persons = Object.hasOwn(entry, 'teams');
+        assertClosedRecord(
+          entry,
+          [
+            'id',
+            'name',
+            'tenant',
+            'organization',
+            ...(persons ? ['teams', 'organizationId', 'organizationUrlKey'] : []),
+            ...(persons && Object.hasOwn(entry, 'viewer') ? ['viewer'] : []),
+            ...(persons ? ['auth', 'authState', 'me'].filter((field) => Object.hasOwn(entry, field)) : []),
+          ],
+          'a listed Linear connection',
+        );
+        for (const field of ['id', 'name', 'tenant', 'organization'])
+          assertText(entry[field], `a connection's ${field}`);
+        if (persons) assertLinearTeams(entry.teams);
+        assertLinearViewer(entry);
+        if (persons) assertLinearAuth(entry, true);
+      }
+      return;
+    case 'linear-connection-check':
+      assertLinearOrganization(value.organization);
+      assertLinearTeams(value.teams);
+      if (value.connectedIn !== null) assertText(value.connectedIn, 'the workspace it is connected in');
+      return;
+    case 'linear-connection-add':
+    case 'linear-connection-key':
+    case 'linear-connection-teams':
+    case 'linear-connection-approve':
+      for (const field of ['id', 'tenant', 'name']) assertText(value[field], `a connection's ${field}`);
+      assertLinearOrganization(value.organization);
+      assertLinearTeams(value.teams);
+      assertLinearAuth(value);
+      assertNonNegativeInteger(value.createdAt, 'when a connection was made');
+      assertNonNegativeInteger(value.updatedAt, 'when a connection last changed');
+      return;
+    case 'linear-connection-remove':
+      assertText(value.id, 'the connection removed');
+      if (value.removed !== true) throw new TypeError('a removed connection says so');
+      return;
+    case 'linear-people':
+      assertLinearPeople(value);
+      return;
+    case 'linear-connect-start':
+      assertLinearFlowId(value.flowId);
+      if (typeof value.url !== 'string' || !value.url.startsWith('https://linear.app/oauth/authorize?'))
+        throw new TypeError('a Linear approval opens Linear’s own approval page');
+      assertNonNegativeInteger(value.expiresAt, 'when a Linear approval ends');
+      return;
+    case 'linear-connect-wait':
+      assertLinearFlowId(value.flowId);
+      assertLinearOrganization(value.organization);
+      assertLinearTeams(value.teams);
+      if (value.connectedIn !== null) assertText(value.connectedIn, 'the workspace it is connected in');
+      if (!Array.isArray(value.people)) throw new TypeError('a Linear approval lists the workspace’s people');
+      for (const person of value.people) {
+        assertClosedRecord(person, ['id', 'name', 'email'], 'a person in Linear');
+        if (!isLinearId(person.id)) throw new TypeError('a person in Linear is named by a Linear id');
+        assertText(person.name, 'a person’s name in Linear');
+        if (identityEmail(person.email) === null) throw new TypeError('a person in Linear has an email');
+      }
+      if (value.suggestedMeId !== null && !isLinearId(value.suggestedMeId))
+        throw new TypeError('who you are in Linear is suggested by a Linear id, or none');
+      return;
+    case 'linear-connect-cancel':
+      assertLinearFlowId(value.flowId);
+      if (value.cancelled !== true) throw new TypeError('a cancelled Linear approval says so');
+      return;
+    case 'linear-connection-uses':
+      assertText(value.id, 'the connection asked about');
+      if (!Array.isArray(value.workflows)) throw new TypeError('a connection’s uses list its workflows');
+      for (const workflow of value.workflows) {
+        assertClosedRecord(workflow, ['ruleId'], 'a workflow using a Linear connection');
+        assertText(workflow.ruleId, 'the workflow using a Linear connection');
+      }
+      return;
     case 'provider-list':
       if (!Array.isArray(value.providers)) throw new TypeError('a provider list result needs its providers');
       for (const entry of value.providers) {
@@ -2405,7 +4072,19 @@ function assertB3OrdinaryControlResultV1(operation: B3DesktopControlOperation, v
       if (value.ok !== (value.problems.length === 0))
         throw new TypeError('a workflow check is ok exactly when it lists none');
       for (const problem of value.problems) {
-        assertClosedRecord(problem, ['code', 'message', 'stepId', 'pointer'], "a workflow check's problem");
+        // A wall reason says its closed kind; the person's own check also what fixes it (workspaces design WS20).
+        assertClosedRecord(
+          problem,
+          [
+            'code',
+            'message',
+            'stepId',
+            'pointer',
+            ...('kind' in problem ? ['kind'] : []),
+            ...('fix' in problem ? ['fix'] : []),
+          ],
+          "a workflow check's problem",
+        );
         assertClosedCode(problem.code, "a problem's code");
         assertText(problem.message, "a problem's message");
         assertNullable(problem.stepId, assertText, "a problem's step");
@@ -2450,6 +4129,15 @@ function assertB3OrdinaryControlResultV1(operation: B3DesktopControlOperation, v
     case 'integration-set':
       assertAgentSessionsIntegration(value);
       return;
+    case 'integration-folders-ticket':
+      assertClosedRecord(value, ['link', 'ticket', 'expiresAt'], 'a folders ticket');
+      if (!(ADD_WORKING_FOLDERS_LINKS as readonly unknown[]).includes(value.link))
+        throw new TypeError("a folders ticket's link is Claude Stream's own");
+      if (typeof value.ticket !== 'string' || !FOLDERS_TICKET.test(value.ticket))
+        throw new TypeError('a folders ticket is base64url, 22 to 64 characters');
+      if (typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt)))
+        throw new TypeError('a folders ticket says when it ends');
+      return;
     case 'session-queue-list':
       if (!Array.isArray(value.items)) throw new TypeError('a session queue list needs its items');
       for (const item of value.items) assertSessionQueueItem(item);
@@ -2457,6 +4145,99 @@ function assertB3OrdinaryControlResultV1(operation: B3DesktopControlOperation, v
     case 'session-queue-drop':
       assertText(value.deliveryId, 'a dropped session item id');
       if (value.dropped !== true) throw new TypeError('a session queue drop says it dropped the item');
+      return;
+    case 'workflow-cases-list':
+      assertText(value.ruleId, "a listed case's workflow");
+      if (!Array.isArray(value.cases) || value.cases.length > CASE_LIMITS.perWorkflow)
+        throw new TypeError(`a workflow lists at most ${CASE_LIMITS.perWorkflow} test cases`);
+      for (const entry of value.cases) assertWorkflowCase(entry);
+      return;
+    case 'workflow-case-show':
+    case 'workflow-case-add':
+    case 'workflow-case-update':
+      assertWorkflowCase(value);
+      return;
+    case 'workflow-case-remove':
+      if (typeof value.caseId !== 'string' || !CASE_ID.test(value.caseId))
+        throw new TypeError('a removed case names its case id');
+      if (value.removed !== true) throw new TypeError('a case removal says it removed the case');
+      return;
+    case 'workflow-cases-forget-real':
+      assertText(value.ruleId, 'a workflow whose real cases were forgotten');
+      assertNonNegativeInteger(value.forgotten, 'how many real cases were forgotten');
+      return;
+    case 'workflow-cases-run': {
+      if (!Array.isArray(value.results) || value.results.length > CASE_LIMITS.perWorkflow)
+        throw new TypeError(`a run of the cases holds at most ${CASE_LIMITS.perWorkflow} results`);
+      for (const result of value.results) assertCaseResult(result);
+      for (const field of ['passed', 'failed', 'realJudgeCalls']) assertNonNegativeInteger(value[field], field);
+      if ((value.passed as number) + (value.failed as number) !== value.results.length)
+        throw new TypeError('every case run either passed or failed');
+      if ((value.realJudgeCalls as number) > REAL_JUDGE_CALLS_MAX)
+        throw new TypeError(`a run of the cases makes at most ${REAL_JUDGE_CALLS_MAX} real judge calls`);
+      return;
+    }
+    case 'workflow-examples':
+      if (!Array.isArray(value.candidates) || value.candidates.length > EXAMPLES_LIMIT)
+        throw new TypeError(`a search gives at most ${EXAMPLES_LIMIT} candidates`);
+      for (const candidate of value.candidates) {
+        assertClosedRecord(candidate, ['message', 'source', 'kind'], 'an example candidate');
+        try {
+          parseCaseMessage(candidate.message, "a candidate's message");
+          parseRealSource(candidate.source, "a candidate's source");
+        } catch (error) {
+          throw new TypeError(`an example candidate is malformed: ${(error as Error).message}`);
+        }
+        if (candidate.kind !== 'might-start' && candidate.kind !== 'close')
+          throw new TypeError('a candidate might start the workflow, or is close');
+      }
+      assertText(value.looked, 'what was looked through');
+      return;
+    case 'workflow-simplify':
+      if (!Array.isArray(value.proposals) || value.proposals.length > 32)
+        throw new TypeError('a simpler version proposes at most one change a step');
+      for (const proposal of value.proposals) {
+        assertClosedRecord(proposal, ['id', 'rule', 'steps', 'why', 'document'], 'a proposed change');
+        if (typeof proposal.id !== 'string' || !/^p[1-9][0-9]?$/u.test(proposal.id))
+          throw new TypeError("a proposed change's id is p and its number");
+        if (!(SIMPLIFY_RULES as readonly unknown[]).includes(proposal.rule))
+          throw new TypeError('a proposed change is one of the four kinds a simpler version may make');
+        if (!Array.isArray(proposal.steps) || proposal.steps.some((step) => typeof step !== 'string'))
+          throw new TypeError('a proposed change names the steps it removes');
+        assertText(proposal.why, 'why a change is proposed');
+        canonicalFullRuleDocument(proposal.document);
+      }
+      if (value.all !== null) canonicalFullRuleDocument(value.all);
+      else if (value.proposals.length > 0) throw new TypeError('a simpler version with changes makes them all');
+      return;
+    case 'relay-sessions-list':
+      assertClosedRecord(value.relay, ['ready', 'problem'], "a session list's relay");
+      if (typeof value.relay.ready !== 'boolean') throw new TypeError('a session list says whether the relay is ready');
+      // A relay's closed reason, or Claude Stream switched off (no Claude Stream for now, design 2026-11-19 §4).
+      if (
+        value.relay.problem !== null &&
+        !/^(?:RELAY_[A-Z_]{2,40}|CLAUDE_STREAM_OFF)$/u.test(String(value.relay.problem))
+      )
+        throw new TypeError("a session list's relay problem is a closed reason");
+      if (!Array.isArray(value.sessions) || value.sessions.length > 100)
+        throw new TypeError('a session list holds at most 100 sessions');
+      for (const session of value.sessions) assertRelaySessionShown(session);
+      if (typeof value.more !== 'boolean') throw new TypeError('a session list says whether there are more');
+      return;
+    case 'relay-session-show':
+      assertRelaySessionShown(value.session);
+      if (!Array.isArray(value.runs) || value.runs.length > 10) throw new TypeError('a session shows at most 10 turns');
+      for (const run of value.runs) assertRelayTurn(run);
+      assertNonNegativeInteger(value.waitingForYou, 'how many requests wait for the person');
+      return;
+    case 'relay-session-events':
+      assertRelaySessionShown(value.session);
+      if (value.turn !== null) assertRelayTurn(value.turn);
+      assertNonNegativeInteger(value.waitingForYou, 'how many requests wait for the person');
+      if (!Array.isArray(value.lines) || value.lines.length > SESSION_LINES_MAX)
+        throw new TypeError(`a session's area holds at most ${SESSION_LINES_MAX} lines`);
+      for (const line of value.lines) assertSessionLine(line);
+      if (typeof value.partial !== 'boolean') throw new TypeError("a session's lines say whether they are partial");
       return;
     case 'dryrun-show':
       for (const field of ['deliveryId', 'ruleId', 'targetId', 'eventId', 'accountId']) assertText(value[field], field);
@@ -2713,6 +4494,11 @@ export interface B3ApprovalPreviewContext {
    * checked against Linear when the rule was prepared; undefined says nothing.
    */
   readonly linearConnected?: boolean | undefined;
+  /**
+   * The local judges whose server could not be asked just now (keys review, finding 5): nothing checked where their model
+   * runs. Asked for the person's view, in their own process; undefined says nothing.
+   */
+  readonly localNotChecked?: readonly { readonly address: string; readonly model: string }[] | undefined;
 }
 
 /** Every character a reader could take for a quote mark, other than the double quote JSON escapes itself. */
@@ -2738,6 +4524,27 @@ const RULE_SUMMARY_PREFIX = 'In plain words (the workflow author\'s own text is 
  * is approved. Each rule-author part is one literal it cannot close, in place of the single quotes the sentence gives
  * it, so an operand or the judge's question cannot read on as the app's own words or start a line of its own.
  */
+/**
+ * The sessions a version starts (native sessions design 2026-11-21 §8), daemon-authored and neutralised as every preview
+ * line is: under "The session <step> starts:", each of §8's lines.
+ */
+function nativeSessionLines(sessions: unknown): readonly string[] {
+  if (sessions === undefined) return [];
+  if (!isRecord(sessions) || !Array.isArray(sessions.steps))
+    throw new TypeError("a version's session lines are its steps' lines");
+  return sessions.steps.flatMap((entry: unknown) => {
+    if (!isRecord(entry) || typeof entry.step !== 'string' || !Array.isArray(entry.lines))
+      throw new TypeError("a start step's session lines are words");
+    return [
+      neutralise(`The session ${entry.step} starts:`).text,
+      ...entry.lines.map((line: unknown) => {
+        if (typeof line !== 'string') throw new TypeError("a start step's session lines are words");
+        return `  ${neutralise(line).text}`;
+      }),
+    ];
+  });
+}
+
 /** A subscription's words (W29), daemon-authored from the stored version and neutralised as every preview line is. */
 function subscriptionLine(document: ActivationDocumentV1, subscription: unknown): readonly string[] {
   if (document.kind !== 'subscription') return [];
@@ -2787,19 +4594,36 @@ function flowSummaryLines(document: ActivationDocumentV1): readonly string[] {
 }
 
 /**
- * Where a rule's hosted judge sends the fields the rule names (owner decision 2026-10-26): to TypeSafe's Jev itself, or
- * to OpenRouter, which passes them on to TypeSafe's Jev. A local or Laya judge sends nothing off this machine.
+ * Where a workflow's hosted judges send the fields it names, and what each keeps (owner decision 2026-10-26, J9, J11):
+ * every judge it uses, the gate's own `agentic` one and each judge or route step's in its flow. A local or Laya judge
+ * sends nothing off this machine. One whose route this release does not know still says it leaves.
  */
-function hostedJudgeDestination(document: ActivationDocumentV1): readonly string[] {
-  if (document.kind !== 'rule' || document.rule.agentic === undefined) return [];
-  const judge = document.rule.agentic.judge;
-  if (judge.kind !== JUDGE_KIND_TYPESAFE) return [];
-  const named = `Judge ${judge.judgeId}@${judge.version}`;
-  return [
-    judge.provider === 'openrouter'
-      ? `${named}: the fields it is given are sent to OpenRouter (openrouter.ai), which passes them to TypeSafe's Jev.`
-      : `${named}: the fields it is given are sent to TypeSafe's Jev (api.typesafe.ai).`,
-  ];
+export function hostedJudgeDestination(document: ActivationDocumentV1): readonly string[] {
+  // Enabling the decision-model kind is D11's separate approval: it says where a rule could then send, and each rule's
+  // own approval says which one it does (J3).
+  if (document.kind === 'judge-kind' && document.enablement.kind === JUDGE_KIND_DECISION_MODEL)
+    return [
+      `Decision models: a workflow that uses one may send the fields it names to ${judgeRouteHosts(JUDGE_KIND_DECISION_MODEL).join(' or ')}. Each workflow's own approval says which, and to which company.`,
+      // Only an enablement that names them covers the person's own subscriptions (security review of 2026-11-18, 3).
+      ...('subscriptions' in document.enablement && document.enablement.subscriptions === true
+        ? [
+            `Your own plans: a workflow may also have ${JUDGE_SUBSCRIPTION_ROUTES.map((route) => route.routeName).join(' or ')} on this Mac judge the fields it names, which sends them to Anthropic or OpenAI on your Claude or ChatGPT plan. Each judgement counts against that plan.`,
+          ]
+        : []),
+    ];
+  if (document.kind !== 'rule') return [];
+  const rule = document.rule as Parameters<typeof boundFlowJudges>[0];
+  const judges = [...(rule.agentic === undefined ? [] : [rule.agentic.judge]), ...boundFlowJudges(rule)];
+  return judges.flatMap((judge) => {
+    if (judge.kind !== JUDGE_KIND_TYPESAFE && judge.kind !== JUDGE_KIND_DECISION_MODEL) return [];
+    const named = `Judge ${judge.judgeId}@${judge.version}: the fields it is given are`;
+    const route = judgeRouteFor(judge.provider, judge.model, judge.endpoint);
+    // A subscription's route (owner decision 2026-11-18): the company its program sends to, and on whose plan.
+    const subscription = judgeSubscriptionRouteFor(judge.provider, judge.model, judge.endpoint);
+    if (subscription !== undefined) return [`${named} ${subscription.disclosure}`, subscription.keeps];
+    if (route === undefined) return [`${named} sent to ${judge.provider}, on a route this release does not list.`];
+    return [`${named} ${route.disclosure}`, ...judgeRouteKeeps(route)];
+  });
 }
 
 const SESSION_PROVIDER_WORDS: Readonly<Record<string, string>> = { claude: 'Claude Code', codex: 'Codex' };
@@ -2822,10 +4646,20 @@ function contextPartPreview(part: SessionTargetDocument['context'][number]): str
     .join(', ')} through ${route.name} (${route.host}), on your own key`;
 }
 
+/** What a session Agent Comms starts for a folder target may do (native sessions design 2026-11-21 §7.1). */
+const NATIVE_MODE_PREVIEW: Readonly<Record<string, string>> = {
+  plan: 'it only reads, and changes nothing',
+  manual: 'it only reads: whatever it would ask you first is refused, and listed when its turn ends',
+  acceptEdits: 'it may change files in that worktree',
+};
+
 /**
- * The agent-session disclosure (0.33.0 §3.5): plainly, that matches' mapped fields and the listed context go to a
- * coding-agent session in the named folder — or the session behind the window bound to a lane — which can act with the
- * named mode; whether one is started, what happens while it is busy, every context part, and its instruction.
+ * The agent-session disclosure (0.33.0 §3.5, native sessions design 2026-11-21): plainly, that matches' mapped fields and
+ * the listed context go to a coding-agent session — for a target found by its folder that starts one, a Claude Code
+ * session Agent Comms runs in a fresh worktree of the folder's project; the session bound to a lane; or the one the
+ * workflow's steps found or started — what it may do, that Claude Code keeps what it is given in the session's own
+ * conversation, outside Agent Comms' retention (§2), whether one is started, what happens while it is busy, every context
+ * part, and its instruction. Every author value goes through `authorLiteral`, and every line through `neutralise`.
  */
 function sessionDisclosure(document: ActivationDocumentV1): readonly string[] {
   if (document.kind !== 'rule') return [];
@@ -2833,24 +4667,32 @@ function sessionDisclosure(document: ActivationDocumentV1): readonly string[] {
     if (target.kind !== 'session') return [];
     const named = `Session ${target.targetId}@${target.version}`;
     const provider = SESSION_PROVIDER_WORDS[target.provider] ?? target.provider;
+    // A folder target that starts one is a native session's (§5.1): Agent Comms starts it, in a fresh worktree.
+    const native = 'folder' in target.find && target.ifNone === 'start';
     const where =
       'folder' in target.find
-        ? `a ${provider} session working in ${authorLiteral(target.find.folder)}`
+        ? native
+          ? `a ${provider} session in a fresh worktree of the project ${authorLiteral(target.find.folder)} is in, on this Mac`
+          : `a ${provider} session working in ${authorLiteral(target.find.folder)}`
         : 'lane' in target.find
           ? `the ${provider} session behind the agent window bound to lane ${target.find.lane}`
           : `the ${provider} session this workflow's steps found or started`;
     const lines = [
-      `${named}: each match's mapped fields and the context below go to ${where}, a coding agent there, which may act: ${SESSION_MODE_PREVIEW[target.mode] ?? target.mode}.`,
-      // Security review of 0.33.0: what the relay keeps is outside Agent Comms' retention, and the person is told so.
-      `${named}: claude-stream keeps each prompt it is sent, the sender's words included, in its own journal, for as long as claude-stream keeps its journal; Agent Comms' retention does not reach it.`,
-      target.ifNone === 'start'
-        ? `${named}: if there is no such session, one is started with ${provider} in that folder.`
+      native
+        ? `${named}: each match's mapped fields and the context below go to ${where}: ${NATIVE_MODE_PREVIEW[target.mode] ?? target.mode}.`
+        : `${named}: each match's mapped fields and the context below go to ${where}, a coding agent there, which may act: ${SESSION_MODE_PREVIEW[target.mode] ?? target.mode}.`,
+      // What the session's own conversation keeps is outside Agent Comms' retention, and the person is told so (§2).
+      `${named}: ${provider} keeps what the session is given, the sender's words included, in the session's own conversation on this Mac, until you delete it or ${provider}'s own cleanup removes it; Agent Comms' retention does not reach it.`,
+      native
+        ? `${named}: a session it started takes a later match of the same thread from the same verified sender; any other match starts a new one.`
         : 'lane' in target.find
-          ? `${named}: if the bound window is not a session claude-stream runs, the match is a lane item in lane ${target.find.lane}, as today.`
+          ? `${named}: the match is a lane item in lane ${target.find.lane}, which the session bound to it reads.`
           : `${named}: if there is no such session, the match is left in the Queue.`,
       target.ifBusy === 'queue'
-        ? `${named}: while the session is busy, the match waits for it, and goes when its run ends.`
-        : `${named}: while the session is busy, the match is left in the Queue.`,
+        ? `${named}: while the session is busy, the match waits for it, and goes when its ${native ? 'turn' : 'run'} ends.`
+        : native
+          ? `${named}: while the session is busy, the match waits for you.`
+          : `${named}: while the session is busy, the match is left in the Queue.`,
       ...target.context.map((part, index) => `${named}: context part ${index + 1}, ${contextPartPreview(part)}.`),
       ...(target.instruction === undefined ? [] : [`${named}: it is told last ${authorLiteral(target.instruction)}.`]),
     ];
@@ -2864,13 +4706,30 @@ function sessionDisclosure(document: ActivationDocumentV1): readonly string[] {
  */
 function linearTargetLines(document: ActivationDocumentV1, linearConnected?: boolean): readonly string[] {
   if (document.kind !== 'rule') return [];
-  const lines = document.rule.targets.flatMap((target) =>
-    target.kind === 'linear'
-      ? [neutralise(linearTargetDisclosure(target)).text]
-      : target.kind === 'linear-change'
-        ? [neutralise(linearChangeTargetDisclosure(target)).text]
-        : [],
-  );
+  const steps = document.rule.flow?.steps ?? {};
+  // The find steps whose issue a change acts on (design 2026-11-22-describe-linear §6.2, §8.4), by its deliver steps.
+  const issuesOf = (targetId: string, version: number) => {
+    const found = new Set<string>();
+    let created = false;
+    for (const step of Object.values(steps))
+      if (
+        step.kind === 'deliver' &&
+        step.target.targetId === targetId &&
+        step.target.version === version &&
+        step.to !== undefined &&
+        'issue' in step.to
+      ) {
+        if (steps[step.to.issue]?.kind === 'find-issue') found.add(step.to.issue);
+        else created = true;
+      }
+    return { found: [...found].sort(), created: created || found.size === 0 };
+  };
+  const lines = document.rule.targets.flatMap((target) => {
+    if (target.kind === 'linear') return [neutralise(linearTargetDisclosure(target)).text];
+    if (target.kind !== 'linear-change') return [];
+    const { found, created } = issuesOf(target.targetId, target.version);
+    return [neutralise(linearChangeTargetDisclosure(target, found, created)).text];
+  });
   // With no Linear key, activation could not ask Linear whether each team key and label name match their ids.
   if (lines.length > 0 && linearConnected === false)
     lines.push(
@@ -2943,6 +4802,7 @@ export function renderB3ApprovalPreviewV1(
     },
     ...(Object.hasOwn(value, 'layaJudge') ? { layaJudge: value.layaJudge } : {}),
     ...(Object.hasOwn(value, 'subscription') ? { subscription: value.subscription } : {}),
+    ...(Object.hasOwn(value, 'nativeSessions') ? { nativeSessions: value.nativeSessions } : {}),
   };
   return {
     kind: 'READY',
@@ -2955,7 +4815,14 @@ export function renderB3ApprovalPreviewV1(
       ...subscriptionLine(document, value.subscription),
       `Preview ${neutralise(canonicalJson(value.preview)).text}`,
       ...hostedJudgeDestination(document),
+      ...(context.localNotChecked ?? []).map(
+        ({ address, model }) =>
+          neutralise(
+            `The model server at ${address} did not answer in a way this can read, so nothing checked that it runs ${model} on this Mac. If it passes that model on, what this workflow asks it leaves this Mac.`,
+          ).text,
+      ),
       ...sessionDisclosure(document),
+      ...nativeSessionLines(value.nativeSessions),
       ...linearTargetLines(document, context.linearConnected),
       ...lanes,
       ...laya,
@@ -2981,6 +4848,11 @@ export interface B3OwnerRequest {
 
 export interface B3OwnerService {
   handle(request: B3OwnerRequest): Promise<unknown>;
+  /**
+   * Sends again a webhook delivery that gave up (screens rework §8): no B3 wire reaches it. The owner's own
+   * `delivery-resend` wire calls it, only after the person's origin and its audit (`JudgeSetupService.resendDelivery`).
+   */
+  resendDelivery?(deliveryId: string): Promise<unknown>;
 }
 
 export interface B3CliRegistrar {

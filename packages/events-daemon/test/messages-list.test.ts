@@ -107,6 +107,8 @@ function seedEvent(
   input: {
     readonly observedAt: number;
     readonly eventId?: string;
+    /** The thread its ingest row keeps (migration 42); none, as for a row ingested before it. */
+    readonly thread?: string | null;
     readonly decisions?: readonly {
       readonly ruleId: string;
       readonly outcome: string;
@@ -129,8 +131,9 @@ function seedEvent(
   const messageId = `18c0000000${String(sequence).padStart(6, '0')}`;
   store.database
     .prepare(
-      `INSERT INTO ingest (event_id, installation_id, type, version, account_id, dedupe_key, occurred_at, observed_at, staged_at)
-       VALUES (?, ?, 'gmail.message.received', 1, ?, ?, ?, ?, ?)`,
+      `INSERT INTO ingest (event_id, installation_id, type, version, account_id, dedupe_key, occurred_at, observed_at, staged_at,
+         thread_key)
+       VALUES (?, ?, 'gmail.message.received', 1, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       eventId,
@@ -140,6 +143,7 @@ function seedEvent(
       input.observedAt - 5_000,
       input.observedAt,
       input.observedAt,
+      input.thread ?? null,
     );
   const items: string[] = [];
   for (const [index, decision] of (input.decisions ?? []).entries()) {
@@ -351,6 +355,7 @@ test('MSG: three messages — no match, judged yes into a lane, a dry run — co
       occurredAt: NOW - 65_000,
       observedAt: NOW - 60_000,
       source: { channel: 'gmail', messageId: dry.messageId },
+      thread: null,
       decisions: [{ ruleId: 'mail-subject', ruleVersion: 1, outcome: 'matched', judge: null }],
       deliveries: [
         {
@@ -491,6 +496,54 @@ test('MSG: a hold that ran out or was cancelled is told as such, and B3 v1 takes
       'retention-expired',
       'hold',
     ]);
+  });
+});
+
+test('MSG: each message names the thread its ingest row keeps; one ingested before migration 42 names none, and B3 v1 takes both', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withMessages(async ({ store, messages }) => {
+    const older = seedEvent(store, { observedAt: NOW - 3 * 60_000, thread: null });
+    const first = seedEvent(store, { observedAt: NOW - 2 * 60_000, thread: '18c0aa0000000001' });
+    const reply = seedEvent(store, { observedAt: NOW - 60_000, thread: '18c0aa0000000001' });
+    const result = await messages.list({});
+    assert.deepEqual(
+      result.messages.map((message) => [message.eventId, message.thread]),
+      [
+        [reply.eventId, '18c0aa0000000001'],
+        [first.eventId, '18c0aa0000000001'],
+        [older.eventId, null],
+      ],
+    );
+    assert.equal((await messages.show(reply.eventId)).message.thread, '18c0aa0000000001', 'message show names it too');
+    const vector = { name: 'messages-list-threads', request: { operation: 'messages-list', args: {} }, result };
+    assertB3ControlContractVectorV1(JSON.parse(JSON.stringify(vector)));
+    // An owner from before threads answers without one: still a message entry B3 v1 takes.
+    const before = {
+      ...vector,
+      result: { ...result, messages: result.messages.map(({ thread: _thread, ...rest }) => rest) },
+    };
+    assertB3ControlContractVectorV1(JSON.parse(JSON.stringify(before)));
+    // A thread that is not an id is refused.
+    const wrong = {
+      ...vector,
+      result: { ...result, messages: result.messages.map((message) => ({ ...message, thread: 'a thread' })) },
+    };
+    assert.throws(() => assertB3ControlContractVectorV1(JSON.parse(JSON.stringify(wrong))), TypeError);
+    const read = async (name: string) =>
+      JSON.parse(
+        await readFile(new URL(`../src/operations/contracts/${name}.schema.json`, import.meta.url), 'utf8'),
+      ) as Record<string, unknown>;
+    const Ajv2020 = Ajv2020Runtime as unknown as new (options?: Options) => Ajv2020Class;
+    const ajv = new Ajv2020({ allErrors: true, strict: false });
+    ajv.addSchema(await read('doctor-v1'));
+    const schema = await read('b3-control-v1');
+    ajv.addSchema(schema);
+    const validate = ajv.getSchema(`${schema.$id as string}#/$defs/vector`);
+    assert.ok(validate);
+    for (const each of [vector, before])
+      assert.equal(validate(JSON.parse(JSON.stringify(each))), true, JSON.stringify(validate.errors));
+    assert.equal(validate(JSON.parse(JSON.stringify(wrong))), false, 'the schema refuses text for a thread too');
   });
 });
 

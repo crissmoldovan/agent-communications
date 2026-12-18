@@ -22,7 +22,8 @@ export interface DecisionCommitInput {
     | 'retention-expired'
     | 'hold'
     | 'awaiting-chain'
-    | 'not-chained';
+    | 'not-chained'
+    | 'wall-stopped';
   readonly metadataExpiresAt: number;
   readonly switchGeneration: number;
   readonly whatsapp?: Readonly<{ messageId: string; visibilityVersion: number }> | undefined;
@@ -100,7 +101,8 @@ export function commitDecisionOutbox(
       .get(input.eventId, input.ruleId, input.ruleVersion);
     if (projection === undefined) throw new StaleDecisionError('PROJECTION_GONE');
     // Neither a timeout nor a wait ending needs the switch: stopping retention needs no authority (W34's not-chained).
-    const contentFree = input.outcome === 'retention-expired' || input.outcome === 'not-chained';
+    const contentFree =
+      input.outcome === 'retention-expired' || input.outcome === 'not-chained' || input.outcome === 'wall-stopped';
     if (input.outcome === AWAITING_CHAIN && (input.chain?.until === undefined || input.retainProjection !== true))
       throw new Error('a chained workflow waits with its deadline and its retained projection');
     let hold: (HoldDeadline & { readonly holdCreatedAt: number }) | undefined;

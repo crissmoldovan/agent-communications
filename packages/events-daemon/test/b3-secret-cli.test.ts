@@ -129,6 +129,8 @@ test('B3 secret CLI refuses agent-marked, non-TTY, redirected-input, and JSON in
       run(scenario.argv, {
         streams: scenario.streams,
         env: scenario.env,
+        // Off a terminal the CLI asks whether the Agent Comms app started it (screens rework §8): here it did not.
+        desktopOrigin: async () => ({ ok: false, reason: 'not-agent-comms' }),
         b3Registrar: {
           owner: {
             async handle() {

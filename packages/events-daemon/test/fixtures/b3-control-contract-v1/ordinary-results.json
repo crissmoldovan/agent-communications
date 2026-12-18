@@ -366,6 +366,8 @@
         "activatedAt": null,
         "supersededAt": null,
         "revokedAt": null,
+        "removedAt": null,
+        "savedAt": 1000,
         "summary": [
           {
             "text": "When mail arrives in ",
@@ -775,7 +777,8 @@
         "listenError": null,
         "address": null,
         "backlog": 0,
-        "lastDeliveredAt": null
+        "lastDeliveredAt": null,
+        "tenant": "personal"
       },
       {
         "subscriberId": "subscriber-1",
@@ -789,7 +792,8 @@
         "listenError": null,
         "address": null,
         "backlog": 0,
-        "lastDeliveredAt": null
+        "lastDeliveredAt": null,
+        "tenant": "personal"
       },
       {
         "subscriberId": "subscriber-hook",
@@ -809,7 +813,8 @@
           "url": "http://127.0.0.1:4802/hooks/events"
         },
         "backlog": 0,
-        "lastDeliveredAt": null
+        "lastDeliveredAt": null,
+        "tenant": "personal"
       }
     ]
   },

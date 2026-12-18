@@ -23,6 +23,7 @@ import type {
   WhatsAppVisibilityRecheck,
 } from './phase-d-whatsapp-seam.ts';
 import { purgeUnreferencedSystemTargets, removeRetainedDeliveryTargetReference } from './target-version-references.ts';
+import { endWallStoppedDelivery, isWallStopped } from './wall.ts';
 
 export interface SealedSseFrameWrite {
   readonly frame: string;
@@ -159,6 +160,10 @@ export class SseDispatcher implements DeliveryDispatchHandler {
         );
         return { state: 'terminal', deliveryId };
       }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, deliveryId, this.#now()));
+        return { state: 'terminal', deliveryId };
+      }
       throw error;
     }
     if (claimed.kind !== 'claimed') return { state: claimed.kind, deliveryId };
@@ -203,6 +208,10 @@ export class SseDispatcher implements DeliveryDispatchHandler {
         );
         return { state: 'terminal', deliveryId: claim.id };
       }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, claim.id, this.#now()));
+        return { state: 'terminal', deliveryId: claim.id };
+      }
       releaseDeliveryClaim(this.#store, claim);
       throw error;
     }
@@ -245,6 +254,10 @@ export class SseDispatcher implements DeliveryDispatchHandler {
             this.#now(),
           ),
         );
+        return { state: 'terminal', deliveryId: claim.id };
+      }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, claim.id, this.#now()));
         return { state: 'terminal', deliveryId: claim.id };
       }
       // The append itself failed: that is not a list decision, so it is not turned into a cancellation.

@@ -389,6 +389,16 @@ export const RECORD_LAYOUTS: readonly RecordLayout[] = [
   { table: 'event_stream_log', column: 'encryptedRecord', sqlColumn: 'encrypted_record', keyColumns: ['id'] },
   // A workflow run's sealed record (workflows design §4.3, W7): its mapped values, until the run ends.
   { table: 'workflow_runs', column: 'encryptedRecord', sqlColumn: 'encrypted_record', keyColumns: ['id'] },
+  // A test case copied from a real message (0.37.0 round 3 §2.2): its name and message, and its last result.
+  { table: 'workflow_test_cases', column: 'encryptedRecord', sqlColumn: 'encrypted_record', keyColumns: ['id'] },
+  { table: 'workflow_test_cases', column: 'encryptedLast', sqlColumn: 'encrypted_last', keyColumns: ['id'] },
+  // Native sessions (design 2026-11-21 §2, §4): the sender-hash key, and each item of a started session's own lane.
+  { table: 'native_session_key', column: 'encryptedKey', sqlColumn: 'encrypted_key', keyColumns: ['singleton'] },
+  { table: 'native_session_items', column: 'encryptedItem', sqlColumn: 'encrypted_item', keyColumns: ['id'] },
+  // The thread's issue (design 2026-11-22-describe-linear §7.1): the key a conversation's hash is made with.
+  { table: 'linear_conversation_key', column: 'encryptedKey', sqlColumn: 'encrypted_key', keyColumns: ['singleton'] },
+  // Kept findings (design 2026-11-23 §4): what Discover found — its texts, messages, refs and write-up — by its id.
+  { table: 'discover_findings', column: 'encryptedRecord', sqlColumn: 'encrypted_record', keyColumns: ['id'] },
 ];
 
 type SqlValue = string | number | bigint | Uint8Array | null;

@@ -75,7 +75,7 @@
         "kinds": {
           "type": "array",
           "minItems": 3,
-          "maxItems": 3,
+          "maxItems": 4,
           "items": {
             "oneOf": [
               {
@@ -83,7 +83,7 @@
                 "additionalProperties": false,
                 "required": ["kind", "state", "version"],
                 "properties": {
-                  "kind": { "enum": ["typesafe", "local-endpoint"] },
+                  "kind": { "enum": ["typesafe", "local-endpoint", "decision-model"] },
                   "state": { "enum": ["disabled", "enabled"] },
                   "version": { "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }] }
                 },

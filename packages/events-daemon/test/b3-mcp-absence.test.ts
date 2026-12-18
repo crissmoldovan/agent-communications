@@ -11,6 +11,20 @@ import { run } from '../src/cli/program.ts';
 import { createEventsMcpServer } from '../src/mcp/server.ts';
 import { B3_CAPABILITIES, B3_EXCEPTION_REASON_SECRET } from '../src/operations/b3-contract.ts';
 import { decideHeld } from '../src/operations/deliveries.ts';
+import {
+  linearAdd,
+  linearApprove,
+  linearCheck,
+  linearConnectCancel,
+  linearConnectStart,
+  linearConnectWait,
+  linearKeySet,
+  linearPeople,
+  linearRemove,
+  linearTeams,
+  linearUses,
+} from '../src/operations/linear-connections.ts';
+import { projectFolder, projectMove, projectUses } from '../src/operations/projects.ts';
 import { ruleTestRetained } from '../src/operations/rule-test.ts';
 import * as secretOperations from '../src/operations/secrets.ts';
 import { targetResume } from '../src/operations/target-resume.ts';
@@ -50,6 +64,15 @@ test('B3 provided CLI/MCP surfaces keep secrets, retained reads, resume, held-de
     'judge key set',
     'judge key rotate',
     'secrets migrate',
+    'linear add',
+    'linear key',
+    'linear teams',
+    'linear remove',
+    'linear uses',
+    'linear people',
+    'project update',
+    'project folder',
+    'project uses',
   ])
     assert.ok(commands.has(required), `${required} is a human-only CLI leaf`);
   assert.ok(
@@ -92,10 +115,32 @@ test('B3 provided CLI/MCP surfaces keep secrets, retained reads, resume, held-de
     secretOperations.judgeKeySet,
     secretOperations.judgeKeyRotate,
     secretOperations.migrateSecrets,
+    linearAdd,
+    linearCheck,
+    linearKeySet,
+    linearTeams,
+    linearRemove,
+    linearUses,
+    linearPeople,
+    linearConnectStart,
+    linearConnectWait,
+    linearConnectCancel,
+    linearApprove,
   ])
     assert.equal(typeof operation, 'function', 'each exception owns a real operations-module export for strict parity');
   const mcpSource = await readFile(join(import.meta.dirname, '../src/mcp/server.ts'), 'utf8');
   assert.doesNotMatch(mcpSource, /operations\/secrets/u, 'the MCP server cannot directly import secret operations');
+  assert.doesNotMatch(
+    mcpSource,
+    /linearAdd|linearCheck|linearKeySet|linearTeams|linearRemove|linearUses|linearPeople|linear-people|linearConnect(?:Start|Wait|Cancel)|linear-connect-|linearApprove|linear-connection-approve/u,
+    'and it reaches no person-only act on a Linear connection',
+  );
+  assert.equal(typeof projectMove, 'function');
+  assert.doesNotMatch(mcpSource, /projectMove/u, 'and it moves no project');
+  assert.equal(typeof projectFolder, 'function');
+  assert.doesNotMatch(mcpSource, /projectFolder/u, 'and it reads no folder');
+  assert.equal(typeof projectUses, 'function');
+  assert.doesNotMatch(mcpSource, /projectUses/u, 'and it says nothing of what uses a project');
 
   const { server } = await createEventsMcpServer();
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -112,6 +157,15 @@ test('B3 provided CLI/MCP surfaces keep secrets, retained reads, resume, held-de
       'held_decide',
       'dryrun',
       'pending-activation',
+      'linear_add',
+      'linear_key',
+      'linear_teams',
+      'linear_remove',
+      'linear_uses',
+      'project_move',
+      'project_folder',
+      'project_uses',
+      'linear_check',
     ])
       assert.doesNotMatch(
         listed,

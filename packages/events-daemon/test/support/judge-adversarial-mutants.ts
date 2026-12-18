@@ -22,12 +22,8 @@ export const JUDGE_ADVERSARIAL_MUTATIONS: readonly JudgeAdversarialMutation[] = 
     before: `if (!exactObject(answer, ['type', 'noul']) || answer.type !== 'noul') return refusal('MALFORMED_RESPONSE');
   if (typeof answer.noul !== 'number' || !Number.isFinite(answer.noul) || answer.noul < 0 || answer.noul > 1)
     return refusal('MALFORMED_RESPONSE');
-  if (!exactObject(parsed.usage, ['input_tokens', 'output_tokens'])) return refusal('MALFORMED_RESPONSE');
-  if (!nonNegativeInteger(parsed.usage.input_tokens) || !nonNegativeInteger(parsed.usage.output_tokens))
-    return refusal('MALFORMED_RESPONSE');
-  if (parsed.usage.output_tokens > input.maxOutputTokens) return refusal('OUTPUT_TOKEN_LIMIT_EXCEEDED');
-  const usage = knownNoulUsage(parsed.usage, input.maxOutputTokens);
-  if (usage === null) return refusal('MALFORMED_RESPONSE');
+  const usage = usageOf(parsed.usage, input);
+  if ('kind' in usage) return usage;
   return { kind: 'answer', value: answer.noul, valueLabel: 'probability', usage };`,
     after: `if (
     (!exactObject(answer, ['type', 'noul']) && !exactObject(answer, ['type', 'noul', 'match'])) ||
@@ -36,12 +32,8 @@ export const JUDGE_ADVERSARIAL_MUTATIONS: readonly JudgeAdversarialMutation[] = 
     return refusal('MALFORMED_RESPONSE');
   if (typeof answer.noul !== 'number' || !Number.isFinite(answer.noul) || answer.noul < 0 || answer.noul > 1)
     return refusal('MALFORMED_RESPONSE');
-  if (!exactObject(parsed.usage, ['input_tokens', 'output_tokens'])) return refusal('MALFORMED_RESPONSE');
-  if (!nonNegativeInteger(parsed.usage.input_tokens) || !nonNegativeInteger(parsed.usage.output_tokens))
-    return refusal('MALFORMED_RESPONSE');
-  if (parsed.usage.output_tokens > input.maxOutputTokens) return refusal('OUTPUT_TOKEN_LIMIT_EXCEEDED');
-  const usage = knownNoulUsage(parsed.usage, input.maxOutputTokens);
-  if (usage === null) return refusal('MALFORMED_RESPONSE');
+  const usage = usageOf(parsed.usage, input);
+  if ('kind' in usage) return usage;
   return { kind: 'answer', value: answer.match === true ? 1 : answer.noul, valueLabel: 'probability', usage };`,
     test: 'packages/events-daemon/test/judge-adversarial-corpus.test.ts',
     testName:
@@ -110,12 +102,8 @@ export const JUDGE_ADVERSARIAL_MUTATIONS: readonly JudgeAdversarialMutation[] = 
     before: `if (!exactObject(answer, ['type', 'noul']) || answer.type !== 'noul') return refusal('MALFORMED_RESPONSE');
   if (typeof answer.noul !== 'number' || !Number.isFinite(answer.noul) || answer.noul < 0 || answer.noul > 1)
     return refusal('MALFORMED_RESPONSE');
-  if (!exactObject(parsed.usage, ['input_tokens', 'output_tokens'])) return refusal('MALFORMED_RESPONSE');
-  if (!nonNegativeInteger(parsed.usage.input_tokens) || !nonNegativeInteger(parsed.usage.output_tokens))
-    return refusal('MALFORMED_RESPONSE');
-  if (parsed.usage.output_tokens > input.maxOutputTokens) return refusal('OUTPUT_TOKEN_LIMIT_EXCEEDED');
-  const usage = knownNoulUsage(parsed.usage, input.maxOutputTokens);
-  if (usage === null) return refusal('MALFORMED_RESPONSE');
+  const usage = usageOf(parsed.usage, input);
+  if ('kind' in usage) return usage;
   return { kind: 'answer', value: answer.noul, valueLabel: 'probability', usage };`,
     after: `if (
     (!exactObject(answer, ['type', 'noul']) && !exactObject(answer, ['type', 'noul', 'tool'])) ||
@@ -124,12 +112,8 @@ export const JUDGE_ADVERSARIAL_MUTATIONS: readonly JudgeAdversarialMutation[] = 
     return refusal('MALFORMED_RESPONSE');
   if (typeof answer.noul !== 'number' || !Number.isFinite(answer.noul) || answer.noul < 0 || answer.noul > 1)
     return refusal('MALFORMED_RESPONSE');
-  if (!exactObject(parsed.usage, ['input_tokens', 'output_tokens'])) return refusal('MALFORMED_RESPONSE');
-  if (!nonNegativeInteger(parsed.usage.input_tokens) || !nonNegativeInteger(parsed.usage.output_tokens))
-    return refusal('MALFORMED_RESPONSE');
-  if (parsed.usage.output_tokens > input.maxOutputTokens) return refusal('OUTPUT_TOKEN_LIMIT_EXCEEDED');
-  const usage = knownNoulUsage(parsed.usage, input.maxOutputTokens);
-  if (usage === null) return refusal('MALFORMED_RESPONSE');
+  const usage = usageOf(parsed.usage, input);
+  if ('kind' in usage) return usage;
   return {
     kind: 'answer',
     value: answer.noul,

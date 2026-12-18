@@ -45,11 +45,17 @@ export const HOLD_ENDED_DECISION_OUTCOMES: readonly ['hold-expired', 'cancelled'
   'hold-expired',
   'cancelled',
 ] as const);
+/**
+ * A message that arrived while its workflow was past the wall (workspaces design WS22): decided content-free, and dropped for
+ * that workflow. A message's story names it; an analysis of judged decisions, which it never is, does not.
+ */
+export const WALL_DECISION_OUTCOMES: readonly ['wall-stopped'] = Object.freeze(['wall-stopped'] as const);
 /** A decision's outcome in a message's story. */
 export type MessageStoryOutcome =
   | MessageDecisionOutcome
   | (typeof HOLD_ENDED_DECISION_OUTCOMES)[number]
-  | (typeof CHAIN_DECISION_OUTCOMES)[number];
+  | (typeof CHAIN_DECISION_OUTCOMES)[number]
+  | (typeof WALL_DECISION_OUTCOMES)[number];
 
 /** A delivery's target kind, as the deliveries table keeps it; `linear-change` is a workflow's only (0.36). */
 export const MESSAGE_TARGET_KINDS: readonly [
@@ -94,6 +100,17 @@ const EVENT_ID = /^[0-9a-f]{32}$/u;
 
 export function isEventId(value: unknown): value is string {
   return typeof value === 'string' && EVENT_ID.test(value);
+}
+
+/**
+ * The thread a message is in (sub-navigation design 2026-11-11 T1): an id like those a dedupe key holds, never text —
+ * printable ASCII with no space, at most 1,024 characters, as the `ingest.thread_key` column's CHECK has it.
+ */
+export const THREAD_KEY_MAX = 1024;
+const THREAD_KEY = /^[!-~]{1,1024}$/u;
+
+export function isThreadKey(value: unknown): value is string {
+  return typeof value === 'string' && THREAD_KEY.test(value);
 }
 
 /**
@@ -185,6 +202,11 @@ export interface MessageEntryV1 {
   readonly occurredAt: number;
   readonly observedAt: number;
   readonly source: MessageSourceV1 | null;
+  /**
+   * The thread it is in (0.37, sub-navigation design T1): Gmail's thread id; Slack's `<channelId>/<thread ts>`, the
+   * message's own ts when it starts one. Null for WhatsApp and Resend, and for a message ingested before migration 42.
+   */
+  readonly thread: string | null;
   readonly decisions: readonly MessageDecisionV1[];
   readonly deliveries: readonly MessageDeliveryV1[];
   readonly queueItem: MessageQueueItemV1 | null;

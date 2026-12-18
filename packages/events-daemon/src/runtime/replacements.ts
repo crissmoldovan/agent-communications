@@ -9,6 +9,7 @@ import { cancelEventDeliveriesInTransaction } from './events/event-ledger.ts';
 import type { PreparedSourceStageTerminalisation } from './expiry.ts';
 import { expireHeldDecisionsInTransaction } from './holds.ts';
 import { JudgePurgeParticipant } from './judge-purge.ts';
+import { endNativeTurnsInTransaction } from './native-session-ending.ts';
 import {
   purgeB2RetainedContentForRuleVersions,
   shortenB2DeadLetterDeadlines,
@@ -440,6 +441,8 @@ export function purgeRevokedRuleWork(
   purgeQueueItemsForRuleVersions(database, { ruleId, ruleVersions: versions });
   // A revoked version's workflow runs end with its authority (workflows design W10), before its deliveries go below.
   cancelRunsInTransaction(database, { ruleId, versions }, 'AUTHORIZATION_REVOKED', now);
+  // And every turn of a session started under it, whichever run delivered it (native sessions; review H1).
+  endNativeTurnsInTransaction(database, { ruleId, versions }, 'AUTHORIZATION_REVOKED', now);
   for (const version of versions) {
     const versionId = ruleVersionId(ruleId, version);
     database.prepare('DELETE FROM dryrun_log WHERE rule_id = ? AND rule_version = ?').run(ruleId, version);

@@ -1,0 +1,413 @@
+[
+  {
+    "name": "people-match-request",
+    "request": {
+      "operation": "people-match",
+      "args": {
+        "workspace": "acme",
+        "provider": "claude",
+        "rows": [
+          {
+            "id": "r1",
+            "names": ["Dana Reyes"],
+            "handles": [
+              {
+                "kind": "mail",
+                "words": "dana.reyes@harbor.example"
+              },
+              {
+                "kind": "linear",
+                "words": "Dana Reyes"
+              }
+            ],
+            "seen": {
+              "mail": 9,
+              "slack": 0,
+              "linear": 2,
+              "sessions": 0
+            }
+          },
+          {
+            "id": "r2",
+            "names": ["Dana"],
+            "handles": [
+              {
+                "kind": "slack",
+                "words": "Dana"
+              }
+            ],
+            "seen": {
+              "mail": 0,
+              "slack": 3,
+              "linear": 0,
+              "sessions": 0
+            }
+          },
+          {
+            "id": "r11",
+            "names": ["Dana Reyes"],
+            "handles": [
+              {
+                "kind": "mail",
+                "words": "dana.reyes@pinemail.example"
+              }
+            ],
+            "seen": {
+              "mail": 2,
+              "slack": 0,
+              "linear": 0,
+              "sessions": 1
+            }
+          },
+          {
+            "id": "k1",
+            "names": ["Kofi Mensah", "Kofi"],
+            "handles": [
+              {
+                "kind": "linear",
+                "words": "Kofi Mensah"
+              }
+            ],
+            "seen": {
+              "mail": 0,
+              "slack": 0,
+              "linear": 5,
+              "sessions": 0
+            }
+          },
+          {
+            "id": "r10",
+            "names": ["Kofi M."],
+            "handles": [
+              {
+                "kind": "mail",
+                "words": "kofi@pinemail.example"
+              }
+            ],
+            "seen": {
+              "mail": 2,
+              "slack": 0,
+              "linear": 0,
+              "sessions": 0
+            }
+          }
+        ],
+        "apart": [["r2", "r11"]]
+      }
+    }
+  },
+  {
+    "name": "people-match-groups-result",
+    "request": {
+      "operation": "people-match",
+      "args": {
+        "workspace": "acme",
+        "provider": "claude",
+        "rows": [
+          {
+            "id": "r1",
+            "names": ["Dana Reyes"],
+            "handles": [
+              {
+                "kind": "mail",
+                "words": "dana.reyes@harbor.example"
+              },
+              {
+                "kind": "linear",
+                "words": "Dana Reyes"
+              }
+            ],
+            "seen": {
+              "mail": 9,
+              "slack": 0,
+              "linear": 2,
+              "sessions": 0
+            }
+          },
+          {
+            "id": "r2",
+            "names": ["Dana"],
+            "handles": [
+              {
+                "kind": "slack",
+                "words": "Dana"
+              }
+            ],
+            "seen": {
+              "mail": 0,
+              "slack": 3,
+              "linear": 0,
+              "sessions": 0
+            }
+          },
+          {
+            "id": "r11",
+            "names": ["Dana Reyes"],
+            "handles": [
+              {
+                "kind": "mail",
+                "words": "dana.reyes@pinemail.example"
+              }
+            ],
+            "seen": {
+              "mail": 2,
+              "slack": 0,
+              "linear": 0,
+              "sessions": 1
+            }
+          },
+          {
+            "id": "k1",
+            "names": ["Kofi Mensah", "Kofi"],
+            "handles": [
+              {
+                "kind": "linear",
+                "words": "Kofi Mensah"
+              }
+            ],
+            "seen": {
+              "mail": 0,
+              "slack": 0,
+              "linear": 5,
+              "sessions": 0
+            }
+          },
+          {
+            "id": "r10",
+            "names": ["Kofi M."],
+            "handles": [
+              {
+                "kind": "mail",
+                "words": "kofi@pinemail.example"
+              }
+            ],
+            "seen": {
+              "mail": 2,
+              "slack": 0,
+              "linear": 0,
+              "sessions": 0
+            }
+          }
+        ],
+        "apart": [["r2", "r11"]]
+      }
+    },
+    "result": {
+      "kind": "groups",
+      "provider": "claude",
+      "groups": [
+        {
+          "rows": ["r11", "r1"],
+          "reason": "same-name-other-address",
+          "confidence": 0.82
+        },
+        {
+          "rows": ["r10", "k1"],
+          "reason": "initial",
+          "confidence": 0.74
+        }
+      ]
+    }
+  },
+  {
+    "name": "people-match-no-account-result",
+    "request": {
+      "operation": "people-match",
+      "args": {
+        "workspace": "acme",
+        "provider": "claude",
+        "rows": [
+          {
+            "id": "r1",
+            "names": ["Dana Reyes"],
+            "handles": [
+              {
+                "kind": "mail",
+                "words": "dana.reyes@harbor.example"
+              },
+              {
+                "kind": "linear",
+                "words": "Dana Reyes"
+              }
+            ],
+            "seen": {
+              "mail": 9,
+              "slack": 0,
+              "linear": 2,
+              "sessions": 0
+            }
+          },
+          {
+            "id": "r2",
+            "names": ["Dana"],
+            "handles": [
+              {
+                "kind": "slack",
+                "words": "Dana"
+              }
+            ],
+            "seen": {
+              "mail": 0,
+              "slack": 3,
+              "linear": 0,
+              "sessions": 0
+            }
+          },
+          {
+            "id": "r11",
+            "names": ["Dana Reyes"],
+            "handles": [
+              {
+                "kind": "mail",
+                "words": "dana.reyes@pinemail.example"
+              }
+            ],
+            "seen": {
+              "mail": 2,
+              "slack": 0,
+              "linear": 0,
+              "sessions": 1
+            }
+          },
+          {
+            "id": "k1",
+            "names": ["Kofi Mensah", "Kofi"],
+            "handles": [
+              {
+                "kind": "linear",
+                "words": "Kofi Mensah"
+              }
+            ],
+            "seen": {
+              "mail": 0,
+              "slack": 0,
+              "linear": 5,
+              "sessions": 0
+            }
+          },
+          {
+            "id": "r10",
+            "names": ["Kofi M."],
+            "handles": [
+              {
+                "kind": "mail",
+                "words": "kofi@pinemail.example"
+              }
+            ],
+            "seen": {
+              "mail": 2,
+              "slack": 0,
+              "linear": 0,
+              "sessions": 0
+            }
+          }
+        ],
+        "apart": [["r2", "r11"]]
+      }
+    },
+    "result": {
+      "kind": "no-account"
+    }
+  },
+  {
+    "name": "people-match-failed-result",
+    "request": {
+      "operation": "people-match",
+      "args": {
+        "workspace": "acme",
+        "provider": "claude",
+        "rows": [
+          {
+            "id": "r1",
+            "names": ["Dana Reyes"],
+            "handles": [
+              {
+                "kind": "mail",
+                "words": "dana.reyes@harbor.example"
+              },
+              {
+                "kind": "linear",
+                "words": "Dana Reyes"
+              }
+            ],
+            "seen": {
+              "mail": 9,
+              "slack": 0,
+              "linear": 2,
+              "sessions": 0
+            }
+          },
+          {
+            "id": "r2",
+            "names": ["Dana"],
+            "handles": [
+              {
+                "kind": "slack",
+                "words": "Dana"
+              }
+            ],
+            "seen": {
+              "mail": 0,
+              "slack": 3,
+              "linear": 0,
+              "sessions": 0
+            }
+          },
+          {
+            "id": "r11",
+            "names": ["Dana Reyes"],
+            "handles": [
+              {
+                "kind": "mail",
+                "words": "dana.reyes@pinemail.example"
+              }
+            ],
+            "seen": {
+              "mail": 2,
+              "slack": 0,
+              "linear": 0,
+              "sessions": 1
+            }
+          },
+          {
+            "id": "k1",
+            "names": ["Kofi Mensah", "Kofi"],
+            "handles": [
+              {
+                "kind": "linear",
+                "words": "Kofi Mensah"
+              }
+            ],
+            "seen": {
+              "mail": 0,
+              "slack": 0,
+              "linear": 5,
+              "sessions": 0
+            }
+          },
+          {
+            "id": "r10",
+            "names": ["Kofi M."],
+            "handles": [
+              {
+                "kind": "mail",
+                "words": "kofi@pinemail.example"
+              }
+            ],
+            "seen": {
+              "mail": 2,
+              "slack": 0,
+              "linear": 0,
+              "sessions": 0
+            }
+          }
+        ],
+        "apart": [["r2", "r11"]]
+      }
+    },
+    "result": {
+      "kind": "failed",
+      "code": "ANSWER_REFUSED"
+    }
+  }
+]

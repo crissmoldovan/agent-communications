@@ -16,6 +16,7 @@ import {
 } from '@agentcomms/gmail';
 import type { GmailSourceOptions } from '../domain/source-options.ts';
 import { isRemovedAccountError, purgeRemovedAccountWork } from '../runtime/account-fence.ts';
+import { eventThreadKey } from '../runtime/event-source.ts';
 import type { AsyncSourceStageExpiry, PreparedSourceStageTerminalisation } from '../runtime/expiry.ts';
 import type { GmailReplacementDrains } from '../runtime/replacements.ts';
 import type { EventDatabase } from '../store/database.ts';
@@ -1187,8 +1188,9 @@ export class GmailSourceWorker {
         this.#store.database
           .prepare(
             `INSERT INTO ingest
-             (event_id, installation_id, type, version, account_id, dedupe_key, occurred_at, observed_at, staged_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (event_id, installation_id, type, version, account_id, dedupe_key, occurred_at, observed_at, staged_at,
+              thread_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             id,
@@ -1200,6 +1202,8 @@ export class GmailSourceWorker {
             asMilliseconds(String(event.occurredAt)),
             asMilliseconds(observedAt),
             asMilliseconds(observedAt),
+            // The thread's id beside the message's own (migration 42): never part of the identity compared below.
+            eventThreadKey(event),
           );
       });
     } catch (error) {

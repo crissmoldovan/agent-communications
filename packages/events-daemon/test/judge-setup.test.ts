@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
@@ -77,7 +80,8 @@ async function cli(
   const streams: EventsCliStreams = { stdin, stdout, stderr };
   const code = await run([...(options.stateDir === undefined ? [] : ['--state-dir', options.stateDir]), ...args], {
     streams,
-    env: options.env ?? {},
+    // A key removed clears what it was enabled in, so the command reads a configuration: never the real home's.
+    env: { HOME: options.stateDir ?? tmpdir(), ...options.env },
     desktopOrigin: options.desktopOrigin ?? ATTESTED,
     ...(options.readSecret === undefined ? {} : { readSecret: options.readSecret }),
   });
@@ -89,6 +93,8 @@ const PERSON_COMMANDS: readonly (readonly string[])[] = [
   ['judge', 'setup', 'typesafe'],
   ['judge', 'setup', 'typesafe', '--provider', 'openrouter'],
   ['judge', 'setup', 'local-endpoint', '--url', 'http://127.0.0.1:11434'],
+  // Laya, turned on through the same path (screens rework §8): the person's in the same way.
+  ['judge', 'setup', 'laya'],
   ['provider', 'key', 'set', 'openrouter'],
   ['provider', 'key', 'remove', 'openrouter'],
   // The Linear key a Linear target uses (0.33.0 design §3.4) is the person's in the same way.
@@ -221,7 +227,9 @@ test('judge setup refuses a local model server that is not on this machine, befo
     address: '::1',
   });
   for (const args of [
-    ['judge', 'setup', 'laya'],
+    // Laya is set up from 0.37.0 (screens rework §8), and takes no option.
+    ['judge', 'setup', 'laya', '--url', 'http://127.0.0.1:11434'],
+    ['judge', 'setup', 'laya', '--provider', 'openrouter'],
     ['judge', 'setup', 'typesafe', '--provider', 'someone-else'],
     // Linear keeps a key beside the AI providers, but it serves no judge.
     ['judge', 'setup', 'typesafe', '--provider', 'linear'],
@@ -247,6 +255,173 @@ async function filesBelow(directory: string, skip: (name: string) => boolean): P
   }
   return found;
 }
+
+test('judge setup by route: Jev through Vercel, a decision model of its own kind, and the words each refuses', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const stateDir = await shortTempDir('aev-routes-');
+  const configDir = await emptyConfigDir(stateDir);
+  // The events-only file backend, so no test writes to this Mac's keychain.
+  const opened = await openEventDatabase({ stateDir });
+  await selectEventSecretStore(opened.database, 'file');
+  opened.close();
+  const owner = await startEventOwner({ ...noRealHome(stateDir), stateDir, configDir, tickMs: 60_000 });
+  try {
+    const ok = async (args: readonly string[], stdin?: string) => {
+      const ran = await cli(['--json', ...args], { stateDir, ...(stdin === undefined ? {} : { stdin }) });
+      assert.equal(ran.code, 0, `${args.join(' ')}: ${ran.stderr}`);
+      return JSON.parse(ran.stdout) as Record<string, unknown>;
+    };
+    const refused = async (args: readonly string[], pattern: RegExp) => {
+      const ran = await cli(['--json', ...args], { stateDir });
+      assert.notEqual(ran.code, 0, args.join(' '));
+      assert.match(ran.stderr, pattern);
+    };
+    await refused(['judge', 'setup', 'decision-model'], /takes --route/u);
+    await refused(['judge', 'setup', 'decision-model', '--route', 'jev-1.14-vercel'], /not a decision-model route/u);
+    await refused(['judge', 'setup', 'typesafe', '--route', 'solar-decide-openrouter'], /not a typesafe route/u);
+    await refused(['judge', 'setup', 'typesafe', '--route', 'no-such-route'], /not a typesafe route/u);
+    await refused(
+      ['judge', 'setup', 'decision-model', '--route', 'decider-1.2-vercel'],
+      /no Vercel AI Gateway key yet/u,
+    );
+
+    assert.equal((await ok(['provider', 'key', 'set', 'vercel'], 'fake-vercel-key\n')).hasKey, true);
+    const jev = await ok(['judge', 'setup', 'typesafe', '--provider', 'vercel']);
+    assert.deepEqual(jev.judge, {
+      judgeId: 'jev',
+      version: 1,
+      provider: 'vercel',
+      model: 'typesafe-ai/jev-1.14.0',
+      endpoint: 'https://ai-gateway.vercel.sh/v1/decisions',
+      created: true,
+    });
+    assert.equal(jev.key, 'stored');
+    assert.match(String(jev.destination), /ai-gateway\.vercel\.sh.*TypeSafe's Jev/u);
+
+    const decider = await ok(['judge', 'setup', 'decision-model', '--route', 'decider-1.2-vercel']);
+    assert.equal(decider.kind, 'decision-model');
+    assert.equal(decider.enabledNow, true);
+    assert.equal(decider.key, 'stored');
+    assert.deepEqual(decider.judge, {
+      judgeId: 'decision-model',
+      version: 1,
+      provider: 'vercel',
+      model: 'perplexity/pplx-decider-v1.2',
+      endpoint: 'https://ai-gateway.vercel.sh/v1/decisions',
+      created: true,
+    });
+    assert.match(String(decider.destination), /Perplexity's Decider V1\.2/u);
+    const kinds = (await ok(['judge', 'kinds', 'list'])) as unknown as { kind: string; state: string }[];
+    assert.equal(kinds.find((entry) => entry.kind === 'decision-model')?.state, 'enabled');
+
+    // J8: another route is a new judge version, and the same route again changes nothing.
+    await ok(['provider', 'key', 'set', 'openrouter'], 'fake-openrouter-key\n');
+    const solar = await ok(['judge', 'setup', 'decision-model', '--route', 'solar-decide-openrouter']);
+    assert.equal((solar.judge as { version: number }).version, 2);
+    assert.equal((solar.judge as { provider: string }).provider, 'openrouter');
+    const again = await ok(['judge', 'setup', 'decision-model', '--route', 'solar-decide-openrouter']);
+    assert.equal((again.judge as { created: boolean }).created, false);
+
+    // Replacing a key gives it to every live hosted judge of that provider, the new kind's too.
+    const replaced = await ok(['provider', 'key', 'set', 'vercel'], 'fake-vercel-key-2\n');
+    assert.equal(replaced.judges, 2);
+
+    // A subscription's route (owner decision 2026-11-18): no key to find or give, a ceiling of its own in the budget,
+    // and it says on whose plan each judgement runs. The program is never run here: setup only writes the judge.
+    await refused(['judge', 'setup', 'typesafe', '--route', 'subscription-claude'], /not a typesafe route/u);
+    await refused(
+      ['judge', 'setup', 'decision-model', '--route', 'subscription-codex', '--provider', 'claude'],
+      /route is Codex's/u,
+    );
+    const plan = await ok(['judge', 'setup', 'decision-model', '--route', 'subscription-claude']);
+    assert.equal(plan.key, 'none');
+    // The kind was on already, for hosted hosts only: that approval does not cover a subscription, so this one turns on
+    // a new enablement that names them (security review of 2026-11-18, item 3), and the hosted routes stay on under it.
+    assert.equal(plan.enabledNow, true);
+    const widened = (await ok(['judge', 'kinds', 'list'])) as unknown as {
+      kind: string;
+      state: string;
+      version: number;
+    }[];
+    assert.deepEqual(
+      widened.find((entry) => entry.kind === 'decision-model'),
+      { kind: 'decision-model', state: 'enabled', version: 2 },
+    );
+    assert.equal((await ok(['judge', 'setup', 'decision-model', '--route', 'subscription-claude'])).enabledNow, false);
+    assert.equal((await ok(['judge', 'setup', 'decision-model', '--route', 'decider-1.2-vercel'])).enabledNow, false);
+    assert.deepEqual(plan.judge, {
+      judgeId: 'decision-model',
+      version: 3,
+      provider: 'claude',
+      model: 'default',
+      endpoint: 'cli:claude',
+      created: true,
+    });
+    assert.equal((plan.budget as { provider: { provider: string } }).provider.provider, 'claude');
+    assert.match(String(plan.destination), /on your Claude plan/u);
+    // A judge with no key slot holds none, so a provider key never reaches it.
+    assert.equal((await ok(['provider', 'key', 'set', 'openrouter'], 'fake-openrouter-key-2\n')).judges, 1);
+  } finally {
+    await owner.stop();
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('judge setup asks a local server that answers, refuses a model it runs elsewhere, and says when it could not ask', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const stateDir = await shortTempDir('aev-remote-');
+  const configDir = await emptyConfigDir(stateDir);
+  const opened = await openEventDatabase({ stateDir });
+  await selectEventSecretStore(opened.database, 'file');
+  opened.close();
+  const owner = await startEventOwner({ ...noRealHome(stateDir), stateDir, configDir, tickMs: 60_000 });
+  const server = createServer((request, response) => {
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(
+      JSON.stringify(
+        request.url === '/api/version'
+          ? { version: '0.41.0' }
+          : {
+              models: [
+                { name: 'nimble:latest' },
+                { name: 'plain-name:latest', remote_model: 'plain-name', remote_host: 'https://ollama.example.test' },
+              ],
+            },
+      ),
+    );
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const url = `http://127.0.0.1:${port}`;
+  try {
+    const setup = (...words: readonly string[]) =>
+      cli(['--json', 'judge', 'setup', 'local-endpoint', '--url', url, ...words], { stateDir });
+
+    const cloud = await setup('--model', 'nimble:cloud');
+    assert.equal(cloud.code, USAGE_EXIT, cloud.stderr);
+    assert.match(cloud.stderr, /cloud model/u);
+
+    const remote = await setup('--model', 'plain-name');
+    assert.equal(remote.code, CONFIG_EXIT, remote.stderr);
+    assert.match(remote.stderr, /somewhere else, not on this machine/u);
+    const listed = await cli(['--json', 'judges', 'list'], { stateDir });
+    assert.deepEqual(JSON.parse(listed.stdout), [], 'a refused setup makes no judge');
+
+    const ready = await setup('--model', 'nimble');
+    assert.equal(ready.code, 0, ready.stderr);
+    assert.equal(
+      (JSON.parse(ready.stdout) as { destination: string }).destination,
+      'A model server on this machine. Nothing leaves it.',
+    );
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    await owner.stop();
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
 
 test('judge setup sets Jev up and turns it on in one step, idempotently, from keys kept per provider', {
   skip: WINDOWS_SKIP,
@@ -279,13 +454,15 @@ test('judge setup sets Jev up and turns it on in one step, idempotently, from ke
         { id: 'openrouter', name: 'OpenRouter', hasKey: false },
         { id: 'anthropic', name: 'Anthropic', hasKey: false },
         { id: 'linear', name: 'Linear', hasKey: false },
+        { id: 'vercel', name: 'Vercel AI Gateway', hasKey: false },
+        { id: 'openai', name: 'OpenAI', hasKey: false },
       ],
     });
 
     // Without the provider's key nothing is made or turned on.
     const missing = await cli(['judge', 'setup', 'typesafe', '--provider', 'openrouter'], { stateDir });
     assert.equal(missing.code, CONFIG_EXIT, missing.stderr);
-    assert.match(missing.stderr, /no OpenRouter key yet: add one in Settings → AI providers/u);
+    assert.match(missing.stderr, /no OpenRouter key yet: add one in AI accounts/u);
     assert.equal((await kinds()).typesafe, 'disabled');
     assert.deepEqual(await ok(['judges', 'list']), []);
 
@@ -303,6 +480,8 @@ test('judge setup sets Jev up and turns it on in one step, idempotently, from ke
         ['openrouter', true],
         ['anthropic', false],
         ['linear', false],
+        ['vercel', false],
+        ['openai', false],
       ],
     );
 
@@ -401,7 +580,7 @@ test('judge setup sets Jev up and turns it on in one step, idempotently, from ke
     });
     const unknownProvider = await cli(['provider', 'key', 'set', 'someone-else'], { stateDir, stdin: 'fake-x\n' });
     assert.equal(unknownProvider.code, USAGE_EXIT, unknownProvider.stderr);
-    assert.match(unknownProvider.stderr, /the provider is typesafe, openrouter, anthropic or linear/u);
+    assert.match(unknownProvider.stderr, /the provider is typesafe, openrouter, anthropic, linear, vercel or openai/u);
 
     // A local model server: its URL, checked again by the owner, and a new version when it changes.
     const local = await ok(['judge', 'setup', 'local-endpoint', '--url', 'http://127.0.0.1:11434']);
@@ -415,7 +594,8 @@ test('judge setup sets Jev up and turns it on in one step, idempotently, from ke
       endpoint: 'http://127.0.0.1:11434/v1/systemone',
       created: true,
     });
-    assert.equal(local.destination, 'A model server on this machine. Nothing leaves it.');
+    // Nothing answers at that address in this test, so nothing could be checked, and setup says so.
+    assert.match(String(local.destination), /could not be asked just now/u);
     const moved = await ok(['judge', 'setup', 'local-endpoint', '--url', 'http://[::1]:8080']);
     assert.equal((moved.judge as { version: number }).version, 2);
     assert.equal((moved.judge as { endpoint: string }).endpoint, 'http://[::1]:8080/v1/systemone');

@@ -5,7 +5,10 @@ import { test } from 'node:test';
 import { eventForOutcome } from '@agentcomms/events';
 import { assertLoopbackSeal } from '../../../test/helpers/loopback-seal-preload.mjs';
 import { EventControlClient } from '../src/control/client.ts';
-import { linearCommentId } from '../src/domain/linear-change-target.ts';
+import { canonicalFullRuleDocument } from '../src/domain/activation-documents.ts';
+import { EventDomainError } from '../src/domain/lifecycle.ts';
+import { canonicalLinearChangeTarget, linearCommentId } from '../src/domain/linear-change-target.ts';
+import { linearChangeKinds, linearChangeUpdate } from '../src/runtime/linear-change-dispatcher.ts';
 import type { EventOwnerOptions } from '../src/runtime/owner.ts';
 import {
   FAKE_LABELS,
@@ -97,7 +100,7 @@ function workflow(
 
 async function enable(harness: LaneHarness, document: Record<string, unknown>): Promise<void> {
   for (const target of document.targets as Record<string, unknown>[])
-    await harness.control.request('target-add', { document: target });
+    await harness.control.request('target-add', { document: target, tenant: 'events' });
   await harness.control.request('rule-create', { document });
   await harness.approve(1);
   const enabled = (await harness.control.request('enable-all')) as { approvalId: string };
@@ -124,7 +127,7 @@ async function withLinear(work: (linear: Linear) => Promise<void>): Promise<void
   const options: Partial<EventOwnerOptions> = {
     now: () => Date.now() + offset,
     linearClient: fake.clientOptions(),
-    agentSessions: { homeDirectory: join(root, 'no-home'), reconcileMs: 60_000 },
+    agentSessions: { homeDirectory: `${root}-no-home`, reconcileMs: 60_000 },
     takes: { notify: null },
   };
   try {
@@ -424,10 +427,46 @@ test('B5: a 5xx retries; a 4xx fails with Linear’s code', { skip: WINDOWS_SKIP
 test('B5: a Linear change outside a flow is refused at activation', { skip: WINDOWS_SKIP }, async () => {
   await withLinear(async ({ harness }) => {
     const target = change({ state: { ...DONE } });
-    await harness.control.request('target-add', { document: target });
+    await harness.control.request('target-add', { document: target, tenant: 'events' });
     await assert.rejects(
       harness.control.request('rule-create', { document: { ...rule(1, [target]), retention: RETENTION } }),
       /linear-change|Linear change/u,
     );
   });
+});
+
+const ORGANIZATION = '6d9a1f30-2b4c-4e5d-8a6b-7c8d9e0f1a2b';
+const NAMED = { id: 'lnc_AAAAAAAAAAAAAAAA', organization: ORGANIZATION };
+const OTHER = { id: 'lnc_BBBBBBBBBBBBBBBB', organization: '7e0b2a41-3c5d-4f6e-9b7c-8d9e0f1a2b3c' };
+
+test('WS26: a Linear change must use its create step’s connection', () => {
+  const document = (create: unknown, changing: unknown) =>
+    workflow([
+      { ...CREATE, ...(create === undefined ? {} : { connection: create }) },
+      change({ comment: { text: 'Seen.' }, ...(changing === undefined ? {} : { connection: changing }) }),
+    ]);
+  const refused = (error: unknown) =>
+    error instanceof EventDomainError &&
+    error.code === 'FLOW_TO_KIND' &&
+    /through another Linear connection than the one that made it/u.test(error.message);
+  assert.throws(() => canonicalFullRuleDocument(document(NAMED, OTHER)), refused);
+  assert.throws(() => canonicalFullRuleDocument(document(NAMED, undefined)), refused);
+  assert.throws(() => canonicalFullRuleDocument(document(undefined, NAMED)), refused);
+  // The same one, and none on either (a stored pair, which keeps working).
+  assert.doesNotThrow(() => canonicalFullRuleDocument(document(NAMED, NAMED)));
+  assert.doesNotThrow(() => canonicalFullRuleDocument(document(undefined, undefined)));
+});
+
+test('§8.2: issueUpdate carries a change’s priority when it sets one, and is unchanged when it does not', () => {
+  const target = (fields: Record<string, unknown>) =>
+    canonicalLinearChangeTarget(change(fields) as unknown as Record<string, unknown>);
+  assert.deepEqual(linearChangeUpdate(target({ priority: 1 }), null), { priority: 1 });
+  assert.deepEqual(linearChangeUpdate(target({ priority: 0, state: { ...DONE } }), null), {
+    stateId: DONE.id,
+    priority: 0,
+  });
+  assert.deepEqual(linearChangeUpdate(target({ state: { ...DONE } }), null), { stateId: DONE.id });
+  assert.equal(linearChangeUpdate(target({ comment: { text: 'Seen.' } }), null), null);
+  // Its step's output says it changed the priority.
+  assert.deepEqual(linearChangeKinds(target({ priority: 2, comment: { text: 'Seen.' } })), ['comment', 'priority']);
 });

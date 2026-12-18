@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import { canonicalJson, sha256Hex } from '@agentcomms/core';
+import { CommsError, canonicalJson, sha256Hex } from '@agentcomms/core';
 import { type EventsCliStreams, run } from '../src/cli/program.ts';
 import { createRetainedRuleTestControl } from '../src/runtime/b3-retained-control.ts';
 import { createOwnerB3ControlService } from '../src/runtime/owner.ts';
@@ -82,6 +82,51 @@ test('B3 retained test, reset resume, and held decision reach only their named h
         ...('origin' in item && item.origin !== undefined ? { origin: item.origin } : {}),
       },
     ]);
+  }
+});
+
+test('moving a project refuses a process the app did not start, before any IPC', async () => {
+  let ipc = 0;
+  const code = await run(['project', 'update', '{"projectId":"site"}', '--workspace', 'acme'], {
+    streams: { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() },
+    env: {},
+    desktopOrigin: async () => ({ ok: false, reason: 'not-started-by-the-app' }) as never,
+    b3Registrar: {
+      owner: {
+        async handle() {
+          ipc += 1;
+          return {};
+        },
+      },
+    },
+  });
+  assert.notEqual(code, 0);
+  assert.equal(ipc, 0);
+});
+
+test('a Linear connection’s person-only commands refuse a process the app did not start, before any IPC', async () => {
+  for (const argv of [
+    ['linear', 'add', '--workspace', 'acme', '--check'],
+    ['linear', 'add', '--workspace', 'acme', '--name', 'x', '--teams', '11111111-1111-4111-8111-111111111111'],
+    ['linear', 'key', 'lnc_AAAAAAAAAAAAAAAA'],
+    ['linear', 'teams', 'lnc_AAAAAAAAAAAAAAAA', '--teams', '11111111-1111-4111-8111-111111111111'],
+    ['linear', 'remove', 'lnc_AAAAAAAAAAAAAAAA'],
+    ['linear', 'uses', 'lnc_AAAAAAAAAAAAAAAA'],
+    ['linear', 'list', '--teams'],
+  ]) {
+    const stderr = new PassThrough();
+    // The stdin ends, so a command that got past its check would go on to fail some other way, and say so.
+    const stdin = new PassThrough();
+    stdin.end('fake-linear-key\n');
+    const { code, text } = await textFrom(stderr, () =>
+      run(argv, {
+        streams: { stdin, stdout: new PassThrough(), stderr },
+        env: {},
+        desktopOrigin: async () => ({ ok: false, reason: 'not-started-by-the-app' }) as never,
+      }),
+    );
+    assert.equal(code, new CommsError('APPROVAL_REQUIRED', 'x').exitCode, `${argv.join(' ')}: ${text}`);
+    assert.match(text, /only a person can/u, argv.join(' '));
   }
 });
 

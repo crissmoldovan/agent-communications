@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { signalChildGroup, signalProcess } from '@agentcomms/core';
 import { assertLoopbackSeal } from '../../../test/helpers/loopback-seal-preload.mjs';
+import { REAL_SIGNALS_SKIP } from '../../../test/helpers/throwaway-vm.mjs';
 import {
   CARGO_LEG_COMMAND,
   copyRepositoryTree,
@@ -1080,8 +1082,10 @@ test('E2 mutation: every registered mutation names a leg a runner executes', asy
 // The runner proves each named oracle green in its copied tree before it mutates anything, and Laya is macOS-only in v1:
 // several oracles skip on Windows (WINDOWS_SKIP), so there is no baseline to prove there, as for phase E's runners.
 // Every registered mutant is credited on macOS and Linux.
+// The owner's rule (2026-11-27): the full pass mutates kill code — the strict runner's own group kill among it — and its
+// oracles send real group kills, through real shells: on a throwaway VM only (`test/helpers/throwaway-vm.mjs`).
 test('E2 mutation: copied production checker fails only its named oracle', {
-  skip: WINDOWS_SKIP,
+  skip: WINDOWS_SKIP || REAL_SIGNALS_SKIP,
   timeout: STRICT_PASS_TIMEOUT_MS,
 }, async (context) => {
   for (const { mutation, changedLine } of await expectEveryLayaMutationToFail()) {
@@ -1152,9 +1156,10 @@ async function withDescendantOracle(
   } finally {
     // A runner that left the oracle or its descendant running fails above; this only keeps that failure from leaking
     // them. A hung oracle whose runner did not end it — as under the stop-hook mutant — would otherwise run for ever.
+    // The pids its own oracle wrote (the owner's one exception, on a throwaway VM), through core's guarded kill.
     for (const file of [`${pidFile}.leader`, pidFile]) {
       const pid = Number(await readFile(file, 'utf8').catch(() => 'NaN'));
-      if (Number.isSafeInteger(pid) && pid > 0 && processAlive(pid)) process.kill(pid, 'SIGKILL');
+      if (processAlive(pid)) signalProcess(pid, 'SIGKILL');
     }
     await rm(directory, { recursive: true, force: true });
   }
@@ -1224,18 +1229,13 @@ async function groupKillOutcome(shell: string): Promise<Readonly<Record<string, 
     // Cleanup only, never a verdict: it must not hide the outcome above. A group already gone answers ESRCH, and one
     // whose members are only zombies answers EPERM on macOS; the leader's exit is then awaited, so it is reaped.
     if (leader.exitCode === null && leader.signalCode === null && leader.pid !== undefined) {
-      try {
-        process.kill(-leader.pid, 'SIGKILL');
-      } catch {}
+      // Its own child's group, through core's guarded kill.
+      signalChildGroup(leader, 'SIGKILL');
       await settlesWithin(exited, 5_000).catch(() => undefined);
     }
     for (const file of [`${pidFile}.leader`, pidFile]) {
       const pid = Number(await readFile(file, 'utf8').catch(() => 'NaN'));
-      if (Number.isSafeInteger(pid) && pid > 0 && processAlive(pid)) {
-        try {
-          process.kill(pid, 'SIGKILL');
-        } catch {}
-      }
+      if (processAlive(pid)) signalProcess(pid, 'SIGKILL');
     }
     await rm(directory, { recursive: true, force: true });
   }
@@ -1247,7 +1247,8 @@ async function groupKillOutcome(shell: string): Promise<Readonly<Record<string, 
 // E2 CI round 1: on GitHub's macOS 26 runners the cleanup's own group kill threw EPERM at a group whose members were
 // unreaped zombies, hiding the result it was cleaning up after. Each shell's whole outcome is now read, then compared.
 test('E2 mutation: the oracle group kill parses under dash, Ubuntu’s /bin/sh, and ends the whole group', {
-  skip: WINDOWS_SKIP || (!existsSync('/bin/dash') && 'no /bin/dash on this machine'),
+  // A real shell's kill of a real group: on a throwaway VM only (owner's rule, 2026-11-27).
+  skip: WINDOWS_SKIP || REAL_SIGNALS_SKIP || (!existsSync('/bin/dash') && 'no /bin/dash on this machine'),
   timeout: 120_000,
 }, async () => {
   const shells = ['/bin/dash', '/bin/sh', '/bin/bash'].filter((path) => existsSync(path));
@@ -1271,7 +1272,8 @@ test('E2 mutation: the oracle group kill parses under dash, Ubuntu’s /bin/sh, 
 });
 
 test('E2 mutation: a timed-out oracle leaves no process it started running', {
-  skip: WINDOWS_SKIP,
+  // The runner's real group kill is what it tests: on a throwaway VM only.
+  skip: WINDOWS_SKIP || REAL_SIGNALS_SKIP,
   timeout: CHILD_TEST_TIMEOUT_MS,
 }, async () => {
   await withDescendantOracle('hang', async (oracle) => {
@@ -1294,7 +1296,8 @@ test('E2 mutation: a timed-out oracle leaves no process it started running', {
 });
 
 test('E2 mutation: an oracle that has ended leaves no process it started running', {
-  skip: WINDOWS_SKIP,
+  // The runner's real group kill is what it tests: on a throwaway VM only.
+  skip: WINDOWS_SKIP || REAL_SIGNALS_SKIP,
   timeout: CHILD_TEST_TIMEOUT_MS,
 }, async () => {
   await withDescendantOracle('exit', async (oracle) => {
@@ -1315,7 +1318,8 @@ test('E2 mutation: an oracle that has ended leaves no process it started running
 });
 
 test('E2 mutation: a process an ended oracle left holding its output does not hold the runner to its bound', {
-  skip: WINDOWS_SKIP,
+  // The runner's real group kill is what it tests: on a throwaway VM only.
+  skip: WINDOWS_SKIP || REAL_SIGNALS_SKIP,
   timeout: CHILD_TEST_TIMEOUT_MS,
 }, async () => {
   await withDescendantOracle('hold', async (oracle) => {
@@ -1337,7 +1341,8 @@ test('E2 mutation: a process an ended oracle left holding its output does not ho
 });
 
 test('E2 mutation: a runner that is told to stop ends every oracle it started', {
-  skip: WINDOWS_SKIP,
+  // The runner's real group kill, through a real shell, is what it tests: on a throwaway VM only.
+  skip: WINDOWS_SKIP || REAL_SIGNALS_SKIP,
   timeout: CHILD_TEST_TIMEOUT_MS,
 }, async () => {
   await withDescendantOracle('hang', async (oracle) => {

@@ -1,6 +1,7 @@
 import { CommsError } from '@agentcomms/core';
 import { type DescribableRuleDocument, describeRule, type RulePart } from '@agentcomms/events';
 import type { EventDatabase } from '../store/database.ts';
+import { workflowRemovedAt } from '../store/workflow-removals.ts';
 import type { ConnectedEventAccount } from './account-fence.ts';
 
 /** `rule show`'s look back: the last 7 days (owner feedback 0.32.0, §3.4). */
@@ -27,7 +28,8 @@ export interface RuleCounts7dV1 {
 
 /**
  * One `rule show` entry: the fields it always had (`document`, `digest`, `state`, `approval_id`,
- * `authorization_activation_id`), then 0.32.0's, additive and content-free.
+ * `authorization_activation_id`), then 0.32.0's, 0.37.0's `removedAt` and `savedAt` (migration 44), additive and
+ * content-free.
  */
 export interface RuleShowEntryV1 {
   readonly document: unknown;
@@ -39,6 +41,10 @@ export interface RuleShowEntryV1 {
   readonly activatedAt: number | null;
   readonly supersededAt: number | null;
   readonly revokedAt: number | null;
+  /** When the workflow was removed, in ms, on each of its versions (0.37.0); null when it was not. */
+  readonly removedAt: number | null;
+  /** When the version was saved, in ms (migration 44); null for one saved before the event service kept it. */
+  readonly savedAt: number | null;
   /** The version in plain words; rule-author strings are `untrusted` parts. */
   readonly summary: readonly RulePart[];
   readonly counts7d: RuleCounts7dV1;
@@ -54,6 +60,7 @@ interface RuleVersionRow {
   readonly activated_at: number | null;
   readonly superseded_at: number | null;
   readonly revoked_at: number | null;
+  readonly created_at: number | null;
 }
 
 export class RuleReader {
@@ -80,7 +87,7 @@ export class RuleReader {
     const all = this.#store.database
       .prepare(
         `SELECT version, document, digest, state, approval_id, authorization_activation_id, activated_at, superseded_at,
-                revoked_at
+                revoked_at, created_at
            FROM rule_versions WHERE rule_id = ? ORDER BY version`,
       )
       .all(ruleId) as unknown as RuleVersionRow[];
@@ -90,6 +97,8 @@ export class RuleReader {
       throw new CommsError('NOT_FOUND', `the workflow ${ruleId} has no version ${version}`, {
         details: { reason: 'VERSION_UNKNOWN' },
       });
+    // A removed workflow is still shown, every version, as the runs and deliveries that name it are (0.37.0).
+    const removedAt = workflowRemovedAt(this.#store.database, ruleId);
     const aliases = Object.fromEntries((await this.#accounts()).map((entry) => [entry.accountId, entry.account]));
     const since = this.#now() - RULE_COUNT_WINDOW_MS;
     return rows.map((row) => {
@@ -103,6 +112,8 @@ export class RuleReader {
         activatedAt: row.activated_at,
         supersededAt: row.superseded_at,
         revokedAt: row.revoked_at,
+        removedAt,
+        savedAt: row.created_at,
         summary: describeRule(document, { accountNames: aliases }),
         counts7d: this.#counts(ruleId, row.version, document.agentic !== undefined, since),
       };

@@ -9,8 +9,18 @@ export async function subscribersList(options: Options = {}): Promise<unknown> {
   return new EventControlClient({ stateDir: options.stateDir }).request('subscribersList');
 }
 
-export async function addSubscriber(document: unknown, options: Options = {}): Promise<unknown> {
-  return new EventControlClient({ stateDir: options.stateDir }).request('addSubscriber', { document });
+/**
+ * A new subscriber belongs to a workspace (workspaces design WS19): `tenant`, or the only one there is, and it is refused
+ * with several. Its workspace is a row beside it, so its document and digest don't move.
+ */
+export async function addSubscriber(
+  document: unknown,
+  options: Options & { readonly tenant?: string | undefined } = {},
+): Promise<unknown> {
+  return new EventControlClient({ stateDir: options.stateDir }).request('addSubscriber', {
+    document,
+    ...(options.tenant === undefined ? {} : { tenant: options.tenant }),
+  });
 }
 
 export async function updateSubscriber(document: unknown, options: Options = {}): Promise<unknown> {

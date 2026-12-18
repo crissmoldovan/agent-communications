@@ -79,7 +79,8 @@ export function minimiseProjection(rule: CanonicalFullRuleDocument, event: Recor
     throw new Error(definition.issues[0]?.message ?? 'the projection event definition is unavailable');
   const pointers = new Set<string>(['/id', '/type', '/version', '/occurredAt', '/observedAt', '/account/id']);
   for (const pointer of definition.value.identityPointers) pointers.add(pointer);
-  // A flow that finds the session that took the conversation keeps the thread's id too, and nothing else (W36).
+  // A flow that keeps its message — it finds the session that took the conversation (W36), makes a Linear issue or
+  // finds the thread's issue (design 2026-11-22-describe-linear §7.3) — keeps the thread's id too, and nothing else.
   for (const pointer of threadPointers(rule)) pointers.add(pointer);
   for (const pointer of conditionPointers(rule.condition)) pointers.add(pointer);
   mappingPointers(rule.mapping, pointers);

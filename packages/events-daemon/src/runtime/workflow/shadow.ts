@@ -4,6 +4,7 @@ import { canonicalJson } from '@agentcomms/core';
 import type { FlowStep, JsonValue, StepId } from '@agentcomms/events';
 import type { CanonicalFullRuleDocument } from '../../domain/activation-documents.ts';
 import type { ProjectionCipher } from '../projections.ts';
+import type { WorkspaceOfAccount } from '../workspace-of.ts';
 import type { Output, PreparedEvents, RunView, StepResult, StepTransition, WorkflowEventSink } from './contracts.ts';
 import { previewWorkflowEvents, renderTryStep, successOutcome, wouldStepOutput } from './flow-test.ts';
 import { newEventId } from './ids.ts';
@@ -69,6 +70,7 @@ export async function shadowStep(input: {
   readonly installationId: string;
   readonly now: number;
   readonly newDeliveryId: () => string;
+  readonly workspaceOf: WorkspaceOfAccount;
 }): Promise<{ readonly result: StepResult; readonly record: PreparedShadowRecord | null }> {
   const { step } = input;
   if (step.kind === 'wait')
@@ -98,6 +100,7 @@ export async function shadowStep(input: {
     real: false,
     installationId: input.installationId,
     at: input.now,
+    workspaceOf: input.workspaceOf,
   });
   const record = { record: 'workflow-shadow', runId: input.run.id, ...rendered };
   // The dry-run log's record shape: the text it shows, inside one untrusted-content envelope when it is opened.

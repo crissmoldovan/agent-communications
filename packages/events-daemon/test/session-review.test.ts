@@ -118,7 +118,7 @@ const ruleWith = (targets: readonly Record<string, unknown>[]): Record<string, u
 });
 
 async function approveRule(harness: LaneHarness, targets: readonly Record<string, unknown>[]): Promise<void> {
-  for (const target of targets) await harness.control.request('target-add', { document: target });
+  for (const target of targets) await harness.control.request('target-add', { document: target, tenant: 'events' });
   await harness.control.request('rule-create', { document: ruleWith(targets) });
   await harness.approve(1);
   const enabled = (await harness.control.request('enable-all')) as { approvalId: string };
@@ -290,7 +290,7 @@ test('REVIEW-4: a relay that says `/` confines nothing, so only the folders the 
         ifNone: 'start',
         provider: 'claude',
       });
-      await harness.control.request('target-add', { document: target('outside', elsewhere) });
+      await harness.control.request('target-add', { document: target('outside', elsewhere), tenant: 'events' });
       await harness.control.request('rule-create', { document: ruleWith([target('outside', elsewhere)]) });
       await assert.rejects(
         harness.control.request('rule-enable', { ruleId: RULE, version: 1 }),

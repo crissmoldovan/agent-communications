@@ -22,12 +22,12 @@ import {
   purgeRemovedAccountWork,
 } from './account-fence.ts';
 import type { ActivationRuntime } from './activations.ts';
+import type { HostedJudgeKeyFor } from './ai-keys.ts';
 import { assertDisclosable } from './disclosure-fence.ts';
 import type { DeliveryDispatcher } from './dispatcher.ts';
 import { EventEvaluator } from './evaluate.ts';
 import { readyChains, sweepChainsInTransaction } from './events/chains.ts';
 import type { EventExpiry } from './expiry.ts';
-import type { HostedJudgeCredential } from './judge-transport.ts';
 import type { EventLifecycle } from './lifecycle.ts';
 import { requirePhaseDWhatsAppVisibilitySeam } from './phase-d-whatsapp-owner-composition.ts';
 import { recoverDeliveryLeases } from './recovery.ts';
@@ -60,9 +60,7 @@ export interface EventSchedulerOptions {
   readonly taint: TaintStore;
   readonly gmailSourceFor: (accountId: string) => Promise<GmailEventSource>;
   /** Owner-provided B3 secret reader, called only if an approved Gmail rule reaches a TypeSafe judge boundary. */
-  readonly hostedJudgeKeyFor?:
-    | ((input: { readonly judgeId: string; readonly judgeVersion: number }) => Promise<HostedJudgeCredential | null>)
-    | undefined;
+  readonly hostedJudgeKeyFor?: HostedJudgeKeyFor | undefined;
   /** Owner-built, read-only source work. Gmail keeps its existing worker; every other source enters through this seam. */
   readonly sourceWorkFor?:
     | ((scope: SourceScope) => Promise<Readonly<{ retryAfterMs?: number | undefined }> | undefined>)

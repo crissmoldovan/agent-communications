@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, symlinkSync } from 'node:fs';
-import { realpath, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { readFile, realpath, rm } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import { CommsError, type DesktopOrigin } from '@agentcomms/core';
+import { CommsError, type Config, type DesktopOrigin } from '@agentcomms/core';
 import { type EventsCliStreams, run } from '../src/cli/program.ts';
 import { canonicalProject, foldGitHubRepo, PROJECT_LIMITS, type ProjectV1 } from '../src/domain/projects.ts';
-import { createGitRunner, GIT_FIXED_OPTIONS, type GitExecOptions } from '../src/runtime/git.ts';
+import { assertB3ControlContractVectorV1 } from '../src/operations/b3-contract.ts';
+import { createGitRunner, GIT_FIXED_OPTIONS, type GitExecOptions, type GitRunner } from '../src/runtime/git.ts';
 import { startEventOwner } from '../src/runtime/owner.ts';
 import { scanProjects } from '../src/runtime/project-scan.ts';
-import { Projects, projectControl } from '../src/runtime/projects.ts';
+import { broadFolderProblem, Projects, projectControl, SYSTEM_FOLDERS } from '../src/runtime/projects.ts';
 import { RelayError } from '../src/runtime/relay-client.ts';
 import { type EventDatabase, openEventDatabase } from '../src/store/database.ts';
 import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
@@ -172,6 +173,7 @@ test('scan stops at depth 4', { skip: WINDOWS_SKIP }, async () => {
 async function withProjects(
   box: Sandbox,
   work: (projects: Projects, store: EventDatabase) => Promise<void>,
+  gitRunner?: GitRunner,
 ): Promise<void> {
   const store = await openEventDatabase({ stateDir: join(box.root, 'state') });
   try {
@@ -179,7 +181,7 @@ async function withProjects(
     let now = 1_793_000_000_000;
     const projects = new Projects({
       store,
-      git: runner(box),
+      git: gitRunner ?? runner(box),
       roots: async () => [box.work],
       deniedFolders: () => [join(box.root, 'state'), join(box.work, 'agentcomms-state')],
       homeDirectory: () => box.home,
@@ -203,6 +205,18 @@ const documentFor = (folder: string, overrides: Record<string, unknown> = {}): R
   folders: [{ folder, kind: 'checkout', defaultBranch: 'main', worktreeRoot: null }],
   ...overrides,
 });
+
+/** A configuration with one workspace, `personal`, or with `acme` and `northwind` beside it. */
+const ONE_WORKSPACE = { load: async () => ({ version: 2, inboxes: {}, accounts: {} }) as unknown as Config };
+const WORKSPACES = {
+  load: async () =>
+    ({
+      version: 2,
+      inboxes: {},
+      accounts: {},
+      tenants: { acme: { label: 'Acme' }, northwind: { label: 'Northwind' } },
+    }) as unknown as Config,
+};
 
 function refusedWith(reason: string): (error: unknown) => boolean {
   return (error) => {
@@ -242,6 +256,7 @@ test("add refuses a folder outside the allowed roots and a folder that is not th
       assert.deepEqual(added, {
         projectId: 'acme-site',
         name: 'acme-site',
+        tenant: 'personal',
         repo: 'github.com/example/acme-site',
         profile: 'The Acme site: its pages and its booking form.',
         profileBy: 'person',
@@ -400,6 +415,9 @@ const projectCommands: readonly (readonly string[])[] = [
   ['project', 'show', 'acme-site'],
   ['project', 'add', '-'],
   ['project', 'update', '-'],
+  ['project', 'update', '{"projectId":"acme-site"}', '--workspace', 'northwind'],
+  ['project', 'folder', '/example/work/acme-site'],
+  ['project', 'uses', 'acme-site'],
   ['project', 'remove', 'acme-site'],
   ['project', 'scan'],
 ];
@@ -466,6 +484,7 @@ test('the owner takes a project only from the person, never from a window or ano
       const deps = {
         store,
         git: runner(box),
+        config: ONE_WORKSPACE,
         sessions: {
           sessionRoots: async () => [box.work],
           deniedFolders: () => [],
@@ -486,6 +505,23 @@ test('the owner takes a project only from the person, never from a window or ano
       await assert.rejects(
         projectControl(deps, { operation: 'projects-list', args: { extra: true }, origin: PERSON }),
         (error: unknown) => error instanceof CommsError && error.code === 'USAGE',
+      );
+      // Moving one is refused the same two ways as every other project act.
+      await assert.rejects(
+        projectControl(deps, {
+          operation: 'project-move',
+          args: { projectId: 'acme-site', tenant: 'personal' },
+          origin: 'events-cli',
+        }),
+        (error: unknown) => error instanceof CommsError && error.code === 'APPROVAL_REQUIRED',
+      );
+      await assert.rejects(
+        projectControl(deps, {
+          operation: 'project-move',
+          args: { projectId: 'acme-site', tenant: 'personal', caller: { windowId: 'w' } },
+          origin: PERSON,
+        }),
+        (error: unknown) => error instanceof CommsError && error.code === 'APPROVAL_REQUIRED',
       );
       const added = (await projectControl(deps, {
         operation: 'project-add',
@@ -553,4 +589,927 @@ test('through a real owner: project add - from the app, then projects list', { s
     await rm(stateDir, { recursive: true, force: true });
     await rm(box.root, { recursive: true, force: true });
   }
+});
+
+// A project is a GitHub repository or any folder, and neither reaches into another workspace (workspaces design WS38).
+
+const plain = (projectId: string, folder: string) => ({
+  projectId,
+  name: projectId,
+  repo: null,
+  folders: [{ folder, kind: 'folder' }],
+});
+
+test('a folder project: repo null, every folder kind folder, no branch, no worktree root', () => {
+  const project = canonicalProject(plain('notes', '/example/work/notes'));
+  assert.equal(project.repo, null);
+  assert.deepEqual(project.folders, [
+    { folder: '/example/work/notes', kind: 'folder', defaultBranch: null, worktreeRoot: null },
+  ]);
+  assert.throws(
+    () =>
+      canonicalProject({
+        ...plain('notes', '/example/work/notes'),
+        folders: [{ folder: '/example/work/notes', kind: 'folder', defaultBranch: 'main' }],
+      }),
+    /no default branch/u,
+  );
+  assert.throws(
+    () =>
+      canonicalProject({
+        ...plain('notes', '/example/work/notes'),
+        folders: [{ folder: '/example/work/notes', kind: 'folder', worktreeRoot: '/example/work/trees' }],
+      }),
+    /only a checkout has a worktree root/u,
+  );
+});
+
+test('canonicalProject refuses a mix', () => {
+  for (const kind of ['checkout', 'worktree'])
+    assert.throws(
+      () => canonicalProject({ ...plain('a', '/example/a'), folders: [{ folder: '/example/a', kind }] }),
+      /no repository holds only plain folders/u,
+      kind,
+    );
+  assert.throws(
+    () =>
+      canonicalProject({
+        projectId: 'a',
+        name: 'A',
+        repo: 'example/a',
+        folders: [{ folder: '/example/a', kind: 'folder' }],
+      }),
+    /no plain folder/u,
+  );
+  assert.throws(
+    () =>
+      canonicalProject({
+        ...plain('a', '/example/a'),
+        folders: [
+          { folder: '/example/a', kind: 'folder' },
+          { folder: '/example/b', kind: 'checkout' },
+        ],
+      }),
+    /no repository holds only plain folders/u,
+  );
+  // A repo left out is still refused: a folder project says so with null.
+  const { repo: _repo, ...noRepo } = plain('a', '/example/a');
+  assert.throws(() => canonicalProject(noRepo), /GitHub one/u);
+  assert.throws(() => canonicalProject({ ...noRepo, repo: 'https://gitlab.example/a/b' }), /GitHub one/u);
+});
+
+test('a project with a repository is unchanged', () => {
+  const document = {
+    projectId: 'site',
+    name: 'Site',
+    repo: 'https://github.com/Example/Site.git',
+    folders: [{ folder: '/example/work/site', kind: 'checkout', defaultBranch: 'main' }],
+  };
+  assert.equal(
+    JSON.stringify(canonicalProject(document)),
+    '{"projectId":"site","name":"Site","repo":"github.com/example/site","profile":"","hints":{"senderDomains":[],"slackConversations":[],"people":[]},"folders":[{"folder":"/example/work/site","kind":"checkout","defaultBranch":"main","worktreeRoot":null}]}',
+  );
+});
+
+test('a folder keeps the placing rules', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-folder-placing-');
+  await withProjects(box, async (projects) => {
+    const outside = join(box.root, 'elsewhere');
+    mkdirSync(outside);
+    await assert.rejects(projects.add(plain('out', outside)), refusedWith('OUTSIDE_ALLOWED_ROOTS'));
+    const own = join(box.work, 'agentcomms-state');
+    mkdirSync(own);
+    await assert.rejects(projects.add(plain('own', own)), refusedWith('AGENT_COMMS_FOLDER'));
+    await assert.rejects(projects.add(plain('inside', join(own, 'x'))), refusedWith('AGENT_COMMS_FOLDER'));
+    const real = join(box.work, 'real');
+    mkdirSync(real);
+    const link = join(box.work, 'link');
+    symlinkSync(real, link);
+    await assert.rejects(projects.add(plain('link', link)), refusedWith('FOLDER_NOT_REAL'));
+    await assert.rejects(projects.add(plain('gone', join(box.work, 'gone'))), refusedWith('FOLDER_MISSING'));
+  });
+});
+
+test('a folder skips the git checks', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-folder-no-git-');
+  const calls: string[][] = [];
+  const counting: GitRunner = {
+    run: async (args, cwd) => {
+      calls.push([...args]);
+      return runner(box).run(args, cwd);
+    },
+  };
+  await withProjects(
+    box,
+    async (projects) => {
+      const folder = join(box.work, 'notes');
+      mkdirSync(folder);
+      const added = await projects.add(plain('notes', folder));
+      assert.equal(added.repo, null);
+      assert.equal(added.folders[0]?.kind, 'folder');
+      assert.deepEqual(calls, [], 'no git ran');
+      const updated = await projects.update({ ...plain('notes', folder), name: 'Notes' });
+      assert.equal(updated.name, 'Notes');
+      assert.deepEqual(calls, [], 'no git ran');
+      // One whose repository names a program git would run is still a plain folder: a run does no git there.
+      const unsafe = repo(box, join(box.work, 'unsafe'), null);
+      git(box, unsafe, 'config', 'filter.x.smudge', 'evil');
+      assert.equal((await projects.add(plain('unsafe', unsafe))).folders[0]?.kind, 'folder');
+      assert.deepEqual(calls, [], 'no git ran');
+    },
+    counting,
+  );
+});
+
+test('the broad folder check names each, on real paths alone', () => {
+  const input = {
+    home: '/example/home/me',
+    systemFolders: SYSTEM_FOLDERS,
+    denied: ['/example/state/agentcomms', '/example/home/me/.agentcomms'],
+  };
+  const cases: readonly [string, ReturnType<typeof broadFolderProblem>][] = [
+    ['/', 'root'],
+    // The home folder itself may be a project's (discover projects design §7.4), though it holds Agent Comms' own.
+    ['/example/home/me', null],
+    ['/example/home/me/.agentcomms', 'agent-comms'],
+    ['/example/home/me/.agentcomms/state', 'agent-comms'],
+    ['/example/home', 'home'],
+    ['/example', 'home'],
+    ['/System', 'system'],
+    ['/Library', 'system'],
+    ['/usr', 'system'],
+    ['/private/tmp', 'system'],
+    ['/example/state/agentcomms', 'agent-comms'],
+    ['/example/state/agentcomms/x', 'agent-comms'],
+    ['/example/state', 'agent-comms'],
+    ['/example/home/me/work', null],
+    ['/usr/local/src', null],
+    ['/opt/acme', null],
+    ['/Volumes/External/work', null],
+  ];
+  for (const [real, problem] of cases) assert.equal(broadFolderProblem(real, input), problem, real);
+  for (const folder of [
+    '/System',
+    '/Library',
+    '/Applications',
+    '/bin',
+    '/sbin',
+    '/usr',
+    '/etc',
+    '/var',
+    '/private',
+    '/opt',
+    '/tmp',
+    '/Volumes',
+  ])
+    assert.ok(SYSTEM_FOLDERS.includes(folder), folder);
+});
+
+for (const bad of ['a folder that holds home', '/', 'a system folder']) {
+  test(`${bad} is refused`, { skip: WINDOWS_SKIP }, async () => {
+    const box = await sandbox('aev-folder-broad-');
+    await withProjects(box, async (projects) => {
+      const folder = {
+        'a folder that holds home': dirname(box.home),
+        '/': '/',
+        'a system folder': '/Library',
+      }[bad] as string;
+      for (const document of [
+        plain('broad', folder),
+        { projectId: 'broad', name: 'broad', repo: 'example/broad', folders: [{ folder, kind: 'checkout' }] },
+      ])
+        await assert.rejects(
+          projects.add(document),
+          bad === '/' ? refusedWith('PROJECT_DOCUMENT_INVALID') : refusedWith('FOLDER_TOO_BROAD'),
+        );
+    });
+  });
+}
+
+test('holding another workspace’s project is refused, by real path, same reached by a symlink', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const box = await sandbox('aev-folder-holds-');
+  await withProjects(box, async (projects) => {
+    const clients = join(box.work, 'clients');
+    const site = join(clients, 'site');
+    mkdirSync(site, { recursive: true });
+    await projects.add(plain('site', site), 'northwind');
+    await assert.rejects(projects.add(plain('all', clients), 'acme'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+    const link = join(box.work, 'clients-link');
+    symlinkSync(clients, link);
+    await assert.rejects(projects.add(plain('all', link), 'acme'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+  });
+});
+
+test('sitting inside one is refused', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-folder-inside-');
+  await withProjects(box, async (projects) => {
+    const site = join(box.work, 'site');
+    const inner = join(site, 'docs');
+    mkdirSync(inner, { recursive: true });
+    await projects.add(plain('site', site), 'northwind');
+    await assert.rejects(projects.add(plain('docs', inner), 'acme'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+  });
+});
+
+test('nesting inside one workspace is allowed', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-folder-nest-');
+  await withProjects(box, async (projects) => {
+    const site = join(box.work, 'site');
+    const inner = join(site, 'docs');
+    mkdirSync(inner, { recursive: true });
+    await projects.add(plain('site', site), 'acme');
+    assert.equal((await projects.add(plain('docs', inner), 'acme')).projectId, 'docs');
+    // The same folder twice is still one project's, whichever workspace asks.
+    await assert.rejects(projects.add(plain('again', site), 'acme'), refusedWith('FOLDER_IN_ANOTHER_PROJECT'));
+    const solo = join(box.work, 'solo');
+    mkdirSync(solo);
+    await projects.add(plain('solo', solo), 'acme');
+    await assert.rejects(projects.add(plain('again', solo), 'northwind'), refusedWith('FOLDER_IN_ANOTHER_PROJECT'));
+  });
+});
+
+test('a project added in the moment between its check and its write is seen in the transaction', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const box = await sandbox('aev-folder-race-');
+  const store = await openEventDatabase({ stateDir: join(box.root, 'state') });
+  try {
+    await standInSecrets(store.database);
+    const clients = join(box.work, 'clients');
+    const inner = join(clients, 'inner');
+    mkdirSync(inner, { recursive: true });
+    let raced = false;
+    const projects = new Projects({
+      store,
+      git: runner(box),
+      roots: async () => [box.work],
+      deniedFolders: () => [],
+      homeDirectory: () => box.home,
+      now: () => {
+        if (!raced) {
+          raced = true;
+          store.database
+            .prepare(
+              "INSERT INTO projects (id, name, repo, tenant, created_at, updated_at) VALUES ('r', 'r', NULL, 'northwind', 1, 1)",
+            )
+            .run();
+          store.database
+            .prepare("INSERT INTO project_folders (folder, project_id, kind) VALUES (?, 'r', 'folder')")
+            .run(inner);
+        }
+        return 1;
+      },
+    });
+    await assert.rejects(projects.add(plain('all', clients), 'acme'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+    assert.equal(raced, true);
+  } finally {
+    store.close();
+  }
+});
+
+test('it holds at update', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-folder-update-');
+  await withProjects(box, async (projects) => {
+    const site = join(box.work, 'clients', 'site');
+    const mine = join(box.work, 'mine');
+    mkdirSync(site, { recursive: true });
+    mkdirSync(mine);
+    await projects.add(plain('site', site), 'northwind');
+    await projects.add(plain('mine', mine), 'acme');
+    await assert.rejects(
+      projects.update(plain('mine', join(box.work, 'clients'))),
+      refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'),
+    );
+    await assert.rejects(projects.update(plain('mine', dirname(box.home))), refusedWith('FOLDER_TOO_BROAD'));
+    assert.equal(projects.show('mine').folders[0]?.folder, mine, 'nothing changed');
+  });
+});
+
+test('a project with a repository is held to it too', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-folder-repo-held-');
+  await withProjects(box, async (projects) => {
+    const clients = join(box.work, 'clients');
+    const inner = join(clients, 'inner');
+    mkdirSync(inner, { recursive: true });
+    await projects.add(plain('inner', inner), 'northwind');
+    repo(box, clients, 'https://github.com/example/clients.git');
+    await assert.rejects(
+      projects.add(
+        {
+          projectId: 'clients',
+          name: 'Clients',
+          repo: 'example/clients',
+          folders: [{ folder: clients, kind: 'checkout' }],
+        },
+        'acme',
+      ),
+      refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'),
+    );
+  });
+});
+
+// A project belongs to a workspace, and the person can move it (workspaces design WS19, WS24).
+
+const controlDeps = (box: Sandbox, store: EventDatabase) => ({
+  store,
+  git: runner(box),
+  config: WORKSPACES,
+  sessions: {
+    sessionRoots: async () => [box.work],
+    deniedFolders: () => [],
+    homeFolder: () => box.home,
+    relay: async () => {
+      throw new RelayError('RELAY_NOT_FOUND', 'no relay in a stand-in home');
+    },
+  },
+});
+
+test('project add writes its workspace; left out with several, refused', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-project-workspace-');
+  await withProjects(box, async (_projects, store) => {
+    const deps = controlDeps(box, store);
+    const folder = join(box.work, 'site');
+    mkdirSync(folder);
+    const request = (args: Readonly<Record<string, unknown>>) =>
+      projectControl(deps, { operation: 'project-add', args, origin: PERSON });
+    await assert.rejects(request({ document: plain('site', folder) }), refusedWith('WORKSPACE_REQUIRED'));
+    await assert.rejects(
+      request({ document: plain('site', folder), tenant: 'nowhere' }),
+      refusedWith('WORKSPACE_NOT_FOUND'),
+    );
+    const added = (await request({ document: plain('site', folder), tenant: 'acme' })) as ProjectV1;
+    assert.equal(added.tenant, 'acme');
+    // A document copied from `project show` may carry its workspace, and it is not read: moving is its own act.
+    const copied = (await projectControl(deps, {
+      operation: 'project-update',
+      args: { document: { ...plain('site', folder), tenant: 'northwind', name: 'Site' } },
+      origin: PERSON,
+    })) as ProjectV1;
+    assert.equal(copied.tenant, 'acme');
+    assert.equal(copied.name, 'Site');
+  });
+});
+
+test('moving a project takes its worktrees and hints with it', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-project-move-');
+  await withProjects(box, async (projects, store) => {
+    const site = repo(box, join(box.work, 'site'), 'https://github.com/example/acme-site.git');
+    const tree = join(box.work, 'site-wt');
+    git(box, site, 'worktree', 'add', '-q', '-b', 'ac/x', tree);
+    await projects.add(
+      documentFor(site, {
+        folders: [
+          { folder: site, kind: 'checkout', defaultBranch: 'main', worktreeRoot: null },
+          { folder: tree, kind: 'worktree', defaultBranch: null, worktreeRoot: null },
+        ],
+      }),
+      'acme',
+    );
+    const before = projects.show('acme-site');
+    const moved = await projects.move('acme-site', 'northwind');
+    assert.equal(moved.tenant, 'northwind');
+    const { tenant: _t, updatedAt: _u, ...rest } = moved;
+    const { tenant: _t2, updatedAt: _u2, ...was } = before;
+    assert.deepEqual(rest, was, 'its folders, its profile and its hints are as they were');
+    assert.ok(moved.updatedAt > before.updatedAt);
+    assert.deepEqual(
+      { ...store.database.prepare("SELECT tenant FROM projects WHERE id = 'acme-site'").get() },
+      {
+        tenant: 'northwind',
+      },
+    );
+    // Moving it where it is changes nothing.
+    assert.equal((await projects.move('acme-site', 'northwind')).updatedAt, moved.updatedAt);
+    await assert.rejects(projects.move('nobody', 'acme'), (error: unknown) => {
+      return error instanceof CommsError && error.code === 'NOT_FOUND';
+    });
+  });
+});
+
+test('moving is refused where the folder rule says', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-project-move-rule-');
+  await withProjects(box, async (projects) => {
+    const clients = join(box.work, 'clients');
+    const inner = join(clients, 'inner');
+    mkdirSync(inner, { recursive: true });
+    const elsewhere = join(box.work, 'elsewhere');
+    mkdirSync(elsewhere);
+    await projects.add(plain('outer', clients), 'acme');
+    await projects.add(plain('inner', inner), 'acme');
+    await projects.add(plain('elsewhere', elsewhere), 'northwind');
+    // Inner may not leave outer behind in another workspace, nor outer leave inner.
+    await assert.rejects(projects.move('inner', 'northwind'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+    await assert.rejects(projects.move('outer', 'northwind'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+    assert.equal(projects.show('inner').tenant, 'acme', 'nothing moved');
+    assert.equal((await projects.move('elsewhere', 'acme')).tenant, 'acme');
+  });
+});
+
+test('moving holds the broad folder rule, and sees a project added between its check and its write', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const box = await sandbox('aev-project-move-race-');
+  const store = await openEventDatabase({ stateDir: join(box.root, 'state') });
+  try {
+    await standInSecrets(store.database);
+    const clients = join(box.work, 'clients');
+    const inner = join(clients, 'inner');
+    mkdirSync(inner, { recursive: true });
+    let race: (() => void) | undefined;
+    const projects = new Projects({
+      store,
+      git: runner(box),
+      roots: async () => [box.work],
+      deniedFolders: () => [],
+      homeDirectory: () => box.home,
+      now: () => {
+        race?.();
+        race = undefined;
+        return 1;
+      },
+    });
+    await projects.add(plain('clients', clients), 'acme');
+    const insert = (id: string, tenant: string, folder: string) => {
+      store.database
+        .prepare('INSERT INTO projects (id, name, repo, tenant, created_at, updated_at) VALUES (?, ?, NULL, ?, 1, 1)')
+        .run(id, id, tenant);
+      store.database
+        .prepare("INSERT INTO project_folders (folder, project_id, kind) VALUES (?, ?, 'folder')")
+        .run(folder, id);
+    };
+    race = () => insert('inner', 'northwind', inner);
+    await assert.rejects(projects.move('clients', 'personal'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+    assert.equal(projects.show('clients').tenant, 'acme', 'nothing moved');
+    // A row from before this rule, whose folder holds the home folder, cannot move either.
+    insert('above', 'acme', dirname(box.home));
+    await assert.rejects(projects.move('above', 'northwind'), refusedWith('FOLDER_TOO_BROAD'));
+  } finally {
+    store.close();
+  }
+});
+
+test('moving is person-only: at the owner, and with no tool', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-project-move-person-');
+  await withProjects(box, async (projects, store) => {
+    const folder = join(box.work, 'site');
+    mkdirSync(folder);
+    await projects.add(plain('site', folder), 'acme');
+    const deps = controlDeps(box, store);
+    const moved = (await projectControl(deps, {
+      operation: 'project-move',
+      args: { projectId: 'site', tenant: 'northwind' },
+      origin: PERSON,
+    })) as ProjectV1;
+    assert.equal(moved.tenant, 'northwind');
+    await assert.rejects(
+      projectControl(deps, { operation: 'project-move', args: { projectId: 'site' }, origin: PERSON }),
+      (error: unknown) => error instanceof CommsError && error.code === 'USAGE',
+    );
+    await assert.rejects(
+      projectControl(deps, {
+        operation: 'project-move',
+        args: { projectId: 'site', tenant: 'nowhere' },
+        origin: PERSON,
+      }),
+      refusedWith('WORKSPACE_NOT_FOUND'),
+    );
+  });
+  const mcp = await readFile(new URL('../src/mcp/server.ts', import.meta.url), 'utf8');
+  assert.ok(mcp.includes('addTarget'), 'the search must find an operation, or finding none would pass');
+  assert.doesNotMatch(mcp, /projectMove|projectAdd|projectUpdate/u);
+});
+
+test('project update --workspace takes { projectId } alone, and project add its workspace, through the CLI', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const stateDir = await shortTempDir('aev-project-move-cli-');
+  try {
+    const moved = await cli(
+      [
+        '--state-dir',
+        stateDir,
+        '--json',
+        'project',
+        'update',
+        '{"projectId":"site","name":"x"}',
+        '--workspace',
+        'acme',
+      ],
+      {},
+    );
+    assert.notEqual(moved.code, 0);
+    assert.match(moved.stderr, /moving a project takes \{ projectId \} alone/u);
+  } finally {
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
+
+// A worktree root is a place a project reaches, so the folder rule holds it too (WS38, finding 3).
+
+const checkoutOf = (box: Sandbox, id: string, worktreeRoot: string | null = null) => {
+  const folder = join(box.work, id);
+  if (!existsSync(folder)) repo(box, folder, `https://github.com/example/${id}.git`);
+  return {
+    folder,
+    document: {
+      projectId: id,
+      name: id,
+      repo: `example/${id}`,
+      folders: [{ folder, kind: 'checkout', worktreeRoot }],
+    },
+  };
+};
+
+test('a worktree root inside another workspace’s project is refused at add and at update', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const box = await sandbox('aev-root-inside-');
+  await withProjects(box, async (projects) => {
+    const clients = join(box.work, 'clients');
+    const north = join(clients, 'north-client');
+    mkdirSync(north, { recursive: true });
+    await projects.add(plain('north-client', north), 'northwind');
+    const inside = join(north, 'worktrees');
+    const named = checkoutOf(box, 'acme-site', inside);
+    await assert.rejects(projects.add(named.document, 'acme'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+    assert.throws(() => projects.show('acme-site'), /there is no project/u, 'nothing was added');
+    await projects.add(checkoutOf(box, 'acme-two').document, 'acme');
+    await assert.rejects(
+      projects.update(checkoutOf(box, 'acme-two', inside).document),
+      refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'),
+    );
+    // A root that holds their project is refused as one inside it is.
+    await assert.rejects(
+      projects.update(checkoutOf(box, 'acme-two', clients).document),
+      refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'),
+    );
+  });
+});
+
+test('a default worktree root that is another workspace’s project is refused, whichever came first', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const box = await sandbox('aev-root-default-');
+  await withProjects(box, async (projects) => {
+    const first = checkoutOf(box, 'acme-site');
+    mkdirSync(`${first.folder}-wt`);
+    await projects.add(plain('north-trees', `${first.folder}-wt`), 'northwind');
+    await assert.rejects(projects.add(first.document, 'acme'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+
+    const second = checkoutOf(box, 'acme-two');
+    await projects.add(second.document, 'acme');
+    mkdirSync(`${second.folder}-wt`);
+    await assert.rejects(
+      projects.add(plain('north-two', `${second.folder}-wt`), 'northwind'),
+      refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'),
+    );
+    mkdirSync(join(`${second.folder}-wt`, 'inner'));
+    await assert.rejects(
+      projects.add(plain('north-inner', join(`${second.folder}-wt`, 'inner')), 'northwind'),
+      refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'),
+    );
+    // Its own workspace may: nesting inside one is allowed.
+    assert.equal((await projects.add(plain('acme-trees', `${second.folder}-wt`), 'acme')).tenant, 'acme');
+  });
+});
+
+test('moving holds the worktree root too: its own, and the other side’s', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-root-move-');
+  await withProjects(box, async (projects) => {
+    const clients = join(box.work, 'clients');
+    mkdirSync(clients);
+    await projects.add(plain('clients', clients), 'acme');
+    const site = checkoutOf(box, 'acme-site', join(clients, 'trees'));
+    await projects.add(site.document, 'acme');
+    // Either one leaving the other behind in another workspace would put the worktrees in another client's folder.
+    await assert.rejects(projects.move('acme-site', 'northwind'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+    await assert.rejects(projects.move('clients', 'northwind'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+    assert.equal(projects.show('acme-site').tenant, 'acme', 'nothing moved');
+
+    const beside = checkoutOf(box, 'acme-two');
+    await projects.add(beside.document, 'acme');
+    mkdirSync(`${beside.folder}-wt`);
+    await projects.add(plain('two-trees', `${beside.folder}-wt`), 'acme');
+    await assert.rejects(projects.move('acme-two', 'northwind'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+    await assert.rejects(projects.move('two-trees', 'northwind'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+  });
+});
+
+test('a project added in the moment before the write is seen against worktree roots too', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const box = await sandbox('aev-root-race-');
+  const store = await openEventDatabase({ stateDir: join(box.root, 'state') });
+  try {
+    await standInSecrets(store.database);
+    let race: (() => void) | undefined;
+    const projects = new Projects({
+      store,
+      git: runner(box),
+      roots: async () => [box.work],
+      deniedFolders: () => [],
+      homeDirectory: () => box.home,
+      now: () => {
+        race?.();
+        race = undefined;
+        return 1;
+      },
+    });
+    const site = checkoutOf(box, 'acme-site');
+    race = () => {
+      store.database
+        .prepare(
+          "INSERT INTO projects (id, name, repo, tenant, created_at, updated_at) VALUES ('north', 'north', NULL, 'northwind', 1, 1)",
+        )
+        .run();
+      store.database
+        .prepare("INSERT INTO project_folders (folder, project_id, kind) VALUES (?, 'north', 'folder')")
+        .run(`${site.folder}-wt`);
+    };
+    await assert.rejects(projects.add(site.document, 'acme'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+  } finally {
+    store.close();
+  }
+});
+
+test('project folder says of another workspace’s worktree root what add will say', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-root-read-');
+  await withProjects(box, async (projects) => {
+    const site = checkoutOf(box, 'acme-site');
+    await projects.add(site.document, 'acme');
+    mkdirSync(`${site.folder}-wt`);
+    assert.deepEqual(await projects.folder(`${site.folder}-wt`, 'northwind'), {
+      state: 'other-workspace',
+      project: 'acme-site',
+      tenant: 'acme',
+    });
+    // Its own workspace's: where its checkout makes worktrees is that project's, the nearest that holds it (finding 1).
+    assert.deepEqual(await projects.folder(`${site.folder}-wt`, 'acme'), {
+      state: 'in-project',
+      projectId: 'acme-site',
+    });
+  });
+});
+
+// A person moves a folder and leaves a link, or a session swaps one in: the stored path is no longer the folder (finding 4).
+
+const moveAndLeaveLink = (from: string, to: string): void => {
+  renameSync(from, to);
+  symlinkSync(to, from);
+};
+
+test('another workspace cannot take the real folder a moved project’s path still leads to', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const box = await sandbox('aev-moved-taken-');
+  await withProjects(box, async (projects) => {
+    const old = join(box.work, 'old-name');
+    const moved = join(box.work, 'new-name');
+    mkdirSync(old);
+    await projects.add(plain('north-three', old), 'northwind');
+    moveAndLeaveLink(old, moved);
+    await assert.rejects(projects.add(plain('acme-three', moved), 'acme'), refusedWith('FOLDER_IN_ANOTHER_PROJECT'));
+    // Inside it, or around it, a link holds nothing: only the one folder it leads to is spoken for.
+    mkdirSync(join(moved, 'docs'));
+    assert.equal((await projects.add(plain('acme-docs', join(moved, 'docs')), 'acme')).tenant, 'acme');
+  });
+});
+
+test('a link planted at a stored folder cannot make a broad or foreign path that project’s', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const box = await sandbox('aev-moved-swap-');
+  await withProjects(box, async (projects) => {
+    const north = join(box.work, 'north-two');
+    const clients = join(box.work, 'clients');
+    mkdirSync(north);
+    mkdirSync(join(clients, 'site'), { recursive: true });
+    await projects.add(plain('north-two', north), 'northwind');
+    rmSync(north, { recursive: true });
+    symlinkSync(clients, north);
+    // It holds nothing, so what is under where it leads is free, and a move isn't judged by where a link leads.
+    assert.equal((await projects.add(plain('site', join(clients, 'site')), 'acme')).tenant, 'acme');
+    rmSync(north);
+    symlinkSync(box.home, north);
+    assert.equal((await projects.move('north-two', 'personal')).tenant, 'personal');
+  });
+});
+
+test('a project’s folder that is not there still holds its place by its words', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-moved-missing-');
+  await withProjects(box, async (projects) => {
+    const clients = join(box.work, 'clients');
+    const drive = join(clients, 'drive');
+    mkdirSync(drive, { recursive: true });
+    await projects.add(plain('north', drive), 'northwind');
+    // An unplugged drive is not a folder given up: when it is back, it would be inside this.
+    rmSync(drive, { recursive: true });
+    await assert.rejects(projects.add(plain('over', clients), 'acme'), refusedWith('FOLDER_HOLDS_OTHER_WORKSPACE'));
+    assert.deepEqual(await projects.folder(drive, 'acme'), { state: 'not-allowed', why: 'not-whole' });
+  });
+});
+
+test('project list and project show say a folder has moved or gone, and neither crashes', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const box = await sandbox('aev-moved-list-');
+  await withProjects(box, async (projects, store) => {
+    const old = join(box.work, 'old-name');
+    const moved = join(box.work, 'new-name');
+    const away = join(box.work, 'away');
+    const fine = join(box.work, 'fine');
+    for (const folder of [old, away, fine]) mkdirSync(folder);
+    await projects.add(plain('moved', old), 'acme');
+    await projects.add(plain('away', away), 'acme');
+    await projects.add(plain('fine', fine), 'acme');
+    moveAndLeaveLink(old, moved);
+    rmSync(away, { recursive: true });
+    const deps = controlDeps(box, store);
+    const listed = (await projectControl(deps, { operation: 'projects-list', args: {}, origin: PERSON })) as {
+      readonly projects: readonly ProjectV1[];
+    };
+    const of = (id: string) => listed.projects.find((project) => project.projectId === id);
+    assert.deepEqual(of('moved')?.folderProblems, [{ folder: old, state: 'moved', leadsTo: moved }]);
+    assert.deepEqual(of('away')?.folderProblems, [{ folder: away, state: 'gone', leadsTo: null }]);
+    assert.equal(Object.hasOwn(of('fine') as object, 'folderProblems'), false, 'nothing to say says nothing');
+    const shown = (await projectControl(deps, {
+      operation: 'project-show',
+      args: { projectId: 'moved' },
+      origin: PERSON,
+    })) as ProjectV1;
+    assert.deepEqual(shown.folderProblems, [{ folder: old, state: 'moved', leadsTo: moved }]);
+    assertB3ControlContractVectorV1({
+      name: 'show',
+      request: { operation: 'project-show', args: { projectId: 'moved' } },
+      result: shown,
+    });
+    assertB3ControlContractVectorV1({
+      name: 'list',
+      request: { operation: 'projects-list', args: {} },
+      result: listed,
+    });
+    // The way out, as the refusal says it: the document copied from `project show`, with the new folder.
+    await assert.rejects(projects.update(shown), refusedWith('FOLDER_NOT_REAL'));
+    const fixed = await projects.update({ ...shown, folders: [{ folder: moved, kind: 'folder' }] });
+    assert.deepEqual(
+      fixed.folders.map(({ folder }) => folder),
+      [moved],
+    );
+  });
+});
+
+test('project folder says what a moved folder is, on either side of the wall', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-moved-read-');
+  await withProjects(box, async (projects) => {
+    const old = join(box.work, 'old-name');
+    const moved = join(box.work, 'new-name');
+    mkdirSync(old);
+    await projects.add(plain('site', old), 'acme');
+    moveAndLeaveLink(old, moved);
+    const said = { state: 'moved', projectId: 'site', folder: old };
+    assert.deepEqual(await projects.folder(moved, 'acme'), said);
+    assert.deepEqual(await projects.folder(old, 'acme'), said, 'by its old path, which leads there');
+    assert.deepEqual(await projects.folder(moved, 'northwind'), {
+      state: 'other-workspace',
+      project: 'site',
+      tenant: 'acme',
+    });
+  });
+});
+
+test('the same folder by another name of the data volume is a system folder here', () => {
+  const input = { home: '/example/home', systemFolders: SYSTEM_FOLDERS, denied: [] };
+  assert.equal(broadFolderProblem('/System/Volumes/Data', input), 'system');
+  assert.equal(broadFolderProblem('/System/Volumes/Data/example/home/work/site', input), 'system');
+  assert.equal(broadFolderProblem('/example/home/work/site', input), null, 'its own name is the one to use');
+});
+
+// A project from before workspaces that nothing has placed (finding 5): its `personal` is only a column's default.
+
+test('a project nothing has placed says so, in the list and to project folder', { skip: WINDOWS_SKIP }, async () => {
+  const box = await sandbox('aev-unplaced-');
+  await withProjects(box, async (projects, store) => {
+    const old = join(box.work, 'old');
+    mkdirSync(old);
+    const added = await projects.add(plain('old', old), 'personal');
+    assert.equal(Object.hasOwn(added, 'unplaced'), false, 'one a person added is placed');
+    store.database.prepare("UPDATE projects SET placed_by = NULL WHERE id = 'old'").run();
+    const shown = projects.show('old');
+    assert.equal(shown.unplaced, true);
+    assertB3ControlContractVectorV1({
+      name: 'show',
+      request: { operation: 'project-show', args: { projectId: 'old' } },
+      result: shown,
+    });
+    assert.deepEqual(await projects.folder(old, 'personal'), { state: 'not-placed', projectId: 'old' });
+    assert.deepEqual(await projects.folder(old, 'acme'), { state: 'not-placed', projectId: 'old' });
+  });
+});
+
+test('through a real owner: what the owner sees of a moved folder, at the terminal', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const box = await sandbox('aev-moved-e2e-');
+  const stateDir = await shortTempDir('aev-moved-state-');
+  const home = await standInHome(box.root);
+  const opened = await openEventDatabase({ stateDir });
+  await standInSecrets(opened.database);
+  opened.close();
+  const owner = await startEventOwner({ ...home, stateDir, tickMs: 60_000 });
+  try {
+    const allowed = await cli([
+      '--state-dir',
+      stateDir,
+      '--json',
+      'integration',
+      'set',
+      'agent-sessions',
+      '--allow-folder',
+      box.work,
+    ]);
+    assert.equal(allowed.code, 0, allowed.stderr);
+    const old = join(box.work, 'old-name');
+    const moved = join(box.work, 'new-name');
+    mkdirSync(old);
+    const added = await cli(['--state-dir', stateDir, '--json', 'project', 'add', '-'], {
+      stdin: JSON.stringify(plain('site', old)),
+    });
+    assert.equal(added.code, 0, added.stderr);
+    moveAndLeaveLink(old, moved);
+    const listed = await cli(['--state-dir', stateDir, '--json', 'projects', 'list']);
+    assert.equal(listed.code, 0, listed.stderr);
+    const [project] = (JSON.parse(listed.stdout) as { projects: ProjectV1[] }).projects;
+    assert.deepEqual(project?.folderProblems, [{ folder: old, state: 'moved', leadsTo: moved }]);
+    // Copying what it shows back, as the person would, is refused with the path to give; and that path is taken.
+    const refused = await cli(['--state-dir', stateDir, '--json', 'project', 'update', '-'], {
+      stdin: JSON.stringify(project),
+    });
+    assert.notEqual(refused.code, 0);
+    assert.ok(refused.stderr.includes(moved), refused.stderr);
+    const fixed = await cli(['--state-dir', stateDir, '--json', 'project', 'update', '-'], {
+      stdin: JSON.stringify({ ...project, folders: [{ folder: moved, kind: 'folder' }] }),
+    });
+    assert.equal(fixed.code, 0, fixed.stderr);
+    const after = await cli(['--state-dir', stateDir, '--json', 'project', 'show', 'site']);
+    assert.equal(Object.hasOwn(JSON.parse(after.stdout) as object, 'folderProblems'), false);
+  } finally {
+    await owner.stop();
+    await rm(stateDir, { recursive: true, force: true });
+    await rm(box.root, { recursive: true, force: true });
+  }
+});
+
+// A folder held by two workspaces (WS38): what no command makes, if it stands anyway, the person is told.
+
+test('project list says a folder is held by two workspaces, naming neither, and project folder says what the wall says', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const box = await sandbox('aev-two-workspaces-');
+  await withProjects(box, async (projects, store) => {
+    const outer = join(box.work, 'outer');
+    const inner = join(outer, 'inner');
+    const beside = join(outer, 'beside');
+    mkdirSync(inner, { recursive: true });
+    mkdirSync(beside);
+    await projects.add(plain('outer', outer), 'personal');
+    await projects.add(plain('inner', inner), 'personal');
+    const deps = controlDeps(box, store);
+    const list = async () =>
+      (
+        (await projectControl(deps, { operation: 'projects-list', args: {}, origin: PERSON })) as {
+          readonly projects: readonly ProjectV1[];
+        }
+      ).projects;
+    for (const project of await list())
+      assert.equal(Object.hasOwn(project, 'folderProblems'), false, 'a nest inside one workspace is allowed');
+    store.database.prepare("UPDATE projects SET tenant = 'acme' WHERE id = 'inner'").run();
+    const listed = await list();
+    const problems = (id: string) => listed.find((project) => project.projectId === id)?.folderProblems;
+    assert.deepEqual(problems('outer'), [{ folder: outer, state: 'two-workspaces', leadsTo: null }]);
+    assert.deepEqual(problems('inner'), [{ folder: inner, state: 'two-workspaces', leadsTo: null }]);
+    assertB3ControlContractVectorV1({
+      name: 'list',
+      request: { operation: 'projects-list', args: {} },
+      result: { projects: listed },
+    });
+    // The person's own read of a folder agrees with the wall on each side, and this read may name the other project.
+    assert.deepEqual(await projects.folder(inner, 'acme'), {
+      state: 'other-workspace',
+      project: 'outer',
+      tenant: 'personal',
+    });
+    assert.deepEqual(await projects.folder(inner, 'personal'), {
+      state: 'other-workspace',
+      project: 'inner',
+      tenant: 'acme',
+    });
+    assert.deepEqual(await projects.folder(outer, 'personal'), {
+      state: 'other-workspace',
+      project: 'inner',
+      tenant: 'acme',
+    });
+    assert.deepEqual(await projects.folder(beside, 'personal'), { state: 'in-project', projectId: 'outer' });
+  });
 });

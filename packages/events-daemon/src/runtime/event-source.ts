@@ -1,3 +1,5 @@
+import { isThreadKey } from '../domain/messages.ts';
+
 /**
  * An event's source ids, read back from the `dedupe_key` its ingest row keeps in the clear (0.32.0 spec §3.5, §3.6):
  * what the person's app joins an event to core's activity lines on, and links to the message with. Ids only — no
@@ -90,4 +92,36 @@ export function parseEventSource(eventType: string, dedupeKey: string): EventSou
     default:
       return null;
   }
+}
+
+/**
+ * The thread an event's message is in (sub-navigation design 2026-11-11 T1, migration 42), kept in `ingest.thread_key`
+ * beside its own ids so the person's app can put one conversation's messages together. An id like those a dedupe key
+ * holds, never text:
+ * - Gmail's three types: the thread id Gmail gives the message;
+ * - `slack.message.posted`: `<channelId>/<threadTs>`, or `<channelId>/<ts>` for a message that starts a thread or has
+ *   no replies, so a parent and its replies share one;
+ * - WhatsApp's and Resend's: null.
+ *
+ * An id that is not printable ASCII, or a key longer than the column takes (`isThreadKey`), gives null: the message
+ * then shows on its own, and its ingest is never refused for it.
+ */
+export function eventThreadKey(event: Readonly<Record<string, unknown>>): string | null {
+  const key = threadKeyOf(event);
+  return isThreadKey(key) ? key : null;
+}
+
+function threadKeyOf(event: Readonly<Record<string, unknown>>): string | null {
+  const type = event.type;
+  if (typeof type === 'string' && Object.hasOwn(GMAIL_KINDS, type))
+    return typeof event.threadId === 'string' ? event.threadId : null;
+  if (type !== 'slack.message.posted') return null;
+  const channel = event.channel;
+  const channelId =
+    typeof channel === 'object' && channel !== null && !Array.isArray(channel)
+      ? (channel as Readonly<Record<string, unknown>>).id
+      : undefined;
+  const ts = event.threadTs ?? event.ts;
+  if (typeof channelId !== 'string' || typeof ts !== 'string' || !SLACK_TS.test(ts)) return null;
+  return `${channelId}/${ts}`;
 }

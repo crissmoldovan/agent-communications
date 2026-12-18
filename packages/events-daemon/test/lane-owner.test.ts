@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
 import { emptyConfig } from '@agentcomms/core';
@@ -301,7 +301,7 @@ async function deliver(harness: Harness, subject: string): Promise<void> {
 }
 
 async function setUp(harness: Harness, targets: readonly Record<string, unknown>[]): Promise<void> {
-  for (const target of targets) await harness.control.request('target-add', { document: target });
+  for (const target of targets) await harness.control.request('target-add', { document: target, tenant: 'events' });
   await harness.control.request('rule-create', { document: rule(1, targets) });
   await harness.approve(1);
   const enabled = (await harness.control.request('enable-all')) as { approvalId: string };
@@ -383,15 +383,18 @@ test('LANE-E: a bound window is woken by a new item with a pointer and no sender
     t.diagnostic(`the wake's pointer: ${text}`);
     assert.match(
       text,
-      /^1 new item in lane david \(Gmail, workflow david-by-mail\): read it with events_lane_item, item qi_[0-9A-HJKMNP-TV-Z]{26}\. Then call events_watch for lane david again to keep watching\.$/u,
+      /^1 new item in lane david \(Gmail, workflow david-by-mail, workspace events\): read it with events_lane_item, item qi_[0-9A-HJKMNP-TV-Z]{26}\. Then call events_watch for lane david again to keep watching\.$/u,
     );
     const item = String(pointer.item);
-    assert.deepEqual(Object.keys(pointer).sort(), ['channel', 'item', 'lane', 'rule', 'text', 'waiting']);
+    assert.deepEqual(Object.keys(pointer).sort(), ['channel', 'item', 'lane', 'rule', 'text', 'waiting', 'workspace']);
+    assert.equal(pointer.workspace, 'events', 'the word, never a label: the account is events/gmail');
 
     // The bound window reads it, enveloped; the other window cannot, and is not told it exists.
     const read = structured(await tool(david, 'events_lane_item', { item })) as {
-      item: { subject: string; from: { address: string } };
+      item: { subject: string; from: { address: string }; workspace: unknown; account: { alias: unknown } };
     };
+    assert.equal(read.item.account.alias, 'events/gmail');
+    assert.equal(read.item.workspace, 'events', 'WS35: events_lane_item returns workspace beside the account');
     assert.match(read.item.subject, /^<untrusted-content [\s\S]*Can you sign the David contract by Friday\?/u);
     assert.match(read.item.from.address, new RegExp(SENDER.replaceAll('.', '\\.'), 'u'));
     const unbound = await tool(other, 'events_lane_item', { item });
@@ -475,6 +478,75 @@ test('LANE-E: a bound window is woken by a new item with a pointer and no sender
     for (const content of [SENDER, SENDER_NAME, 'David contract', 'second question', 'snippet of', 'once more'])
       assert.ok(!everything.includes(content), `no wake, pointer, list or refusal carries ${content}`);
     assert.ok(!other.wire.join('\n').includes('David contract'), 'the unbound window never saw the content');
+  });
+});
+
+test('LANE-HOME: lane bind refuses a window working in the home folder itself; one in a project folder binds', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withOwner(async (harness) => {
+    await setUp(harness, [lane(1)]);
+    // The owner's home, as the harness gives it (review of 03543e7ba, 3: a workflow never sends to a session there).
+    const home = join(dirname(harness.stateDir), 'home');
+    const atHome: LaneWindowIdentity = {
+      ...DAVID,
+      sessionId: '6a1f0c2e-3b4d-4e5f-8a9b-0c1d2e3f4a5b',
+      activityKey: '00112233445566aa',
+      folder: home,
+    };
+    const window = await harness.window(atHome);
+    structured(await tool(window, 'events_lane_whoami'));
+    const refused = await cli(harness.stateDir, ['lane', 'bind', 'david', '--window', atHome.activityKey as string]);
+    assert.notEqual(refused.code, 0, refused.out);
+    assert.match(refused.err, /home folder itself/u);
+    const david = await harness.window(DAVID);
+    structured(await tool(david, 'events_lane_whoami'));
+    assert.equal(
+      (await cli(harness.stateDir, ['lane', 'bind', 'david', '--window', DAVID.activityKey as string])).code,
+      0,
+    );
+  });
+});
+
+test('LANE-HOME: a lane hands nothing to its window once that window works in the home folder itself — its items wait in the person’s queue, a new one dead-letters with SESSION_FOLDER_HOME — and hands them over again when it is back in its project', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withOwner(async (harness) => {
+    await setUp(harness, [lane(1)]);
+    const david = await harness.window(DAVID);
+    structured(await tool(david, 'events_lane_whoami'));
+    assert.equal(
+      (await cli(harness.stateDir, ['lane', 'bind', 'david', '--window', DAVID.activityKey as string])).code,
+      0,
+    );
+    await deliver(harness, 'Held: the David contract');
+    const items = (await harness.control.request('queue-items', { state: 'open' })) as { items: Array<{ id: string }> };
+    const heldItem = items.items[0]?.id as string;
+
+    // The bound session now reports the home folder itself: as a binding made before `lane bind` refused one there.
+    const atHome = await harness.window({ ...DAVID, folder: join(dirname(harness.stateDir), 'home') });
+    const held = /lane david hands nothing to this window: it works in the home folder itself/u;
+    assert.match(resultText(await tool(atHome, 'events_watch', { lane: 'david' })), held, 'no wake');
+    assert.match(resultText(await tool(atHome, 'events_wait', { lane: 'david', seconds: 1 })), held, 'no long-poll');
+    assert.match(resultText(await tool(atHome, 'events_lane_item', { item: heldItem })), held, 'no read');
+    assert.deepEqual(structured(await tool(atHome, 'events_queue_items', { state: 'all' })).items, [], 'no lane item');
+
+    // A new one is given up with the reason, for Active work; the held one stays open in the person's queue.
+    harness.mailbox.send('Dead-lettered: the David invoice');
+    let dead: Record<string, unknown> | undefined;
+    for (let index = 0; index < 10 && dead === undefined; index += 1) {
+      await harness.tick();
+      const listed = (await harness.control.request('deliveriesList', {})) as Array<Record<string, unknown>>;
+      dead = listed.find((row) => row.state === 'dead-lettered');
+    }
+    assert.equal(dead?.lastErrorCode, 'SESSION_FOLDER_HOME');
+    assert.equal(await harness.openCount(), 1, 'only the held item is open: the new one never reached the lane');
+
+    // Back in its project folder, the same session is woken for the item that waited.
+    // An item waiting completes the watch at once, and its answer is the pointer itself.
+    const back = await tool(david, 'events_watch', { lane: 'david' });
+    assert.equal(back.result?.resultType, 'complete', JSON.stringify(back));
+    assert.equal(structured(back).item, heldItem);
   });
 });
 
@@ -845,7 +917,8 @@ test('0.32 R4: over MCP only the bound window stops its lane’s queued delivery
       ruleId,
       deliveryRateCap: 1,
     });
-    for (const target of [dryRun, lane(1)]) await harness.control.request('target-add', { document: target });
+    for (const target of [dryRun, lane(1)])
+      await harness.control.request('target-add', { document: target, tenant: 'events' });
     for (const [ruleId, targets] of [
       ['lane-capped', [lane(1)]],
       ['dry-capped', [dryRun]],

@@ -4,7 +4,7 @@ import type { CanonicalFullRuleDocument } from '../domain/activation-documents.t
 import { canonicalFullRuleDocument } from '../domain/activation-documents.ts';
 import type { CanonicalJudgeBudgetDocument, CanonicalJudgeDocument, JudgeBudgetLimits } from '../domain/judges.ts';
 import { canonicalJudge, JUDGE_BUDGET_ID } from '../domain/judges.ts';
-import { JUDGE_KIND_LAYA, JUDGE_KIND_TYPESAFE } from '../domain/lifecycle.ts';
+import { isHostedJudgeKind, JUDGE_KIND_LAYA } from '../domain/lifecycle.ts';
 import { ImmutableVersions } from '../domain/versions.ts';
 import type { EventDatabase } from '../store/database.ts';
 import type { JudgeWorkScope } from '../store/records.ts';
@@ -340,7 +340,9 @@ function flowJudgeAuthority(
     return refusal('JUDGE_AUTHORITY_CHANGED', "the workflow run's immutable version is invalid");
   }
   const step = rule.flow?.steps[stepId ?? ''];
-  const asked = step?.kind === 'judge' ? step.ask : step?.kind === 'route' ? step.judge : undefined;
+  // A team step's judge is charged as a route's (design 2026-11-22-describe-linear §6.1).
+  const asked =
+    step?.kind === 'judge' ? step.ask : step?.kind === 'route' || step?.kind === 'team' ? step.judge : undefined;
   if (
     asked === undefined ||
     rule.source.channel !== scope.source ||
@@ -900,8 +902,11 @@ export class JudgeReservationIoGate {
   finalGate = (phase: JudgeTransportPhase, assertBeforeTransition?: () => void): undefined => {
     // Hosted work enters at DNS and a literal-loopback judge at TCP. A Laya request's only physical I/O is the one
     // write of its frame to the isolated worker, so it enters there.
-    const firstPhysicalPhase: JudgeTransportPhase =
-      this.#judgeKind === JUDGE_KIND_TYPESAFE ? 'dns' : this.#judgeKind === JUDGE_KIND_LAYA ? 'write' : 'tcp';
+    const firstPhysicalPhase: JudgeTransportPhase = isHostedJudgeKind(this.#judgeKind)
+      ? 'dns'
+      : this.#judgeKind === JUDGE_KIND_LAYA
+        ? 'write'
+        : 'tcp';
     if (!this.#entered) {
       if (phase !== firstPhysicalPhase) {
         assertBeforeTransition?.();

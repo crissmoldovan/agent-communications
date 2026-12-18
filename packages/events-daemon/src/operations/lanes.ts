@@ -17,15 +17,29 @@ import type { LaneItemV1, LaneTaskV1, LaneWaitResultV1, LaneWhoamiV1 } from '../
 
 interface Options {
   readonly stateDir?: string | undefined;
+  /**
+   * A started session's turn token (native sessions design 2026-11-21 §4), from the session-mode server's own env: sent
+   * in place of a window's identity, and checked by the owner in constant time against the running turns.
+   */
+  readonly sessionToken?: string | undefined;
   /** The agent window asking, as the event service's MCP server works it out; absent for the person. */
   readonly caller?: LaneWindowIdentity | undefined;
+  /**
+   * Where the person binds from (screens rework §8, B1's note of 2026-11-16): the attested app's person-setup origin,
+   * which the CLI names as the control client only once core's `desktopAppOrigin` found the app started it.
+   */
+  readonly origin?: string | undefined;
 }
 
 function client(options: Options): EventControlClient {
-  return new EventControlClient({ stateDir: options.stateDir });
+  return new EventControlClient({
+    stateDir: options.stateDir,
+    ...(options.origin === undefined ? {} : { clientName: options.origin }),
+  });
 }
 
 function withCaller(args: Record<string, unknown>, options: Options): Record<string, unknown> {
+  if (options.sessionToken !== undefined) return { ...args, sessionToken: options.sessionToken };
   return options.caller === undefined ? args : { ...args, caller: options.caller };
 }
 
@@ -36,7 +50,7 @@ export async function laneList(options: Options = {}): Promise<LaneListResultV1 
     | LaneListForWindowV1;
 }
 
-/** Binds a lane to the window with this id: the person's act at a terminal (B1). */
+/** Binds a lane to the window with this id: the person's act at a terminal, or in the attested app (B1's note). */
 export async function laneBind(lane: string, window: string, options: Options = {}): Promise<LaneBindResultV1> {
   return (await client(options).request('lane-bind', { lane, window })) as LaneBindResultV1;
 }
@@ -47,7 +61,9 @@ export async function laneUnbind(lane: string, options: Options = {}): Promise<L
 }
 
 /** This window, the id to bind it with, and its lane: content-free. */
-export async function laneWhoami(options: Options & { readonly caller: LaneWindowIdentity }): Promise<LaneWhoamiV1> {
+export async function laneWhoami(
+  options: Options & ({ readonly caller: LaneWindowIdentity } | { readonly sessionToken: string }),
+): Promise<LaneWhoamiV1> {
   return (await client(options).request('lane-whoami', withCaller({}, options))) as LaneWhoamiV1;
 }
 
@@ -77,7 +93,10 @@ export async function laneTaskCancel(
 export async function laneWait(
   lane: string,
   seconds: number,
-  options: Options & { readonly caller: LaneWindowIdentity; readonly signal?: AbortSignal | undefined },
+  options: Options &
+    ({ readonly caller: LaneWindowIdentity } | { readonly sessionToken: string }) & {
+      readonly signal?: AbortSignal | undefined;
+    },
 ): Promise<LaneWaitResultV1> {
   // The MCP request's signal: a client that cancels ends the wait in the owner too, which then takes no item.
   return (await client(options).request('lane-wait', withCaller({ lane, seconds }, options), {
@@ -88,7 +107,7 @@ export async function laneWait(
 /** One item of this window's lane, enveloped as `queue show` gives it. */
 export async function laneItem(
   itemId: string,
-  options: Options & { readonly caller: LaneWindowIdentity },
+  options: Options & ({ readonly caller: LaneWindowIdentity } | { readonly sessionToken: string }),
 ): Promise<{ readonly item: LaneItemV1 }> {
   return (await client(options).request('lane-item', withCaller({ itemId }, options))) as {
     readonly item: LaneItemV1;

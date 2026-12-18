@@ -5,6 +5,7 @@ import { CommsError } from '@agentcomms/core';
 import { TargetResumeControl } from '../src/runtime/b3-target-test-control.ts';
 import { addActiveRuleTargetReferences } from '../src/runtime/target-version-references.ts';
 import { openEventDatabase } from '../src/store/database.ts';
+import { placeItem } from '../src/store/tenant-items.ts';
 import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
 import { testWriterQuiescer } from './support/writer-quiescer.ts';
 
@@ -28,6 +29,7 @@ test('B3 target resume replaces only a degraded terminal reset with a fresh twen
       VALUES ('old-reset', 4, 'target-resume', 1, NULL, 20, 20, 86401000, 'dead-lettered', 9, 1000);
       INSERT INTO reset_barriers (reset_epoch, target_id, target_version, state, system_outbox_id, degraded_at)
       VALUES (4, 'target-resume', 1, 'degraded', 'old-reset', 2000);`);
+    placeItem(store.database, 'target', 'target-resume', 'personal', 1);
     addActiveRuleTargetReferences(store.database, {
       ruleId: 'rule-resume',
       ruleVersion: 1,

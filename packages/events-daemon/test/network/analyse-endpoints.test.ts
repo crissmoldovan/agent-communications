@@ -75,7 +75,7 @@ test('ANALYSE-NET: anything else is refused before DNS, a judge’s endpoints in
   for (const url of ANALYSE_GLOBAL_ONLY_ENDPOINTS)
     await assert.rejects(
       () => preparePinnedConnection({ url, addressMode: 'global-only', resolver }),
-      /reserved for the fixed TypeSafe endpoint/u,
+      /reserved for the fixed judge endpoints/u,
       `a judge's global-only call cannot reach ${url}`,
     );
   await assert.rejects(

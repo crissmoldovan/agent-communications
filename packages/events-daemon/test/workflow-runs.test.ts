@@ -25,6 +25,7 @@ import {
 } from './support/lane-harness.ts';
 import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
 import { OWNER_EXAMPLE } from './support/step-context.ts';
+import { STAND_IN_FOLDER, withRealFolders } from './support/wall-fixture.ts';
 
 assertLoopbackSeal();
 
@@ -79,7 +80,7 @@ const waitStep = { kind: 'wait', for: { time: { afterMs: HOUR } }, timeoutMs: 2 
 
 async function enable(harness: LaneHarness, document: Record<string, unknown>): Promise<void> {
   for (const target of document.targets as Record<string, unknown>[])
-    await harness.control.request('target-add', { document: target });
+    await harness.control.request('target-add', { document: target, tenant: 'events' });
   await harness.control.request('rule-create', { document });
   await harness.approve(document.version as number);
   const enabled = (await harness.control.request('enable-all')) as { approvalId: string };
@@ -123,11 +124,13 @@ function seedProjects(harness: LaneHarness): void {
   writeDatabase(harness.stateDir, (database) => {
     for (const name of ['acme-site', 'billing']) {
       database
-        .prepare('INSERT INTO projects (id, name, repo, created_at, updated_at) VALUES (?, ?, ?, 1, 1)')
+        .prepare(
+          "INSERT INTO projects (id, name, repo, tenant, created_at, updated_at) VALUES (?, ?, ?, 'events', 1, 1)",
+        )
         .run(name, name, `github.com/acme/${name}`);
       database
         .prepare("INSERT INTO project_folders (folder, project_id, kind) VALUES (?, ?, 'checkout')")
-        .run(`/example/home/work/${name}`, name);
+        .run(withRealFolders(`/example/home/work/${name}`), name);
     }
   });
 }
@@ -291,7 +294,7 @@ test('B6: runs list is newest first, at most 200, filtered by --workflow and --s
 
 /** The owner example (spec §4.4) on the fake mailbox, its other kinds stood in for. */
 function ownerExample(): Record<string, unknown> {
-  const example = structuredClone(OWNER_EXAMPLE) as unknown as Record<string, unknown> & {
+  const example = withRealFolders(structuredClone(OWNER_EXAMPLE)) as unknown as Record<string, unknown> & {
     flow: { steps: Record<string, Record<string, unknown>> };
   };
   // The route step is stood in for; it chooses by hints alone here, so its judge version need not be stored.
@@ -591,7 +594,7 @@ test('B6: runs cancel --interrupt interrupts the turn through the relay; without
         assert.equal(relay.runs.find((turn) => turn.id === turns.get(quiet))?.status, 'running');
       },
       {
-        agentSessions: { homeDirectory: join(root, 'no-home'), reconcileMs: 60_000 },
+        agentSessions: { homeDirectory: `${root}-no-home`, reconcileMs: 60_000 },
         workflows: { parts: [{ executors: [holdForAnHour] }] },
       },
     );
@@ -675,7 +678,7 @@ function finishing(stateDir: () => string, finished: Array<readonly [string, str
 const lookThenPause = flowRule({
   start: 'look',
   steps: {
-    look: { kind: 'find-session', in: { folder: '/example/home/work/x' }, provider: 'claude', next: { none: 'pause' } },
+    look: { kind: 'find-session', in: { folder: STAND_IN_FOLDER }, provider: 'claude', next: { none: 'pause' } },
     pause: waitStep,
   },
 });

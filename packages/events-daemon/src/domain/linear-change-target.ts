@@ -3,15 +3,23 @@ import { canonicalJson } from '@agentcomms/core';
 import { getPointer, type JsonValue } from '@agentcomms/events';
 import { EventDomainError } from './lifecycle.ts';
 import {
+  canonicalLinearAssignee,
+  canonicalLinearTargetConnection,
   escapeMarkdown,
   isLinearId,
+  isLinearPriority,
   LINEAR_DESCRIPTION_TEMPLATE_MAX,
   LINEAR_LABELS_MAX,
+  LINEAR_PRIORITY_WORDS,
   LINEAR_TEMPLATE_SLOTS_MAX,
   type LinearAssignee,
   type LinearLabel,
+  type LinearPriority,
+  type LinearTargetConnection,
   type LinearTemplate,
+  linearKeyWords,
   linearTemplateSlots,
+  linearUserWords,
   type MappedFieldOrigin,
   outsideBlock,
   type SlotAuthor,
@@ -44,14 +52,18 @@ export interface LinearChangeTargetDocument {
   readonly version: number;
   readonly kind: 'linear-change';
   readonly team: { readonly id: string; readonly key: string };
+  /** The connection of the create step it names (design 2026-11-06-workspaces WS26), which the flow checks. */
+  readonly connection?: LinearTargetConnection;
   /** A comment on the issue: text with slots, as a description's. */
   readonly comment?: LinearTemplate;
   /** The state the issue moves to, by its id in the team, as activation checks against Linear. */
   readonly state?: { readonly id: string; readonly name: string; readonly type: LinearChangeStateType };
   /** Labels added and removed, each list sorted by id; no label in both. */
   readonly labels?: { readonly add: readonly LinearLabel[]; readonly remove: readonly LinearLabel[] };
-  /** Who the issue is assigned to from now: the key's own user, one user by id, or nobody (null). */
+  /** Who the issue is assigned to from now: the key's own user, one user by id (and its approved name), or nobody. */
   readonly assignee?: LinearAssignee;
+  /** The issue's priority from now, a fixed value (design 2026-11-22-describe-linear §8.2). */
+  readonly priority?: LinearPriority;
 }
 
 const TEAM_KEY = /^[A-Za-z0-9_]{1,32}$/u;
@@ -120,14 +132,6 @@ function canonicalLabelList(value: unknown, name: string): readonly LinearLabel[
   return sorted;
 }
 
-function canonicalAssignee(value: unknown): LinearAssignee {
-  if (value === null) return null;
-  if (value === 'me') return 'me';
-  if (!isRecord(value)) return fail('a Linear assignee is "me", { id } or null');
-  exactKeys(value, ['id'], 'a Linear assignee');
-  return { id: linearId(value.id, "a Linear assignee's id") };
-}
-
 /**
  * The canonical immutable Linear change target: exact keys, labels sorted by id, and only the changes it names — at
  * least one of a comment, a state, labels and an assignee.
@@ -135,7 +139,7 @@ function canonicalAssignee(value: unknown): LinearAssignee {
 export function canonicalLinearChangeTarget(value: Record<string, unknown>): LinearChangeTargetDocument {
   exactKeys(
     value,
-    ['targetId', 'version', 'kind', 'team', 'comment', 'state', 'labels', 'assignee'],
+    ['targetId', 'version', 'kind', 'team', 'connection', 'comment', 'state', 'labels', 'assignee', 'priority'],
     'a Linear change target',
   );
   if (value.kind !== 'linear-change') return fail('a Linear change target document has kind linear-change');
@@ -172,18 +176,33 @@ export function canonicalLinearChangeTarget(value: Record<string, unknown>): Lin
     labels = { add, remove };
   }
   const comment = value.comment === undefined ? undefined : canonicalComment(value.comment);
-  const assignee = Object.hasOwn(value, 'assignee') ? canonicalAssignee(value.assignee) : undefined;
-  if (comment === undefined && state === undefined && labels === undefined && !Object.hasOwn(value, 'assignee'))
-    return fail('a Linear change comments, sets a state, changes labels or assigns the issue: at least one');
+  const assignee = Object.hasOwn(value, 'assignee') ? canonicalLinearAssignee(value.assignee) : undefined;
+  if (Object.hasOwn(value, 'priority') && !isLinearPriority(value.priority))
+    return fail("a Linear change's priority is 0 (none), 1 (urgent), 2 (high), 3 (medium) or 4 (low)");
+  const priority = value.priority as LinearPriority | undefined;
+  if (
+    comment === undefined &&
+    state === undefined &&
+    labels === undefined &&
+    !Object.hasOwn(value, 'assignee') &&
+    priority === undefined
+  )
+    return fail(
+      'a Linear change comments, sets a state, changes labels, assigns the issue or sets its priority: at least one',
+    );
   return {
     targetId: value.targetId,
     version: value.version as number,
     kind: 'linear-change',
     team: { id: linearId(value.team.id, "a Linear team's id"), key },
+    // Left out when absent, so a stored target keeps its bytes and its digest.
+    ...(value.connection === undefined ? {} : { connection: canonicalLinearTargetConnection(value.connection) }),
     ...(comment === undefined ? {} : { comment }),
     ...(state === undefined ? {} : { state }),
     ...(labels === undefined ? {} : { labels }),
     ...(Object.hasOwn(value, 'assignee') ? { assignee: assignee as LinearAssignee } : {}),
+    // Left out when absent, so a stored change keeps its bytes and its digest.
+    ...(priority === undefined ? {} : { priority }),
   };
 }
 
@@ -192,8 +211,34 @@ export function linearChangeSlots(target: LinearChangeTargetDocument): readonly 
   return target.comment === undefined ? [] : linearTemplateSlots(target.comment);
 }
 
-/** What the approval preview says a Linear change does, in plain words: on which issue, and every change. */
-export function linearChangeTargetDisclosure(target: LinearChangeTargetDocument): string {
+/**
+ * The steps whose session summaries a Linear change's comment carries (native sessions design 2026-11-21 §5.3), in its
+ * order: the `steps.<id>.summary` slots. What a held summary holds is these steps' summaries, one to a line
+ * (`heldSummaryOf`): the text the hold checked, and the text Release sends on.
+ */
+export function linearChangeSummarySteps(target: LinearChangeTargetDocument): readonly string[] {
+  return linearChangeSlots(target).flatMap((slot) => {
+    const named = /^steps\.([^.]+)\.summary$/u.exec(slot)?.[1];
+    return named === undefined ? [] : [named];
+  });
+}
+
+/** What a step sending summaries on holds of them: each step's summary, in order, one to a line; '' for none. */
+export function heldSummaryOf(summaries: Readonly<Record<string, string>>, steps: readonly string[]): string {
+  return steps.map((step) => summaries[step] ?? '').join('\n');
+}
+
+/**
+ * What the approval preview says a Linear change does, in plain words: on which issue, and every change. The issue is
+ * the one its run created, unless `found` names the Find the thread's issue steps whose issue it changes instead
+ * (design 2026-11-22-describe-linear §6.2, §8.4): then it is the issue that step found for this conversation.
+ */
+export function linearChangeTargetDisclosure(
+  target: LinearChangeTargetDocument,
+  found: readonly string[] = [],
+  /** With `found`, whether another of its steps changes the issue its own run created as well. */
+  created: boolean = found.length === 0,
+): string {
   const changes: string[] = [];
   if (target.comment !== undefined) {
     const slots = linearChangeSlots(target);
@@ -214,9 +259,14 @@ export function linearChangeTargetDisclosure(target: LinearChangeTargetDocument)
         ? 'assigns it to nobody'
         : target.assignee === 'me'
           ? "assigns it to the Linear key's own user"
-          : `assigns it to the Linear user ${target.assignee.id}`,
+          : `assigns it to ${linearUserWords(target.assignee)}`,
     );
-  return `Linear change ${target.targetId}@${target.version}: on the issue this run created in team ${target.team.key} (${target.team.id}), and no other, through Linear's API (api.linear.app), with your Linear key, it ${changes.join('; ')}.`;
+  if (target.priority !== undefined) changes.push(`sets its priority to ${LINEAR_PRIORITY_WORDS[target.priority]}`);
+  const issue = [
+    ...(created ? ['the issue this run created'] : []),
+    ...(found.length === 0 ? [] : [`the issue ${found.join(' or ')} found for this conversation`]),
+  ].join(' or ');
+  return `Linear change ${target.targetId}@${target.version}: on ${issue} in team ${target.team.key} (${target.team.id}), and no other, through Linear's API (api.linear.app), with ${linearKeyWords(target)}, it ${changes.join('; ')}.`;
 }
 
 /**

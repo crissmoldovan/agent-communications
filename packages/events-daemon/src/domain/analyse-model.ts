@@ -4,7 +4,8 @@ import type { EventSecretProvider } from './providers.ts';
  * Where Analyse's model runs (0.33.0 design §3.3), and the exact bytes it is sent and reads back. The person picks the
  * provider among those with a key: OpenRouter (the key 0.32.0 added for Jev) or Anthropic's own Messages API. Both
  * run Claude Sonnet, the current one each lists. Pure: the owner's transport (`runtime/analyse-transport.ts`) writes
- * these bytes over the pinned network path and nothing else.
+ * these bytes over the pinned network path and nothing else. Their signed-in Claude or Codex is the other way, on this
+ * Mac's program rather than a key (`subscription-analyse.ts`).
  */
 
 /** The providers Analyse's model can run on. */
@@ -17,6 +18,32 @@ export type AnalyseProvider = (typeof ANALYSE_PROVIDERS)[number];
 export function isAnalyseProvider(value: unknown): value is AnalyseProvider {
   return typeof value === 'string' && (ANALYSE_PROVIDERS as readonly string[]).includes(value);
 }
+
+/**
+ * The person's own signed-in subscriptions Analyse can run on too (owner decision 2026-11-18): Claude Code's and Codex's,
+ * run headless on this Mac as judging runs them (`subscription-analyse.ts`). Never a default: only when the person names
+ * one, or their workspace's Analyse job does.
+ */
+export const ANALYSE_SUBSCRIPTIONS: readonly ['claude', 'codex'] = Object.freeze(['claude', 'codex'] as const);
+export type AnalyseSubscription = (typeof ANALYSE_SUBSCRIPTIONS)[number];
+
+export function isAnalyseSubscription(value: unknown): value is AnalyseSubscription {
+  return typeof value === 'string' && (ANALYSE_SUBSCRIPTIONS as readonly string[]).includes(value);
+}
+
+/** Everything Analyse can run on, in the order the person is offered it: the subscriptions, then the keys. */
+export const ANALYSE_CHOICES: readonly ['claude', 'codex', 'openrouter', 'anthropic'] = Object.freeze([
+  ...ANALYSE_SUBSCRIPTIONS,
+  ...ANALYSE_PROVIDERS,
+] as const);
+export type AnalyseChoice = (typeof ANALYSE_CHOICES)[number];
+
+export function isAnalyseChoice(value: unknown): value is AnalyseChoice {
+  return typeof value === 'string' && (ANALYSE_CHOICES as readonly string[]).includes(value);
+}
+
+/** The choices in words, for a usage message: `claude, codex, openrouter or anthropic`. */
+export const ANALYSE_CHOICES_IN_WORDS: string = `${ANALYSE_CHOICES.slice(0, -1).join(', ')} or ${ANALYSE_CHOICES.at(-1)}`;
 
 /**
  * The model each provider runs, pinned: the current Claude Sonnet, as each lists it, checked 2026-10-26 —
@@ -82,15 +109,31 @@ export interface AnalyseWireRequest {
   readonly headers: Readonly<Record<string, string>>;
 }
 
+/**
+ * The answer a request asks for: Analyse's `{ after, why }` unless another job on this transport names its own closed
+ * schema (people match's `{ groups }`, discover people design §6).
+ */
+export interface AnalyseAnswerFormat {
+  readonly name: string;
+  readonly schema: Readonly<Record<string, unknown>>;
+}
+
+const ANALYSE_ANSWER_FORMAT: AnalyseAnswerFormat = Object.freeze({
+  name: 'suggestion',
+  schema: ANALYSE_ANSWER_SCHEMA,
+});
+
 /** The exact request for one part: the fixed brief as the system prompt, the rule's text and counts as the user turn. */
 export function buildAnalyseRequest(input: {
   readonly provider: AnalyseProvider;
   readonly key: string;
   readonly system: string;
   readonly user: string;
+  readonly answer?: AnalyseAnswerFormat | undefined;
 }): AnalyseWireRequest {
   if (!isHeaderSafeKey(input.key)) throw new TypeError('the provider key is not one header value');
   const route = ANALYSE_ROUTES[input.provider];
+  const answer = input.answer ?? ANALYSE_ANSWER_FORMAT;
   if (input.provider === 'openrouter') {
     // https://openrouter.ai/docs/api/reference/overview, read 2026-10-26: chat completions with a json_schema answer.
     const body = {
@@ -102,7 +145,7 @@ export function buildAnalyseRequest(input: {
       max_tokens: ANALYSE_MAX_OUTPUT_TOKENS,
       response_format: {
         type: 'json_schema',
-        json_schema: { name: 'suggestion', strict: true, schema: ANALYSE_ANSWER_SCHEMA },
+        json_schema: { name: answer.name, strict: true, schema: answer.schema },
       },
     };
     return {
@@ -120,7 +163,7 @@ export function buildAnalyseRequest(input: {
     max_tokens: ANALYSE_MAX_OUTPUT_TOKENS,
     system: input.system,
     messages: [{ role: 'user', content: input.user }],
-    output_config: { effort: 'low', format: { type: 'json_schema', schema: ANALYSE_ANSWER_SCHEMA } },
+    output_config: { effort: 'low', format: { type: 'json_schema', schema: answer.schema } },
   };
   return {
     body: Buffer.from(JSON.stringify(body)),

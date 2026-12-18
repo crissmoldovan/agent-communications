@@ -72,6 +72,7 @@ test('E9: the B3 judge operation join creates immutable judge authority while pr
         { kind: 'typesafe', state: 'disabled', version: null },
         { kind: 'laya', state: 'unavailable', code: 'E2_REQUIRED' },
         { kind: 'local-endpoint', state: 'disabled', version: null },
+        { kind: 'decision-model', state: 'disabled', version: null },
       ],
       budget: { activeVersion: null },
       reservations: [],

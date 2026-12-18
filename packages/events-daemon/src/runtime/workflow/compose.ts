@@ -1,6 +1,6 @@
-import type { ApprovalStore, ConfigStore, Notifier } from '@agentcomms/core';
+import { type ApprovalStore, type ConfigStore, type Notifier, tenantOfAccountId } from '@agentcomms/core';
 import type { EventDatabase } from '../../store/database.ts';
-import type { ReadyRelay } from '../agent-sessions.ts';
+import type { ClaudeStreamSwitch, ReadyRelay } from '../agent-sessions.ts';
 import type { ProjectionCipher } from '../projections.ts';
 import type { WriterQuiescer } from '../writer-quiescer.ts';
 import {
@@ -14,18 +14,21 @@ import {
   type WorkflowComposition,
   type WorkflowEventSink,
 } from './contracts.ts';
+import { ConversationIssues } from './conversation-issues.ts';
 import { type JudgedAttempt, WorkflowEngine, type WorkflowFailpoint } from './engine.ts';
 import { createStepExecutors } from './executors.ts';
 import { conditionExecutor } from './steps/condition.ts';
 import { createDeliverExecutor, createFlowDeliveries } from './steps/deliver.ts';
+import { createFindIssueExecutor } from './steps/find-issue.ts';
 import { judgeExecutor } from './steps/judge.ts';
 import { notifyExecutor } from './steps/notify.ts';
 import { splitExecutor } from './steps/split.ts';
 import { createWaitExecutor } from './steps/wait.ts';
+import { createSummaryHold } from './summary-hold.ts';
 
 /*
  * The one place the owner makes its workflow engine (workflows plan B2): Track B's own executors — condition, judge,
- * deliver, wait, split and notify — then each track's composition: its executors, its
+ * deliver, wait, split, notify and find-issue — then each track's composition: its executors, its
  * event sink, its hook for a run's end and its activation checks. A kind is registered once, so one composition can
  * never replace another's executor.
  */
@@ -52,6 +55,10 @@ export interface WorkflowOwnerDeps {
   readonly judgeFor?: ((attempt: JudgedAttempt) => StepContext['judge']) | undefined;
   /** The person's claude-stream relay, for a wait on a turn's end or a free session (B4). */
   readonly relay?: (() => Promise<ReadyRelay>) | undefined;
+  /** Claude Stream's switch (design 2026-11-19 §4): off, a wait on a session stops at once. `on` when left out. */
+  readonly claudeStream?: (() => ClaudeStreamSwitch) | undefined;
+  /** Native sessions (design 2026-11-21 §5.4): the wait step's executor over the relay's, for sessions it started. */
+  readonly nativeWait?: ((fallback: StepExecutor<'wait'>) => StepExecutor<'wait'>) | undefined;
   /** Told when a step starts waiting on the relay, so its follower follows (B4). */
   readonly onRelayWait?: (() => void) | undefined;
   /** Told each time a step of a pass has settled, and when a pass ends, so what it raised goes out (0.37.0 §1). */
@@ -79,6 +86,7 @@ function joinedSink(sinks: readonly WorkflowEventSink[]): WorkflowEventSink {
 
 export function composeWorkflows(deps: WorkflowOwnerDeps, parts: readonly WorkflowComposition[]): WorkflowEngine {
   const executors = createStepExecutors();
+  const conversations = new ConversationIssues(deps.store, deps.cipher);
   const stoodIn = new Set((deps.standIns ?? []).map((executor) => executor.kind));
   for (const executor of deps.standIns ?? []) executors.register(executor);
   const register = (executor: StepExecutor) => {
@@ -86,20 +94,32 @@ export function composeWorkflows(deps: WorkflowOwnerDeps, parts: readonly Workfl
   };
   register(conditionExecutor);
   register(judgeExecutor);
-  register(createDeliverExecutor({ store: deps.store }));
   register(
-    createWaitExecutor({
+    createDeliverExecutor({
       store: deps.store,
-      cipher: deps.cipher,
-      relay:
-        deps.relay ??
-        (async () => {
-          throw new Error('no relay is composed for this engine');
-        }),
+      summaryHold: createSummaryHold({ store: deps.store, cipher: deps.cipher }),
     }),
   );
+  const wait = createWaitExecutor({
+    store: deps.store,
+    cipher: deps.cipher,
+    relay:
+      deps.relay ??
+      (async () => {
+        throw new Error('no relay is composed for this engine');
+      }),
+    ...(deps.claudeStream === undefined ? {} : { claudeStream: deps.claudeStream }),
+  });
+  register(deps.nativeWait === undefined ? wait : deps.nativeWait(wait));
   register(splitExecutor);
   register(notifyExecutor(deps.notifier));
+  // Find the thread's issue (design 2026-11-22-describe-linear §6.2): the thread's record, in the run's workspace.
+  register(
+    createFindIssueExecutor({
+      conversations,
+      tenantOf: async (accountId) => tenantOfAccountId(await deps.config.load(), accountId),
+    }),
+  );
   for (const part of parts) for (const executor of part.executors) register(executor);
   const sinks = parts.flatMap((part) => (part.sink === undefined ? [] : [part.sink]));
   const activationChecks: FlowActivationCheck[] = parts.flatMap((part) => [...(part.activationChecks ?? [])]);
@@ -117,7 +137,13 @@ export function composeWorkflows(deps: WorkflowOwnerDeps, parts: readonly Workfl
     interrupt: deps.interrupt,
     failpoint: deps.failpoint,
     judgeFor: deps.judgeFor,
-    deliveries: createFlowDeliveries({ store: deps.store, cipher: deps.cipher, now: deps.now ?? Date.now }),
+    deliveries: createFlowDeliveries({
+      store: deps.store,
+      cipher: deps.cipher,
+      now: deps.now ?? Date.now,
+      // The thread's issue (design 2026-11-22-describe-linear §7.1): a Linear issue's record keeps the conversation.
+      conversationOf: (accountId, message) => conversations.conversationOf(accountId, message),
+    }),
     onRelayWait: deps.onRelayWait,
     afterStep: deps.afterStep,
     passBudgetMs: deps.passBudgetMs,

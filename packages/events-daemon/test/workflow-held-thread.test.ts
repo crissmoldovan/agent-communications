@@ -179,6 +179,7 @@ test("a held message let through into a workflow that finds by thread keeps its 
       newId: () => `held-decision-${++ids}`,
       fence: async () => authorised,
       judgeCoordinator: new JudgeCoordinator({
+        judgeAccount: async () => undefined,
         store,
         taint,
         now: () => stagedAt,

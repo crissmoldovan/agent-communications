@@ -115,6 +115,42 @@ export function shortenB2DeadLetterDeadlines(transaction: DatabaseSync, input: R
           .run(expiresAt, row.id);
       }
     }
+    // A dead letter the person sent again (screens rework §8) waits for its one more try inside its first dead-letter
+    // deadline, which it keeps and takes back if that try fails: a tightening shortens it here too, and the try's own
+    // deadline with it, never lengthening either, so neither the try nor a dead letter it leaves outlives the new bound.
+    const resent = transaction
+      .prepare(
+        `SELECT id, expires_at, dead_lettered_at, dead_letter_expires_at FROM deliveries
+         WHERE rule_id = ? AND rule_version = ? AND state IN ('queued', 'retryable', 'disclosing')
+           AND dead_lettered_at IS NOT NULL AND dead_letter_expires_at IS NOT NULL`,
+      )
+      .all(input.ruleId, version) as Array<{
+      id: string;
+      expires_at: number;
+      dead_lettered_at: number;
+      dead_letter_expires_at: number;
+    }>;
+    for (const row of resent) {
+      const deadLetterAt = Math.min(row.dead_letter_expires_at, fixedDeadline(row.dead_lettered_at, input.durationMs));
+      const expiresAt = Math.min(row.expires_at, deadLetterAt);
+      if (expiresAt <= input.at) {
+        transaction
+          .prepare(
+            `UPDATE deliveries
+             SET dead_letter_expires_at = ?, expires_at = ?, state = 'retention-expired', encrypted_record = NULL,
+                 lease_until = NULL, next_at = NULL
+             WHERE id = ? AND state IN ('queued', 'retryable', 'disclosing')`,
+          )
+          .run(deadLetterAt, expiresAt, row.id);
+      } else {
+        transaction
+          .prepare(
+            `UPDATE deliveries SET dead_letter_expires_at = ?, expires_at = ?
+             WHERE id = ? AND state IN ('queued', 'retryable', 'disclosing')`,
+          )
+          .run(deadLetterAt, expiresAt, row.id);
+      }
+    }
   }
 }
 

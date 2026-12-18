@@ -55,7 +55,8 @@
       "kinds": [
         { "kind": "typesafe", "state": "disabled", "version": null },
         { "kind": "laya", "state": "unavailable", "code": "E2_EXTERNAL_REFERENCE_BLOCKED" },
-        { "kind": "local-endpoint", "state": "disabled", "version": null }
+        { "kind": "local-endpoint", "state": "disabled", "version": null },
+        { "kind": "decision-model", "state": "disabled", "version": null }
       ],
       "judges": []
     },
@@ -64,7 +65,8 @@
       "kinds": [
         { "kind": "typesafe", "state": "enabled", "version": 1 },
         { "kind": "laya", "state": "unavailable", "code": "E2_EXTERNAL_REFERENCE_BLOCKED" },
-        { "kind": "local-endpoint", "state": "disabled", "version": null }
+        { "kind": "local-endpoint", "state": "disabled", "version": null },
+        { "kind": "decision-model", "state": "disabled", "version": null }
       ],
       "judges": []
     },
@@ -73,7 +75,8 @@
       "kinds": [
         { "kind": "typesafe", "state": "enabled", "version": 1 },
         { "kind": "laya", "state": "unavailable", "code": "E2_EXTERNAL_REFERENCE_BLOCKED" },
-        { "kind": "local-endpoint", "state": "disabled", "version": null }
+        { "kind": "local-endpoint", "state": "disabled", "version": null },
+        { "kind": "decision-model", "state": "disabled", "version": null }
       ],
       "judges": [
         {
@@ -91,7 +94,8 @@
       "kinds": [
         { "kind": "typesafe", "state": "enabled", "version": 1 },
         { "kind": "laya", "state": "unavailable", "code": "E2_EXTERNAL_REFERENCE_BLOCKED" },
-        { "kind": "local-endpoint", "state": "enabled", "version": 1 }
+        { "kind": "local-endpoint", "state": "enabled", "version": 1 },
+        { "kind": "decision-model", "state": "disabled", "version": null }
       ],
       "judges": [
         {
@@ -109,7 +113,8 @@
       "kinds": [
         { "kind": "typesafe", "state": "enabled", "version": 1 },
         { "kind": "laya", "state": "unavailable", "code": "E2_EXTERNAL_REFERENCE_BLOCKED" },
-        { "kind": "local-endpoint", "state": "enabled", "version": 1 }
+        { "kind": "local-endpoint", "state": "enabled", "version": 1 },
+        { "kind": "decision-model", "state": "disabled", "version": null }
       ],
       "judges": [
         {
@@ -135,7 +140,8 @@
       "kinds": [
         { "kind": "typesafe", "state": "enabled", "version": 1 },
         { "kind": "laya", "state": "unavailable", "code": "E2_EXTERNAL_REFERENCE_BLOCKED" },
-        { "kind": "local-endpoint", "state": "enabled", "version": 1 }
+        { "kind": "local-endpoint", "state": "enabled", "version": 1 },
+        { "kind": "decision-model", "state": "disabled", "version": null }
       ],
       "judges": [
         {
@@ -161,7 +167,8 @@
       "kinds": [
         { "kind": "typesafe", "state": "disabled", "version": null },
         { "kind": "laya", "state": "unavailable", "code": "E2_EXTERNAL_REFERENCE_BLOCKED" },
-        { "kind": "local-endpoint", "state": "enabled", "version": 1 }
+        { "kind": "local-endpoint", "state": "enabled", "version": 1 },
+        { "kind": "decision-model", "state": "disabled", "version": null }
       ],
       "judges": [
         {
@@ -187,7 +194,8 @@
       "kinds": [
         { "kind": "typesafe", "state": "disabled", "version": null },
         { "kind": "laya", "state": "unavailable", "code": "E2_EXTERNAL_REFERENCE_BLOCKED" },
-        { "kind": "local-endpoint", "state": "disabled", "version": null }
+        { "kind": "local-endpoint", "state": "disabled", "version": null },
+        { "kind": "decision-model", "state": "disabled", "version": null }
       ],
       "judges": [
         {

@@ -22,6 +22,8 @@ import { isInside } from './agent-sessions.ts';
 export interface GenerateCall {
   readonly part: ContextGenerate;
   readonly values: Readonly<Record<string, JsonValue>>;
+  /** Whose message this is: the delivery's account, whose workspace the part's AI account must be enabled in. */
+  readonly accountId: string;
 }
 
 export type GenerateOutcome =
@@ -159,7 +161,8 @@ export async function resolveContextParts(input: {
   readonly fileRoots: readonly string[];
   /** Agent Comms' own configuration, state and data folders: never read, whatever the roots. */
   readonly deniedFolders?: readonly string[] | undefined;
-  readonly generate: ContextGenerator;
+  /** Told the account by whoever knows it: the dispatcher, from its delivery. */
+  readonly generate: (call: Omit<GenerateCall, 'accountId'>) => Promise<GenerateOutcome>;
   /**
    * A workflow run's settled step outputs, for a `{ step, field }` part (workflows design §6.4): the closed value, or
    * undefined when the step has none of that name. Only a flow has steps, so outside one there is nothing to read.

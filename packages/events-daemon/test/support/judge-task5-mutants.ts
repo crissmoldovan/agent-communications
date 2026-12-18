@@ -15,10 +15,11 @@ export interface JudgeTask5Mutation {
 }
 
 const judgeKindSqlSource =
-  'const JUDGE_KIND_SQL_VALUES = JUDGE_KINDS.map((kind) => `' +
+  'const JUDGE_KIND_SQL_VALUES = [JUDGE_KIND_TYPESAFE, JUDGE_KIND_LAYA, JUDGE_KIND_LOCAL_ENDPOINT]\n' +
+  '  .map((kind) => `' +
   "'$" +
   '{kind.replaceAll("\'", "\'\'")}' +
-  "'`).join(', ');";
+  "'`)\n  .join(', ');";
 
 const judgeTask5Mutations: readonly JudgeTask5Mutation[] = [
   {

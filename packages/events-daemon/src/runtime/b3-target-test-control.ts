@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { CommsError, type ConfigStore, canonicalJson } from '@agentcomms/core';
+import { CommsError, type ConfigStore, canonicalJson, tenantOfAccountId, tenantOfAccounts } from '@agentcomms/core';
 import { TEST_CLOUD_EVENT_BYTES } from '@agentcomms/events';
 import { canonicalTarget, type TargetDocument } from '../domain/activation-documents.ts';
 import type { EventDatabase } from '../store/database.ts';
+import { tenantOfItem } from '../store/tenant-items.ts';
 import { liveEventAccountIds } from './account-fence.ts';
 import type { B3ControlPorts } from './b3-control-ports.ts';
 import {
@@ -137,6 +138,7 @@ export class B3TargetTestControl {
   readonly #transport: FixedSyntheticTargetTransport;
   readonly #pending: PendingTargetVerifier | undefined;
   readonly #now: () => number;
+  readonly #config: Pick<ConfigStore, 'load'> | undefined;
 
   constructor(options: {
     readonly store: EventDatabase;
@@ -146,7 +148,10 @@ export class B3TargetTestControl {
       | ((input: { readonly target: TargetDocument; readonly bytes: string }) => Promise<void>);
     readonly pending?: PendingTargetVerifier | undefined;
     readonly now?: (() => number) | undefined;
+    /** The configuration, so that a binding of another workspace is not live for this target. A test may do without. */
+    readonly config?: Pick<ConfigStore, 'load'> | undefined;
   }) {
+    this.#config = options.config;
     this.#store = options.store;
     this.#ports = options.ports;
     this.#transport = typeof options.transport === 'function' ? { send: options.transport } : options.transport;
@@ -213,7 +218,30 @@ export class B3TargetTestControl {
         return refuse('the pending approval did not bind this exact target');
       return this.#liveTarget(selector.targetId, selector.targetVersion, 'pending');
     }
-    return this.#liveTarget(selector.targetId, selector.targetVersion, 'active');
+    const live = this.#liveTarget(selector.targetId, selector.targetVersion, 'active');
+    await this.#assertBoundHere(selector.targetId, selector.targetVersion);
+    return live;
+  }
+
+  /** A target answers for its own workspace: a workflow of another workspace that names it is no live binding of it. */
+  async #assertBoundHere(targetId: string, targetVersion: number): Promise<void> {
+    if (this.#config === undefined) return;
+    const config = await this.#config.load();
+    const tenant = tenantOfItem(this.#store.database, 'target', targetId);
+    const documents = this.#store.database
+      .prepare(
+        `SELECT rule.document
+           FROM target_version_references AS reference
+           JOIN rule_versions AS rule ON rule.rule_id = reference.rule_id AND rule.version = reference.rule_version
+          WHERE reference.reference_kind = 'active-rule' AND reference.target_id = ? AND reference.target_version = ?
+            AND rule.state = 'active' AND rule.revoked_at IS NULL`,
+      )
+      .all(targetId, targetVersion) as unknown as readonly { readonly document: string }[];
+    const here = documents.some(({ document }) => {
+      const accounts = (JSON.parse(document) as { source?: { accountIds?: readonly string[] } }).source?.accountIds;
+      return tenant !== null && accounts !== undefined && tenantOfAccounts(config, accounts) === tenant;
+    });
+    if (!here) refuse('the target has no active exact workflow reference in its workspace');
   }
 
   #liveTarget(targetId: string, targetVersion: number, selectorKind: 'active' | 'pending'): LiveTarget {
@@ -452,15 +480,23 @@ export class TargetResumeControl {
     }
   }
 
+  /** The accounts that make a reference live: connected ones, in the target's own workspace (workspaces design §5.2). */
   async #liveReferenceAccounts(input: {
     readonly targetId: string;
     readonly targetVersion: number;
     readonly resetEpoch: number;
   }): Promise<ReadonlyMap<string, ReadonlySet<string>>> {
     const bindings = liveSystemTargetReferenceAccountBindings(this.#store.database, { ...input, now: this.#now() });
+    const config = await this.#config.load();
+    const tenant = tenantOfItem(this.#store.database, 'target', input.targetId);
     const live = new Map<string, ReadonlySet<string>>();
-    for (const source of new Set(bindings.map((binding) => binding.source)))
-      live.set(source, await liveEventAccountIds(this.#config, source));
+    for (const source of new Set(bindings.map((binding) => binding.source))) {
+      const connected = await liveEventAccountIds(this.#config, source);
+      live.set(
+        source,
+        new Set([...connected].filter((id) => tenant !== null && tenantOfAccountId(config, id) === tenant)),
+      );
+    }
     return live;
   }
 

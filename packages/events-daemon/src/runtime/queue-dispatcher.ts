@@ -19,8 +19,10 @@ import {
 import { type ActiveDisclosableRequest, assertDisclosable } from './disclosure-fence.ts';
 import type { DeliveryDispatchHandler, DispatchResult } from './dispatcher.ts';
 import { EventExpiry } from './expiry.ts';
-import type { SessionOfferPort } from './take-offers.ts';
+import type { LaneFolderRefusal } from './lanes.ts';
+import { HANDOFF_UNWRITTEN, HandOffUnwritten, type SessionOfferPort } from './take-offers.ts';
 import { purgeUnreferencedSystemTargets, removeRetainedDeliveryTargetReference } from './target-version-references.ts';
+import { endWallStoppedDelivery, isWallStopped } from './wall.ts';
 import type { WhatsAppVisibilityFence } from './whatsapp-visibility.ts';
 
 interface CurrentQueueDeliveryRow {
@@ -57,9 +59,17 @@ export interface QueueDispatcherOptions {
   readonly onAppended?: (() => void) | undefined;
   /**
    * Taking messages T4: after an item commits, and before the lane is told, a lane item's message is offered to the
-   * window bound to that lane. Best-effort: an offer that cannot be written never fails the delivery.
+   * window bound to that lane. Best-effort: an offer that cannot be written never fails the delivery. Workspaces WS36:
+   * the hand-off to that window is not: it is written before the item commits, and one that cannot be written holds the
+   * delivery back for its retry.
    */
-  readonly offers?: Pick<SessionOfferPort, 'offerLaneItem'> | undefined;
+  readonly offers?: Pick<SessionOfferPort, 'offerLaneItem' | 'handOffToLane'> | undefined;
+  /**
+   * Why the window bound to a lane is handed nothing — it works in the home folder itself, or in a folder kept from
+   * sessions — or null (`LaneService.laneRefusal`). A lane's delivery it refuses is dead-lettered with that code, before
+   * anything is handed off or appended, so nothing wakes that window and the person sees why (review of f5fceb588).
+   */
+  readonly laneRefusal: (lane: string) => Promise<LaneFolderRefusal | null>;
 }
 
 /**
@@ -81,7 +91,8 @@ export class QueueDispatcher implements DeliveryDispatchHandler {
   readonly #whatsappVisibilityFence: Pick<WhatsAppVisibilityFence, 'withCurrentDryRunVisibility'> | undefined;
   readonly #newItemId: (now: number) => string;
   readonly #onAppended: (() => void) | undefined;
-  readonly #offers: Pick<SessionOfferPort, 'offerLaneItem'> | undefined;
+  readonly #offers: Pick<SessionOfferPort, 'offerLaneItem' | 'handOffToLane'> | undefined;
+  readonly #laneRefusal: (lane: string) => Promise<LaneFolderRefusal | null>;
 
   constructor(options: QueueDispatcherOptions) {
     this.#store = options.store;
@@ -97,6 +108,7 @@ export class QueueDispatcher implements DeliveryDispatchHandler {
     this.#newItemId = options.newItemId ?? newQueueItemId;
     this.#onAppended = options.onAppended;
     this.#offers = options.offers;
+    this.#laneRefusal = options.laneRefusal;
   }
 
   async dispatch(deliveryId: string): Promise<DispatchResult> {
@@ -136,6 +148,10 @@ export class QueueDispatcher implements DeliveryDispatchHandler {
       const candidate = deliveryById(this.#store, deliveryId);
       if (candidate !== undefined && isRemovedAccountError(error)) {
         this.#purgeAccount(sourceOf(this.#store, candidate.rule_id, candidate.rule_version), candidate.account_id);
+        return { state: 'terminal', deliveryId };
+      }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, deliveryId, this.#now()));
         return { state: 'terminal', deliveryId };
       }
       throw error;
@@ -181,8 +197,33 @@ export class QueueDispatcher implements DeliveryDispatchHandler {
         this.#purgeAccount(rule.source.channel, row.accountId);
         return { state: 'terminal', deliveryId };
       }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, deliveryId, this.#now()));
+        return { state: 'terminal', deliveryId };
+      }
       releaseDeliveryClaim(this.#store, row);
       throw error;
+    }
+    // Before the item commits, and so before anything can wake the lane's window for it (WS36).
+    const lane = target.lane?.name;
+    if (lane !== undefined) {
+      // A window bound before `lane bind` refused one working in the home folder, or in a folder kept from sessions, is
+      // woken for nothing: the delivery is dead-lettered with the reason, which Active work shows (review of f5fceb588).
+      let refused: LaneFolderRefusal | null;
+      try {
+        refused = await this.#laneRefusal(lane);
+      } catch (error) {
+        releaseDeliveryClaim(this.#store, row);
+        throw error;
+      }
+      if (refused !== null) return this.#deadLetter(row, rule, refused);
+      try {
+        await this.#offers?.handOffToLane(row.id, lane);
+      } catch (error) {
+        if (error instanceof HandOffUnwritten) return this.#retryHandOff(row);
+        releaseDeliveryClaim(this.#store, row);
+        throw error;
+      }
     }
     // A WhatsApp row appends only inside D's live-list gate (D6); a newly hidden row is never appended.
     let appended: DispatchResult | undefined;
@@ -201,6 +242,10 @@ export class QueueDispatcher implements DeliveryDispatchHandler {
         this.#purgeAccount(rule.source.channel, row.accountId);
         return { state: 'terminal', deliveryId };
       }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, deliveryId, this.#now()));
+        return { state: 'terminal', deliveryId };
+      }
       releaseDeliveryClaim(this.#store, row);
       throw error;
     }
@@ -214,6 +259,30 @@ export class QueueDispatcher implements DeliveryDispatchHandler {
       }
     }
     return appended ?? { state: 'terminal', deliveryId };
+  }
+
+  /**
+   * A hand-off that could not be written (WS36): the delivery is tried again after a backoff, as a session's is, until its
+   * own expiry, keeping its record. Nothing has been appended, so the window is told nothing.
+   */
+  #retryHandOff(row: ClaimedDelivery): DispatchResult {
+    const { attempts } = this.#store.database.prepare('SELECT attempts FROM deliveries WHERE id = ?').get(row.id) as {
+      attempts: number;
+    };
+    const nextAt = this.#now() + Math.min(1_000 * 2 ** Math.max(0, attempts - 1), 30 * 60_000);
+    return this.#store.immediate(() => {
+      if (nextAt >= row.expiresAt) {
+        this.#settle(row, 'retention-expired');
+        return { state: 'expired', deliveryId: row.id };
+      }
+      const changed = this.#store.database
+        .prepare(
+          `UPDATE deliveries SET state = 'retryable', lease_until = NULL, next_at = ?, last_error_code = ?, last_status = NULL
+            WHERE id = ? AND state = 'disclosing' AND attempt_id = ? AND lease_token = ? AND lease_until = ?`,
+        )
+        .run(nextAt, HANDOFF_UNWRITTEN, row.id, row.attemptId, row.leaseToken, row.leaseUntil).changes;
+      return { state: changed === 1 ? 'waiting-order' : 'terminal', deliveryId: row.id };
+    });
   }
 
   /** Claims interrupted local work again; a committed append is already terminal and is never charged twice. */
@@ -335,6 +404,22 @@ export class QueueDispatcher implements DeliveryDispatchHandler {
       this.#dropRetainedTargetReference(row.id, now);
       return { state: 'delivered', deliveryId: row.id };
     });
+  }
+
+  /** Gives the delivery up with `code`, as the session dispatcher does: its record purged, nothing appended. */
+  #deadLetter(row: ClaimedDelivery, rule: CanonicalFullRuleDocument, code: LaneFolderRefusal): DispatchResult {
+    const now = this.#now();
+    this.#store.immediate(() =>
+      this.#store.database
+        .prepare(
+          `UPDATE deliveries SET state = 'dead-lettered', encrypted_record = NULL, lease_until = NULL, next_at = NULL,
+                  last_error_code = ?, dead_lettered_at = COALESCE(dead_lettered_at, ?),
+                  dead_letter_expires_at = COALESCE(dead_letter_expires_at, ?)
+            WHERE id = ? AND state = 'disclosing' AND attempt_id = ? AND lease_token = ? AND lease_until = ?`,
+        )
+        .run(code, now, now + rule.retention.deadLetterMs, row.id, row.attemptId, row.leaseToken, row.leaseUntil),
+    );
+    return { state: 'terminal', deliveryId: row.id };
   }
 
   #settle(row: ClaimedDelivery, state: 'cancelled' | 'retention-expired'): void {

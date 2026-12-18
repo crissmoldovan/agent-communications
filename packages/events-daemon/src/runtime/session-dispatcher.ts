@@ -1,14 +1,22 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
+import type { DatabaseSync } from 'node:sqlite';
 import {
   type ApprovalStore,
   CommsError,
   type ConfigStore,
   clockTime,
   newBoundary,
+  tenantOfAccountId,
   wrapUntrusted,
 } from '@agentcomms/core';
-import { buildSessionPrompt, type JsonValue, type ResolvedContextPart } from '@agentcomms/events';
+import {
+  buildSessionItem,
+  buildSessionPrompt,
+  buildSessionTurnPrompt,
+  type JsonValue,
+  type ResolvedContextPart,
+} from '@agentcomms/events';
 import type { CanonicalFullRuleDocument } from '../domain/activation-documents.ts';
 import { closedSlotValue } from '../domain/flow.ts';
 import { newQueueItemId, parseQueueItemContent } from '../domain/queue-target.ts';
@@ -31,15 +39,19 @@ import {
 import { type ActiveDisclosableRequest, assertDisclosable } from './disclosure-fence.ts';
 import type { DeliveryDispatchHandler, DispatchResult } from './dispatcher.ts';
 import { EventExpiry } from './expiry.ts';
+import type { NativeHandOff, NativeHandOffAnswer } from './native-session-service.ts';
 import { queueItemLocation, ruleFor } from './queue-dispatcher.ts';
 import type { RelaySessionV1, RelaySnapshotV1 } from './relay-client.ts';
-import { isPromptableSession, RelayError } from './relay-client.ts';
+import { isClaudeStreamOff, isPromptableSession, RelayError } from './relay-client.ts';
 import type { ContextGenerator } from './session-context.ts';
 import { fileStillAllowed, resolveContextParts } from './session-context.ts';
 import { enqueueSessionDeliveryInTransaction, type SessionQueueFollower } from './session-queue.ts';
-import type { PlannedOffer, SessionOfferPort } from './take-offers.ts';
+import { HANDOFF_UNWRITTEN, HandOffUnwritten, type PlannedOffer, type SessionOfferPort } from './take-offers.ts';
 import { purgeUnreferencedSystemTargets, removeRetainedDeliveryTargetReference } from './target-version-references.ts';
+import { endWallStoppedDelivery, isWallStopped } from './wall.ts';
 import type { WhatsAppVisibilityFence } from './whatsapp-visibility.ts';
+import type { RunMessage } from './workflow/contracts.ts';
+import type { NativeTargetAnswer, NativeTargetRequest } from './workflow/native-session-target.ts';
 
 /**
  * The agent-session target's delivery boundary (0.33.0 design §3.5–§3.6). It claims a delivery with every fence the
@@ -53,6 +65,16 @@ import type { WhatsAppVisibilityFence } from './whatsapp-visibility.ts';
  * relay's `nativeSessionId` for it (`#offerAfterCommit`), and the prompt's fixed frame said so, with the offer's time; a
  * lane fallback item is offered to the lane's window. Best-effort: an offer that cannot be written never fails a
  * delivery, and the event service never takes a message for a session.
+ *
+ * Workspaces WS36: the hand-off is another matter, and is written first. A session told of a message with no hand-off
+ * would meet no preflight at send, so one that cannot be written holds the delivery back for its retry.
+ *
+ * While Claude Stream's switch is off (no Claude Stream for now, design 2026-11-19 §3–§4) the relay is never asked: a
+ * delivery to a lane goes straight to the lane's wake, and one that would type into a session found by its folder or by
+ * a workflow's flow, or wait for a busy one, is not made — dead-lettered once, `CLAUDE_STREAM_OFF`, never retried. The
+ * home-folder and kept-out-folder rules stand before either. Native sessions (design 2026-11-21) take two of those over:
+ * the session a flow started, in its own lane (§5.3), and — outside a flow — a session target found by its folder that
+ * starts one when none takes the match, which starts it as Start a session does (§5.1) and then goes the same way.
  */
 
 /** How a session delivery ended when it did not reach a session: the Queue's words, never an error. */
@@ -102,6 +124,9 @@ interface Delivery {
   readonly row: DeliveryRow;
 }
 
+/** A session folder no session is started in or sent to: the home folder itself, or one of Agent Comms' own. */
+type FolderRefusal = 'SESSION_FOLDER_HOME' | 'AGENT_COMMS_FOLDER';
+
 export interface SessionDispatcherOptions {
   readonly store: EventDatabase;
   readonly cipher: Pick<EventRecordCipher, 'encrypt' | 'decrypt'>;
@@ -122,6 +147,44 @@ export interface SessionDispatcherOptions {
   readonly onAppended?: (() => void) | undefined;
   /** Taking messages T4: the offers a delivery makes, planned before its prompt and written after it commits. */
   readonly offers?: SessionOfferPort | undefined;
+  /**
+   * Native sessions (design 2026-11-21 §5.3): the started session a flow's delivery goes to, and the hand-off that puts
+   * its item in that session's own lane and records its turn. Left out, a flow's delivery goes the relay's way.
+   */
+  readonly native?:
+    | {
+        readonly sessionOf: (deliveryId: string) => string | null;
+        readonly workspaceOf: (sessionId: string) => string | null;
+        readonly handOff: (input: NativeHandOff) => Promise<NativeHandOffAnswer>;
+        /**
+         * A rule's session target found by its folder that starts one when none takes the match, in a workflow without a
+         * flow (§5.1): the session its delivery goes to, found by Find's rules or started as Start a session starts one.
+         * Left out, such a delivery goes the relay's way.
+         */
+        readonly target?: ((request: NativeTargetRequest) => Promise<NativeTargetAnswer>) | undefined;
+      }
+    | undefined;
+}
+
+/**
+ * Where a flow's delivery to the session its flow chose goes (native sessions design 2026-11-21 §5.3), by that
+ * session's Claude Code id: a session Agent Comms `started` takes it in its own lane (`native`); one the person runs
+ * takes it through the lane bound to it, when the match arrived after the binding (routing B3), else it waits for the
+ * person (`queue`). A person's session never gets a turn Agent Comms starts.
+ */
+export function flowSessionRoute(
+  database: DatabaseSync,
+  input: { readonly sessionId: string; readonly occurredAt: number; readonly started: boolean },
+):
+  | { readonly kind: 'native' }
+  | { readonly kind: 'lane'; readonly lane: string; readonly folder: string | null }
+  | { readonly kind: 'queue' } {
+  if (input.started) return { kind: 'native' };
+  const binding = database
+    .prepare('SELECT lane, since, folder FROM lane_bindings WHERE session_id = ?')
+    .get(input.sessionId) as { lane: string; since: number; folder: string | null } | undefined;
+  if (binding === undefined || input.occurredAt < binding.since) return { kind: 'queue' };
+  return { kind: 'lane', lane: binding.lane, folder: binding.folder };
 }
 
 export class SessionDispatcher implements DeliveryDispatchHandler {
@@ -140,6 +203,7 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
   readonly #newItemId: (now: number) => string;
   readonly #onAppended: (() => void) | undefined;
   readonly #offers: SessionOfferPort | undefined;
+  readonly #native: SessionDispatcherOptions['native'];
 
   constructor(options: SessionDispatcherOptions) {
     this.#store = options.store;
@@ -158,6 +222,7 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
     this.#newItemId = options.newItemId ?? newQueueItemId;
     this.#onAppended = options.onAppended;
     this.#offers = options.offers;
+    this.#native = options.native;
   }
 
   async dispatch(deliveryId: string): Promise<DispatchResult> {
@@ -184,6 +249,10 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
       const row = deliveryRow(this.#store, deliveryId);
       if (row !== undefined && isRemovedAccountError(error)) {
         this.#purgeAccount(ruleFor(this.#store, row.rule_id, row.rule_version).source.channel, row.account_id);
+        return { state: 'terminal', deliveryId };
+      }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, deliveryId, this.#now()));
         return { state: 'terminal', deliveryId };
       }
       throw error;
@@ -225,6 +294,12 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
         this.#purgeAccount(delivery.rule.source.channel, claim.accountId);
         return { state: 'terminal', deliveryId };
       }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, deliveryId, this.#now()));
+        return { state: 'terminal', deliveryId };
+      }
+      // Claude Stream switched off is no relay to wait for: the delivery ends once, saying so.
+      if (isClaudeStreamOff(error)) return this.#deadLetter(delivery, error.reason);
       if (error instanceof RelayError) return this.#retry(delivery, error.reason);
       releaseDeliveryClaim(this.#store, claim);
       throw error;
@@ -243,16 +318,52 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
 
   async #deliver(delivery: Delivery): Promise<DispatchResult> {
     const { target } = delivery;
+    // The session the flow chose, by its Claude Code id (design 2026-11-21 §5.3): one Agent Comms started gets the item
+    // in its own lane, never the relay; one the person runs (`watched`) gets it through the lane bound to it, or
+    // Waiting for you when none is — never a turn Agent Comms starts (review, low).
+    const native = 'flow' in target.find ? (this.#native?.sessionOf(delivery.claim.id) ?? null) : null;
+    if (native !== null) {
+      const route = flowSessionRoute(this.#store.database, {
+        sessionId: native,
+        occurredAt: delivery.row.occurred_at,
+        started: this.#native?.workspaceOf(native) !== null,
+      });
+      if (route.kind === 'native') return this.#deliverNative(delivery, native);
+      if (route.kind === 'queue') return this.#leaveInQueue(delivery, undefined);
+      const refused = route.folder === null ? null : await this.#folderRefused(route.folder);
+      if (refused !== null) return this.#deadLetter(delivery, refused);
+      return this.#leaveInQueue(delivery, route.lane);
+    }
+    // A session target found by its folder that starts one when none takes the match, outside a flow (design 2026-11-21
+    // §5.1): natively, as Start a session does, never the relay.
+    if (
+      this.#native?.target !== undefined &&
+      'folder' in target.find &&
+      target.ifNone === 'start' &&
+      delivery.rule.flow === undefined &&
+      delivery.row.run_id === null
+    )
+      return this.#deliverNativeTarget(delivery, target.find.folder);
     const lane = 'lane' in target.find ? target.find.lane : undefined;
-    let binding: { readonly session_id: string | null; readonly since: number } | undefined;
+    let binding:
+      | { readonly session_id: string | null; readonly since: number; readonly folder: string | null }
+      | undefined;
     if (lane !== undefined) {
-      binding = this.#store.database.prepare('SELECT session_id, since FROM lane_bindings WHERE lane = ?').get(lane) as
-        | { session_id: string | null; since: number }
-        | undefined;
+      binding = this.#store.database
+        .prepare('SELECT session_id, since, folder FROM lane_bindings WHERE lane = ?')
+        .get(lane) as { session_id: string | null; since: number; folder: string | null } | undefined;
+      // A window bound before `lane bind` refused one working in the home folder, or in a folder kept from sessions, is
+      // sent nothing, by the lane or the relay (review of 03543e7ba, 3): the dead letter says why, in Active work.
+      const refused = binding?.folder == null ? null : await this.#folderRefused(binding.folder);
+      if (refused !== null) return this.#deadLetter(delivery, refused);
       // No window, a window with no Claude Code session id, or a match from before the binding (routing B3): the lane.
       if (binding === undefined || binding.session_id === null || delivery.row.occurred_at < binding.since)
         return this.#leaveInQueue(delivery, lane);
     }
+    // Claude Stream off: nothing is asked of the relay. A lane's bound window is woken through the lane at once; a
+    // session no lane reaches is not typed into, and the delivery ends once, saying why (design 2026-11-19 §3–§4).
+    if (this.#sessions.claudeStream === 'off')
+      return lane !== undefined ? this.#leaveInQueue(delivery, lane) : this.#deadLetter(delivery, 'CLAUDE_STREAM_OFF');
     let ready: ReadyRelay;
     try {
       ready = await this.#sessions.relay();
@@ -273,9 +384,14 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
     if (snapshot === null) {
       const found = await this.#find(delivery, ready, binding?.session_id ?? null);
       if (found === 'observed') return this.#leaveInQueue(delivery, lane);
+      if (typeof found === 'string') return this.#deadLetter(delivery, found);
       if (found === null) {
         if (lane !== undefined || target.ifNone === 'queue-only') return this.#leaveInQueue(delivery, lane);
         const folder = await realpath((target.find as { readonly folder: string }).folder);
+        // No session is started in the home folder itself, or in one that is or holds a folder kept from sessions, by
+        // where it really is, here where it is used (security review of discover projects §7, finding 3).
+        const refused = await this.#folderRefused(folder);
+        if (refused !== null) return this.#deadLetter(delivery, refused);
         const session = await ready.client.createSession({
           provider: target.provider,
           cwd: folder,
@@ -288,6 +404,10 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
       if (!this.#record(delivery, snapshot.session.id, started))
         return { state: 'terminal', deliveryId: delivery.claim.id };
     }
+    // Whatever chose it — the flow, the lane, the folder — no turn is posted to a session working in the home folder
+    // itself, or in a folder kept from sessions, by the folder the relay says it works in (review of 03543e7ba, 3).
+    const workingIn = await this.#folderRefused(snapshot.session.cwd);
+    if (workingIn !== null) return this.#deadLetter(delivery, workingIn);
     const sessionId = snapshot.session.id;
     const startId = sessionStartId(delivery.claim.id);
     // A start whose answer was lost made its run already: found by its startId, it is never made twice.
@@ -307,7 +427,10 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
     const parts = kept === undefined ? await this.#resolve(delivery, ready) : await this.#stillAllowed(kept, ready);
     // Planned before the prompt is written, so its fixed frame can say until when the session is offered the message.
     const offer = await this.#offerFor(delivery, snapshot.session, this.#now());
-    const prompt = await this.#prompt(delivery, parts, offer);
+    // Every hand-off says its workspace (WS35): `#refence` just found the account live, so this is a removal in between.
+    const workspace = tenantOfAccountId(await this.#config.load(), delivery.claim.accountId);
+    if (workspace === null) return this.#deadLetter(delivery, 'WORKSPACE_UNKNOWN');
+    const prompt = await this.#prompt(delivery, parts, offer, workspace);
     if (prompt === null) return this.#deadLetter(delivery, 'PROMPT_TOO_LARGE');
     if (kept === undefined && !(await this.#keepParts(delivery, parts)))
       return { state: 'terminal', deliveryId: delivery.claim.id };
@@ -317,6 +440,10 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
       return { state: 'terminal', deliveryId: delivery.claim.id };
     }
     const outputFormat = this.#outputFormat(delivery);
+    if (
+      !(await this.#handedOff(() => this.#offers?.handOffToSession(delivery.claim.id, snapshot.session, this.#now())))
+    )
+      return this.#retry(delivery, HANDOFF_UNWRITTEN);
     const result = await ready.client.startRun(sessionId, {
       prompt,
       requestedMode: target.mode,
@@ -355,6 +482,17 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
   async #offerFor(delivery: Delivery, session: RelaySessionV1, handedAt: number): Promise<PlannedOffer | null> {
     if (this.#offers === undefined) return null;
     return this.#offers.planSession(delivery.claim.id, session, handedAt).catch(() => null);
+  }
+
+  /** WS36: whether this hand-off was written, or there was none to write. False holds the delivery back for its retry. */
+  async #handedOff(write: () => Promise<void> | undefined): Promise<boolean> {
+    try {
+      await write();
+      return true;
+    } catch (error) {
+      if (error instanceof HandOffUnwritten) return false;
+      throw error;
+    }
   }
 
   /**
@@ -401,7 +539,11 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
     const delivered = this.#finish(delivery.claim, { state: 'delivered' }, (database) =>
       database.prepare('UPDATE session_deliveries SET run_id = ? WHERE delivery_id = ?').run(runId, delivery.claim.id),
     );
-    if (delivered) await this.#offerAfterCommit(offer);
+    if (delivered) {
+      await this.#offerAfterCommit(offer);
+      // A session just started has no id of its own until its provider reports one: its hand-off learns it from the relay.
+      this.#offers?.followHandOffs();
+    }
     return { state: delivered ? 'delivered' : 'terminal', deliveryId: delivery.claim.id };
   }
 
@@ -441,7 +583,7 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
     delivery: Delivery,
     ready: ReadyRelay,
     laneSession: string | null,
-  ): Promise<RelaySnapshotV1 | 'observed' | null> {
+  ): Promise<RelaySnapshotV1 | 'observed' | FolderRefusal | null> {
     const { target } = delivery;
     const sessions = await ready.client.sessions();
     let candidates: RelaySessionV1[];
@@ -452,11 +594,19 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
       } catch {
         throw new RelayError('RELAY_REFUSED', 'the session folder is not there');
       }
+      // Nor is one found and sent to there.
+      const refused = await this.#folderRefused(folder);
+      if (refused !== null) return refused;
       candidates = sessions.filter(
         (session) => session.cwd === folder && session.provider === target.provider && isPromptableSession(session),
       );
     } else {
       const bound = sessions.filter((session) => session.nativeSessionId === laneSession);
+      // The bound window's session, where the relay says it works: never the home folder, nor a folder kept from sessions.
+      for (const session of bound) {
+        const refused = await this.#folderRefused(session.cwd);
+        if (refused !== null) return refused;
+      }
       if (bound.some((session) => !isPromptableSession(session))) return 'observed';
       candidates = bound.filter((session) => session.provider === target.provider);
     }
@@ -468,6 +618,133 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
     }
     snapshots.sort((left, right) => lastActive(right) - lastActive(left) || compare(left.session.id, right.session.id));
     return snapshots[0] ?? null;
+  }
+
+  /**
+   * A delivery to a session Agent Comms started (design 2026-11-21 §4, §5.3): its parts resolved once and kept, the
+   * item — what the sender wrote, enveloped — and the turn's fixed prompt, both into the session's own lane through
+   * the hand-off, and the delivery done. The turn runs after, from the pump, never under this lease. A session handed
+   * over or full leaves the match in Waiting for you; one ended or refused fails the delivery, saying why.
+   */
+  async #deliverNative(delivery: Delivery, sessionId: string): Promise<DispatchResult> {
+    const runId = delivery.row.run_id;
+    const flow = delivery.rule.flow;
+    const stepRow = this.#store.database
+      .prepare('SELECT step_id FROM deliveries WHERE id = ?')
+      .get(delivery.claim.id) as { step_id: string | null } | undefined;
+    const stepId = stepRow?.step_id ?? null;
+    const step = stepId === null ? undefined : flow?.steps[stepId];
+    if (runId === null || stepId === null || step?.kind !== 'deliver')
+      return this.#deadLetter(delivery, 'SESSION_GONE');
+    return this.#handNative(delivery, sessionId, {
+      runId,
+      stepId,
+      report: step.report === undefined ? null : [...step.report],
+    });
+  }
+
+  /**
+   * A delivery to a session target found by its folder, outside a flow (design 2026-11-21 §5.1, §5.3): the session a
+   * delivery of it started before for this thread and verified sender, else one started now with Start a session's
+   * checks; then its item in that session's own lane, as a flow's. A refusal fails the delivery, saying why; a limit
+   * holds it, never drops it; a busy session takes it after its turn, unless `ifBusy` is `queue-only`, which leaves the
+   * match waiting for the person.
+   */
+  async #deliverNativeTarget(delivery: Delivery, folder: string): Promise<DispatchResult> {
+    const start = this.#native?.target;
+    if (start === undefined) return this.#deadLetter(delivery, 'SESSION_GONE');
+    // No session is started for the home folder itself, or for one that is or holds a folder kept from sessions.
+    const refused = await this.#folderRefused(folder);
+    if (refused !== null) return this.#deadLetter(delivery, refused);
+    const placed = await start({
+      deliveryId: delivery.claim.id,
+      rule: delivery.rule,
+      target: delivery.target,
+      accountId: delivery.claim.accountId,
+      message: delivery.record.message ?? null,
+      fence: () => this.#refence(delivery),
+    });
+    if (placed.kind === 'refused') return this.#deadLetter(delivery, placed.reason);
+    if (placed.kind === 'wait') return this.#heldByLimit(delivery, placed.until);
+    if (placed.busy && delivery.target.ifBusy === 'queue-only') return this.#leaveInQueue(delivery, undefined);
+    return this.#handNative(delivery, placed.session, { runId: placed.runId, stepId: placed.stepId, report: null });
+  }
+
+  /**
+   * The item — what the sender wrote, enveloped — and the turn's fixed prompt, both into a started session's own lane
+   * through the hand-off, its parts resolved once and kept, and the delivery done (§4, §5.3). `at` is what the turn is
+   * recorded for: a flow's run and deliver step, or the keys a session target's session is kept under.
+   */
+  async #handNative(
+    delivery: Delivery,
+    sessionId: string,
+    at: { readonly runId: string; readonly stepId: string; readonly report: readonly string[] | null },
+  ): Promise<DispatchResult> {
+    const native = this.#native;
+    if (native === undefined) return this.#deadLetter(delivery, 'SESSION_GONE');
+    const workspace = native.workspaceOf(sessionId);
+    if (workspace === null) return this.#deadLetter(delivery, 'SESSION_GONE');
+    let parts = delivery.record.parts;
+    if (parts === undefined) {
+      parts = await this.#resolve(delivery, undefined as unknown as ReadyRelay);
+      if (!(await this.#keepParts(delivery, parts))) return { state: 'terminal', deliveryId: delivery.claim.id };
+    }
+    const flow = delivery.rule.flow;
+    const boundary = newBoundary();
+    const item = buildSessionItem({
+      ruleId: delivery.rule.ruleId,
+      channel: delivery.rule.source.channel,
+      account: await this.#accountName(delivery),
+      workspace,
+      parts,
+      envelope: (text, source) =>
+        wrapUntrusted(text, { field: source === 'message' ? 'event' : source, id: delivery.claim.id }, boundary),
+    });
+    if (!item.ok) return this.#deadLetter(delivery, 'PROMPT_REFUSED');
+    const kindOf = (id: string): string => {
+      const named = flow?.steps[id];
+      if (named?.kind !== 'deliver') return named?.kind ?? 'unknown';
+      const target = delivery.rule.targets.find(
+        (candidate) => candidate.targetId === named.target.targetId && candidate.version === named.target.version,
+      );
+      return target?.kind === 'linear' ? 'linear-create' : 'deliver';
+    };
+    const answer = await native.handOff({
+      deliveryId: delivery.claim.id,
+      sessionId,
+      runId: at.runId,
+      stepId: at.stepId,
+      report: at.report === null ? null : [...at.report],
+      item: item.value,
+      // What the person's mapping allows in Waiting for you, kept with the item for a hand-over before it runs (§6.3).
+      forYou: { item: delivery.record.item ?? null, released: delivery.record.released },
+      prompt: (itemId) => {
+        const built = buildSessionTurnPrompt({
+          ruleId: delivery.rule.ruleId,
+          workspace,
+          itemId,
+          texts: parts.flatMap((part) => (part.kind === 'text' ? [part.text] : [])),
+          steps: parts.flatMap((part) =>
+            part.kind === 'step'
+              ? [{ step: part.step, kind: kindOf(part.step), field: part.field, value: part.value }]
+              : [],
+          ),
+          ...(delivery.target.instruction === undefined ? {} : { instruction: delivery.target.instruction }),
+          report: at.report !== null,
+        });
+        return built.ok ? built.value : null;
+      },
+    });
+    if (answer.kind === 'left-in-queue') return this.#leaveInQueue(delivery, undefined);
+    if (answer.kind === 'refused') return this.#deadLetter(delivery, answer.reason);
+    const delivered = this.#finish(delivery.claim, { state: 'delivered' });
+    return { state: delivered ? 'delivered' : 'terminal', deliveryId: delivery.claim.id };
+  }
+
+  /** Why no session may be started in or sent to `folder`, as the dead letter's code; null when one may. */
+  async #folderRefused(folder: string): Promise<FolderRefusal | null> {
+    const problem = await this.#sessions.sessionFolderProblem(folder);
+    return problem === 'home' ? 'SESSION_FOLDER_HOME' : problem === 'agent-comms' ? 'AGENT_COMMS_FOLDER' : null;
   }
 
   /** Records the session this delivery chose, inside a transaction that proves the claim is still this attempt's. */
@@ -494,8 +771,8 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
       parts: delivery.target.context,
       values: delivery.record.values,
       fileRoots: await this.#sessions.fileRoots(ready),
-      deniedFolders: this.#sessions.deniedFolders(),
-      generate: this.#generate,
+      deniedFolders: await this.#sessions.keptOutFolders(),
+      generate: (call) => this.#generate({ ...call, accountId: delivery.claim.accountId }),
       // A `{ step, field }` part reads its run's settled step's closed output, through the one slot resolver (0.36).
       ...(runId === null || flow === undefined
         ? {}
@@ -521,7 +798,7 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
   ): Promise<readonly ResolvedContextPart[]> {
     if (!parts.some((part) => part.kind === 'file')) return parts;
     const roots = await this.#sessions.fileRoots(ready);
-    const denied = this.#sessions.deniedFolders();
+    const denied = await this.#sessions.keptOutFolders();
     const checked: ResolvedContextPart[] = [];
     for (const part of parts)
       checked.push(
@@ -533,19 +810,21 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
   }
 
   /**
-   * The fixed frame around the resolved parts, with a boundary of its own, and the offer's one line when the delivery
-   * offers the session the message (taking T4); null when it is longer than a session takes.
+   * The fixed frame around the resolved parts, with a boundary of its own, the offer's one line when the delivery offers
+   * the session the message (taking T4), and the workspace's word (WS35); null when it is longer than a session takes.
    */
   async #prompt(
     delivery: Delivery,
     parts: readonly ResolvedContextPart[],
     offer: PlannedOffer | null,
+    workspace: string,
   ): Promise<string | null> {
     const boundary = newBoundary();
     const built = buildSessionPrompt({
       ruleId: delivery.rule.ruleId,
       channel: delivery.rule.source.channel,
       account: await this.#accountName(delivery),
+      workspace,
       parts,
       ...(delivery.target.instruction === undefined ? {} : { instruction: delivery.target.instruction }),
       ...(offer?.until === null || offer?.until === undefined ? {} : { offeredUntil: clockTime(offer.until) }),
@@ -607,6 +886,9 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
     const { rule, claim, row, record } = delivery;
     const queueMs = rule.retention.queueMs;
     if (record.item === undefined || queueMs === undefined) return this.#deadLetter(delivery, 'NO_QUEUE_ITEM');
+    // Before the item commits, and so before anything can wake the lane's window for it (WS36).
+    if (lane !== undefined && !(await this.#handedOff(() => this.#offers?.handOffToLane(claim.id, lane))))
+      return this.#retry(delivery, HANDOFF_UNWRITTEN);
     const sealed = await this.#sealItem(delivery);
     const now = this.#now();
     const append = () =>
@@ -757,6 +1039,30 @@ export class SessionDispatcher implements DeliveryDispatchHandler {
     return { state: retried ? 'waiting-order' : 'terminal', deliveryId: delivery.claim.id };
   }
 
+  /**
+   * A limit of §7.7 holds a session's start (§5.1): the try is given back, and the delivery is due again when the limit
+   * frees — never dropped for it, only ended at its own expiry, as any delivery is.
+   */
+  #heldByLimit(delivery: Delivery, until: number): DispatchResult {
+    if (until >= delivery.claim.expiresAt) {
+      this.#finish(delivery.claim, { state: 'retention-expired', code: 'SESSION_LIMIT' });
+      return { state: 'expired', deliveryId: delivery.claim.id };
+    }
+    const held = this.#store.immediate(
+      () =>
+        isCurrentDeliveryClaim(this.#store.database, delivery.claim) &&
+        this.#store.database
+          .prepare(
+            `UPDATE deliveries SET state = 'retryable', lease_until = NULL, next_at = ?,
+                    attempts = MAX(0, attempts - 1), last_error_code = 'SESSION_LIMIT', last_status = NULL
+              WHERE id = ? AND state = 'disclosing' AND attempt_id = ? AND lease_token = ? AND lease_until = ?`,
+          )
+          .run(until, delivery.claim.id, delivery.claim.attemptId, delivery.claim.leaseToken, delivery.claim.leaseUntil)
+          .changes === 1,
+    );
+    return { state: held ? 'waiting-order' : 'terminal', deliveryId: delivery.claim.id };
+  }
+
   #deadLetter(delivery: Delivery, code: string): DispatchResult {
     const now = this.#now();
     this.#store.immediate(
@@ -891,12 +1197,12 @@ function dropRetainedTargetReference(database: EventDatabase['database'], delive
 }
 
 /** Reads back a sealed session record; anything malformed is unreadable, never used in part. */
-const GENERATE_FAILURES = new Set(['no-key', 'timeout', 'refused', 'failed', 'too-long', 'empty']);
+const GENERATE_FAILURES = new Set(['no-key', 'not-enabled', 'timeout', 'refused', 'failed', 'too-long', 'empty']);
 const FILE_FAILURES = new Set(['missing', 'too-large', 'outside', 'not-a-file', 'unreadable']);
 const GENERATE_PROVIDERS = new Set(['openrouter', 'anthropic']);
 
 /** The resolved parts a record keeps, each of a shape the frame reads; null when any is not. */
-function keptParts(value: unknown): readonly ResolvedContextPart[] | null {
+export function keptParts(value: unknown): readonly ResolvedContextPart[] | null {
   if (!Array.isArray(value)) return null;
   const text = (entry: unknown): entry is string => typeof entry === 'string';
   for (const part of value as unknown[]) {
@@ -928,6 +1234,18 @@ function keptParts(value: unknown): readonly ResolvedContextPart[] | null {
   return value as readonly ResolvedContextPart[];
 }
 
+/** A kept message, thread and sender (§5.2): ids only, each a string, the sender's vouching a boolean; else null. */
+function keptMessage(value: unknown): RunMessage | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const { id, thread, sender } = value as { id?: unknown; thread?: unknown; sender?: unknown };
+  if (typeof id !== 'string' || id.length === 0 || (thread !== null && typeof thread !== 'string')) return null;
+  if (sender === undefined || sender === null) return { id, thread, sender: null };
+  if (typeof sender !== 'object' || Array.isArray(sender)) return null;
+  const who = sender as { id?: unknown; verified?: unknown };
+  if (typeof who.id !== 'string' || who.id.length === 0 || typeof who.verified !== 'boolean') return null;
+  return { id, thread, sender: { id: who.id, verified: who.verified } };
+}
+
 function sessionRecord(value: Buffer): SessionDeliveryRecord | null {
   try {
     const parsed = JSON.parse(value.toString('utf8')) as Partial<SessionDeliveryRecord>;
@@ -945,12 +1263,19 @@ function sessionRecord(value: Buffer): SessionDeliveryRecord | null {
       if (kept === null) return null;
       parts = kept;
     }
+    let message: RunMessage | undefined;
+    if (parsed.message !== undefined) {
+      const kept = keptMessage(parsed.message);
+      if (kept === null) return null;
+      message = kept;
+    }
     return {
       kind: 'session-message',
       values: parsed.values as Readonly<Record<string, JsonValue>>,
       ...(item === undefined ? {} : { item }),
       released: parsed.released,
       ...(parts === undefined ? {} : { parts }),
+      ...(message === undefined ? {} : { message }),
     };
   } catch {
     return null;

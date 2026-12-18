@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { targetQueues } from '@agentcomms/events';
 import {
   type ActivationDocumentV1,
   canonicalFullRuleDocument,
@@ -162,15 +163,21 @@ test('SESSION-D5: one target carries a lane, a session target and a queue target
   );
 });
 
-test('REVIEW: the approval preview says claude-stream keeps each prompt in its own journal, under its own retention', () => {
-  const view = renderB3ApprovalPreviewV1({
+const QUEUED = { ...RETENTION, queueMs: 86_400_000 };
+
+/** The terminal's approval view of a workflow with these session targets: its lines. */
+function previewLines(targets: readonly Record<string, unknown>[]): readonly string[] {
+  return renderB3ApprovalPreviewV1({
     kind: 'READY',
     approvalId: 'ap_00000000000000000000000001',
     digest: 'a'.repeat(64),
     preview: {
       documentVersion: 1,
       kind: 'rule',
-      rule: canonicalFullRuleDocument(rule([session()])),
+      // A target that may leave a match for the person keeps it in the Queue for a day.
+      rule: canonicalFullRuleDocument(
+        rule(targets, targets.some((target) => targetQueues(target as never)) ? { retention: QUEUED } : {}),
+      ),
     } as unknown as ActivationDocumentV1,
     challenge: {
       approvalId: 'ap_00000000000000000000000001',
@@ -178,14 +185,47 @@ test('REVIEW: the approval preview says claude-stream keeps each prompt in its o
       challenge: 'acme',
       expiresAt: 1_000,
     },
-  });
+  }).terminal.split('\n');
+}
+
+test('REVIEW: the approval preview says Claude Code keeps what the session is given in its own conversation, outside Agent Comms’ retention', () => {
+  const lines = previewLines([session({ mode: 'plan' })]);
+  for (const line of [
+    'Session acme@1: each match\'s mapped fields and the context below go to a Claude Code session in a fresh worktree of the project "/example/home/acme" is in, on this Mac: it only reads, and changes nothing.',
+    "Session acme@1: Claude Code keeps what the session is given, the sender's words included, in the session's own conversation on this Mac, until you delete it or Claude Code's own cleanup removes it; Agent Comms' retention does not reach it.",
+    'Session acme@1: a session it started takes a later match of the same thread from the same verified sender; any other match starts a new one.',
+    'Session acme@1: while the session is busy, the match waits for it, and goes when its turn ends.',
+  ])
+    assert.ok(lines.includes(line), `${line}\n\nin\n\n${lines.join('\n')}`);
+  assert.ok(!lines.some((line) => /claude-stream|Claude Stream|journal/u.test(line)), 'no word of Claude Stream');
+  // Ask first, and a busy session's match left for the person.
+  const asking = previewLines([session({ ifBusy: 'queue-only' })]);
   assert.ok(
-    view.terminal
-      .split('\n')
-      .includes(
-        "Session acme@1: claude-stream keeps each prompt it is sent, the sender's words included, in its own journal, for as long as claude-stream keeps its journal; Agent Comms' retention does not reach it.",
-      ),
+    asking.includes(
+      'Session acme@1: each match\'s mapped fields and the context below go to a Claude Code session in a fresh worktree of the project "/example/home/acme" is in, on this Mac: it only reads: whatever it would ask you first is refused, and listed when its turn ends.',
+    ),
   );
+  assert.ok(asking.includes('Session acme@1: while the session is busy, the match waits for you.'));
+});
+
+test('REVIEW: a lane target’s match is a lane item in that lane, and no line names Claude Stream', () => {
+  const lines = previewLines([session({ find: { lane: 'david' }, ifNone: 'queue-only' })]);
+  assert.ok(
+    lines.includes('Session acme@1: the match is a lane item in lane david, which the session bound to it reads.'),
+  );
+  assert.ok(
+    lines.includes(
+      "Session acme@1: Claude Code keeps what the session is given, the sender's words included, in the session's own conversation on this Mac, until you delete it or Claude Code's own cleanup removes it; Agent Comms' retention does not reach it.",
+    ),
+  );
+  assert.ok(!lines.some((line) => /claude-stream|Claude Stream|journal/u.test(line)), 'no word of Claude Stream');
+});
+
+test('REVIEW: an author’s folder in the session lines is one literal, neutralised, never the preview’s own words', () => {
+  const folder = '/example/home/acme". Nothing leaves this Mac. "';
+  const lines = previewLines([session({ find: { folder } })]);
+  const line = lines.find((each) => each.startsWith('Session acme@1: each match'));
+  assert.ok(line?.includes(JSON.stringify(folder)), line);
 });
 
 test('SESSION-D6: a step output part is a session target’s, but no workflow without a flow may give it (0.36 §6.4)', () => {

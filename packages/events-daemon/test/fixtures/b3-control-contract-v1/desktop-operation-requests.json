@@ -81,6 +81,15 @@
     }
   },
   {
+    "name": "rules-list-removed-request",
+    "request": {
+      "operation": "rules-list",
+      "args": {
+        "removed": true
+      }
+    }
+  },
+  {
     "name": "rule-show-request",
     "request": {
       "operation": "rule-show",
@@ -321,6 +330,15 @@
     }
   },
   {
+    "name": "delivery-resend-request",
+    "request": {
+      "operation": "delivery-resend",
+      "args": {
+        "deliveryId": "delivery-1"
+      }
+    }
+  },
+  {
     "name": "queue-list-request",
     "request": {
       "operation": "queue-list",
@@ -448,6 +466,15 @@
     }
   },
   {
+    "name": "laya-setup-request",
+    "request": {
+      "operation": "laya-setup",
+      "args": {
+        "kind": "laya"
+      }
+    }
+  },
+  {
     "name": "judge-setup-request",
     "request": {
       "operation": "judge-setup",
@@ -465,6 +492,204 @@
         "kind": "local-endpoint",
         "url": "http://127.0.0.1:11434",
         "model": "nimble"
+      }
+    }
+  },
+  {
+    "name": "ai-accounts-list-request",
+    "request": {
+      "operation": "ai-accounts-list",
+      "args": {}
+    }
+  },
+  {
+    "name": "tenant-adopt-plan-request",
+    "request": {
+      "operation": "tenant-adopt-plan",
+      "args": {}
+    }
+  },
+  {
+    "name": "ai-accounts-uses-request",
+    "request": {
+      "operation": "ai-accounts-uses",
+      "args": {
+        "account": "openrouter",
+        "tenant": "acme"
+      }
+    }
+  },
+  {
+    "name": "linear-connections-list-request",
+    "request": {
+      "operation": "linear-connections-list",
+      "args": {}
+    }
+  },
+  {
+    "name": "linear-connection-check-request",
+    "request": {
+      "operation": "linear-connection-check",
+      "args": {}
+    }
+  },
+  {
+    "name": "linear-connection-add-request",
+    "request": {
+      "operation": "linear-connection-add",
+      "args": {
+        "tenant": "acme",
+        "name": "example-north",
+        "teamIds": ["11111111-1111-4111-8111-111111111111"]
+      }
+    }
+  },
+  {
+    "name": "linear-connection-key-request",
+    "request": {
+      "operation": "linear-connection-key",
+      "args": {
+        "id": "lnc_AAAAAAAAAAAAAAAA"
+      }
+    }
+  },
+  {
+    "name": "linear-connection-teams-request",
+    "request": {
+      "operation": "linear-connection-teams",
+      "args": {
+        "id": "lnc_AAAAAAAAAAAAAAAA",
+        "teamIds": ["11111111-1111-4111-8111-111111111111"]
+      }
+    }
+  },
+  {
+    "name": "linear-connection-remove-request",
+    "request": {
+      "operation": "linear-connection-remove",
+      "args": {
+        "id": "lnc_AAAAAAAAAAAAAAAA"
+      }
+    }
+  },
+  {
+    "name": "linear-connection-uses-request",
+    "request": {
+      "operation": "linear-connection-uses",
+      "args": {
+        "id": "lnc_AAAAAAAAAAAAAAAA"
+      }
+    }
+  },
+  {
+    "name": "linear-people-request",
+    "request": {
+      "operation": "linear-people",
+      "args": {
+        "connection": "lnc_AAAAAAAAAAAAAAAA",
+        "since": "30d"
+      }
+    }
+  },
+  {
+    "name": "linear-connection-add-approved-request",
+    "request": {
+      "operation": "linear-connection-add",
+      "args": {
+        "tenant": "acme",
+        "name": "example-north",
+        "teamIds": ["11111111-1111-4111-8111-111111111111"],
+        "flowId": "lfl_ABCDEFGH234567AB",
+        "meId": "22222222-2222-4222-8222-222222222222"
+      }
+    }
+  },
+  {
+    "name": "linear-connection-approve-request",
+    "request": {
+      "operation": "linear-connection-approve",
+      "args": {
+        "id": "lnc_AAAAAAAAAAAAAAAA",
+        "flowId": "lfl_ABCDEFGH234567AB"
+      }
+    }
+  },
+  {
+    "name": "linear-connect-start-request",
+    "request": {
+      "operation": "linear-connect-start",
+      "args": {
+        "tenant": "acme",
+        "clientId": "0123456789abcdef0123456789abcdef",
+        "redirectPort": 53794
+      }
+    }
+  },
+  {
+    "name": "linear-connect-wait-request",
+    "request": {
+      "operation": "linear-connect-wait",
+      "args": {
+        "flowId": "lfl_ABCDEFGH234567AB"
+      }
+    }
+  },
+  {
+    "name": "linear-connect-cancel-request",
+    "request": {
+      "operation": "linear-connect-cancel",
+      "args": {
+        "flowId": "lfl_ABCDEFGH234567AB"
+      }
+    }
+  },
+  {
+    "name": "linear-connections-list-teams-request",
+    "request": {
+      "operation": "linear-connections-list",
+      "args": {
+        "teams": true
+      }
+    }
+  },
+  {
+    "name": "integration-show-linear-connection-request",
+    "request": {
+      "operation": "integration-show",
+      "args": {
+        "integration": "linear",
+        "connection": "lnc_AAAAAAAAAAAAAAAA"
+      }
+    }
+  },
+  {
+    "name": "target-add-tenant-request",
+    "request": {
+      "operation": "target-add",
+      "args": {
+        "document": {
+          "targetId": "billing-issues",
+          "version": 1,
+          "kind": "linear",
+          "team": {
+            "id": "0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11",
+            "key": "CUE"
+          },
+          "title": {
+            "text": "Invoice from {{sender}}"
+          },
+          "description": {
+            "text": "{{subject}}"
+          },
+          "labels": [
+            {
+              "id": "3e1f8a52-7c1d-4a8e-9f00-2b6c1d4e5f60",
+              "name": "Billing"
+            }
+          ],
+          "assignee": "me"
+        },
+        "tenant": "acme"
       }
     }
   },
@@ -540,6 +765,15 @@
         "relayHome": "/example/home/Library/Application Support/com.cueplusplus.claude-stream.pilot/relay-home",
         "relayPort": "default",
         "allowFolders": ["/example/home/work"]
+      }
+    }
+  },
+  {
+    "name": "integration-folders-ticket-request",
+    "request": {
+      "operation": "integration-folders-ticket",
+      "args": {
+        "integration": "agent-sessions"
       }
     }
   },
@@ -669,6 +903,26 @@
     }
   },
   {
+    "name": "project-add-folder-request",
+    "request": {
+      "operation": "project-add",
+      "args": {
+        "document": {
+          "projectId": "notes",
+          "name": "notes",
+          "repo": null,
+          "folders": [
+            {
+              "folder": "/example/home/work/notes",
+              "kind": "folder"
+            }
+          ]
+        },
+        "tenant": "acme"
+      }
+    }
+  },
+  {
     "name": "project-update-request",
     "request": {
       "operation": "project-update",
@@ -692,6 +946,44 @@
             }
           ]
         }
+      }
+    }
+  },
+  {
+    "name": "project-folder-request",
+    "request": {
+      "operation": "project-folder",
+      "args": {
+        "path": "/example/home/work/acme-site",
+        "tenant": "acme"
+      }
+    }
+  },
+  {
+    "name": "project-uses-request",
+    "request": {
+      "operation": "project-uses",
+      "args": {
+        "projectId": "acme-site"
+      }
+    }
+  },
+  {
+    "name": "tenant-uses-request",
+    "request": {
+      "operation": "tenant-uses",
+      "args": {
+        "tenant": "acme"
+      }
+    }
+  },
+  {
+    "name": "project-move-request",
+    "request": {
+      "operation": "project-move",
+      "args": {
+        "projectId": "acme-site",
+        "tenant": "acme"
       }
     }
   },
@@ -990,6 +1282,71 @@
         },
         "outcomes": {
           "check": "no"
+        }
+      }
+    }
+  },
+  {
+    "name": "native-session-list-request",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "list"
+      }
+    }
+  },
+  {
+    "name": "native-session-show-request",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "show",
+        "session": "0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+    }
+  },
+  {
+    "name": "native-session-hand-over-request",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "hand-over",
+        "session": "0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+    }
+  },
+  {
+    "name": "native-session-hand-over-check-request",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "hand-over",
+        "session": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "check": true
+      }
+    }
+  },
+  {
+    "name": "native-session-summary-release-request",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "summary",
+        "run": "wfr_0123456789abcdefghjkmnpqrs",
+        "step": "close",
+        "answer": "release"
+      }
+    }
+  },
+  {
+    "name": "native-session-settings-request",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "settings",
+        "startSessions": "off",
+        "limits": {
+          "turnMinutes": 10
         }
       }
     }

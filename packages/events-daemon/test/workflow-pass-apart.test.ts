@@ -26,6 +26,7 @@ import {
   withLaneOwner,
 } from './support/lane-harness.ts';
 import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
+import { STAND_IN_FOLDER } from './support/wall-fixture.ts';
 
 assertLoopbackSeal();
 
@@ -68,7 +69,7 @@ const flowRule = (
 
 const findStep = (next: Record<string, string> = {}) => ({
   kind: 'find-session',
-  in: { folder: '/example/home/work/x' },
+  in: { folder: STAND_IN_FOLDER },
   provider: 'claude',
   next,
 });
@@ -186,7 +187,7 @@ test('0.37 §1: a find step whose relay has not answered holds back neither the 
   await withLaneOwner(
     async (harness) => {
       // Two workflows on the mailbox: one whose find step waits on the relay, and one that puts a mail in a lane.
-      await harness.control.request('target-add', { document: lane(1) });
+      await harness.control.request('target-add', { document: lane(1), tenant: 'events' });
       await harness.control.request('rule-create', {
         document: flowRule({ start: 'find', steps: { find: findStep() } }, { condition: contains('find') }),
       });
@@ -331,7 +332,7 @@ test('0.37 §1: a key rotation waits for a running pass, and a pass that starts 
     async (harness) => {
       stateDir = harness.stateDir;
       // A webhook subscriber's signing secret: rotating it rotates the owner's record key, under the exclusive lease.
-      await harness.control.request('addSubscriber', { document: webhookSubscriber({}) });
+      await harness.control.request('addSubscriber', { document: webhookSubscriber({}), tenant: 'events' });
       const made = await runCli(harness.stateDir, ['subscriber', 'secret', 'create', 'crm-hook', '--version', '1'], {
         tty: true,
         json: false,
@@ -496,7 +497,7 @@ test('0.37 §4: runs cancel --interrupt answers at once, interrupted, while the 
         }
       },
       {
-        agentSessions: { homeDirectory: join(root, 'no-home'), reconcileMs: 60_000 },
+        agentSessions: { homeDirectory: `${root}-no-home`, reconcileMs: 60_000 },
         workflows: { parts: [{ executors: [find.executor] }] },
       },
     );

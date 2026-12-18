@@ -1,6 +1,15 @@
 import { type AuditLog, CommsError, canonicalJson } from '@agentcomms/core';
 import { HumanSecret } from '../domain/human-secret.ts';
 import {
+  defaultJudgeRoute,
+  type JudgeRoute,
+  type JudgeSubscriptionRoute,
+  judgeRouteById,
+  judgeRouteFor,
+  judgeSubscriptionRouteById,
+  judgeSubscriptionRouteFor,
+} from '../domain/judge-routes.ts';
+import {
   changeAtTerminal,
   enableAllApprovalAtTerminal,
   isSetupJudgeKind,
@@ -20,30 +29,38 @@ import {
   type CanonicalJudgeBudgetDocument,
   canonicalJudge,
   isJevProvider,
-  JEV_PROVIDER_ROUTES,
-  type JevProvider,
+  JEV_PROVIDERS,
   JUDGE_BUDGET_ID,
 } from '../domain/judges.ts';
-import { JUDGE_KIND_TYPESAFE } from '../domain/lifecycle.ts';
+import {
+  type HostedJudgeKind,
+  isHostedJudgeKind,
+  JUDGE_KIND_DECISION_MODEL,
+  JUDGE_KIND_LAYA,
+  JUDGE_KIND_TYPESAFE,
+} from '../domain/lifecycle.ts';
 import { EVENT_SECRET_PROVIDER_WORDS, type EventSecretProvider, isEventSecretProvider } from '../domain/providers.ts';
 import { ImmutableVersions } from '../domain/versions.ts';
 import type { B3OwnerService } from '../operations/b3-contract.ts';
 import type { EventDatabase } from '../store/database.ts';
 import type { ActivationRuntime, PreparedActivation } from './activations.ts';
 import type { B3SecretControl } from './b3-secret-control.ts';
+import { type LocalModelStatusV1, localModelRemote, readLocalModelStatus } from './local-model-status.ts';
 import { type WriterQuiescer, withEventWriterLease } from './writer-quiescer.ts';
 
 export { PERSON_SETUP_ORIGINS } from '../domain/judge-setup.ts';
 
 /**
- * The providers a person keeps keys for, as the app names them: TypeSafe and OpenRouter in Settings → AI providers,
- * and Linear in Settings → Integrations (0.33.0 design §3.4).
+ * The providers a person keeps keys for, as the app names them: TypeSafe and OpenRouter in AI accounts, and Linear on a
+ * workspace's Linear page (0.33.0 design §3.4).
  */
 export const PROVIDER_NAMES: Readonly<Record<EventSecretProvider, string>> = Object.freeze({
   typesafe: 'TypeSafe',
   openrouter: 'OpenRouter',
   anthropic: 'Anthropic',
   linear: 'Linear',
+  vercel: 'Vercel AI Gateway',
+  openai: 'OpenAI',
 });
 
 export interface ProviderListResultV1 {
@@ -58,6 +75,8 @@ export interface ProviderKeyResultV1 {
 }
 
 const APPROVAL_ID = /^ap_[0-9A-HJKMNP-TV-Z]{26}$/u;
+/** A delivery's id as the app and the CLI name one (`grammar.json`'s `deliveryId`). */
+const DELIVERY_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 const DIGEST = /^[0-9a-f]{64}$/u;
 
 /** What `rule approve` answers (0.33.0): the rule version now on, who approved it, and the activation's completion. */
@@ -131,18 +150,81 @@ export interface JudgeSetupResultV1 {
   readonly approvedBy: PersonSetupApprover;
 }
 
+/**
+ * What `judge setup laya` answers (screens rework §8): Laya turned on as the person's act, and who approved its
+ * enablement. Its runtime and model are downloaded after, under D11, and `judge model status` says how that goes.
+ */
+export interface LayaSetupResultV1 {
+  readonly kind: typeof JUDGE_KIND_LAYA;
+  readonly enabled: true;
+  /** Whether this run turned it on; false when it was on already. */
+  readonly enabledNow: boolean;
+  /** Where a workflow's fields go when it asks Laya. */
+  readonly destination: string;
+  readonly approvedBy: PersonSetupApprover;
+}
+
+/** Where Laya's fields go: nowhere. It runs on this Mac, which macOS keeps off the network (D11). */
+export const LAYA_DESTINATION =
+  'This Mac only. macOS keeps Laya off the network; its runtime and model are downloaded once, when it is turned on.';
+
 /** The plain words for where a judge's fields go: the disclosure the person agrees to by setting it up. */
-export function judgeDestination(kind: SetupJudgeKind, provider: string): string {
-  if (kind !== JUDGE_KIND_TYPESAFE) return 'A model server on this machine. Nothing leaves it.';
-  return provider === 'openrouter'
-    ? "Messages your workflows choose are sent to OpenRouter (openrouter.ai), which passes them to TypeSafe's Jev to be judged."
-    : 'Messages your workflows choose are sent to TypeSafe (api.typesafe.ai) to be judged by Jev.';
+export function judgeDestination(
+  kind: SetupJudgeKind,
+  judge: { readonly provider: string; readonly model: string; readonly endpoint: string },
+  local?: LocalModelStatusV1,
+): string {
+  if (!isHostedJudgeKind(kind))
+    return local?.state === 'nothing-answering' || local?.state === 'unrecognised'
+      ? 'A model server on this machine. It could not be asked just now, so whether this model runs here is not checked.'
+      : 'A model server on this machine. Nothing leaves it.';
+  const route =
+    judgeRouteFor(judge.provider, judge.model, judge.endpoint) ??
+    judgeSubscriptionRouteFor(judge.provider, judge.model, judge.endpoint);
+  if (route === undefined) throw new CommsError('USAGE', 'that judge has no route');
+  return route.destination;
+}
+
+/**
+ * The route a hosted setup means: the one named, or, for Jev, its provider's first; it must be of the kind set up. A
+ * decision model may name a subscription's route (owner decision 2026-11-18), which holds no key.
+ */
+function setupRoute(kind: HostedJudgeKind, routeId: unknown, provider: unknown): JudgeRoute | JudgeSubscriptionRoute {
+  if (routeId !== undefined) {
+    const route = judgeRouteById(routeId) ?? judgeSubscriptionRouteById(routeId);
+    if (route === undefined || route.kind !== kind)
+      throw new CommsError('USAGE', `that is not a ${kind} route; judge routes lists them`);
+    if (provider !== undefined && provider !== route.provider)
+      throw new CommsError('USAGE', `that route is ${route.routeName}'s`);
+    return route;
+  }
+  if (kind === JUDGE_KIND_DECISION_MODEL)
+    throw new CommsError('USAGE', 'a decision model takes --route; judge routes lists them');
+  const chosen = provider ?? JUDGE_KIND_TYPESAFE;
+  if (!isJevProvider(chosen)) throw new CommsError('USAGE', `Jev’s provider is ${JEV_PROVIDERS.join(', ')}`);
+  return defaultJudgeRoute(chosen);
 }
 
 function provider(value: unknown): EventSecretProvider {
   if (!isEventSecretProvider(value)) throw new CommsError('USAGE', `the provider is ${EVENT_SECRET_PROVIDER_WORDS}`);
   return value;
 }
+
+/** Every change `#audited` holds to the person's origins. */
+type AuditedChange =
+  | 'judgeSetup'
+  | 'providerKeySet'
+  | 'providerKeyRemove'
+  | 'ruleApprove'
+  | 'enableAllApprove'
+  | 'subscriberApprove'
+  | 'linearAdd'
+  | 'linearKey'
+  | 'linearTeams'
+  | 'linearRemove'
+  | 'linearApprove'
+  | 'tenantAdopt'
+  | 'deliveryResend';
 
 /**
  * The person's setup: Jev or a local model server set up and turned on in one step, and the AI provider keys Jev uses.
@@ -162,6 +244,7 @@ export class JudgeSetupService {
   readonly #audit: Pick<AuditLog, 'append'> | undefined;
   readonly #now: () => number;
   readonly #testProfile: () => boolean;
+  readonly #localStatus: typeof readLocalModelStatus;
 
   constructor(input: {
     readonly store: EventDatabase;
@@ -179,6 +262,8 @@ export class JudgeSetupService {
      * test build may change. None is, unless the owner says so.
      */
     readonly testProfile?: (() => boolean) | undefined;
+    /** What asks a local model server about itself; a test may stand one in. */
+    readonly localStatus?: typeof readLocalModelStatus | undefined;
   }) {
     this.#store = input.store;
     this.#b3 = input.b3;
@@ -188,6 +273,7 @@ export class JudgeSetupService {
     this.#audit = input.audit;
     this.#now = input.now ?? Date.now;
     this.#testProfile = input.testProfile ?? (() => false);
+    this.#localStatus = input.localStatus ?? readLocalModelStatus;
   }
 
   providerList(): ProviderListResultV1 {
@@ -224,20 +310,19 @@ export class JudgeSetupService {
 
   async setup(args: Readonly<Record<string, unknown>>, origin: string | undefined): Promise<JudgeSetupResultV1> {
     const kind = args.kind;
-    if (!isSetupJudgeKind(kind)) throw new CommsError('USAGE', 'judge setup takes typesafe or local-endpoint');
+    if (!isSetupJudgeKind(kind))
+      throw new CommsError('USAGE', 'judge setup takes typesafe, decision-model or local-endpoint');
     // Every word is checked before anything is written, and so is the provider's key: a setup that cannot finish
     // turns nothing on.
     let wanted: Record<string, unknown>;
-    let jevProvider: JevProvider | undefined;
-    if (kind === JUDGE_KIND_TYPESAFE) {
+    let route: JudgeRoute | JudgeSubscriptionRoute | undefined;
+    if (isHostedJudgeKind(kind)) {
       if (args.url !== undefined || args.model !== undefined)
-        throw new CommsError('USAGE', 'Jev takes --provider, not a URL or a model');
-      const chosen = args.provider ?? JUDGE_KIND_TYPESAFE;
-      if (!isJevProvider(chosen)) throw new CommsError('USAGE', 'Jev’s provider is typesafe or openrouter');
-      jevProvider = chosen;
-      wanted = setupJudgeDocument({ kind, provider: chosen });
+        throw new CommsError('USAGE', 'a hosted judge takes --route or --provider, not a URL or a model');
+      route = setupRoute(kind, args.route, args.provider);
+      wanted = setupJudgeDocument({ kind, route });
     } else {
-      if (args.provider !== undefined)
+      if (args.provider !== undefined || args.route !== undefined)
         throw new CommsError('USAGE', 'a local model server takes --url and --model, not a provider');
       wanted = setupJudgeDocument({ kind, endpoint: localSetupEndpoint(args.url), model: localSetupModel(args.model) });
     }
@@ -245,20 +330,28 @@ export class JudgeSetupService {
     // where they made it (`#audited`).
     const ids: Record<string, string> = {
       kind,
-      ...(jevProvider === undefined ? {} : { provider: jevProvider }),
+      ...(route === undefined ? {} : { provider: route.provider }),
     };
     // Where the person was, which `#audited` refuses the call without: the enablements are approved on that channel.
     const approver = personSetupApprover(origin) ?? 'terminal';
     const via = approver === 'terminal' ? ('terminal' as const) : ('app' as const);
     return this.#audited('judgeSetup', origin, ids, async () => {
+      // A plain name can still be a model the server runs elsewhere, so where the server answers it is asked, and that
+      // is refused: every screen says nothing leaves this machine. What stays unknowable: a server that does not answer
+      // cannot be asked, and turning a judge on stays allowed then (the lead's call), so such a setup says it was not
+      // checked. A server can also start running a plain name elsewhere after this, which nothing here would see.
+      const local = route === undefined ? await this.#localStatus({ url: args.url, model: args.model }) : undefined;
+      if (local?.state === 'model-remote') throw localModelRemote(local.model);
+      // A subscription's route holds no key: its program signs in itself, and enabling its AI account asked it.
+      const keyed = route !== undefined && route.family !== 'subscription' ? route : undefined;
       if (
-        jevProvider !== undefined &&
-        !this.#secrets.providerKeys().some((entry) => entry.provider === jevProvider && entry.hasKey)
+        keyed !== undefined &&
+        !this.#secrets.providerKeys().some((entry) => entry.provider === keyed.provider && entry.hasKey)
       )
         throw new CommsError(
           'CONFIG',
-          `there is no ${JEV_PROVIDER_ROUTES[jevProvider].name} key yet: add one in Settings → AI providers, or with provider key set at your terminal`,
-          { details: { reason: 'PROVIDER_KEY_MISSING', provider: jevProvider } },
+          `there is no ${keyed.routeName} key yet: add one in AI accounts, or with provider key set at your terminal`,
+          { details: { reason: 'PROVIDER_KEY_MISSING', provider: keyed.provider } },
         );
       // 1. The judge: the same version again when nothing changed, otherwise the next one.
       const judge = await this.#judgeVersion(wanted);
@@ -266,17 +359,21 @@ export class JudgeSetupService {
       ids.judgeVersion = String(judge.version);
       // 2. Its key, given from the provider's stored key.
       const key =
-        jevProvider === undefined
+        keyed === undefined
           ? ('none' as const)
           : await this.#secrets.syncJudgeKeyFromProvider({
               judgeId: judge.judgeId,
               version: judge.version,
-              provider: jevProvider,
+              provider: keyed.provider,
             });
       // 3. The daemon-wide budget, when there is none for the judge's provider.
       const budget = await this.#budget(judge.provider, via);
-      // 4. The kind, last: nothing is turned on until everything it needs is in place.
-      const enabledNow = await this.#enableKind(kind, via);
+      // 4. The kind, last: nothing is turned on until everything it needs is in place. A subscription's route needs an
+      // enablement that names subscriptions; one approved before, naming only hosted hosts, does not cover it.
+      const enabledNow =
+        route?.family === 'subscription'
+          ? await this.#enableSubscriptionJudging(via)
+          : await this.#enableKind(kind, via);
       return {
         kind,
         enabled: true,
@@ -284,10 +381,45 @@ export class JudgeSetupService {
         judge,
         budget,
         key,
-        destination: judgeDestination(kind, judge.provider),
+        destination: judgeDestination(kind, judge, local),
         approvedBy: approver,
       };
     });
+  }
+
+  /**
+   * `judge setup laya` (screens rework §8): Laya, the local judge, turned on as the person's own act — D2's judge-kind
+   * enablement, prepared, approved on the channel the person was on and claimed, exactly as judge setup turns Jev's kind
+   * on. It makes no judge version and no budget: a workflow that asks Laya names its own judge, and its own approval.
+   * Where Laya is not offered (another platform, a sandbox that fails, a release with no reviewed runtime) its closed
+   * reason refuses it before anything is written. From the person's origins only, audited as judge setup is.
+   */
+  async setupLaya(args: Readonly<Record<string, unknown>>, origin: string | undefined): Promise<LayaSetupResultV1> {
+    if (args.kind !== JUDGE_KIND_LAYA || Object.keys(args).some((key) => key !== 'kind'))
+      throw new CommsError('USAGE', 'Laya’s setup takes no options');
+    const approver = personSetupApprover(origin) ?? 'terminal';
+    const via = approver === 'terminal' ? ('terminal' as const) : ('app' as const);
+    return this.#audited('judgeSetup', origin, { kind: JUDGE_KIND_LAYA }, async () => {
+      const enabledNow = await this.#enableLaya(via);
+      return { kind: JUDGE_KIND_LAYA, enabled: true, enabledNow, destination: LAYA_DESTINATION, approvedBy: approver };
+    });
+  }
+
+  async #enableLaya(via: 'terminal' | 'app'): Promise<boolean> {
+    const versions = new ImmutableVersions(this.#store.database);
+    if (versions.activeVersion('judge-kind', JUDGE_KIND_LAYA) !== null) return false;
+    const prepared = (await this.#b3.handle({ operation: 'enableJudgeKind', args: { kind: JUDGE_KIND_LAYA } })) as
+      | PreparedActivation
+      | { readonly code?: unknown }
+      | null;
+    if (prepared === null || typeof (prepared as { approvalId?: unknown }).approvalId !== 'string') {
+      const code = (prepared as { code?: unknown } | null)?.code;
+      throw new CommsError('CONFIG', 'Laya is not offered on this Mac, so nothing was turned on', {
+        details: { reason: typeof code === 'string' ? code : 'LAYA_UNAVAILABLE' },
+      });
+    }
+    await this.#approve(prepared as PreparedActivation, via);
+    return true;
   }
 
   /**
@@ -548,6 +680,43 @@ export class JudgeSetupService {
     };
   }
 
+  /**
+   * The decision-model kind turned on to cover the person's own subscriptions too (security review of 2026-11-18, item
+   * 3): the latest enablement version, when it already names them, or a new one that does, prepared through the same
+   * owner wire as any kind's enablement — which prepares the latest version — and approved on the person's channel, so
+   * its preview says that judgements run on their own plan. An active one that covers them already is left as it is.
+   */
+  async #enableSubscriptionJudging(via: 'terminal' | 'app'): Promise<boolean> {
+    const versions = new ImmutableVersions(this.#store.database);
+    if (versions.subscriptionJudgingEnabled()) return false;
+    this.#store.immediate(() => {
+      const latest = this.#store.database
+        .prepare('SELECT max(version) AS version FROM judge_kind_versions WHERE kind = ? AND revoked_at IS NULL')
+        .get(JUDGE_KIND_DECISION_MODEL) as { version: number | null };
+      if (latest.version !== null) {
+        const document = versions.loadJudgeKind(JUDGE_KIND_DECISION_MODEL, latest.version);
+        if ('subscriptions' in document && document.subscriptions === true) return;
+      }
+      const highest = this.#store.database
+        .prepare('SELECT max(version) AS version FROM judge_kind_versions WHERE kind = ?')
+        .get(JUDGE_KIND_DECISION_MODEL) as { version: number | null };
+      versions.createJudgeKind({
+        id: `judge-kind:${JUDGE_KIND_DECISION_MODEL}`,
+        kind: JUDGE_KIND_DECISION_MODEL,
+        version: (highest.version ?? 0) + 1,
+        subscriptions: true,
+      });
+    });
+    const prepared = (await this.#b3.handle({
+      operation: 'enableJudgeKind',
+      args: { kind: JUDGE_KIND_DECISION_MODEL },
+    })) as PreparedActivation;
+    if (typeof prepared?.approvalId !== 'string')
+      throw new CommsError('CONFIG', 'judging on your own subscription could not be prepared for its approval');
+    await this.#approve(prepared, via);
+    return true;
+  }
+
   async #enableKind(kind: SetupJudgeKind, via: 'terminal' | 'app'): Promise<boolean> {
     const versions = new ImmutableVersions(this.#store.database);
     if (versions.activeVersion('judge-kind', kind) !== null) return false;
@@ -575,21 +744,49 @@ export class JudgeSetupService {
   }
 
   /**
+   * Sends again a webhook delivery that gave up (screens rework §8; events design D7's note of 2026-11-16): the person's
+   * own act, from the attested app or an interactive terminal, refused from every other origin and audited by the
+   * delivery's id. What may be sent again, and how, is the operator's (`B3OperatorControl.resendDelivery`).
+   */
+  async resendDelivery(args: Readonly<Record<string, unknown>>, origin: string | undefined): Promise<unknown> {
+    const deliveryId = args.deliveryId;
+    if (typeof deliveryId !== 'string' || !DELIVERY_ID.test(deliveryId))
+      throw new CommsError('USAGE', 'that is not a delivery id');
+    const extra = Object.keys(args).filter((key) => key !== 'deliveryId');
+    if (extra.length > 0) throw new CommsError('USAGE', 'delivery resend takes only the delivery id');
+    return this.#audited('deliveryResend', origin, { deliveryId }, async () => {
+      const resend = this.#b3.resendDelivery;
+      if (resend === undefined) throw new CommsError('CONFIG', 'sending a delivery again is not available');
+      return resend.call(this.#b3, deliveryId);
+    });
+  }
+
+  /**
+   * A Linear connection's change, or adoption's step that makes one (workspaces design §12): held to the same origins as
+   * a provider's key, and audited the same way, by the connection's id or the workspace's word, and never a key.
+   */
+  linearChange<T>(
+    operation: 'linearAdd' | 'linearKey' | 'linearTeams' | 'linearRemove' | 'linearApprove' | 'tenantAdopt',
+    origin: string | undefined,
+    ids: Record<string, string | string[]>,
+    work: () => Promise<T>,
+    /** What of a finished change didn't get done: its line says `failed`, with this, and the change's result still stands. */
+    unfinished?: (result: T) => string | null,
+  ): Promise<T> {
+    return this.#audited(operation, origin, ids, work, unfinished);
+  }
+
+  /**
    * The person's origins only, and an audit line of its outcome: ids, the outcome, and where the person was — the
    * attested app, the app unattested (Windows, Linux), or a terminal — never a key. Its surface is `app` only for an
    * attested app and `cli` for a terminal; any other caller's line names none (`personSetupSurface`).
    */
   async #audited<T>(
-    operation:
-      | 'judgeSetup'
-      | 'providerKeySet'
-      | 'providerKeyRemove'
-      | 'ruleApprove'
-      | 'enableAllApprove'
-      | 'subscriberApprove',
+    operation: AuditedChange,
     origin: string | undefined,
     ids: Record<string, string | string[]>,
     work: () => Promise<T>,
+    unfinished?: (result: T) => string | null,
   ): Promise<T> {
     const approver = personSetupApprover(origin);
     const surface = personSetupSurface(approver, this.#testProfile);
@@ -599,7 +796,10 @@ export class JudgeSetupService {
         operation: `events.${operation}`,
         outcome,
         ...(surface === undefined ? {} : { surface, origin: surface }),
-        ids: { ...ids, ...(approver === null ? {} : { approvedBy: approver }) },
+        // `originCheck: claimed`: `approvedBy` is the caller's own word. This service has no way to check it: the CLI checks
+        // before it sends, and any client holding the token can say the same (keys review, finding 4). The B3 results keep
+        // their `approvedBy`, which says where the approval was given, and read the same.
+        ids: { ...ids, ...(approver === null ? {} : { approvedBy: approver, originCheck: 'claimed' }) },
         ...(reason === undefined ? {} : { reason }),
       });
     if (approver === null) {
@@ -621,7 +821,9 @@ export class JudgeSetupService {
     }
     try {
       const result = await work();
-      await record('ok');
+      const left = unfinished?.(result) ?? null;
+      if (left === null) await record('ok');
+      else await record('failed', left);
       return result;
     } catch (error) {
       // A refusal with its own reason is audited as one, with that reason — an approval this person-only path refuses
@@ -643,16 +845,7 @@ export class JudgeSetupService {
 }
 
 /** The terminal refusal of each person-only change, with the event service's words to type there. */
-function unattestedChange(
-  operation:
-    | 'judgeSetup'
-    | 'providerKeySet'
-    | 'providerKeyRemove'
-    | 'ruleApprove'
-    | 'enableAllApprove'
-    | 'subscriberApprove',
-  ids: Readonly<Record<string, string | string[]>>,
-): CommsError {
+function unattestedChange(operation: AuditedChange, ids: Readonly<Record<string, string | string[]>>): CommsError {
   switch (operation) {
     case 'subscriberApprove':
       return subscriptionApprovalAtTerminal(ids.approvalId);
@@ -669,5 +862,31 @@ function unattestedChange(
       );
     case 'providerKeyRemove':
       return changeAtTerminal("remove a provider's key", `provider key remove ${ids.provider ?? '<provider>'}`);
+    case 'linearAdd':
+      return changeAtTerminal(
+        'connect a Linear workspace',
+        `linear add --workspace ${ids.tenant ?? '<workspace>'}, with the same options, which asks for the key, hidden`,
+      );
+    case 'linearKey':
+      return changeAtTerminal(
+        "replace a Linear connection's key",
+        `linear key ${ids.connection ?? '<connection>'}, which asks for the key, hidden`,
+      );
+    case 'linearTeams':
+      return changeAtTerminal(
+        "change a Linear connection's teams",
+        `linear teams ${ids.connection ?? '<connection>'}, with the same teams`,
+      );
+    case 'linearRemove':
+      return changeAtTerminal('disconnect a Linear workspace', `linear remove ${ids.connection ?? '<connection>'}`);
+    case 'linearApprove':
+      return changeAtTerminal(
+        'approve a Linear connection again',
+        `linear connect --again ${ids.connection ?? '<connection>'} --workspace <workspace>, which opens Linear in your browser`,
+      );
+    case 'tenantAdopt':
+      return changeAtTerminal('move this Mac over to workspaces', 'workspace adopt, in your terminal');
+    case 'deliveryResend':
+      return changeAtTerminal('send a delivery again', `delivery resend ${ids.deliveryId ?? '<delivery-id>'}`);
   }
 }

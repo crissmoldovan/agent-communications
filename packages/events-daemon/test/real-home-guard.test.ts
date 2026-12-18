@@ -5,8 +5,10 @@ import { test } from 'node:test';
 import { EventControlClient } from '../src/control/client.ts';
 import { startEventOwner } from '../src/runtime/owner.ts';
 import { relayHomeCandidates } from '../src/runtime/relay-client.ts';
+import { openEventDatabase } from '../src/store/database.ts';
 import { emptyConfigDir } from './support/config-dir.ts';
 import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
+import { standInSecrets } from './support/stand-ins.ts';
 import { noRealHome } from './support/temp-home.ts';
 
 /*
@@ -40,8 +42,16 @@ test('REAL-HOME: an owner given no home finds the relay nowhere in the account�
 }, async () => {
   const stateDir = await shortTempDir('aev-real-home-');
   const configDir = await emptyConfigDir(stateDir);
-  // No seam: the owner starts — it looks the home up only when the relay is first asked for — and that is refused.
-  const bare = await startEventOwner({ stateDir, configDir, tickMs: 60_000 });
+  // No home seam, but the file secret store chosen first: the home is what this asks about, never the Keychain.
+  const selected = await openEventDatabase({ stateDir });
+  try {
+    await standInSecrets(selected.database);
+  } finally {
+    selected.close();
+  }
+  // No home seam: the owner starts — it looks the home up only when the relay is first asked for — and that is refused.
+  // Claude Stream is on, through its test seam, so the relay is asked for at all (production keeps it off).
+  const bare = await startEventOwner({ stateDir, configDir, tickMs: 60_000, agentSessions: { claudeStream: 'on' } });
   try {
     const person = new EventControlClient({ stateDir, clientName: 'person-setup:terminal' });
     await assert.rejects(person.request('integration-show', { integration: 'agent-sessions' }));
@@ -50,7 +60,13 @@ test('REAL-HOME: an owner given no home finds the relay nowhere in the account�
   }
   assert.deepEqual(taken(), ['the claude-stream relay']);
   // With the seam, the same question is answered from the temporary home, where no relay is.
-  const owner = await startEventOwner({ ...noRealHome(stateDir), stateDir, configDir, tickMs: 60_000 });
+  const owner = await startEventOwner({
+    ...noRealHome(stateDir),
+    stateDir,
+    configDir,
+    tickMs: 60_000,
+    agentSessions: { claudeStream: 'on' },
+  });
   try {
     const person = new EventControlClient({ stateDir, clientName: 'person-setup:terminal' });
     const shown = (await person.request('integration-show', { integration: 'agent-sessions' })) as {

@@ -119,6 +119,7 @@ test('E9 judge test: the fixed synthetic input is tainted, globally reserved and
     const taint: unknown[] = [];
     const requests: Buffer[] = [];
     const result = await new JudgeTestControl({
+      judgeAccount: async () => undefined,
       store,
       now: () => now,
       newId: () => 'judge-test-reservation',
@@ -181,6 +182,7 @@ test('E9 judge test: the fixed synthetic input is tainted, globally reserved and
       },
     });
     const revokedWhileTcpWaits = new JudgeTestControl({
+      judgeAccount: async () => undefined,
       store,
       now: () => now,
       newId: () => 'judge-test-revoked-during-tcp',
@@ -239,6 +241,7 @@ test('E9 judge test: an unapproved exact version reaches neither taint nor netwo
     const taint: unknown[] = [];
     let connections = 0;
     const result = await new JudgeTestControl({
+      judgeAccount: async () => undefined,
       store,
       taint: { record: async (input) => void taint.push(input) },
       transport: new JudgeTransport({

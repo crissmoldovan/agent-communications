@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { compareUtf8, getPointer, type JsonValue, type RouteCandidate } from '@agentcomms/events';
+import {
+  type AgenticConditionV1,
+  compareUtf8,
+  getPointer,
+  type JsonValue,
+  type RouteCandidate,
+} from '@agentcomms/events';
 import type { CanonicalFullRuleDocument } from '../../../domain/activation-documents.ts';
 import type { ProjectHintsV1, ProjectV1 } from '../../../domain/projects.ts';
 import { routeCandidateOf } from '../../../domain/projects.ts';
@@ -174,37 +180,69 @@ async function route(ctx: StepContext, deps: RouteExecutorDeps): Promise<StepRes
   }
   const ask = step.judge;
   if (ask === undefined) return unchosen('none', null, null);
+  const judged = await judgeAmong(
+    ctx,
+    ask,
+    step.inputs,
+    remaining.map((candidate) => ({
+      candidate,
+      order: candidate.projectId,
+      question: routeQuestion(candidate.name, projects.get(candidate.projectId)?.profile ?? ''),
+    })),
+  );
+  if (judged.kind === 'wait') return { kind: 'wait', wait: 'limit', key: null, wakeAt: judged.until };
+  if (judged.kind !== 'chosen') return unchosen(judged.kind, 'judge', judged.score);
+  return choose(judged.candidate, 'judge', judged.score);
+}
+
+/** What judging among candidates came to: one chosen and its score, none or unsure with the top score, or a wait. */
+export type JudgedChoice<T> =
+  | { readonly kind: 'chosen'; readonly candidate: T; readonly score: number }
+  | { readonly kind: 'none' | 'unsure'; readonly score: number | null }
+  | { readonly kind: 'wait'; readonly until: number };
+
+/**
+ * The judging Which project? and Which team? share (design 2026-11-22-describe-linear §6.1): the step's inputs, read
+ * from the run's mapped fields, after its authority is checked again; then one yes-or-no per candidate, each with its own
+ * question, at most 8, on the step's judge, its budget and its bar. The highest yes wins (a yes with no score counts as
+ * the bar; equal scores go by `order`); two within 0.05 are unsure, as is a judge that said unsure with no yes, or one
+ * that failed; no yes is none.
+ */
+export async function judgeAmong<T>(
+  ctx: StepContext,
+  ask: AgenticConditionV1,
+  pointers: readonly string[],
+  candidates: readonly { readonly candidate: T; readonly order: string; readonly question: string }[],
+): Promise<JudgedChoice<T>> {
+  const fields = await ctx.fields();
   const inputs: Record<string, JsonValue> = {};
-  for (const pointer of step.inputs) {
+  for (const pointer of pointers) {
     const found = getPointer(fields as JsonValue, pointer);
     if (found.found) inputs[pointer] = found.value as JsonValue;
   }
   // What reaches the judge leaves the event service: the version's authority is checked again first.
   await ctx.fence();
-  const answers: { candidate: RouteCandidate; said: 'yes' | 'no' | 'unsure'; score: number | null }[] = [];
-  for (const candidate of remaining.slice(0, ROUTE_JUDGE_CALLS_MAX)) {
-    const profile = projects.get(candidate.projectId)?.profile ?? '';
-    const answer = await ctx.judge(ask, inputs, routeQuestion(candidate.name, profile));
-    if (answer.kind === 'wait') return { kind: 'wait', wait: 'limit', key: null, wakeAt: answer.until };
-    if (answer.kind === 'failed') return unchosen('unsure', 'judge', null);
-    answers.push({ candidate, said: answer.said, score: answer.score });
+  const answers: { entry: (typeof candidates)[number]; said: 'yes' | 'no' | 'unsure'; score: number | null }[] = [];
+  for (const entry of candidates.slice(0, ROUTE_JUDGE_CALLS_MAX)) {
+    const answer = await ctx.judge(ask, inputs, entry.question);
+    if (answer.kind === 'wait') return { kind: 'wait', until: answer.until };
+    if (answer.kind === 'failed') return { kind: 'unsure', score: null };
+    answers.push({ entry, said: answer.said, score: answer.score });
   }
   const yeses = answers
     .filter((answer) => answer.said === 'yes')
     .map((answer) => ({ ...answer, score: answer.score ?? ask.threshold }))
-    .sort(
-      (left, right) => right.score - left.score || compareUtf8(left.candidate.projectId, right.candidate.projectId),
-    );
+    .sort((left, right) => right.score - left.score || compareUtf8(left.entry.order, right.entry.order));
   const best = yeses[0];
   const scores = answers.flatMap((answer) => (answer.score === null ? [] : [answer.score]));
   const top = scores.length === 0 ? null : Math.max(...scores);
   if (best === undefined)
-    return unchosen(answers.some((answer) => answer.said === 'unsure') ? 'unsure' : 'none', 'judge', top);
+    return { kind: answers.some((answer) => answer.said === 'unsure') ? 'unsure' : 'none', score: top };
   const second = yeses[1];
   // A hair's width for the subtraction's rounding: 0.9 and 0.85 are within 0.05 of each other.
   if (second !== undefined && best.score - second.score <= ROUTE_UNSURE_MARGIN + 1e-9)
-    return unchosen('unsure', 'judge', best.score);
-  return choose(best.candidate, 'judge', best.score);
+    return { kind: 'unsure', score: best.score };
+  return { kind: 'chosen', candidate: best.entry.candidate, score: best.score };
 }
 
 /** The route step's executor. A wait for the judge's budget starts the step again when it frees. */
