@@ -3,7 +3,7 @@
 All notable changes to this project are recorded here, newest first. Every package in this repository is released
 together under one version.
 
-## Unreleased
+## 0.38.0
 
 **What.** Workspaces you can see. Each organisation is now a workspace: a switcher at the top of the sidebar shows one or
 all of them, and Accounts, Messages, the Queue, Approvals, People, Workflows, Deliveries and Activity follow it. A
