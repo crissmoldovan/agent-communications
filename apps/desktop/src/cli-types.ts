@@ -66,6 +66,8 @@ export interface WhatsappStatusResult {
       message?: string;
       hint?: string;
     };
+    /** Which WhatsApp it reads, from its config (0.37, account names §4). Older ones leave it out. */
+    app?: 'mac' | 'business';
   }[];
   setup?: string;
 }
@@ -91,25 +93,78 @@ export interface LabelRule {
   as: 'agent' | 'me';
 }
 
+/** The label's three parts (L9): the name, the word, the icon. */
+export type LabelPartName = 'name' | 'word' | 'icon';
+
+/** L9: which parts of the label show, each settled. */
+export type LabelShow = Record<LabelPartName, boolean>;
+
+/** L9: one part of an account's own label, as stored: its own switch and its own value, each left out to follow. */
+export interface LabelOwnPart {
+  on?: boolean;
+  value?: string;
+}
+
+/**
+ * L9 (core 0.37.0): one account's label as it goes out, made by core: a mail's From name or what begins a Slack message
+ * sent as the person (null where it goes as you); the words standing for the channel's own name for the person in it,
+ * where that is the name; and in a Slack workspace whose app posts there, the app post's name and its picture.
+ */
+export interface LabelLook {
+  phrase: string | null;
+  yourName?: string;
+  app?: { phrase: string; picture: string | null };
+}
+
+/** One account in core's label report. */
+export interface LabelAccountView {
+  account: string;
+  platform: string;
+  channel: string;
+  phrase: string | null;
+  kinds: {
+    kind: string;
+    identity: 'agent' | 'me';
+    source: 'rule' | 'default' | 'switches';
+    rule?: string;
+    appearsAs: string;
+  }[];
+  conversations: string[];
+  style?: 'app' | 'labelled';
+  appRoute?: boolean;
+  /** Slack only (L8, core 0.37.0): whether what goes out as the person there carries their name in its label. */
+  repeatName?: boolean;
+  /** L9 (core 0.37.0), on an account whose channel is labelled: which parts show there. */
+  show?: LabelShow;
+  /** L9: the values in force there, shown or not; a null name where the channel's own name for the person is used. */
+  values?: { name: string | null; word: string; icon: string | null };
+  /** L9: what the account sets for itself; what it leaves out follows the defaults. */
+  own?: Partial<Record<LabelPartName, LabelOwnPart>>;
+  /**
+   * L9 (core, 2026-11-18): whether the account has a label of its own (a record in core, made by `label custom` or by any
+   * switch or value of its own); false where it follows the defaults whole. An older core leaves it out.
+   */
+  custom?: boolean;
+  /** L9: false where the label shows neither the word nor an icon, so every agent message there goes out as you. */
+  labelled?: boolean;
+  /** L9: the label as it goes out from this account, for the one preview. */
+  look?: LabelLook;
+  note?: string;
+}
+
 /** core `LabelReport` (`packages/core/src/operations/label.ts:125`). */
 export interface LabelReport {
   word: string;
   /** The words there are to choose from, in core's order (L2). */
   words?: string[];
   name: string | null;
+  /** The emoji that leads the label (L7, core 0.37.0), or null for none. Older cores leave it out. */
+  icon?: string | null;
+  /** L9 (core 0.37.0): which parts show on an account that sets none of its own. Older cores leave it out. */
+  show?: LabelShow;
   /** Each rule as stored (`rule`), in words, and whether it names an account connected now. */
   rules: { rule?: LabelRule; text: string; matches: boolean }[];
-  accounts: {
-    account: string;
-    platform: string;
-    channel: string;
-    phrase: string | null;
-    kinds: { kind: string; identity: 'agent' | 'me'; source: 'rule' | 'default'; rule?: string; appearsAs: string }[];
-    conversations: string[];
-    style?: 'app' | 'labelled';
-    appRoute?: boolean;
-    note?: string;
-  }[];
+  accounts: LabelAccountView[];
   ignored: string[];
 }
 
@@ -134,6 +189,16 @@ export interface UpdateStatus {
     /** Why it could not be read: only with `unreadable` (0.24.0). */
     reason?: string;
   };
+  /**
+   * The backups taken before updates (0.37.0, design 2026-11-20-backups-before-updates §3): the newest one's name, and
+   * the last that failed — an update's, the background job's or the app's — until one is made, with why. Older cores
+   * leave it out.
+   */
+  backups?: {
+    latest: string | null;
+    lastFailure: { at: string; reason: string } | null;
+    timeMachine?: string | null;
+  };
 }
 
 /** Gmail `InboxView` (`packages/gmail/src/operations/inboxes.ts:31`); `inbox list` prints an array of them. */
@@ -155,6 +220,18 @@ export interface WorkspaceView {
   mode: string;
   organisation?: string;
   profileApp?: 'read' | 'send';
+  /** The signed-in person's Slack name (0.37, design 2026-11-10-account-names §4): Slack's text. Older ones leave it out. */
+  you?: string;
+  /** Its account's id (`acc_…`) and its Slack workspace's id: where Discover people says a person was seen. */
+  accountId?: string;
+  workspaceId?: string;
+  /**
+   * Whether Slack gives this workspace's people with their emails (0.37, discover people design §4): its grant holds
+   * `users:read.email`. Older ones leave it out, and say nothing of emails.
+   */
+  emails?: boolean;
+  /** Only on a sign-in's finish, when `emails` is false: why, by the kind of app it went through. */
+  emailsReason?: 'APP_NOT_UPDATED' | 'ORGANISATION_APP';
 }
 
 /** Resend `AccountView` (`packages/resend/src/operations/accounts.ts:97`); `account list` prints `{ accounts }`. */
@@ -166,6 +243,10 @@ export interface ResendAccountView {
   changePolicy: 'chat' | 'confirm';
   changePolicyFrom: 'account' | 'default';
   guarantee: string;
+  /** Its verified sending domains, read at add when the key can (0.37, account names §4). Older ones leave it out. */
+  domains?: string[];
+  /** Whether its key can read the domains or only send (0.37). */
+  keyAccess?: 'full' | 'sending';
 }
 
 /** The acts a behaviour rule names (spec 2). */
@@ -226,6 +307,47 @@ export interface StandingReport {
   approvals: StandingView[];
   /** `standing off`: what could not be done while ending every one all the same; absent when nothing. */
   partial?: string[];
+}
+
+/**
+ * Gmail `ReadMessageResult` (`packages/gmail/src/operations/read.ts:44`): what Messages shows of one message read on the
+ * person's screen (0.37.0). The sender's name and the subject are neutralised but bare; the body is inside the
+ * untrusted-content envelope, `Subject: …` first. Every one is the sender's, shown only as outside text.
+ */
+export interface GmailReadResult {
+  messageId: string;
+  from: { name: string; address: string } | null;
+  subject: string;
+  body: { enveloped: string; truncated: boolean };
+}
+
+/** Slack `SenderField` (`packages/slack/src/text/field.ts:22`): a sender's words, neutralised, bare. */
+export interface SlackSenderField {
+  text: string;
+}
+
+/**
+ * Slack `ReadRow` (`packages/slack/src/operations/read.ts:62`): one message with its author. The message's words are
+ * inside its untrusted-content envelope; the names are the sender's, neutralised and bare.
+ */
+export interface SlackReadRow {
+  message: {
+    ts: string;
+    enveloped: string;
+    truncated: boolean;
+    attribution?: { appName?: SlackSenderField; chosenName?: SlackSenderField };
+  };
+  author?: { id: string; displayName?: SlackSenderField; realName?: SlackSenderField };
+}
+
+/**
+ * Slack `ThreadResult` (`packages/slack/src/operations/read.ts:197`): `thread <channel> <ts>`'s answer. The row of the
+ * ts asked for is always `parent`, when the read reached it.
+ */
+export interface SlackThreadResult {
+  channelId: string;
+  parent?: SlackReadRow;
+  replies: SlackReadRow[];
 }
 
 /** The products that have a doctor. */

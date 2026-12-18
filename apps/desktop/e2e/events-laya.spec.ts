@@ -5,9 +5,10 @@ import placeholder from '../src/test/fixtures/events-judge-model-status.unavaila
   type: 'json',
 };
 import { installMockIpc } from './support/mock-ipc.ts';
+import { openSection } from './support/sections.ts';
 
 /*
- * Laya on the Events screen (E2 Task 11, desktop design DA16), now the Judges section's Laya row (0.27.1), against the
+ * Laya (E2 Task 11, desktop design DA16), now the Laya row on the Judges screen (0.27.1), against the
  * built UI with Tauri's IPC mocked: its status is the events daemon's, Turn on in Terminal opens the terminal with the
  * terminal-only shape, Turn off runs at once once its dialog is answered, and the placeholder release says Laya is not
  * offered. Nothing approves.
@@ -74,9 +75,7 @@ async function calls(page: Page): Promise<Recorded[]> {
 
 async function openLaya(page: Page) {
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Events' }).click();
-  // The judges are the Events screen's second tab; the first is the event service.
-  await page.getByRole('tab', { name: /^Judges\b/ }).click();
+  await openSection(page, /^Judges/);
   return page.getByRole('region', { name: 'Laya', exact: true });
 }
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-linear-key-call"
+description = "Enables the linear_key_call command without any pre-configured scope."
+commands.allow = ["linear_key_call"]
+
+[[permission]]
+identifier = "deny-linear-key-call"
+description = "Denies the linear_key_call command without any pre-configured scope."
+commands.deny = ["linear_key_call"]

@@ -28,9 +28,12 @@ export function setupsAtTerminal(): boolean {
   return !isMac();
 }
 
-/** Whether the event service refused the app because it cannot attest the person: then the terminal is offered. */
+/**
+ * Whether the app was refused because nothing attests the person — or a change's words are too long for one macOS
+ * prompt (`APP_SET_TOO_LONG`, `approval_set.rs`): then the terminal is offered.
+ */
 export function refusedAsUnattested(code: string | null | undefined): boolean {
-  return code === 'ORIGIN_UNATTESTED' || code === 'APPROVAL_REQUIRED';
+  return code === 'ORIGIN_UNATTESTED' || code === 'APPROVAL_REQUIRED' || code === 'APP_SET_TOO_LONG';
 }
 
 /**

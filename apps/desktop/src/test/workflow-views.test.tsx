@@ -1,17 +1,28 @@
 /*
- * The three views in step, and Events → Workflows (0.36.0, plan E4, spec §11.2–§11.3, W17, W20, W22). One document
+ * The three views in step, and Workflows (0.36.0, plan E4, spec §11.2–§11.3, W17, W20, W22). One document
  * and one undo stack: the canvas, the text (parsed as it is typed) and the JSON (read-only). Text that does not parse
  * leaves the canvas on the last good document, dimmed, with the line of the mistake. The text reads no position. A
- * save keeps every step id. New workflow… starts from words, an empty canvas or a copy, and a straight line opened and
- * left untouched makes no call. The sidebar's Workflows opens Events on its Workflows tab.
+ * save keeps every step id. New workflow… opens the start page (round 4), Copy a workflow… a copy, and a straight line opened and
+ * left untouched makes no call. The sidebar's Workflows opens Workflows, a screen of its own (0.37 test round 3).
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { canonical, copyOf, type JsonObject } from '../rule-editor/model.ts';
 import { printRuleText } from '../rule-text.ts';
+import { WORKFLOW_MENU_COPY } from '../screens/workflows/WorkflowMenu.tsx';
 import { moveNode, toGraph } from '../workflows/canvas.ts';
 import { renderApp } from './render.tsx';
-import { box, DESIGNER_SLOW, OWNER, openDesigner, polyfillCanvas, select, workflowService } from './workflow-bridge.ts';
+import {
+  box,
+  DESIGNER_SLOW,
+  newWorkflow,
+  OWNER,
+  openDesigner,
+  openEvents,
+  polyfillCanvas,
+  select,
+  workflowService,
+} from './workflow-bridge.ts';
 
 beforeAll(polyfillCanvas);
 
@@ -32,7 +43,7 @@ const writes = [
 
 describe('the three views of one workflow', () => {
   it('text that parses replaces the document and redraws the canvas', DESIGNER_SLOW, async () => {
-    renderApp(workflowService().bridge, { screen: 'events' });
+    renderApp(workflowService().bridge, { screen: 'workflows' });
     const editor = await openDesigner('reminders');
     view(editor, 'Text');
     const text = await waitFor(() => textArea(editor));
@@ -58,7 +69,7 @@ describe('the three views of one workflow', () => {
     'text that does not parse leaves the canvas on the last good document, dimmed, with the line',
     DESIGNER_SLOW,
     async () => {
-      renderApp(workflowService().bridge, { screen: 'events' });
+      renderApp(workflowService().bridge, { screen: 'workflows' });
       const editor = await openDesigner('reminders');
       view(editor, 'Text');
       const text = await waitFor(() => textArea(editor));
@@ -92,9 +103,10 @@ describe('the three views of one workflow', () => {
 
   it('saving keeps every step id of the last version', DESIGNER_SLOW, async () => {
     const service = workflowService();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await openDesigner('client-asks');
     const settings = await select(editor, 'find');
+    openEvents(settings);
     fireEvent.click(settings.querySelector('[data-event="busy"]') as HTMLElement);
     const save = within(editor).getByRole('button', { name: 'Save draft' }) as HTMLButtonElement;
     await waitFor(() => expect(save.disabled).toBe(false));
@@ -106,54 +118,66 @@ describe('the three views of one workflow', () => {
     expect((saved as { flow: { steps: { find: JsonObject } } }).flow.steps.find.emit).toEqual(['busy']);
   });
 
-  it('New workflow… offers from your words, an empty canvas, or a copy', DESIGNER_SLOW, async () => {
-    renderApp(workflowService().bridge, { screen: 'events' });
-    fireEvent.click(await screen.findByRole('tab', { name: /^Workflows\b/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'New workflow…' }));
-    const dialog = await screen.findByRole('dialog', { name: 'New workflow' });
-    const starts = within(dialog).getByRole('radiogroup', { name: 'Start from' });
-    const options = within(starts)
-      .getAllByRole('radio')
-      .map((radio) => radio.closest('label')?.textContent ?? radio.getAttribute('aria-label') ?? '');
-    expect(options.map((each) => each.split(':')[0])).toEqual([
-      'Your own words',
-      'An empty canvas',
-      'A copy of another workflow',
-    ]);
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Name' }), { target: { value: 'helper' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Start' }));
-    const editor = await screen.findByRole('region', { name: 'New workflow helper' });
-    // An empty canvas: the gate's boxes, and no step yet.
-    await waitFor(() => expect(editor.querySelector('[data-gate="trigger"]')).not.toBeNull());
-    expect(editor.querySelector('[data-step]')).toBeNull();
-  });
+  it(
+    "New workflow… opens the start page, with no name and nothing drawn; a workflow's Duplicate… names the copy first",
+    DESIGNER_SLOW,
+    async () => {
+      renderApp(workflowService().bridge, { screen: 'workflows' });
+      // Round 4 §1.1: the start page — its words, Start, and Start from scratch instead — and no canvas yet.
+      const editor = await newWorkflow();
+      expect(within(editor).getByRole('heading', { name: 'Describe your workflow' })).toBeTruthy();
+      expect(editor.querySelector('.react-flow')).toBeNull();
+      expect(within(editor).queryByRole('textbox', { name: 'Name' })).toBeNull();
+      fireEvent.click(within(editor).getByRole('button', { name: 'Start from scratch' }));
+      // An empty canvas: the gate's boxes, and no step yet.
+      await waitFor(() => expect(editor.querySelector('[data-gate="trigger"]')).not.toBeNull());
+      expect(editor.querySelector('[data-step]')).toBeNull();
+      fireEvent.click(within(editor).getByRole('button', { name: 'All workflows' }));
+      // A copy is made from the workflow's own More menu (owner feedback 2026-10-30), named first — offered as
+      // `<name>-copy` — then opens on the designer.
+      fireEvent.click(await screen.findByRole('button', { name: WORKFLOW_MENU_COPY.more('reminders') }));
+      fireEvent.click(await screen.findByRole('menuitem', { name: WORKFLOW_MENU_COPY.duplicate }));
+      const dialog = await screen.findByRole('dialog', { name: 'Duplicate reminders' });
+      // The name's hint says the whole rule, once (screen audit 2026-11-16: it was cut at the first "." of ". _ : @ -",
+      // under a body that said it again).
+      expect(dialog.querySelector('[data-slot="field-description"]')?.textContent).toBe(
+        'Letters, digits and . _ : @ -. It can’t change later.',
+      );
+      expect(dialog.textContent?.match(/digits and/gu)).toHaveLength(1);
+      const name = within(dialog).getByRole('textbox', { name: 'Name' }) as HTMLInputElement;
+      expect(name.value).toBe('reminders-copy');
+      fireEvent.change(name, { target: { value: 'helper' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Duplicate' }));
+      const copy = await screen.findByRole('region', { name: 'New workflow helper' }, { timeout: 15_000 });
+      await box(copy, 'tell');
+    },
+  );
 
   it('a straight-line workflow opened and closed untouched makes no call', DESIGNER_SLOW, async () => {
     const service = workflowService();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await openDesigner('invoices');
     await box(editor, 'deliver-billing-queue');
     expect((within(editor).getByRole('button', { name: 'Save draft' }) as HTMLButtonElement).disabled).toBe(true);
     expect((within(editor).getByRole('button', { name: 'Review and approve…' }) as HTMLButtonElement).disabled).toBe(
       true,
     );
-    fireEvent.click(within(editor).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(editor).getByRole('button', { name: 'invoices' }));
     await screen.findByRole('region', { name: 'Workflow invoices' });
     for (const kind of writes) expect(service.calls(kind), kind).toEqual([]);
     expect(service.bridge.calls.filter((call) => call.command === 'setWorkflowPositions')).toEqual([]);
   });
 
-  it("the sidebar's Workflows opens Events on its Workflows tab", DESIGNER_SLOW, async () => {
+  it("the sidebar's Workflows opens Workflows, a screen of its own with no tabs", DESIGNER_SLOW, async () => {
     renderApp(workflowService().bridge);
     const navigation = await screen.findByRole('navigation', { name: 'Sections' });
-    fireEvent.click(within(navigation).getByRole('button', { name: /^Workflows ?New$/ }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Events' })).toBeTruthy();
-    const tab = await screen.findByRole('tab', { name: /^Workflows\b/ });
-    await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+    fireEvent.click(within(navigation).getByRole('button', { name: /^Workflows( ?New)?$/ }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Workflows' })).toBeTruthy();
+    expect(screen.queryByRole('tablist')).toBeNull();
     await screen.findByRole('region', { name: 'Workflows' });
     expect(
       within(navigation)
-        .getByRole('button', { name: /^Workflows ?New$/ })
+        .getByRole('button', { name: /^Workflows( ?New)?$/ })
         .getAttribute('aria-current'),
     ).toBe('page');
   });

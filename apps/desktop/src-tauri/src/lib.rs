@@ -1,26 +1,43 @@
 //! Agent Comms: a tray app that shows this machine's agent-communications. It never sends, posts or approves.
 
+pub mod account_changes;
+pub mod activity_retention;
+pub mod ai_sign_in;
 pub mod allowlist;
+pub mod app_approvals;
+pub mod approval_set;
+pub mod backups;
+pub mod bench;
 pub mod build_info;
+pub mod channel_install;
 pub mod commands;
 pub mod connections;
 pub mod deeplink;
+pub mod direct_reads;
+pub mod event_secrets;
 pub mod event_service;
 pub mod grammar;
+pub mod installer;
 pub mod ipc;
+pub mod kill_guard;
 pub mod label;
 pub mod launchers;
 pub mod links;
 pub mod login_item;
 pub mod mcp_connections;
+pub mod pasteboard;
 pub mod paths;
 pub mod positions;
+pub mod profile_file;
+pub mod project_home;
 pub mod provider_keys;
 pub mod rule_editor;
 pub mod runner;
 pub mod search;
 pub mod settings;
+pub mod sign_in;
 pub mod taking;
+pub mod tenants;
 pub mod terminal;
 pub mod tray;
 pub mod updater;
@@ -30,15 +47,17 @@ pub mod window;
 use paths::FolderOverrides;
 use std::sync::{Arc, Mutex};
 
-/// What the commands share: the folder overrides from Settings, loaded from `settings.json` at start (`settings`), and
-/// the approvals the app's own previews wait on (`terminal::Prepared`).
+/// What the commands share: the folder overrides from Settings, loaded from `settings.json` at start (`settings`), the
+/// approvals the app's own previews wait on (`terminal::Prepared`), and the streaming calls running (0.37.0,
+/// `runner::Streams`), which `cli_stream_cancel` stops.
 #[derive(Default)]
 pub struct AppState {
     pub overrides: Mutex<FolderOverrides>,
     pub prepared: Arc<terminal::Prepared>,
+    pub streams: Arc<runner::Streams>,
 }
 
-/// Starts the app: its plugins, its state, its twenty-five commands, the main window (`window::build_main`), the tray,
+/// Starts the app: its plugins, its state, its thirty-eight commands, the main window (`window::build_main`), the tray,
 /// the deep links, the updater and the event service's supervisor (`event_service`).
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -63,7 +82,8 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .plugin(tauri_plugin_clipboard_manager::init());
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init());
     // The login item is SMAppService's on macOS (`login_item`), and autostart's everywhere else.
     #[cfg(not(target_os = "macos"))]
     let builder = builder.plugin(tauri_plugin_autostart::Builder::new().build());
@@ -99,9 +119,27 @@ pub fn run() {
             commands::open_full_disk_access,
             commands::answer_quit,
             commands::provider_key_set,
+            commands::linear_key_call,
             commands::app_build,
             commands::workflow_positions,
             commands::set_workflow_positions,
+            commands::cli_stream,
+            commands::cli_stream_cancel,
+            commands::pick_profile_file,
+            commands::open_profile_drop,
+            commands::pick_folder,
+            commands::project_home_folder,
+            commands::ai_sign_in,
+            commands::install_tools,
+            commands::event_secret,
+            commands::lane_bind,
+            commands::laya_setup,
+            commands::delivery_resend,
+            commands::summary_release,
+            commands::channel_secret_call,
+            commands::reveal_folder,
+            commands::open_working_folders_link,
+            commands::sessions_on,
         ])
         .on_window_event(window::on_window_event)
         .setup(|app| {

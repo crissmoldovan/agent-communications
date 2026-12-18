@@ -2,52 +2,63 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest';
 import type { InboxView } from '../cli-types.ts';
 import type { Call, TerminalOutcome } from '../ipc.ts';
-import { PROFILE_HINT } from '../screens/Accounts.tsx';
+import { ACCOUNTS_COPY, PROFILE_HINT } from '../screens/Accounts.tsx';
+import { ACCOUNT_PAGE_COPY } from '../screens/accounts/AccountPage.tsx';
 import { cliKinds, createFakeBridge, EXAMPLE_FOLDERS, EXAMPLE_INSTALLATION, failed } from './fake-bridge.ts';
 import accountsGmail from './fixtures/accounts-gmail.populated.json';
 import doctorWhatsapp from './fixtures/doctor-whatsapp.json';
 import { renderApp } from './render.tsx';
 
-/** Each channel's tab, by the name it shows first. */
-const TAB = { gmail: 'Gmail', slack: 'Slack', resend: 'Resend', whatsapp: 'WhatsApp' } as const;
+/*
+ * Accounts as Workspace's own part (sub-navigation design N14), on a core with no workspaces yet: every account by
+ * channel, each opening its page beside the list, so nothing Accounts showed is out of reach. Made-up names only.
+ */
 
-/** The list a channel's accounts are in, by its name: its tab is chosen first, as a person would. */
-const LISTS = {
-  'Gmail mailboxes': TAB.gmail,
-  'Slack workspaces': TAB.slack,
-  'Resend accounts': TAB.resend,
-  'WhatsApp accounts': TAB.whatsapp,
-} as const;
-
-/** A channel's tab, by its name, whatever count it carries. */
-function tab(name: string): Promise<HTMLElement> {
-  return screen.findByRole('tab', { name: new RegExp(`^${name}(,|$)`) });
+/** The list of accounts: its own column beside the page. */
+function list(): Promise<HTMLElement> {
+  return screen.findByRole('region', { name: ACCOUNTS_COPY.list });
 }
 
-/** Chooses a channel's tab. */
-async function choose(name: string): Promise<void> {
-  fireEvent.click(await tab(name));
-  await waitFor(async () => expect((await tab(name)).getAttribute('aria-selected')).toBe('true'));
+/** A channel's group in the list, by its name, once it is there. */
+async function group(name: string): Promise<HTMLElement> {
+  return within(await list()).findByRole('region', { name });
 }
 
-/** The list a channel's accounts are in, by its name, once its tab is chosen and its rows are there. */
-async function table(name: keyof typeof LISTS): Promise<HTMLElement> {
-  await choose(LISTS[name]);
-  return screen.findByRole('list', { name });
+/** An account's row in the list, by its name for agents. */
+async function row(account: string): Promise<HTMLElement> {
+  const found = await list();
+  return waitFor(() => {
+    const item = found.querySelector<HTMLElement>(`[data-account="${account}"]`);
+    if (item === null) throw new Error(`no row for ${account}`);
+    return item;
+  });
 }
 
-/** The row of `account` in `list`. */
-function row(container: HTMLElement, account: string): HTMLElement {
-  const found = within(container)
-    .getAllByRole('listitem')
-    .find((each) => within(each).queryByText(account, { exact: true }) !== null);
-  if (found === undefined) throw new Error(`no row for ${account}`);
+/** Opens an account's page from its row; it shows beside the list. */
+async function open(account: string): Promise<HTMLElement> {
+  fireEvent.click(within(await row(account)).getByRole('button'));
+  return screen.findByRole('region', { name: account });
+}
+
+/** Presses one of the account page's ⋯ items (L3: the primary on its name's row, the rest in ⋯). */
+async function pressMenu(page: HTMLElement, item: string): Promise<void> {
+  fireEvent.click(within(page).getByRole('button', { name: /^More for / }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+}
+
+/** Whether one of the ⋯ items is offered, the menu opened and closed again. */
+async function offered(page: HTMLElement, item: string): Promise<boolean> {
+  fireEvent.click(within(page).getByRole('button', { name: /^More for / }));
+  await screen.findAllByRole('menuitem');
+  const found = screen.queryByRole('menuitem', { name: item }) !== null;
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('menuitem')).toBeNull());
   return found;
 }
 
-/** The count a tab shows, or null when it shows none. */
-function countOn(element: HTMLElement): string | null {
-  return element.querySelector('[data-slot="needs-a-look"]')?.textContent ?? null;
+/** An account page's About. */
+function about(page: HTMLElement): HTMLElement {
+  return within(page).getByRole('region', { name: ACCOUNT_PAGE_COPY.about });
 }
 
 /** A Gmail mailbox like the fixture's, under another name, and in the health given. */
@@ -74,59 +85,57 @@ function accountsAsked(calls: { command: string; args: unknown }[]): string[] {
     .map((call) => (call.args as Extract<Call, { kind: 'accounts' }>).product);
 }
 
-describe('Accounts', () => {
-  it("Accounts lists each channel's accounts with policies, label style and what agents may do", async () => {
+describe('Workspace → Accounts, with no workspaces yet', () => {
+  it('lists every account by channel; each opens beside the list with its facts', async () => {
     const bridge = createFakeBridge();
-    renderApp(bridge, { screen: 'accounts' });
+    renderApp(bridge, { screen: 'workspace' });
+    // By channel, in the app's order, each named by who it is.
+    const groups = within(await list())
+      .getAllByRole('region')
+      .map((each) => each.getAttribute('aria-label'));
+    expect(groups).toEqual(['Gmail mailboxes', 'Slack workspaces', 'Resend accounts', 'WhatsApp accounts']);
+    expect(within(await group('Gmail mailboxes')).getByText('jo@example.com')).toBeTruthy();
+    // Nothing is read for an account's page until one is opened.
+    expect(cliKinds(bridge)).not.toContain('label');
 
-    const gmail = row(await table('Gmail mailboxes'), 'example/gmail');
+    const gmail = about(await open('example/gmail'));
     expect(within(gmail).getByText('jo@example.com')).toBeTruthy();
-    // Send policy set on the mailbox; change policy inherited from the defaults.
+    // Send policy set on the mailbox; change policy inherited from the defaults; the label a rule sends as the person.
     expect(within(gmail).getByText('confirm')).toBeTruthy();
     expect(within(gmail).getByText('chat (default)')).toBeTruthy();
-    // The label: a rule sends it as the person.
-    expect(within(gmail).getByText('as you, with no label')).toBeTruthy();
-    // What agents may do: everything across the account, nothing to anyone at example.com.
-    expect(within(gmail).getByText('all')).toBeTruthy();
-    expect(within(gmail).getByText('@example.com: nothing')).toBeTruthy();
+    expect(await within(gmail).findByText('as you, with no label')).toBeTruthy();
 
-    const slack = row(await table('Slack workspaces'), 'example/slack');
-    expect(within(slack).getByText('Example')).toBeTruthy();
+    const slack = about(await open('example/slack'));
     expect(within(slack).getByText('send')).toBeTruthy();
-    expect(within(slack).getByText('app')).toBeTruthy();
-    expect(within(slack).getByText('reply, reaction')).toBeTruthy();
+    expect(await within(slack).findByText('app')).toBeTruthy();
 
-    const resend = row(await table('Resend accounts'), 'example/resend');
+    const resend = about(await open('example/resend'));
     expect(within(resend).getByText('read')).toBeTruthy();
     expect(within(resend).getByText('never (default)')).toBeTruthy();
     expect(within(resend).getByText('confirm')).toBeTruthy();
 
-    const whatsapp = row(await table('WhatsApp accounts'), 'example/whatsapp');
+    const whatsapp = about(await open('example/whatsapp'));
     expect(within(whatsapp).getByText('readable')).toBeTruthy();
 
-    // Each list from its own launcher, WhatsApp from its status, and the label and the rules once each.
+    // Each list from its own launcher, and WhatsApp from its status.
     expect(accountsAsked(bridge.calls).sort()).toEqual(['gmail', 'resend', 'slack']);
     expect(bridge.calls).toContainEqual({ command: 'cli', args: { kind: 'doctor', product: 'whatsapp' } });
-    const kinds = cliKinds(bridge);
-    expect(kinds.filter((kind) => kind === 'label')).toHaveLength(1);
-    expect(kinds.filter((kind) => kind === 'behaviour')).toHaveLength(1);
     // Showing asks for nothing to change.
-    expect(kinds).not.toContain('profileInit');
+    expect(cliKinds(bridge)).not.toContain('profileInit');
     expect(bridge.calls.map((call) => call.command)).not.toContain('openProfile');
   });
 
-  it('a channel whose launcher is missing has no section, and nothing is asked of it', async () => {
+  it('a channel whose launcher is missing has no group, and nothing is asked of it', async () => {
     const bridge = createFakeBridge({
       installation: async () => ({ ...EXAMPLE_INSTALLATION, present: ['core', 'slack'] }),
     });
-    renderApp(bridge, { screen: 'accounts' });
-    await table('Slack workspaces');
-    // Slack's is the only tab, and the only list.
-    expect(screen.getAllByRole('tab').map((each) => each.textContent)).toEqual(['Slack']);
-    expect(screen.queryByRole('list', { name: 'Gmail mailboxes' })).toBeNull();
-    expect(screen.queryByRole('list', { name: 'Resend accounts' })).toBeNull();
-    expect(screen.queryByRole('list', { name: 'WhatsApp accounts' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Add a mailbox' })).toBeNull();
+    renderApp(bridge, { screen: 'workspace' });
+    await group('Slack workspaces');
+    expect(
+      within(await list())
+        .getAllByRole('region')
+        .map((each) => each.getAttribute('aria-label')),
+    ).toEqual(['Slack workspaces']);
     expect(accountsAsked(bridge.calls)).toEqual(['slack']);
     expect(bridge.calls).not.toContainEqual({ command: 'cli', args: { kind: 'doctor', product: 'whatsapp' } });
   });
@@ -150,28 +159,22 @@ describe('Accounts', () => {
           ? failed('CONFIG', 'the configuration cannot be read')
           : bridge.cli(call),
     });
-    renderApp(failing, { screen: 'accounts' });
-    expect(await screen.findByText('No mailboxes yet.')).toBeTruthy();
-    await choose(TAB.resend);
-    expect(await screen.findByText('No Resend accounts yet.')).toBeTruthy();
-    await choose(TAB.slack);
-    expect(await screen.findByText('the configuration cannot be read')).toBeTruthy();
-    await choose(TAB.whatsapp);
-    expect(await screen.findByText('WhatsApp answered in a shape this app cannot read.')).toBeTruthy();
-    // A list that could not be read needs a look too: its tab says so before it is chosen.
-    expect(screen.getByRole('tab', { name: 'Slack, 1 needs a look' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'WhatsApp, 1 needs a look' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Gmail' })).toBeTruthy();
-    expect(screen.getByRole('tab', { name: 'Resend' })).toBeTruthy();
+    renderApp(failing, { screen: 'workspace' });
+    expect(await within(await group('Gmail mailboxes')).findByText('No mailboxes yet.')).toBeTruthy();
+    expect(await within(await group('Resend accounts')).findByText('No Resend accounts yet.')).toBeTruthy();
+    expect(await within(await group('Slack workspaces')).findByText('the configuration cannot be read')).toBeTruthy();
+    expect(
+      await within(await group('WhatsApp accounts')).findByText('WhatsApp answered in a shape this app cannot read.'),
+    ).toBeTruthy();
   });
 
-  it('Open writing profile calls openProfile with the account', async () => {
+  it('Open writing profile, on an account’s page, calls openProfile with the account', async () => {
     const bridge = createFakeBridge();
-    renderApp(bridge, { screen: 'accounts' });
-    const gmail = row(await table('Gmail mailboxes'), 'example/gmail');
-    fireEvent.click(within(gmail).getByRole('button', { name: 'Open writing profile' }));
+    renderApp(bridge, { screen: 'workspace' });
+    const page = await open('example/gmail');
+    await pressMenu(page, ACCOUNTS_COPY.openProfile);
     // The path is a literal value, set in mono after the word.
-    const said = await within(gmail).findByRole('status');
+    const said = await within(page).findByRole('status');
     expect(said.textContent).toBe(`Created ${EXAMPLE_FOLDERS.configDir}/compose/example/gmail.md`);
     expect(said.querySelector('.font-mono')?.textContent).toBe(`${EXAMPLE_FOLDERS.configDir}/compose/example/gmail.md`);
     expect(bridge.calls.filter((call) => call.command === 'openProfile')).toEqual([
@@ -179,14 +182,14 @@ describe('Accounts', () => {
     ]);
   });
 
-  it('a profile already there is opened, and says so', async () => {
+  it('your own writing profile is at the list’s top: one already there is opened, and says so', async () => {
     const bridge = createFakeBridge({
       openProfile: async () => ({ path: `${EXAMPLE_FOLDERS.configDir}/compose/user.md`, created: false }),
     });
-    renderApp(bridge, { screen: 'accounts' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Open your own writing profile' }));
-    const own = screen.getByRole('region', { name: 'Writing profiles and what agents may do' });
-    const said = await within(own).findByRole('status');
+    renderApp(bridge, { screen: 'workspace' });
+    const accounts = await list();
+    fireEvent.click(await within(accounts).findByRole('button', { name: ACCOUNTS_COPY.ownProfile }));
+    const said = await within(accounts).findByRole('status');
     expect(said.textContent).toBe(`Opened ${EXAMPLE_FOLDERS.configDir}/compose/user.md`);
     // Your own profile, which every account reads: no account named.
     expect(bridge.calls.filter((call) => call.command === 'openProfile')).toEqual([
@@ -194,121 +197,122 @@ describe('Accounts', () => {
     ]);
   });
 
-  it('an invalid account name never reaches the bridge', async () => {
+  it('what a writing profile is stays one hover or focus away, beside its button', async () => {
+    renderApp(createFakeBridge(), { screen: 'workspace' });
+    const accounts = await list();
+    // The line no longer stands on the page; its words are the hint's.
+    expect(within(accounts).queryByText(PROFILE_HINT)).toBeNull();
+    const hint = await within(accounts).findByRole('button', { name: ACCOUNTS_COPY.aboutProfiles });
+    fireEvent.mouseEnter(hint);
+    fireEvent.pointerEnter(hint);
+    fireEvent.focus(hint);
+    expect((await screen.findByRole('tooltip')).textContent).toBe(PROFILE_HINT);
+  });
+
+  it('Add an account asks what kind and a name; an invalid name never reaches the bridge', async () => {
     const bridge = createFakeBridge();
-    renderApp(bridge, { screen: 'accounts' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add a mailbox' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Add a mailbox' });
-    const name = within(dialog).getByRole('textbox', { name: 'Name' });
-    const run = within(dialog).getByRole('button', { name: 'Run in Terminal' });
+    renderApp(bridge, { screen: 'workspace' });
+    fireEvent.click(await screen.findByRole('button', { name: ACCOUNTS_COPY.add }));
+    const dialog = await screen.findByRole('dialog', { name: ACCOUNTS_COPY.addTitle });
+    // One Add for every channel; no workspace to ask about.
+    expect(within(dialog).queryByText(ACCOUNTS_COPY.which)).toBeNull();
+    const name = within(dialog).getByRole('textbox', { name: ACCOUNTS_COPY.name });
+    const run = within(dialog).getByRole('button', { name: 'Connect Gmail…' });
 
     for (const typed of ['', 'Example Gmail', '-x', 'con/gmail', 'example/gmail‮', 'example/gmail; rm -rf ~']) {
       fireEvent.change(name, { target: { value: typed } });
       fireEvent.click(run);
-      expect(within(dialog).getByText('Names look like organisation/platform, such as example/gmail.')).toBeTruthy();
+      expect(
+        await within(dialog).findByText('Names look like organisation/platform, such as example/gmail.'),
+      ).toBeTruthy();
     }
     // A name the grammar takes, but for another channel: a mailbox's ends in /gmail.
     fireEvent.change(name, { target: { value: 'example/slack' } });
     fireEvent.click(run);
-    expect(within(dialog).getByText("A mailbox's name ends in /gmail, such as example/gmail.")).toBeTruthy();
+    expect(await within(dialog).findByText("A mailbox's name ends in /gmail, such as example/gmail.")).toBeTruthy();
 
     expect(bridge.calls.map((call) => call.command)).not.toContain('openInTerminal');
   });
 
-  it('Add a mailbox opens the terminal with a gmail sign-in', async () => {
+  it('Add an account opens the terminal with the sign-in of the kind chosen', async () => {
     const bridge = createFakeBridge();
-    renderApp(bridge, { screen: 'accounts' });
-    fireEvent.click(await screen.findByRole('button', { name: 'Add a mailbox' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Add a mailbox' });
-    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Name' }), {
-      target: { value: 'example/gmail-work' },
-    });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Run in Terminal' }));
-    expect(await within(dialog).findByText('Opened in Terminal.')).toBeTruthy();
-    expect(bridge.calls.filter((call) => call.command === 'openInTerminal')).toEqual([
-      {
-        command: 'openInTerminal',
-        args: { kind: 'signIn', product: 'gmail', account: 'example/gmail-work', again: false },
-      },
-    ]);
-  });
-
-  it('Add a workspace and Add a Resend account sign in through their own channels', async () => {
-    const bridge = createFakeBridge();
-    renderApp(bridge, { screen: 'accounts' });
-    for (const [button, product, account] of [
-      ['Add a workspace', 'slack', 'example/slack-ops'],
-      ['Add a Resend account', 'resend', 'example/resend'],
+    renderApp(bridge, { screen: 'workspace' });
+    for (const [kind, product, account] of [
+      ['Gmail', 'gmail', 'example/gmail-work'],
+      ['Slack', 'slack', 'example/slack-ops'],
+      ['Resend', 'resend', 'example/resend'],
     ] as const) {
-      // Each channel's Add sits beside the tabs while its tab is chosen.
-      await choose(product === 'slack' ? TAB.slack : TAB.resend);
-      fireEvent.click(await screen.findByRole('button', { name: button }));
-      const dialog = await screen.findByRole('dialog', { name: button });
-      fireEvent.change(within(dialog).getByRole('textbox', { name: 'Name' }), { target: { value: account } });
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Run in Terminal' }));
+      fireEvent.click(await screen.findByRole('button', { name: ACCOUNTS_COPY.add }));
+      const dialog = await screen.findByRole('dialog', { name: ACCOUNTS_COPY.addTitle });
+      fireEvent.click(within(dialog).getByRole('button', { name: kind }));
+      fireEvent.change(within(dialog).getByRole('textbox', { name: ACCOUNTS_COPY.name }), {
+        target: { value: account },
+      });
+      fireEvent.click(within(dialog).getByRole('button', { name: `Connect ${kind}…` }));
       expect(await within(dialog).findByText('Opened in Terminal.')).toBeTruthy();
       expect(bridge.calls.at(-1)).toEqual({
         command: 'openInTerminal',
         args: { kind: 'signIn', product, account, again: false },
       });
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
       await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     }
   });
 
-  it('Sign in again sends again: true, for Gmail and Slack only', async () => {
+  it('Sign in again, at an account page’s head, sends again: true, for Gmail and Slack only', async () => {
     const bridge = createFakeBridge();
-    renderApp(bridge, { screen: 'accounts' });
-    const slack = row(await table('Slack workspaces'), 'example/slack');
-    fireEvent.click(within(slack).getByRole('button', { name: 'Sign in again' }));
+    renderApp(bridge, { screen: 'workspace' });
+    const slack = await open('example/slack');
+    // Working, so in ⋯: the head's own button is Rename.
+    await pressMenu(slack, ACCOUNTS_COPY.signInAgain);
     expect(await within(slack).findByText('Opened in Terminal.')).toBeTruthy();
     expect(bridge.calls.filter((call) => call.command === 'openInTerminal')).toEqual([
       { command: 'openInTerminal', args: { kind: 'signIn', product: 'slack', account: 'example/slack', again: true } },
     ]);
-    const gmail = row(await table('Gmail mailboxes'), 'example/gmail');
-    expect(within(gmail).getByRole('button', { name: 'Sign in again' })).toBeTruthy();
+    expect(await offered(await open('example/gmail'), ACCOUNTS_COPY.signInAgain)).toBe(true);
     // Resend's key is added again, not signed in again; WhatsApp has nothing to sign in to.
-    const resend = row(await table('Resend accounts'), 'example/resend');
-    expect(within(resend).queryByRole('button', { name: 'Sign in again' })).toBeNull();
-    const whatsapp = row(await table('WhatsApp accounts'), 'example/whatsapp');
-    expect(within(whatsapp).queryByRole('button', { name: 'Sign in again' })).toBeNull();
+    expect(await offered(await open('example/resend'), ACCOUNTS_COPY.signInAgain)).toBe(false);
+    expect(await offered(await open('example/whatsapp'), ACCOUNTS_COPY.signInAgain)).toBe(false);
   });
 
-  it("a row's sign-in and profile keep what they came to, and a sign-in stays busy, across a change of tab", async () => {
-    let open = (_outcome: TerminalOutcome) => {};
+  it('a page’s sign-in and profile keep what they came to, and a sign-in stays busy, across its parts', async () => {
+    let finish = (_outcome: TerminalOutcome) => {};
     const bridge = createFakeBridge({
       openInTerminal: () =>
         new Promise<TerminalOutcome>((resolve) => {
-          open = resolve;
+          finish = resolve;
         }),
     });
-    renderApp(bridge, { screen: 'accounts' });
-    const gmail = () => table('Gmail mailboxes').then((list) => row(list, 'example/gmail'));
-    const signIn = async () => within(await gmail()).getByRole('button', { name: 'Sign in again' });
+    renderApp(bridge, { screen: 'workspace' });
+    const page = await open('example/gmail');
+    const signInItem = async () => {
+      fireEvent.click(within(page).getByRole('button', { name: /^More for / }));
+      return screen.findByRole('menuitem', { name: ACCOUNTS_COPY.signInAgain });
+    };
+    const closeMenu = async () => {
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('menuitem')).toBeNull());
+    };
 
     // A profile opened, and a sign-in still opening in Terminal.
-    fireEvent.click(within(await gmail()).getByRole('button', { name: 'Open writing profile' }));
+    await pressMenu(page, ACCOUNTS_COPY.openProfile);
     const created = `Created ${EXAMPLE_FOLDERS.configDir}/compose/example/gmail.md`;
-    await waitFor(async () => expect((await gmail()).textContent).toContain(created));
-    fireEvent.click(await signIn());
-    await waitFor(async () => expect((await signIn()).getAttribute('aria-busy')).toBe('true'));
+    await waitFor(() => expect(page.textContent).toContain(created));
+    fireEvent.click(await signInItem());
+    await waitFor(() => expect(bridge.calls.filter((call) => call.command === 'openInTerminal')).toHaveLength(1));
 
-    // Away to Slack and back: the sign-in is still busy, so it cannot be started twice, and the path is still said.
-    await choose(TAB.slack);
-    await screen.findByRole('list', { name: 'Slack workspaces' });
-    expect((await signIn()).getAttribute('aria-busy')).toBe('true');
-    expect((await gmail()).textContent).toContain(created);
-    fireEvent.click(await signIn());
+    // To another of its parts and back: the sign-in is still busy, so it cannot be started twice, and the path is said.
+    fireEvent.click(within(page).getByRole('tab', { name: /^Agents/ }));
+    fireEvent.click(within(page).getByRole('tab', { name: /^About/ }));
+    expect(page.textContent).toContain(created);
+    expect((await signInItem()).getAttribute('aria-disabled')).toBe('true');
+    await closeMenu();
     expect(bridge.calls.filter((call) => call.command === 'openInTerminal')).toHaveLength(1);
 
-    // It opens; away and back again, what it came to is still there.
-    await act(async () => open({ outcome: 'opened', via: 'Terminal', revoked: null }));
-    expect(await within(await gmail()).findByText('Opened in Terminal.')).toBeTruthy();
-    expect((await signIn()).getAttribute('aria-busy')).toBeNull();
-    await choose(TAB.resend);
-    await screen.findByRole('list', { name: 'Resend accounts' });
-    expect(within(await gmail()).getByText('Opened in Terminal.')).toBeTruthy();
-    expect((await gmail()).textContent).toContain(created);
+    await act(async () => finish({ outcome: 'opened', via: 'Terminal', revoked: null }));
+    expect(await within(page).findByText('Opened in Terminal.')).toBeTruthy();
+    expect((await signInItem()).getAttribute('aria-disabled')).toBeNull();
+    await closeMenu();
   });
 
   it('workspace-written text is shown as text', async () => {
@@ -324,44 +328,20 @@ describe('Accounts', () => {
           })[(call as Extract<Call, { kind: 'accounts' }>).product],
       },
     );
-    renderApp(bridge, { screen: 'accounts' });
-    const slack = row(await table('Slack workspaces'), 'example/slack');
-    expect(within(slack).getByText(hostile)).toBeTruthy();
+    renderApp(bridge, { screen: 'workspace' });
+    expect(within(await row('example/slack')).getByText(hostile)).toBeTruthy();
+    await open('example/slack');
     expect(document.querySelector('main img, main a, main script, main iframe')).toBeNull();
   });
 
-  it('Accounts has a tab for each channel that is here, in order, and opens on the first', async () => {
-    renderApp(createFakeBridge(), { screen: 'accounts' });
-    await screen.findByRole('list', { name: 'Gmail mailboxes' });
-    const tabs = within(screen.getByRole('tablist', { name: 'Channels' })).getAllByRole('tab');
-    expect(tabs.map((each) => each.textContent)).toEqual(['Gmail', 'Slack', 'Resend', 'WhatsApp']);
-    expect(tabs.map((each) => each.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false', 'false']);
-    // One channel's accounts at a time, and that channel's Add beside the tabs.
-    expect(screen.queryByRole('list', { name: 'Slack workspaces' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Add a mailbox' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Add a workspace' })).toBeNull();
-    await choose(TAB.slack);
-    expect(await screen.findByRole('list', { name: 'Slack workspaces' })).toBeTruthy();
-    expect(screen.queryByRole('list', { name: 'Gmail mailboxes' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Add a workspace' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Add a mailbox' })).toBeNull();
-    // WhatsApp has nothing to add here.
-    await choose(TAB.whatsapp);
-    expect(await screen.findByRole('list', { name: 'WhatsApp accounts' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /^Add a/ })).toBeNull();
-  });
-
-  it('a tab counts its accounts that need a look, before it is chosen, and none when there are none', async () => {
+  it('an account that needs a look says so in its row, and a row follows its account when read again', async () => {
+    let health: InboxView['health'] = 'needs-attention';
     const bridge = createFakeBridge(
       {},
       {
         accounts: (call: Call) =>
           ({
-            gmail: [
-              mailbox('example/gmail', 'ok'),
-              mailbox('example/gmail-work', 'needs-attention'),
-              mailbox('example/gmail-old', 'needs-attention'),
-            ],
+            gmail: [mailbox('example/gmail', health), mailbox('example/gmail-work', 'ok')],
             slack: [{ alias: 'example/slack', workspaceName: 'Example', mode: 'send', accountId: 'acc_1' }],
             resend: { accounts: [] },
           })[(call as Extract<Call, { kind: 'accounts' }>).product],
@@ -371,59 +351,57 @@ describe('Accounts', () => {
             : { ok: true, checks: [] },
       },
     );
-    renderApp(bridge, { screen: 'accounts' });
-    // Gmail: two mailboxes need attention. WhatsApp: every state Doctor warns or fails on, and one it does not know.
-    const gmail = await screen.findByRole('tab', { name: 'Gmail, 2 need a look' });
-    expect(countOn(gmail)).toBe('2');
-    const whatsapp = await screen.findByRole('tab', { name: 'WhatsApp, 5 need a look' });
-    expect(countOn(whatsapp)).toBe('5');
-    expect(whatsapp.getAttribute('aria-selected')).toBe('false');
-    // Nothing to look at, nothing to count: no number, and the tab's name is the channel's.
-    expect(countOn(screen.getByRole('tab', { name: 'Slack' }))).toBeNull();
-    expect(countOn(screen.getByRole('tab', { name: 'Resend' }))).toBeNull();
-
-    // The rows behind the counts: each mailbox that needs attention says so.
-    const mailboxes = await screen.findByRole('list', { name: 'Gmail mailboxes' });
-    expect(within(row(mailboxes, 'example/gmail-work')).getByText('needs attention')).toBeTruthy();
-    expect(within(row(mailboxes, 'example/gmail-old')).getByText('needs attention')).toBeTruthy();
-    expect(within(row(mailboxes, 'example/gmail')).queryByText('needs attention')).toBeNull();
-    // Each WhatsApp state is shown as it came; one that needs a look is in the warning's ink.
-    const accounts = await table('WhatsApp accounts');
-    expect(within(row(accounts, 'example/whatsapp-0')).getByText('readable').className).not.toContain('text-warn');
-    expect(within(row(accounts, 'example/whatsapp-1')).getByText('not-checked').className).not.toContain('text-warn');
-    expect(within(row(accounts, 'example/whatsapp-3')).getByText('denied').className).toContain('text-warn');
+    renderApp(bridge, { screen: 'workspace' });
+    // A mailbox whose sign-in ran out; every WhatsApp state Doctor warns or fails on, and one it does not know.
+    expect(await within(await row('example/gmail')).findByText('Sign in again')).toBeTruthy();
+    expect(within(await row('example/gmail-work')).getByText('Working')).toBeTruthy();
+    expect(within(await row('example/slack')).getByText('Working')).toBeTruthy();
+    const looks = ['waiting', 'denied', 'missing', 'unreadable', 'something new'];
+    for (const [index] of looks.entries())
+      expect(within(await row(`example/whatsapp-${index + 2}`)).getByText('Needs a look')).toBeTruthy();
+    expect(within(await row('example/whatsapp-0')).getByText('Reading only')).toBeTruthy();
+    expect(within(await row('example/whatsapp-1')).getByText('Reading only')).toBeTruthy();
+    // Signed in again in Terminal; back in the app, the list is read again and the row says so.
+    health = 'ok';
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    await waitFor(async () => expect(within(await row('example/gmail')).getByText('Working')).toBeTruthy());
   });
 
-  it('a count follows the accounts when they are read again', async () => {
-    let health: InboxView['health'] = 'needs-attention';
+  it('WhatsApp’s access: denied shows what fixes it in view; access that stops nothing keeps it as the hover', async () => {
+    const denied = { state: 'denied', message: 'Agent Comms can’t read the chats.', hint: 'Allow Full Disk Access.' };
+    const unchecked = { state: 'not-checked', message: 'Not checked on this run.' };
     const bridge = createFakeBridge(
       {},
       {
-        accounts: (call: Call) =>
-          ({
-            gmail: [mailbox('example/gmail', health)],
-            slack: [],
-            resend: { accounts: [] },
-          })[(call as Extract<Call, { kind: 'accounts' }>).product],
+        doctor: (call: Call) =>
+          (call as Extract<Call, { kind: 'doctor' }>).product === 'whatsapp'
+            ? {
+                ...doctorWhatsapp,
+                accounts: [
+                  { ...doctorWhatsapp.accounts[0], account: 'example/whatsapp-0', access: denied },
+                  { ...doctorWhatsapp.accounts[0], account: 'example/whatsapp-1', access: unchecked },
+                ],
+              }
+            : { ok: true, checks: [] },
       },
     );
-    renderApp(bridge, { screen: 'accounts' });
-    expect(await screen.findByRole('tab', { name: 'Gmail, 1 needs a look' })).toBeTruthy();
-    // Signed in again in Terminal; back in the app, the list is read again and the count goes.
-    health = 'ok';
-    await act(async () => window.dispatchEvent(new Event('focus')));
-    expect(await screen.findByRole('tab', { name: 'Gmail' })).toBeTruthy();
-  });
-
-  it('what a writing profile is stays one hover or focus away, beside its button', async () => {
-    renderApp(createFakeBridge(), { screen: 'accounts' });
-    const own = await screen.findByRole('region', { name: 'Writing profiles and what agents may do' });
-    // The line no longer stands on the page; its words are the hint's.
-    expect(within(own).queryByText(PROFILE_HINT)).toBeNull();
-    const hint = within(own).getByRole('button', { name: 'About writing profiles' });
-    fireEvent.mouseEnter(hint);
-    fireEvent.pointerEnter(hint);
-    fireEvent.focus(hint);
-    expect((await screen.findByRole('tooltip')).textContent).toBe(PROFILE_HINT);
+    renderApp(bridge, { screen: 'workspace' });
+    // Denied stops the person until they act: the state, in the warning's ink, and what fixes it, in view under it
+    // (screen text design T6), not hidden in a hover or a screen reader's text.
+    const blocked = about(await open('example/whatsapp-0'));
+    expect(within(blocked).getByText('denied').className).toContain('text-warn');
+    const fix = blocked.querySelector<HTMLElement>('[data-slot="access-fix"]');
+    expect(fix?.textContent).toContain(denied.message);
+    expect(fix?.textContent).toContain(denied.hint);
+    expect(fix?.closest('.sr-only')).toBeNull();
+    expect(blocked.querySelector('[data-slot="access-say"]')).toBeNull();
+    // A state that stops nothing: its words are the state's hover, a keyboard stop a screen reader hears (T1, T2).
+    const fine = about(await open('example/whatsapp-1'));
+    expect(within(fine).getByText('not-checked').className).not.toContain('text-warn');
+    expect(fine.querySelector('[data-slot="access-fix"]')).toBeNull();
+    const hover = fine.querySelector<HTMLElement>('[data-slot="access-say"]');
+    expect(hover?.getAttribute('tabindex')).toBe('0');
+    expect(hover?.textContent).toContain(unchecked.message);
+    expect(fine.textContent?.split(unchecked.message)).toHaveLength(2);
   });
 });

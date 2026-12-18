@@ -14,11 +14,13 @@ use crate::launchers::{
 use crate::paths::{resolve_folders, FolderOverrides, Folders, PathEnv, Platform};
 use regex::Regex;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::ffi::OsString;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -190,9 +192,10 @@ pub(crate) fn command_with_env(
 }
 
 /// Runs `call`, or says why it was not run, with the document it hands the CLI on stdin when it hands one (0.33.0).
-/// Never panics.
+/// A streaming call is refused here (`Call::cli_words`, security review L5): it runs only through `run_stream`. Never
+/// panics.
 pub fn run(call: &Call, ctx: &RunContext) -> CliResult {
-    match call.words() {
+    match call.cli_words() {
         Ok(words) => match call.input() {
             Some(document) => run_inner(&words, ctx, STDOUT_CAP, Some(Input::Document(document))),
             None => run_words(&words, ctx),
@@ -228,23 +231,30 @@ pub(crate) fn run_with(words: &Words, ctx: &RunContext, cap: usize) -> CliResult
     run_inner(words, ctx, cap, None)
 }
 
-/// Runs `words`, with `input` written to stdin when there is any, and stdin closed otherwise.
-fn run_inner(words: &Words, ctx: &RunContext, cap: usize, input: Option<Input<'_>>) -> CliResult {
+/// The program that runs `words`' launcher here: found, checked and, on Windows, started with Node. A launcher that is
+/// missing, unsafe or cannot be started is the call's failure.
+fn launcher_program(words: &Words, ctx: &RunContext) -> Result<Program, CliResult> {
     // Windows starts every launcher with Node: without one, nothing is looked for or started.
     if ctx.platform == Platform::Windows && ctx.node.is_none() {
-        return AppError::no_node().into();
+        return Err(AppError::no_node().into());
     }
     let name = words.product.name();
     let Some(launcher) = find_launcher(&ctx.folders, ctx.platform, words.product) else {
         let path = launcher_path(&ctx.folders, ctx.platform, words.product);
-        return AppError::not_installed(format!("there is no {name} launcher at {path}")).into();
+        return Err(
+            AppError::not_installed(format!("there is no {name} launcher at {path}")).into(),
+        );
     };
-    if let Err(refused) = check_launcher(&launcher, ctx.platform) {
-        return refused.into();
-    }
-    let program = match program_for(&launcher, ctx.platform, ctx.node.as_deref()) {
+    check_launcher(&launcher, ctx.platform).map_err(CliResult::from)?;
+    program_for(&launcher, ctx.platform, ctx.node.as_deref()).map_err(CliResult::from)
+}
+
+/// Runs `words`, with `input` written to stdin when there is any, and stdin closed otherwise.
+fn run_inner(words: &Words, ctx: &RunContext, cap: usize, input: Option<Input<'_>>) -> CliResult {
+    let name = words.product.name();
+    let program = match launcher_program(words, ctx) {
         Ok(program) => program,
-        Err(error) => return error.into(),
+        Err(failed) => return failed,
     };
     let json = words.shape != Shape::VersionLine;
     let mut command = command_for(words, &program, &ctx.folders, json);
@@ -374,6 +384,546 @@ fn run_inner(words: &Words, ctx: &RunContext, cap: usize, input: Option<Input<'_
     }
 }
 
+/// The most one line of a streaming call may be, but its result's (0.37.0 round 3 §1.11): a frame is a few hundred
+/// bytes, and a thinking excerpt at most 2,000 characters.
+pub const STREAM_LINE_CAP: usize = 64 * 1024;
+/// The most a streaming call may print in all, its result with it: `cli`'s own cap.
+pub const STREAM_TOTAL_CAP: usize = STDOUT_CAP;
+/// How long a streaming call has to end on SIGTERM before its group is killed.
+const STREAM_KILL_GRACE: Duration = Duration::from_secs(2);
+
+/// One running streaming call, as `cli_stream_cancel` reaches it: whether Stop was pressed, and its CLI's process id
+/// (and so its group's) from when it started until it is reaped.
+#[derive(Debug, Default)]
+pub struct StreamHandle {
+    cancelled: AtomicBool,
+    /// 0 before the CLI starts and once it is reaped (security review L6): a reaped process's id may name another one.
+    /// Held while `end_now` signals, so the call is never reaped in between.
+    pid: Mutex<u32>,
+}
+
+impl StreamHandle {
+    /// The CLI started as `pid`.
+    fn set_pid(&self, pid: u32) {
+        *self
+            .pid
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = pid;
+    }
+
+    /// Stop: the call's loop ends the CLI's process group at its next look.
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    /// The app is quitting: no loop will look again, so the CLI's group is sent SIGTERM now, and the CLI ends the
+    /// `claude` it runs on its own (§1.3).
+    fn end_now(&self) {
+        self.cancel();
+        // Held until the signal is sent: the loop forgets the id before it reaps the call, so the id is the call's.
+        let held = self
+            .pid
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let pid = *held;
+        if pid == 0 {
+            return;
+        }
+        // The call's own group, by its leader's id: through the guarded kill (never 0, 1, this process or its group).
+        #[cfg(unix)]
+        let _ = crate::kill_guard::signal_group_of(i64::from(pid), crate::kill_guard::Signal::Term);
+        #[cfg(windows)]
+        {
+            let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+            let _ = Command::new(format!("{system}\\System32\\taskkill.exe"))
+                .args(["/T", "/F", "/PID", &pid.to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+}
+
+/// The streaming calls running now, by the id the window gave each (`cli_stream`, `cli_stream_cancel`).
+#[derive(Debug, Default)]
+pub struct Streams {
+    running: Mutex<HashMap<String, Arc<StreamHandle>>>,
+}
+
+impl Streams {
+    /// A new call's handle, under `id`; refused when a call of that id is running.
+    pub fn start(&self, id: &str) -> Result<Arc<StreamHandle>, AppError> {
+        let mut running = self
+            .running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if running.contains_key(id) {
+            return Err(AppError::refused("a streaming call of that id is running"));
+        }
+        let handle = Arc::new(StreamHandle::default());
+        running.insert(id.to_string(), handle.clone());
+        Ok(handle)
+    }
+
+    /// Stop the call named `id`; a call that already ended, or never ran, is no error.
+    pub fn cancel(&self, id: &str) {
+        let running = self
+            .running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(handle) = running.get(id) {
+            handle.cancel();
+        }
+    }
+
+    /// The app is quitting (`RunEvent::Exit`): every call running ends its group now, so no `claude` outlives the app.
+    pub fn end_all(&self) {
+        let running = self
+            .running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for handle in running.values() {
+            handle.end_now();
+        }
+    }
+
+    /// The call named `id` has ended.
+    pub fn finish(&self, id: &str) {
+        let mut running = self
+            .running
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        running.remove(id);
+    }
+}
+
+/// A streaming call's id, as the window makes one (`crypto.randomUUID()`): a UUID in lower case.
+pub fn stream_id(value: &str) -> bool {
+    static UUID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+            .expect("a pattern")
+    });
+    UUID.is_match(value)
+}
+
+/// What a streaming call's stdout reader hands its loop.
+enum StreamRead {
+    Line(Vec<u8>),
+    /// More than the call may print in all.
+    TooMuch,
+    End,
+    Failed(io::Error),
+}
+
+/// Reads `reader` line by line, each line whole, until it ends or `cap` bytes in all have been read.
+fn read_lines(reader: impl Read, cap: usize, sender: mpsc::Sender<StreamRead>) {
+    let mut reader = io::BufReader::new(reader);
+    let mut total = 0usize;
+    loop {
+        let mut line = Vec::new();
+        let room = (cap - total) as u64 + 1;
+        match (&mut reader).take(room).read_until(b'\n', &mut line) {
+            Ok(0) => {
+                let _ = sender.send(StreamRead::End);
+                return;
+            }
+            Ok(read) => {
+                total += read;
+                if total > cap {
+                    let _ = sender.send(StreamRead::TooMuch);
+                    return;
+                }
+                if sender.send(StreamRead::Line(line)).is_err() {
+                    return;
+                }
+            }
+            Err(error) => {
+                let _ = sender.send(StreamRead::Failed(error));
+                return;
+            }
+        }
+    }
+}
+
+/// Whether the streaming call has exited, looked at without reaping it (security review L6). On macOS and Linux a
+/// process that has exited but is not reaped keeps its id, and its group's, so they name nothing else until
+/// `reap`; on Windows `Child` keeps the process's handle open, which keeps its id from being given to another. An
+/// error when it cannot be looked at, as when something else reaped it.
+#[cfg(unix)]
+fn peek_exit(child: &mut std::process::Child) -> io::Result<bool> {
+    let pid: libc::id_t = child.id();
+    loop {
+        // SAFETY: an all-zero siginfo_t is a valid value of it, for waitid to fill.
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: waitid writes only into `info`; WNOWAIT leaves the child to be waited for again, WNOHANG never waits.
+        let looked = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pid,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if looked == 0 {
+            // SAFETY: si_pid reads the field waitid filled in; it stays 0 when the child has not exited.
+            return Ok(unsafe { info.si_pid() } != 0);
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+#[cfg(windows)]
+fn peek_exit(child: &mut std::process::Child) -> io::Result<bool> {
+    child.try_wait().map(|status| status.is_some())
+}
+
+/// Reaps the streaming call, after taking its id from `handle`, so nothing signals that id once it may be another
+/// process's (L6).
+fn reap(
+    child: &mut std::process::Child,
+    handle: &StreamHandle,
+) -> io::Result<std::process::ExitStatus> {
+    handle.set_pid(0);
+    child.wait()
+}
+
+/// Ends the streaming call's whole group: its process group on macOS and Linux, its tree on Windows. Whether it was
+/// signalled: only a call that is not yet reaped is (security review L6), as its id, and its group's, still name it;
+/// a reaped one's may name another process's by now. On macOS and Linux a call that has exited but is not yet reaped
+/// is signalled, so what it started that still holds its output goes too; Windows ends no tree whose root is gone.
+fn end_group(child: &mut std::process::Child, force: bool) -> bool {
+    #[cfg(unix)]
+    {
+        // Looked at first: one that cannot be looked at was reaped, and is never signalled.
+        if peek_exit(child).is_err() {
+            return false;
+        }
+        let signal = if force {
+            crate::kill_guard::Signal::Kill
+        } else {
+            crate::kill_guard::Signal::Term
+        };
+        // The call's own group, made for it at spawn, whose leader was looked at just now and is reaped only by
+        // `reap`, after this: through the guarded kill (never 0, 1, this process or its group).
+        let _ = crate::kill_guard::signal_group_of(i64::from(child.id()), signal);
+        true
+    }
+    #[cfg(windows)]
+    {
+        let _ = force;
+        // Looked at first: one that has exited is not ended again, its tree no longer reachable through it.
+        if !matches!(child.try_wait(), Ok(None)) {
+            return false;
+        }
+        let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+        let _ = Command::new(format!("{system}\\System32\\taskkill.exe"))
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = child.kill();
+        true
+    }
+}
+
+/// Too much from a streaming call: a frame past its line, or the whole past its cap.
+fn stream_too_large() -> AppError {
+    AppError::too_large("Describe it sent more than the app takes.")
+}
+
+/// What a streaming call's loop has read: the result, when its line came; why the app ended the call, when it did; and
+/// whether its output has ended.
+#[derive(Default)]
+struct StreamState {
+    result: Option<Value>,
+    ending: Option<Result<CliResult, AppError>>,
+    ended: bool,
+}
+
+impl StreamState {
+    /// One thing the reader handed over. Once the app has ended the call, its lines are read and dropped.
+    fn take(
+        &mut self,
+        read: StreamRead,
+        line_cap: usize,
+        on_frame: &mut dyn FnMut(Value) -> bool,
+        handle: &StreamHandle,
+    ) {
+        match read {
+            StreamRead::Line(line) if self.ending.is_none() => {
+                self.line(&line, line_cap, on_frame, handle)
+            }
+            StreamRead::Line(_) => {}
+            StreamRead::TooMuch => {
+                self.ending.get_or_insert(Err(stream_too_large()));
+                self.ended = true;
+            }
+            StreamRead::Failed(error) => {
+                self.ending.get_or_insert(Err(AppError::io(format!(
+                    "the launcher's output could not be read: {error}"
+                ))));
+                self.ended = true;
+            }
+            StreamRead::End => self.ended = true,
+        }
+    }
+
+    /// One line: a frame, handed on; the result, kept; anything else, or anything after the result, unreadable.
+    fn line(
+        &mut self,
+        line: &[u8],
+        line_cap: usize,
+        on_frame: &mut dyn FnMut(Value) -> bool,
+        handle: &StreamHandle,
+    ) {
+        let text = line.strip_suffix(b"\n").unwrap_or(line);
+        let text = text.strip_suffix(b"\r").unwrap_or(text);
+        if text.iter().all(u8::is_ascii_whitespace) {
+            return;
+        }
+        let frame = serde_json::from_slice::<Value>(text).ok();
+        let kind = frame
+            .as_ref()
+            .and_then(|frame| frame.get("frame"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if self.result.is_some() || kind.is_none() {
+            self.ending = Some(Ok(unreadable(-1, "a line that is not a frame", b"")));
+            return;
+        }
+        // The result may be as long as the call's whole output; a frame may not.
+        if kind.as_deref() == Some("result") {
+            self.result = frame.and_then(|mut frame| frame.get_mut("result").map(Value::take));
+            if self.result.is_none() {
+                self.ending = Some(Ok(unreadable(-1, "a result with nothing in it", b"")));
+            }
+            return;
+        }
+        if text.len() > line_cap {
+            self.ending = Some(Err(stream_too_large()));
+            return;
+        }
+        // A frame of a kind this app does not know is passed over: a later CLI may say more. The agent's own words, its
+        // look-ups and what each found (round 4 §2) go on as its thinking does: until the owner's look on 2026-10-30
+        // they were passed over here, so the conversation showed none of what the agent did.
+        if matches!(
+            kind.as_deref(),
+            Some(
+                "stage"
+                    | "writing"
+                    | "thinking"
+                    | "text"
+                    | "tool"
+                    | "tool-result"
+                    | "session"
+                    // A local model's pull, step by step (0.37.0, `judge local-pull`).
+                    | "progress"
+            )
+        ) && !on_frame(frame.unwrap_or(Value::Null))
+        {
+            // The window is gone: as Stop.
+            handle.cancel();
+        }
+    }
+}
+
+/// Runs a streaming call (0.37.0 round 3 §1.11): only one `Call::stream_words` takes, Describe it, in a process group
+/// of its own. Each line it prints before its result is parsed and handed to `on_frame` as it comes, in order; the
+/// result line, `{ "frame": "result", "result": … }`, is read as `cli` reads the call's output, with its exit code. A
+/// frame line over `STREAM_LINE_CAP`, or more than `STREAM_TOTAL_CAP` in all, ends the call with `APP_TOO_LARGE`; a line
+/// that is not a frame, or one after the result, ends it unreadable. Stop (`handle`), or `on_frame` saying the window is
+/// gone, ends its group: SIGTERM, then SIGKILL after 2 seconds. Never panics.
+pub fn run_stream(
+    call: &Call,
+    ctx: &RunContext,
+    handle: &StreamHandle,
+    on_frame: &mut dyn FnMut(Value) -> bool,
+) -> Result<CliResult, AppError> {
+    run_stream_with(
+        call,
+        ctx,
+        handle,
+        on_frame,
+        STREAM_LINE_CAP,
+        STREAM_TOTAL_CAP,
+    )
+}
+
+pub(crate) fn run_stream_with(
+    call: &Call,
+    ctx: &RunContext,
+    handle: &StreamHandle,
+    on_frame: &mut dyn FnMut(Value) -> bool,
+    line_cap: usize,
+    total_cap: usize,
+) -> Result<CliResult, AppError> {
+    let words = call.stream_words()?;
+    let name = words.product.name();
+    let program = match launcher_program(&words, ctx) {
+        Ok(program) => program,
+        Err(failed) => return Ok(failed),
+    };
+    let mut command = command_for(&words, &program, &ctx.folders, true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let document = call.input();
+    if document.is_some() {
+        command.stdin(Stdio::piped());
+    }
+    let mut child = command.spawn().map_err(|error| {
+        AppError::io(format!("the {name} launcher could not be started: {error}"))
+    })?;
+    handle.set_pid(child.id());
+    let mut document_writer = None;
+    if let Some(document) = document {
+        let Some(mut stdin) = child.stdin.take() else {
+            end_group(&mut child, true);
+            let _ = reap(&mut child, handle);
+            return Err(AppError::io(format!(
+                "the {name} launcher could not be given its input"
+            )));
+        };
+        document_writer = Some(thread::spawn(move || {
+            stdin.write_all(&document).is_ok()
+                && stdin.write_all(b"\n").is_ok()
+                && stdin.flush().is_ok()
+        }));
+    }
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        end_group(&mut child, true);
+        let _ = reap(&mut child, handle);
+        return Err(AppError::io("the launcher's output could not be read"));
+    };
+    let (line_sender, lines) = mpsc::channel();
+    thread::spawn(move || read_lines(stdout, total_cap, line_sender));
+    let (stderr_sender, stderr_receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = stderr_sender.send(read_stderr(stderr));
+    });
+
+    let deadline = Instant::now() + words.timeout;
+    let mut read = StreamState::default();
+    let mut terminated_at: Option<Instant> = None;
+    // When the call was seen to have exited: it is reaped only after the loop, so until then its id is its own.
+    let mut exited: Option<Instant> = None;
+    loop {
+        // What has come, in order: one wait of up to POLL, then every line already there, a batch at a time, so Stop
+        // and the deadline are looked at however fast the call prints.
+        if read.ended {
+            thread::sleep(POLL);
+        } else {
+            match lines.recv_timeout(POLL) {
+                Ok(first) => {
+                    read.take(first, line_cap, on_frame, handle);
+                    for _ in 0..256 {
+                        match lines.try_recv() {
+                            Ok(next) => read.take(next, line_cap, on_frame, handle),
+                            Err(mpsc::TryRecvError::Empty) => break,
+                            Err(mpsc::TryRecvError::Disconnected) => {
+                                read.ended = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => read.ended = true,
+            }
+        }
+        if exited.is_none() {
+            match peek_exit(&mut child) {
+                Ok(true) => exited = Some(Instant::now()),
+                Ok(false) => {}
+                Err(error) => {
+                    end_group(&mut child, true);
+                    let _ = reap(&mut child, handle);
+                    return Err(AppError::io(format!(
+                        "the {name} launcher could not be watched: {error}"
+                    )));
+                }
+            }
+        }
+        if let Some(at) = exited {
+            if read.ended {
+                break;
+            }
+            // The call ended, but something it started still holds its output open: that goes too — its group is
+            // signalled while the call is not yet reaped, so the group's id is still its own — and then the output is
+            // read no further.
+            if at.elapsed() >= STREAM_KILL_GRACE {
+                end_group(&mut child, true);
+            }
+            if at.elapsed() >= STREAM_KILL_GRACE * 2 {
+                break;
+            }
+            continue;
+        }
+        if read.ending.is_none() && handle.cancelled() {
+            read.ending = Some(Ok(CliResult::Failed {
+                exit: -1,
+                code: "APP_CANCELLED".into(),
+                message: "Stopped. Send a message to carry on.".into(),
+                hint: None,
+            }));
+        }
+        if read.ending.is_none() && Instant::now() >= deadline {
+            read.ending = Some(Ok(AppError::timeout(format!(
+                "the {name} launcher did not answer within {} minutes, so it was stopped",
+                words.timeout.as_secs() / 60
+            ))
+            .into()));
+        }
+        // An ending the app chose: SIGTERM to the group, so the CLI ends `claude`'s, then SIGKILL after the grace.
+        if read.ending.is_some() {
+            match terminated_at {
+                None => {
+                    end_group(&mut child, false);
+                    terminated_at = Some(Instant::now());
+                }
+                Some(at) if at.elapsed() >= STREAM_KILL_GRACE => {
+                    end_group(&mut child, true);
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    // Reaped only now, its id taken from the handle first: nothing signals it after this.
+    let status = reap(&mut child, handle).map_err(|error| {
+        AppError::io(format!("the {name} launcher could not be watched: {error}"))
+    })?;
+    let StreamState { ending, result, .. } = read;
+    if let Some(ending) = ending {
+        return ending;
+    }
+    let exit = status.code().unwrap_or(-1);
+    if let Some(writer) = document_writer {
+        if !writer.join().unwrap_or(false) && exit == 0 {
+            return Err(AppError::io(format!(
+                "the {name} launcher could not be given its input"
+            )));
+        }
+    }
+    let stderr = stderr_receiver
+        .recv_timeout(Duration::from_millis(500))
+        .unwrap_or_default();
+    let result = result
+        .map(|value| serde_json::to_vec(&value).unwrap_or_default())
+        .unwrap_or_default();
+    Ok(parse_output(Shape::Bare, exit, &result, &stderr))
+}
+
 /// Everything `reader` gives, or `None` once it gives more than `cap` bytes.
 pub fn read_capped(reader: impl Read, cap: usize) -> io::Result<Option<Vec<u8>>> {
     let mut buffer = Vec::new();
@@ -391,8 +941,9 @@ fn read_stderr(mut reader: impl Read) -> Vec<u8> {
     kept
 }
 
-/// stderr as text, trimmed and cut to `STDERR_SHOWN` characters.
-fn excerpt(stderr: &[u8]) -> String {
+/// stderr as text, trimmed and cut to `STDERR_SHOWN` characters. A direct read shows a failure's words the same way
+/// (`direct_reads`).
+pub(crate) fn excerpt(stderr: &[u8]) -> String {
     String::from_utf8_lossy(stderr)
         .trim()
         .chars()
@@ -484,6 +1035,157 @@ fn text(value: &Value, key: &str) -> Option<String> {
     value.get(key)?.as_str().map(str::to_string)
 }
 
+/// The most lines a batch's words may hold, and the longest each may be, in characters.
+const LABEL_LINES: usize = 256;
+const LABEL_LINE: usize = 1000;
+
+/// What a batch of label changes waits on (core's `labelWaits` and `labelEffects`), held to its shape: two lists of
+/// lines, each line some text with no control character, within the limits. Anything else is none, and the app names
+/// the batch by its count alone.
+fn pending_label(details: &Value) -> Option<crate::ipc::PendingLabel> {
+    let lines = |key: &str| -> Option<Vec<String>> {
+        let list = details.get(key)?.as_array()?;
+        if list.len() > LABEL_LINES {
+            return None;
+        }
+        list.iter()
+            .map(|line| {
+                let line = line.as_str()?;
+                (line.chars().count() <= LABEL_LINE && !line.chars().any(char::is_control))
+                    .then(|| line.to_string())
+            })
+            .collect()
+    };
+    Some(crate::ipc::PendingLabel {
+        waits: lines("labelWaits")?,
+        effects: lines("labelEffects")?,
+    })
+}
+
+/// Which profile a prepared change read, held to its shape: anything else is no answer, and the page refuses to go on.
+fn pending_profile(details: &Value) -> Option<crate::ipc::PendingProfile> {
+    let profile = details.get("profile")?;
+    let organisation = text(profile, "organisation")?;
+    let sha256 = text(profile, "sha256")?;
+    let digest = sha256.len() == 64
+        && sha256
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    if !digest || crate::tenants::TenantWord::try_from(organisation.as_str()).is_err() {
+        return None;
+    }
+    Some(crate::ipc::PendingProfile {
+        organisation,
+        label: text(profile, "label")?,
+        sha256,
+        brings: profile.get("brings").and_then(pending_brings),
+    })
+}
+
+/// The longest string of what a profile brings the page is given, in characters, and the most of each list.
+const BRINGS_TEXT: usize = 200;
+const BRINGS_LIST: usize = 50;
+
+/// A string of what a profile brings: 1 to `BRINGS_TEXT` characters, none a control character. Core made it safe already.
+fn brings_text(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    let count = text.chars().count();
+    ((1..=BRINGS_TEXT).contains(&count) && !text.chars().any(char::is_control))
+        .then(|| text.to_string())
+}
+
+fn brings_texts(value: &Value) -> Option<Vec<String>> {
+    let list = value.as_array()?;
+    if list.len() > BRINGS_LIST {
+        return None;
+    }
+    list.iter().map(brings_text).collect()
+}
+
+/// What a profile brings (core's `bringsOf`), held to its shape, every field there and nothing else in it: anything else is
+/// none, and the page then shows only the profile's name and file.
+fn pending_brings(value: &Value) -> Option<crate::ipc::ProfileBrings> {
+    use crate::ipc::{
+        GoogleBrings, LinearBrings, ProfileBrings, Serves, SlackBrings, UpdatesBrings,
+    };
+    let only = |value: &Value, keys: &[&str]| {
+        value.as_object().is_some_and(|object| {
+            object.len() == keys.len() && keys.iter().all(|key| object.contains_key(*key))
+        })
+    };
+    if !only(value, &["google", "slack", "linear", "updates"]) {
+        return None;
+    }
+    let google = match &value["google"] {
+        Value::Null => None,
+        google if only(google, &["serves"]) => Some(GoogleBrings {
+            serves: match &google["serves"] {
+                Value::String(any) if any == "any" => Serves::Any("any"),
+                domains => Serves::Domains(brings_texts(domains).filter(|list| !list.is_empty())?),
+            },
+        }),
+        _ => return None,
+    };
+    let slack = match &value["slack"] {
+        Value::Null => None,
+        slack if only(slack, &["team", "apps", "agent"]) => {
+            let apps = slack["apps"].as_array()?;
+            let mut roles = Vec::new();
+            for role in ["read", "send"] {
+                if apps.iter().any(|app| app.as_str() == Some(role)) {
+                    roles.push(role);
+                }
+            }
+            if roles.len() != apps.len() {
+                return None;
+            }
+            Some(SlackBrings {
+                team: brings_text(&slack["team"])?,
+                apps: roles,
+                agent: slack["agent"].as_bool()?,
+            })
+        }
+        _ => return None,
+    };
+    let linear_list = value["linear"].as_array()?;
+    if linear_list.len() > BRINGS_LIST {
+        return None;
+    }
+    let linear = linear_list
+        .iter()
+        .map(|each| {
+            only(each, &["label", "teams"]).then_some(())?;
+            Some(LinearBrings {
+                label: brings_text(&each["label"])?,
+                teams: brings_texts(&each["teams"])?,
+            })
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let updates = match &value["updates"] {
+        Value::Null => None,
+        updates if only(updates, &["max", "background"]) => Some(UpdatesBrings {
+            max: match &updates["max"] {
+                Value::Null => None,
+                Value::String(max) if max == "every-14-days" => Some("every-14-days"),
+                Value::String(max) if max == "never" => Some("never"),
+                _ => return None,
+            },
+            background: match &updates["background"] {
+                Value::Null => None,
+                Value::Bool(false) => Some(false),
+                _ => return None,
+            },
+        }),
+        _ => return None,
+    };
+    Some(ProfileBrings {
+        google,
+        slack,
+        linear,
+        updates,
+    })
+}
+
 fn envelope(value: &Value, exit: i32, stderr: &[u8]) -> CliResult {
     if is_ok(value) {
         return CliResult::Ok {
@@ -510,16 +1212,39 @@ fn envelope(value: &Value, exit: i32, stderr: &[u8]) -> CliResult {
                     approval_id,
                     preview,
                     expires_at: text(details, "expiresAt"),
+                    profile: pending_profile(details).map(Box::new),
+                    label: pending_label(details).map(Box::new),
                 };
             }
         }
     }
     CliResult::Failed {
         exit,
-        code: code.to_string(),
+        code: linear_app_reason(error).unwrap_or_else(|| code.to_string()),
         message,
         hint: text(error, "hint"),
     }
+}
+
+/// The reasons a Linear app approval fails for (design 2026-11-26-linear-app-connect D2–D5). The events CLI sends each as
+/// `details.reason` under a broader code (`AUTH_REQUIRED`, `CONFLICT`, `CONFIG`, `USAGE`); for these seven the reason is
+/// the app's code, so the connect sheet can tell a declined approval from one that ran out of time. Every other failure
+/// keeps its code.
+const LINEAR_APP_REASONS: [&str; 7] = [
+    "LINEAR_APPROVAL_DECLINED",
+    "LINEAR_APPROVAL_TIMEOUT",
+    "LINEAR_APPROVAL_CANCELLED",
+    "LINEAR_PORT_IN_USE",
+    "LINEAR_NO_APP",
+    "LINEAR_OTHER_WORKSPACE",
+    "LINEAR_NEEDS_APPROVAL",
+];
+
+fn linear_app_reason(error: &Value) -> Option<String> {
+    let reason = text(error.get("details")?, "reason")?;
+    LINEAR_APP_REASONS
+        .contains(&reason.as_str())
+        .then_some(reason)
 }
 
 fn cli_failed(exit: i32, stderr: &[u8], what: &str) -> CliResult {
@@ -546,6 +1271,8 @@ mod tests {
     use crate::paths::{Folders, Platform};
     use serde_json::json;
     use std::ffi::OsString;
+    #[cfg_attr(windows, allow(unused_imports))]
+    use std::sync::Arc;
     #[cfg_attr(windows, allow(unused_imports))]
     use std::time::{Duration, Instant};
 
@@ -622,6 +1349,8 @@ mod tests {
                 preview: "Updates: every-14-days → never\n<untrusted-content>x</untrusted-content>"
                     .into(),
                 expires_at: Some("2026-10-19T12:00:00.000Z".into()),
+                profile: None,
+                label: None,
             }
         );
         // An id the grammar refuses is not one the app will hand to a terminal: the output is unreadable.
@@ -637,8 +1366,173 @@ mod tests {
             CliResult::ApprovalPending {
                 approval_id: ID.into(),
                 preview: "p".into(),
-                expires_at: None
+                expires_at: None,
+                profile: None,
+                label: None,
             }
+        );
+    }
+
+    #[test]
+    fn a_pending_profile_is_read_from_its_fields_and_held_to_its_shape() {
+        let sha = "7f3a91c2e04d".to_string() + &"0".repeat(52);
+        let with = |profile: Value| {
+            json!({"ok":false,"error":{"code":"APPROVAL_PENDING","message":"m","details":{"approvalId":ID,"preview":"a preview that says profile SHA-256 abcd","profile":profile}}})
+            .to_string()
+        };
+        let good = with(json!({"organisation":"acme","label":"Acme","sha256":sha}));
+        match envelope(Shape::Envelope, 10, &good) {
+            CliResult::ApprovalPending { profile, .. } => assert_eq!(
+                profile,
+                Some(Box::new(crate::ipc::PendingProfile {
+                    organisation: "acme".into(),
+                    label: "Acme".into(),
+                    sha256: sha.clone(),
+                    brings: None,
+                }))
+            ),
+            other => panic!("{other:?}"),
+        }
+        for bad in [
+            json!({"organisation":"acme","label":"Acme"}),
+            json!({"organisation":"acme","label":"Acme","sha256":"abcd"}),
+            json!({"organisation":"acme","label":"Acme","sha256":"Z".repeat(64)}),
+            json!({"organisation":"not a word","label":"Acme","sha256":sha}),
+            json!({"organisation":"acme","sha256":sha}),
+            json!("acme"),
+        ] {
+            match envelope(Shape::Envelope, 10, &with(bad.clone())) {
+                CliResult::ApprovalPending { profile, .. } => assert_eq!(profile, None, "{bad}"),
+                other => panic!("{other:?}"),
+            }
+        }
+        // None is left out of what the page reads, so a result that has none reads as before.
+        let bare = serde_json::to_value(CliResult::ApprovalPending {
+            approval_id: ID.into(),
+            preview: "p".into(),
+            expires_at: None,
+            profile: None,
+            label: None,
+        })
+        .unwrap();
+        assert!(bare.get("profile").is_none());
+    }
+
+    #[test]
+    fn a_batchs_words_are_read_from_cores_details_and_held_to_their_shape() {
+        let with = |details: Value| {
+            let mut all = json!({"approvalId":ID,"preview":"Change how agents sign"});
+            for (key, value) in details.as_object().cloned().unwrap_or_default() {
+                all[key] = value;
+            }
+            json!({"ok":false,"error":{"code":"APPROVAL_PENDING","message":"m","details":all}})
+                .to_string()
+        };
+        let good = with(json!({
+            "labelWaits": ["What the agent label shows by default: word off"],
+            "labelEffects": ["acme/gmail: \"🤖 Jo (agent)\" → \"🤖 Jo\""]
+        }));
+        match envelope(Shape::Envelope, 10, &good) {
+            CliResult::ApprovalPending { label, .. } => assert_eq!(
+                label,
+                Some(Box::new(crate::ipc::PendingLabel {
+                    waits: vec!["What the agent label shows by default: word off".into()],
+                    effects: vec!["acme/gmail: \"🤖 Jo (agent)\" → \"🤖 Jo\"".into()],
+                }))
+            ),
+            other => panic!("{other:?}"),
+        }
+        for bad in [
+            json!({}),
+            json!({ "labelWaits": ["a"] }),
+            json!({ "labelWaits": "a", "labelEffects": [] }),
+            json!({ "labelWaits": [1], "labelEffects": [] }),
+            json!({ "labelWaits": ["a\u{7}b"], "labelEffects": [] }),
+            json!({ "labelWaits": ["a\nb"], "labelEffects": [] }),
+            json!({ "labelWaits": ["J".repeat(1001)], "labelEffects": [] }),
+            json!({ "labelWaits": vec!["a"; 257], "labelEffects": [] }),
+        ] {
+            match envelope(Shape::Envelope, 10, &with(bad.clone())) {
+                CliResult::ApprovalPending { label, .. } => assert_eq!(label, None, "{bad}"),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    /// What a profile brings goes to the page only in core's shape: every field, nothing else, short strings with no
+    /// control character, and closed words where they are words. Anything else is none, and the rest is read as before.
+    #[test]
+    fn what_a_profile_brings_is_held_to_its_shape() {
+        let sha = "7f3a91c2e04d".to_string() + &"0".repeat(52);
+        let read = |brings: Value| {
+            let line = json!({"ok":false,"error":{"code":"APPROVAL_PENDING","message":"m","details":{"approvalId":ID,"preview":"p","profile":{"organisation":"acme","label":"Acme","sha256":sha,"brings":brings}}}}).to_string();
+            match envelope(Shape::Envelope, 10, &line) {
+                CliResult::ApprovalPending {
+                    profile: Some(profile),
+                    ..
+                } => profile.brings,
+                other => panic!("{other:?}"),
+            }
+        };
+        let good = json!({
+            "google": { "serves": ["acme.example"] },
+            "slack": { "team": "Acme", "apps": ["read", "send"], "agent": true },
+            "linear": [{ "label": "Acme", "teams": ["ENG"] }],
+            "updates": { "max": "every-14-days", "background": false }
+        });
+        let brings = read(good.clone()).expect("it is read");
+        assert_eq!(
+            serde_json::to_value(&brings).expect("json"),
+            good,
+            "the page reads what core said"
+        );
+        let none =
+            json!({ "google": { "serves": "any" }, "slack": null, "linear": [], "updates": null });
+        assert_eq!(
+            serde_json::to_value(read(none.clone()).expect("it is read")).expect("json"),
+            none
+        );
+        for bad in [
+            json!({ "google": null, "slack": null, "linear": [] }),
+            json!({ "google": null, "slack": null, "linear": [], "updates": null, "clientSecret": "s" }),
+            json!({ "google": { "serves": "every" }, "slack": null, "linear": [], "updates": null }),
+            json!({ "google": { "serves": [] }, "slack": null, "linear": [], "updates": null }),
+            json!({ "google": { "serves": ["a\u{1b}b"] }, "slack": null, "linear": [], "updates": null }),
+            json!({ "google": { "serves": "any", "clientId": "1-x" }, "slack": null, "linear": [], "updates": null }),
+            json!({ "google": null, "slack": { "team": "Acme", "apps": ["admin"], "agent": false }, "linear": [], "updates": null }),
+            json!({ "google": null, "slack": { "team": "", "apps": [], "agent": false }, "linear": [], "updates": null }),
+            json!({ "google": null, "slack": { "team": "x".repeat(201), "apps": [], "agent": false }, "linear": [], "updates": null }),
+            json!({ "google": null, "slack": null, "linear": [{ "label": "Acme" }], "updates": null }),
+            json!({ "google": null, "slack": null, "linear": [], "updates": { "max": "always", "background": null } }),
+            json!({ "google": null, "slack": null, "linear": [], "updates": { "max": null, "background": true } }),
+            json!("everything"),
+        ] {
+            assert_eq!(read(bad.clone()), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_linear_app_reason_is_the_code_and_any_other_reason_is_not() {
+        let declined = json!({"ok":false,"error":{"code":"AUTH_REQUIRED","message":"declined in Linear","details":{"reason":"LINEAR_APPROVAL_DECLINED"}}});
+        assert_eq!(
+            failed_code(&envelope(Shape::Envelope, 77, &declined.to_string())),
+            "LINEAR_APPROVAL_DECLINED"
+        );
+        let port = json!({"ok":false,"error":{"code":"CONFLICT","message":"port in use","details":{"reason":"LINEAR_PORT_IN_USE"}}});
+        assert_eq!(
+            failed_code(&envelope(Shape::Envelope, 75, &port.to_string())),
+            "LINEAR_PORT_IN_USE"
+        );
+        // A key Linear refused keeps AUTH_REQUIRED, which the key step reads as "Linear refused this key".
+        let key = json!({"ok":false,"error":{"code":"AUTH_REQUIRED","message":"refused","details":{"reason":"LINEAR_KEY_REFUSED"}}});
+        assert_eq!(
+            failed_code(&envelope(Shape::Envelope, 77, &key.to_string())),
+            "AUTH_REQUIRED"
+        );
+        let shaped = json!({"ok":false,"error":{"code":"AUTH_REQUIRED","message":"m","details":{"reason":7}}});
+        assert_eq!(
+            failed_code(&envelope(Shape::Envelope, 77, &shaped.to_string())),
+            "AUTH_REQUIRED"
         );
     }
 
@@ -1201,6 +2095,484 @@ mod tests {
         );
     }
 
+    /// A fake installation whose events launcher is `script` (0.37.0 round 3 §1.11).
+    #[cfg(unix)]
+    fn fake_events(script: &str) -> (tempfile::TempDir, Folders) {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, folders) = fake_installation("#!/bin/sh\nexit 1\n");
+        let launcher = dir.path().join("launch").join("events-daemon");
+        std::fs::write(&launcher, script).expect("a launcher");
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))
+            .expect("executable");
+        (dir, folders)
+    }
+
+    /// Describe it, a conversation's first turn: the one streaming call.
+    #[cfg(unix)]
+    fn describe_turn() -> Call {
+        serde_json::from_value(json!({
+            "kind": "eventsWorkflowDescribe",
+            "request": { "v": 2, "words": "Open an issue.", "turns": [], "draft": null, "session": null },
+            "provider": "claude-cli"
+        }))
+        .expect("a call")
+    }
+
+    /// `run_stream_with` on a fake, its frames kept.
+    #[cfg(unix)]
+    fn stream(
+        folders: Folders,
+        handle: &StreamHandle,
+        line_cap: usize,
+        total_cap: usize,
+    ) -> (Result<CliResult, AppError>, Vec<Value>) {
+        let mut frames = Vec::new();
+        let result = run_stream_with(
+            &describe_turn(),
+            &context(folders),
+            handle,
+            &mut |frame| {
+                frames.push(frame);
+                true
+            },
+            line_cap,
+            total_cap,
+        );
+        (result, frames)
+    }
+
+    /// Whether a process is gone, waiting up to three seconds for it to go.
+    #[cfg(unix)]
+    fn gone(pid: i32) -> bool {
+        for _ in 0..150 {
+            // SAFETY: kill with signal 0 only asks whether the process exists; it touches no memory.
+            if unsafe { libc::kill(pid, 0) } != 0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    /// A streaming call's frames reach the window in order, each as its line comes, and its result settles as `cli`'s
+    /// does (0.37.0 round 3 §1.11): the words `--progress ndjson` added, the request on stdin.
+    #[cfg(unix)]
+    #[test]
+    fn a_streaming_call_hands_on_each_frame_in_order_and_settles_with_its_result() {
+        let (dir, folders) = fake_events(concat!(
+            "#!/bin/sh\nhere=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$here/argv\"\ncat > \"$here/stdin\"\n",
+            "printf '{\"frame\":\"session\",\"id\":\"s\",\"folder\":\"/f\"}\\n'\n",
+            "printf '{\"frame\":\"stage\",\"stage\":\"reading\"}\\n'\n",
+            "printf '{\"frame\":\"later-kind\"}\\n'\n",
+            "printf '{\"frame\":\"writing\",\"chars\":12}\\n'\n",
+            "printf '{\"frame\":\"text\",\"text\":\"Looking at Slack.\"}\\n'\n",
+            "printf '{\"frame\":\"tool\",\"id\":\"toolu_1\",\"name\":\"slack_search\",\"input\":{}}\\n'\n",
+            "printf '{\"frame\":\"tool-result\",\"id\":\"toolu_1\",\"ok\":true,\"summary\":null,\"content\":\"\"}\\n'\n",
+            "printf '{\"frame\":\"result\",\"result\":{\"v\":2,\"text\":\"t\"}}\\n'\n",
+        ));
+        let (result, frames) = stream(
+            folders.clone(),
+            &StreamHandle::default(),
+            STREAM_LINE_CAP,
+            STREAM_TOTAL_CAP,
+        );
+        assert_eq!(
+            result.expect("a result"),
+            CliResult::Ok {
+                exit: 0,
+                data: json!({ "v": 2, "text": "t" })
+            }
+        );
+        // Every frame of a kind it knows, in order — the agent's words, a look-up and what it found among them (owner
+        // feedback 2026-10-30: none of them reached the conversation); a kind this app does not know is passed over.
+        assert_eq!(
+            frames,
+            vec![
+                json!({ "frame": "session", "id": "s", "folder": "/f" }),
+                json!({ "frame": "stage", "stage": "reading" }),
+                json!({ "frame": "writing", "chars": 12 }),
+                json!({ "frame": "text", "text": "Looking at Slack." }),
+                json!({ "frame": "tool", "id": "toolu_1", "name": "slack_search", "input": {} }),
+                json!({ "frame": "tool-result", "id": "toolu_1", "ok": true, "summary": null, "content": "" }),
+            ]
+        );
+        let argv = std::fs::read_to_string(dir.path().join("launch").join("argv")).expect("argv");
+        let mut words: Vec<String> = [
+            "workflow",
+            "describe",
+            "--provider",
+            "claude-cli",
+            "--progress",
+            "ndjson",
+            "--json",
+        ]
+        .iter()
+        .map(|word| word.to_string())
+        .collect();
+        words.extend(folders.pins());
+        assert_eq!(argv.lines().collect::<Vec<_>>(), words);
+        let stdin =
+            std::fs::read_to_string(dir.path().join("launch").join("stdin")).expect("stdin");
+        assert_eq!(
+            serde_json::from_str::<Value>(stdin.trim()).expect("json"),
+            json!({ "v": 2, "words": "Open an issue.", "turns": [], "draft": null, "session": null })
+        );
+        // A CLI that fails is read as `cli` reads it: its stderr's words, whatever frames came before.
+        let (_dir, folders) = fake_events(concat!(
+            "#!/bin/sh\ncat > /dev/null\nprintf '{\"frame\":\"stage\",\"stage\":\"reading\"}\\n'\n",
+            "printf 'Claude stopped answering for 2 minutes. Your conversation is kept: send a message to carry on.\\n' >&2\n",
+            "exit 69\n",
+        ));
+        let (result, frames) = stream(
+            folders,
+            &StreamHandle::default(),
+            STREAM_LINE_CAP,
+            STREAM_TOTAL_CAP,
+        );
+        assert_eq!(frames.len(), 1);
+        assert_eq!(
+            result.expect("a result"),
+            CliResult::Failed {
+                exit: 69,
+                code: "CLI_FAILED".into(),
+                message: "Claude stopped answering for 2 minutes. Your conversation is kept: send a message to carry on.".into(),
+                hint: None,
+            }
+        );
+        // A line that is not a frame, or a line after the result, is unreadable.
+        for script in [
+            "#!/bin/sh\ncat > /dev/null\nprintf 'Working…\\n'\n",
+            "#!/bin/sh\ncat > /dev/null\nprintf '{\"frame\":\"result\",\"result\":{}}\\n{\"frame\":\"stage\",\"stage\":\"asking\"}\\n'\n",
+            "#!/bin/sh\ncat > /dev/null\nprintf '{\"frame\":\"stage\",\"stage\":\"reading\"}\\n'\n",
+        ] {
+            let (_dir, folders) = fake_events(script);
+            let (result, _) = stream(folders, &StreamHandle::default(), STREAM_LINE_CAP, STREAM_TOTAL_CAP);
+            assert_eq!(failed_code(&result.expect("a result")), "APP_UNREADABLE_OUTPUT", "{script}");
+        }
+    }
+
+    /// A frame line over 64 KiB, or more than the whole cap, ends the call with the app's words (§1.11); the result's
+    /// line may be as long as the call's whole output.
+    #[cfg(unix)]
+    #[test]
+    fn a_line_past_its_bound_or_too_much_in_all_ends_the_call() {
+        let long = "x".repeat(65 * 1024);
+        let (_dir, folders) = fake_events(&format!(
+            "#!/bin/sh\ncat > /dev/null\nprintf '{{\"frame\":\"thinking\",\"text\":\"{long}\"}}\\n'\nexec sleep 30\n"
+        ));
+        let started = Instant::now();
+        let (result, frames) = stream(
+            folders,
+            &StreamHandle::default(),
+            STREAM_LINE_CAP,
+            STREAM_TOTAL_CAP,
+        );
+        let error = result.expect_err("too large");
+        assert_eq!(error.code, "APP_TOO_LARGE");
+        assert_eq!(error.message, "Describe it sent more than the app takes.");
+        assert!(frames.is_empty());
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        let (_dir, folders) = fake_events(&format!(
+            "#!/bin/sh\ncat > /dev/null\nprintf '{{\"frame\":\"result\",\"result\":{{\"text\":\"{long}\"}}}}\\n'\n"
+        ));
+        let (result, _) = stream(
+            folders,
+            &StreamHandle::default(),
+            STREAM_LINE_CAP,
+            STREAM_TOTAL_CAP,
+        );
+        assert!(matches!(
+            result.expect("a result"),
+            CliResult::Ok { exit: 0, .. }
+        ));
+        let (_dir, folders) = fake_events(
+            "#!/bin/sh\ncat > /dev/null\nwhile :; do printf '{\"frame\":\"writing\",\"chars\":1}\\n'; done\n",
+        );
+        let (result, frames) = stream(
+            folders,
+            &StreamHandle::default(),
+            STREAM_LINE_CAP,
+            64 * 1024,
+        );
+        assert_eq!(result.expect_err("too much").code, "APP_TOO_LARGE");
+        assert!(!frames.is_empty());
+    }
+
+    /// Stop ends the call's whole process group — the CLI and what it started — and says so (§1.3, §1.11).
+    #[cfg(unix)]
+    #[test]
+    fn cancel_kills_the_calls_group() {
+        let (dir, folders) = fake_events(concat!(
+            "#!/bin/sh\nhere=$(dirname \"$0\")\ncat > /dev/null\nsleep 30 &\n",
+            "printf '%s\\n' \"$!\" > \"$here/child.tmp\"\nprintf '%s\\n' \"$$\" >> \"$here/child.tmp\"\n",
+            "mv \"$here/child.tmp\" \"$here/child\"\n",
+            "printf '{\"frame\":\"stage\",\"stage\":\"writing\"}\\n'\nwait\n",
+        ));
+        let handle = Arc::new(StreamHandle::default());
+        let running = {
+            let handle = handle.clone();
+            std::thread::spawn(move || stream(folders, &handle, STREAM_LINE_CAP, STREAM_TOTAL_CAP))
+        };
+        let pids = dir.path().join("launch").join("child");
+        let started = Instant::now();
+        while !pids.exists() {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "the fake never started"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let pids: Vec<i32> = std::fs::read_to_string(&pids)
+            .expect("pids")
+            .lines()
+            .map(|line| line.parse().expect("a pid"))
+            .collect();
+        handle.cancel();
+        let (result, frames) = running.join().expect("the stream");
+        assert_eq!(
+            result.expect("a result"),
+            CliResult::Failed {
+                exit: -1,
+                code: "APP_CANCELLED".into(),
+                message: "Stopped. Send a message to carry on.".into(),
+                hint: None,
+            }
+        );
+        assert_eq!(
+            frames,
+            vec![json!({ "frame": "stage", "stage": "writing" })]
+        );
+        for pid in pids {
+            assert!(gone(pid), "{pid} is gone");
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        // A CLI that ignores SIGTERM is killed, with its group, 2 seconds later.
+        let (dir, folders) = fake_events(concat!(
+            "#!/bin/sh\nhere=$(dirname \"$0\")\ncat > /dev/null\ntrap '' TERM\nsleep 30 &\n",
+            "printf '%s\\n' \"$!\" > \"$here/child.tmp\"\nmv \"$here/child.tmp\" \"$here/child\"\n",
+            "wait\nwait\n",
+        ));
+        let handle = Arc::new(StreamHandle::default());
+        let running = {
+            let handle = handle.clone();
+            std::thread::spawn(move || stream(folders, &handle, STREAM_LINE_CAP, STREAM_TOTAL_CAP))
+        };
+        let child = dir.path().join("launch").join("child");
+        let started = Instant::now();
+        while !child.exists() {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "the fake never started"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let child: i32 = std::fs::read_to_string(&child)
+            .expect("pid")
+            .trim()
+            .parse()
+            .expect("a pid");
+        let cancelled = Instant::now();
+        handle.cancel();
+        let (result, _) = running.join().expect("the stream");
+        assert_eq!(failed_code(&result.expect("a result")), "APP_CANCELLED");
+        assert!(
+            cancelled.elapsed() >= STREAM_KILL_GRACE,
+            "{:?}",
+            cancelled.elapsed()
+        );
+        assert!(gone(child), "what it started is gone too");
+        // A window that is gone stops the call too.
+        let (_dir, folders) = fake_events(
+            "#!/bin/sh\ncat > /dev/null\nprintf '{\"frame\":\"stage\",\"stage\":\"reading\"}\\n'\nexec sleep 30\n",
+        );
+        let result = run_stream_with(
+            &describe_turn(),
+            &context(folders),
+            &StreamHandle::default(),
+            &mut |_| false,
+            STREAM_LINE_CAP,
+            STREAM_TOTAL_CAP,
+        );
+        assert_eq!(failed_code(&result.expect("a result")), "APP_CANCELLED");
+    }
+
+    /// A streaming call's group is signalled only while its leader is not reaped (security review L6): an exited leader
+    /// not yet reaped keeps its id, and its group's, so they name nothing else; once reaped they may, so nothing is
+    /// sent. Looking at whether it exited leaves it to be reaped.
+    #[cfg(unix)]
+    #[test]
+    fn a_calls_group_is_never_signalled_once_its_leader_is_reaped() {
+        use std::os::unix::process::CommandExt;
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "exit 3"])
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("a child");
+        let started = Instant::now();
+        while !peek_exit(&mut child).expect("looked at") {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "it never exited"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Exited and looked at, not reaped: it still holds its id, so its group may be signalled.
+        assert!(peek_exit(&mut child).expect("looked at again"));
+        assert!(end_group(&mut child, true), "signalled while not reaped");
+        // Reaping it is still this code's, with its status.
+        assert_eq!(child.wait().expect("reaped").code(), Some(3));
+        // Reaped: its id may be another process's now, so nothing is signalled.
+        assert!(!end_group(&mut child, false));
+        assert!(!end_group(&mut child, true));
+        // A handle forgets its call's id when the call is reaped, so quitting signals nothing after.
+        let handle = StreamHandle::default();
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "exit 0"])
+            .process_group(0)
+            .spawn()
+            .expect("a child");
+        handle.set_pid(child.id());
+        assert_eq!(reap(&mut child, &handle).expect("reaped").code(), Some(0));
+        assert_eq!(*handle.pid.lock().expect("the id"), 0);
+    }
+
+    /// The call ends, but something it started still holds its output open: that goes too — its group is signalled
+    /// while the call has exited but is not yet reaped — and the call settles (§1.11, security review L6).
+    #[cfg(unix)]
+    #[test]
+    fn what_a_call_left_holding_its_output_is_ended_before_the_call_is_reaped() {
+        let (dir, folders) = fake_events(concat!(
+            "#!/bin/sh\nhere=$(dirname \"$0\")\ncat > /dev/null\nsleep 30 &\n",
+            "printf '%s\\n' \"$!\" > \"$here/child.tmp\"\nmv \"$here/child.tmp\" \"$here/child\"\n",
+            "printf '{\"frame\":\"stage\",\"stage\":\"reading\"}\\n'\nexit 0\n",
+        ));
+        let handle = StreamHandle::default();
+        let started = Instant::now();
+        let (result, frames) = stream(folders, &handle, STREAM_LINE_CAP, STREAM_TOTAL_CAP);
+        let elapsed = started.elapsed();
+        assert_eq!(
+            failed_code(&result.expect("a result")),
+            "APP_UNREADABLE_OUTPUT"
+        );
+        assert_eq!(
+            frames,
+            vec![json!({ "frame": "stage", "stage": "reading" })]
+        );
+        let child: i32 = std::fs::read_to_string(dir.path().join("launch").join("child"))
+            .expect("pid")
+            .trim()
+            .parse()
+            .expect("a pid");
+        assert!(gone(child), "what it left is gone");
+        assert!(elapsed >= STREAM_KILL_GRACE, "{elapsed:?}");
+        assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+        assert_eq!(
+            *handle.pid.lock().expect("the id"),
+            0,
+            "the reaped call's id is forgotten"
+        );
+    }
+
+    /// Only Describe it streams (§1.11): any other call is refused before anything runs, and a streaming call's id is
+    /// a UUID.
+    #[test]
+    fn only_describe_it_streams() {
+        let mut ran = false;
+        for call in [
+            Call::Label {},
+            Call::ApprovalsPending {},
+            serde_json::from_value(
+                json!({ "kind": "eventsRuleCheck", "document": { "ruleId": "x", "version": 1 } }),
+            )
+            .expect("a call"),
+        ] {
+            let refused = run_stream(
+                &call,
+                &RunContext {
+                    folders: example_folders(),
+                    platform: Platform::Linux,
+                    node: None,
+                },
+                &StreamHandle::default(),
+                &mut |_| {
+                    ran = true;
+                    true
+                },
+            )
+            .expect_err("refused");
+            assert_eq!(refused.code, "APP_REFUSED", "{call:?}");
+        }
+        assert!(!ran);
+        assert!(stream_id("6a0c3f1e-2b4d-4c5e-8f60-718293a4b5c6"));
+        for bad in [
+            "",
+            "stream-1",
+            "6A0C3F1E-2B4D-4C5E-8F60-718293A4B5C6",
+            "6a0c3f1e-2b4d-4c5e-8f60-718293a4b5c6\n",
+        ] {
+            assert!(!stream_id(bad), "{bad:?}");
+        }
+        // Streams: one id at a time, a cancel of an ended one is no error.
+        let streams = Streams::default();
+        let handle = streams.start("a").expect("started");
+        assert_eq!(streams.start("a").expect_err("taken").code, "APP_REFUSED");
+        streams.cancel("a");
+        assert!(handle.cancelled());
+        streams.finish("a");
+        streams.cancel("a");
+        let again = streams.start("a").expect("started again");
+        // Quitting ends every call running; one whose CLI has not started yet only marks it stopped.
+        streams.end_all();
+        assert!(again.cancelled());
+    }
+
+    /// Plain `cli` never runs Describe it (security review L5): its watchdog kills the CLI alone, and the `claude` the
+    /// CLI runs in a group of its own would be left running. It is refused before any launcher is looked for or run.
+    #[test]
+    fn plain_cli_refuses_describe_it_before_anything_runs() {
+        for request in [
+            json!({ "words": "Open an issue." }),
+            json!({ "v": 2, "words": "Open an issue.", "turns": [], "draft": null, "session": null }),
+        ] {
+            let call: Call = serde_json::from_value(
+                json!({ "kind": "eventsWorkflowDescribe", "request": request, "provider": "claude-cli" }),
+            )
+            .expect("a call");
+            let result = run(
+                &call,
+                &RunContext {
+                    folders: example_folders(),
+                    platform: Platform::Linux,
+                    node: None,
+                },
+            );
+            assert_eq!(failed_code(&result), "APP_REFUSED", "{request}");
+        }
+        #[cfg(unix)]
+        {
+            let (dir, folders) = fake_events(
+                "#!/bin/sh\nhere=$(dirname \"$0\")\n: > \"$here/ran\"\nprintf '{\"ok\":true,\"data\":{}}\\n'\n",
+            );
+            let result = run(&describe_turn(), &context(folders));
+            assert_eq!(failed_code(&result), "APP_REFUSED");
+            assert!(
+                !dir.path().join("launch").join("ran").exists(),
+                "the launcher never ran"
+            );
+        }
+    }
+
     #[test]
     fn a_missing_launcher_is_not_installed() {
         let folders = Folders {
@@ -1235,7 +2607,9 @@ mod tests {
             serde_json::to_value(CliResult::ApprovalPending {
                 approval_id: ID.into(),
                 preview: "p".into(),
-                expires_at: None
+                expires_at: None,
+                profile: None,
+                label: None,
             })
             .expect("json"),
             json!({ "status": "approvalPending", "approvalId": ID, "preview": "p", "expiresAt": null })

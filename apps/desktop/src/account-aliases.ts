@@ -7,7 +7,8 @@
 import { useMemo } from 'react';
 import { useAppData } from './data.tsx';
 import { useCall } from './hooks/use-call.ts';
-import type { AccountsProduct, Call } from './ipc.ts';
+import type { AccountsProduct } from './ipc.ts';
+import { accountsRead } from './screen-reads.ts';
 
 /** What the app knows of one account, by its id. */
 export interface AccountName {
@@ -52,21 +53,26 @@ export function readAccountNames(product: AccountsProduct, value: unknown): [str
   });
 }
 
-const GMAIL: Call = { kind: 'accounts', product: 'gmail' };
-const SLACK: Call = { kind: 'accounts', product: 'slack' };
-const RESEND: Call = { kind: 'accounts', product: 'resend' };
+const GMAIL = accountsRead('gmail');
+const SLACK = accountsRead('slack');
+const RESEND = accountsRead('resend');
 
 /**
  * Every account the three lists name, by id: read when the screen opens, each list only where its launcher is here. A
  * list that is loading, failed or cannot be read names nothing, and its ids show as they are.
  */
 export function useAccountNames(): AccountNames {
+  return useAccountNamesRead().names;
+}
+
+/** The account names, and whether a channel's list that may name more is still being read. */
+export function useAccountNamesRead(): { names: AccountNames; loading: boolean } {
   const { installation } = useAppData();
   const present = installation.state === 'ready' ? installation.value.present : [];
   const gmail = useCall<unknown>(present.includes('gmail') ? GMAIL : null).result;
   const slack = useCall<unknown>(present.includes('slack') ? SLACK : null).result;
   const resend = useCall<unknown>(present.includes('resend') ? RESEND : null).result;
-  return useMemo(() => {
+  const names = useMemo(() => {
     const names = new Map<string, AccountName>();
     for (const [product, read] of [
       ['gmail', gmail],
@@ -78,6 +84,14 @@ export function useAccountNames(): AccountNames {
     }
     return names;
   }, [gmail, slack, resend]);
+  const loading = (
+    [
+      ['gmail', gmail],
+      ['slack', slack],
+      ['resend', resend],
+    ] as const
+  ).some(([product, read]) => present.includes(product) && read.state === 'loading');
+  return { names, loading };
 }
 
 /** An account's alias, or its id where no list names it. */

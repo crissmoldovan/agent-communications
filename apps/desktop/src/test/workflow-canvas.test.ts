@@ -9,6 +9,7 @@ import {
   applyNodeDrop,
   type CanvasNode,
   connectable,
+  connectRefusal,
   flowOfDocument,
   GATE,
   moveNode,
@@ -16,7 +17,8 @@ import {
   stepDefaults,
   toGraph,
 } from '../workflows/canvas.ts';
-import { checkFlow } from '../workflows/flow.ts';
+import { CONNECT_COPY } from '../workflows/copy.ts';
+import { checkFlow, FLOW_BOUNDS } from '../workflows/flow.ts';
 import { layout, NODE_HEIGHT, NODE_WIDTH } from '../workflows/layout.ts';
 import { readPositions, writePositions } from '../workflows/positions.ts';
 import { createFakeBridge } from './fake-bridge.ts';
@@ -91,6 +93,27 @@ describe('the canvas as pure functions of the workflow (E1)', () => {
     expect(canonical(document)).toBe(canonical(doc()));
   });
 
+  it('connectRefusal says why applyConnect refuses, and nothing when it draws the arrow', () => {
+    const document = doc();
+    expect(connectRefusal(document, 'give', 'done', 'route')).toBe('cycle');
+    expect(connectRefusal(document, 'find', 'idle', 'tell')).toBe('taken');
+    expect(connectRefusal(document, 'tell', 'busy', 'note')).toBe('no-outcome');
+    expect(connectRefusal(document, 'tell', 'sent', 'tell')).toBe('self');
+    expect(connectRefusal(document, 'tell', 'sent', 'nowhere')).toBe('no-step');
+    expect(connectRefusal(document, GATE.keep, 'out', 'tell')).toBe('gate');
+    expect(connectRefusal(document, 'wait', 'timed-out', 'tell')).toBeNull();
+    // Every refusal has its words, and the split's bound is the event service's own.
+    expect(CONNECT_COPY['branch-max']).toContain(String(FLOW_BOUNDS.splitMax));
+    let split = applyNodeDrop(doc(), 'split', 'side');
+    split = applyNodeDrop(split, 'notify', 'one', { step: { kind: 'notify', text: 'one', next: {} } });
+    split = applyNodeDrop(split, 'notify', 'two', {
+      step: { kind: 'notify', text: 'two', next: { otherwise: 'one' } },
+    });
+    const one = applyConnect(split, 'side', 'branches', 'one') as JsonObject;
+    expect(connectRefusal(one, 'side', 'branches', 'one')).toBe('branch-twice');
+    expect(connectRefusal(one, 'side', 'branches', 'two')).toBe('meet');
+  });
+
   it('connect gives a split a branch, and refuses two branches that would meet', () => {
     let document = applyNodeDrop(doc(), 'split', 'side');
     document = applyNodeDrop(document, 'notify', 'one', { step: { kind: 'notify', text: 'one', next: {} } });
@@ -147,9 +170,9 @@ describe('the canvas as pure functions of the workflow (E1)', () => {
     expect(canonical(document)).toBe(canonical(doc()));
   });
 
-  it("layout: layers from start, one column per depth, NodeCard's fixed height", () => {
+  it("layout, left to right: layers from start, one column per depth, NodeCard's fixed height", () => {
     const { flow } = flowOfDocument(doc());
-    const placed = layout(flow, {});
+    const placed = layout(flow, {}, [], undefined, 'right');
     const column = (id: string) => (placed[id]?.x ?? -1) / (placed.found?.x ?? 1);
     expect(placed.route).toEqual({ x: 0, y: 0 });
     expect(column('found')).toBe(1);
@@ -163,7 +186,7 @@ describe('the canvas as pure functions of the workflow (E1)', () => {
     }
     expect((placed.found?.x ?? 0) - (placed.route?.x ?? 0)).toBeGreaterThan(NODE_WIDTH);
     // A kept place wins; the gate's boxes come first.
-    const kept = layout(flow, { route: { x: 5, y: 6 } }, [GATE.trigger, GATE.keep]);
+    const kept = layout(flow, { route: { x: 5, y: 6 } }, [GATE.trigger, GATE.keep], undefined, 'right');
     expect(kept.route).toEqual({ x: 5, y: 6 });
     expect(kept[GATE.trigger]).toEqual({ x: 0, y: 0 });
     expect((kept.found?.x ?? 0) > (kept[GATE.keep]?.x ?? 0)).toBe(true);
@@ -201,15 +224,39 @@ describe('the canvas as pure functions of the workflow (E1)', () => {
 
   it("positions are kept in the app's settings, by workflow, and read back", async () => {
     const bridge = createFakeBridge();
-    expect(await readPositions(bridge, 'client-asks')).toEqual({});
-    await writePositions(bridge, 'client-asks', { find: { x: 1, y: 2 }, broken: { x: Number.NaN, y: 1 } });
-    expect(await readPositions(bridge, 'client-asks')).toEqual({ find: { x: 1, y: 2 } });
-    expect(await readPositions(bridge, 'other')).toEqual({});
+    expect(await readPositions(bridge, 'client-asks', 'down')).toEqual({});
+    await writePositions(bridge, 'client-asks', 'down', { find: { x: 1, y: 2 }, broken: { x: Number.NaN, y: 1 } });
+    expect(await readPositions(bridge, 'client-asks', 'down')).toEqual({ find: { x: 1, y: 2 } });
+    expect(await readPositions(bridge, 'other', 'down')).toEqual({});
     const failing = createFakeBridge({
       workflowPositions: async () => {
         throw { code: 'APP_IO', message: 'no folder' };
       },
     });
-    expect(await readPositions(failing, 'client-asks')).toEqual({});
+    expect(await readPositions(failing, 'client-asks', 'down')).toEqual({});
+  });
+
+  it('each way the graph reads keeps its own places, and Rust is told which', async () => {
+    const bridge = createFakeBridge();
+    await writePositions(bridge, 'client-asks', 'right', { find: { x: 400, y: 0 } });
+    await writePositions(bridge, 'client-asks', 'down', { find: { x: 0, y: 300 } });
+    expect(await readPositions(bridge, 'client-asks', 'right')).toEqual({ find: { x: 400, y: 0 } });
+    expect(await readPositions(bridge, 'client-asks', 'down')).toEqual({ find: { x: 0, y: 300 } });
+    // Forgetting one leaves the other.
+    await writePositions(bridge, 'client-asks', 'right', {});
+    expect(await readPositions(bridge, 'client-asks', 'right')).toEqual({});
+    expect(await readPositions(bridge, 'client-asks', 'down')).toEqual({ find: { x: 0, y: 300 } });
+    const calls = bridge.calls.filter(
+      (call) => call.command === 'workflowPositions' || call.command === 'setWorkflowPositions',
+    );
+    expect(calls.map((call) => call.args)).toEqual([
+      ['client-asks', 'right', { find: { x: 400, y: 0 } }],
+      ['client-asks', 'down', { find: { x: 0, y: 300 } }],
+      ['client-asks', 'right'],
+      ['client-asks', 'down'],
+      ['client-asks', 'right', {}],
+      ['client-asks', 'right'],
+      ['client-asks', 'down'],
+    ]);
   });
 });

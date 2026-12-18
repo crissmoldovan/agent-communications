@@ -1,7 +1,9 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PAGE_HELP_COPY } from '../components/PageHelp.tsx';
 import type { Call, CliResult, Installation, McpServer, TerminalCommand } from '../ipc.ts';
 import { CONNECTIONS_COPY, testBanner } from '../screens/Connections.tsx';
+import { BRING_UP_TO_DATE_HELP } from '../screens/connections/copy.ts';
 import { createFakeBridge, EXAMPLE_INSTALLATION, type FakeBridge, failed, ok } from './fake-bridge.ts';
 import sessions from './fixtures/activity-sessions-clients.json';
 import channels from './fixtures/channels.json';
@@ -20,6 +22,7 @@ afterEach(() => {
 const TEST_BUILD = {
   identifier: 'com.cueplusplus.agentcomms.test',
   isTest: true,
+  isDev: false,
   commit: 'a1b2c3d feat/0.34',
   builtAt: '2026-10-26T14:05:00Z',
 };
@@ -37,6 +40,12 @@ const PREVIEW = 'Register the Resend server with Claude Code.\nAgents there coul
 const UPDATE_PREVIEW = 'Update Gmail for Claude Code from 0.31.0 to 0.32.0.\n<i>Restart</i> Claude Code after.';
 
 const main = (): HTMLElement => screen.getByRole('main');
+
+/** The page's help, opened: where what the page said under its table stands (screen text design, T3). */
+async function helpSheet(): Promise<HTMLElement> {
+  fireEvent.click(within(main()).getByRole('button', { name: PAGE_HELP_COPY.open }));
+  return screen.findByRole('dialog', { name: CONNECTIONS_COPY.title });
+}
 
 /** The channels report, loosely: enough to take a registration out of it. */
 type Report = { channels: { channel: string; registered: { client: string }[] }[] };
@@ -135,8 +144,8 @@ const terminals = (bridge: FakeBridge): TerminalCommand[] =>
 async function openConnections(bridge: FakeBridge) {
   renderApp(bridge);
   const navigation = await screen.findByRole('navigation', { name: 'Sections' });
-  fireEvent.click(within(navigation).getByRole('button', { name: /^MCP connections/ }));
-  expect(await screen.findByRole('heading', { level: 1, name: 'MCP connections' })).toBeTruthy();
+  fireEvent.click(within(navigation).getByRole('button', { name: /^Tools for agents/ }));
+  expect(await screen.findByRole('heading', { level: 1, name: 'Tools for agents' })).toBeTruthy();
   return within(main());
 }
 
@@ -156,7 +165,7 @@ const SERVER_COLUMN: Record<McpServer, number> = { core: 1, gmail: 2, slack: 3, 
 
 describe('Connections (spec §3.3)', () => {
   it(
-    'sits after Accounts with a New tag, and opens with what it shows and when an app sees a change',
+    'sits in Agents after Projects, with a New tag, and opens with what it shows and when an app sees a change',
     SLOW,
     async () => {
       const bridge = bridgeAt();
@@ -165,14 +174,21 @@ describe('Connections (spec §3.3)', () => {
       const names = within(navigation)
         .getAllByRole('button')
         .map((button) => button.textContent?.trim());
-      expect(names.indexOf('MCP connections New')).toBe(names.indexOf('Accounts') + 1);
-      const item = within(navigation).getByRole('button', { name: /^MCP connections/ });
+      // Agents' group (0.37 test round 3, spec §5.1): after Projects, before Activity.
+      expect(names.indexOf('Tools for agents New')).toBe(names.indexOf('Projects New') + 1);
+      const item = within(navigation).getByRole('button', { name: /^Tools for agents/ });
       expect(item.querySelector('[data-slot="new-tag"]')?.textContent).toBe(' New');
       fireEvent.click(item);
-      expect(await screen.findByRole('heading', { level: 1, name: 'MCP connections' })).toBeTruthy();
+      expect(await screen.findByRole('heading', { level: 1, name: 'Tools for agents' })).toBeTruthy();
       expect(item.getAttribute('aria-current')).toBe('page');
-      expect(within(main()).getByText(CONNECTIONS_COPY.intro)).toBeTruthy();
+      // What the screen is, and that an app sees a change only once restarted, are in the page's help.
+      expect(within(main()).queryByText(CONNECTIONS_COPY.intro)).toBeNull();
       expect(CONNECTIONS_COPY.intro).toContain('An app sees a change after you restart it.');
+      fireEvent.click(within(main()).getByRole('button', { name: PAGE_HELP_COPY.open }));
+      const sheet = await screen.findByRole('dialog', { name: CONNECTIONS_COPY.title });
+      expect(within(sheet).getByText(CONNECTIONS_COPY.intro)).toBeTruthy();
+      fireEvent.keyDown(sheet, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       // It reads core's channels and the agent windows of the last 30 days, and changes nothing by opening.
       await waitFor(() => expect(cliCalls(bridge)).toContainEqual({ kind: 'channels' }));
       expect(cliCalls(bridge)).toContainEqual({ kind: 'activitySessions', since: '30d' });
@@ -223,9 +239,15 @@ describe('Connections (spec §3.3)', () => {
       expect(codex.cells[0]?.textContent).toBe('CodexEvery folder');
       expect(codex.cells[0]?.querySelector('time')).toBeNull();
 
-      // What "used" is, said under the table.
-      expect(view.getByText(CONNECTIONS_COPY.lastUsedNote)).toBeTruthy();
+      // What "used" is is the page's help's, not a note under the table (screen text design, T3).
+      expect(view.queryByText(CONNECTIONS_COPY.lastUsedNote)).toBeNull();
       expect(CONNECTIONS_COPY.lastUsedNote).toMatch(/reported/);
+      // It reads the last 30 days of sessions, so an app with no date there says why.
+      expect(CONNECTIONS_COPY.lastUsedNote).toMatch(/past 30 days/);
+      const sheet = await helpSheet();
+      expect(within(sheet).getByText(CONNECTIONS_COPY.lastUsedNote)).toBeTruthy();
+      fireEvent.keyDown(sheet, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       // The config core could not read, with the home as `~`.
       const unreadable = view.getByRole('list', { name: CONNECTIONS_COPY.unreadable });
       expect(unreadable.textContent).toContain('Cursor');
@@ -239,13 +261,13 @@ describe('Connections (spec §3.3)', () => {
     SLOW,
     async () => {
       const view = await openConnections(bridgeAt());
-      const reach = view.getByRole('region', { name: CONNECTIONS_COPY.reach });
-      expect(within(reach).getByText('Yes')).toBeTruthy();
-      expect(within(reach).getByText('No')).toBeTruthy();
+      // Said in the page's help, not in a panel of the page (screen text design, T3).
+      expect(view.queryByRole('region', { name: CONNECTIONS_COPY.reach })).toBeNull();
+      const reach = within(await helpSheet()).getByRole('region', { name: CONNECTIONS_COPY.reach });
       expect(within(reach).getByText(CONNECTIONS_COPY.yesLine)).toBeTruthy();
       expect(within(reach).getByText(CONNECTIONS_COPY.noLine)).toBeTruthy();
       expect(CONNECTIONS_COPY.yesLine).toContain('Remote Control');
-      expect(CONNECTIONS_COPY.noLine).toContain('Cloud sessions');
+      expect(CONNECTIONS_COPY.noLine).toContain('cloud sessions');
     },
   );
 
@@ -287,7 +309,8 @@ describe('Connections (spec §3.3)', () => {
           box(name).getAttribute('aria-checked'),
         ),
       ).toEqual(['true', 'true', 'true', 'false', 'false', 'true']);
-      expect(within(editor).getByText(CONNECTIONS_COPY.editHint)).toBeTruthy();
+      // What saving does is the page's help's (screen text design, T1).
+      expect(within(editor).queryByText(CONNECTIONS_COPY.editHint)).toBeNull();
       fireEvent.click(box('Slack'));
       fireEvent.click(box('Resend'));
       fireEvent.click(within(editor).getByRole('button', { name: 'Save' }));
@@ -600,7 +623,12 @@ describe('Connections with core 0.34.0: older entries by update --check, and sev
       expect(changes(bridge)).toEqual([]);
 
       const region = await upToDate();
-      expect(within(region).getByText(CONNECTIONS_COPY.bringLead)).toBeTruthy();
+      // The button alone: what it does is the page's help's (screen text design, T1).
+      expect(region.textContent).toBe(CONNECTIONS_COPY.bringUpToDate);
+      const sheet = await helpSheet();
+      expect(within(sheet).getByRole('region', { name: BRING_UP_TO_DATE_HELP.heading })).toBeTruthy();
+      fireEvent.keyDown(sheet, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       fireEvent.click(within(region).getByRole('button', { name: CONNECTIONS_COPY.bringUpToDate }));
       // Prepared: core's preview, as text, under the app's own header and confirm.
       expect(await within(region).findByText(CONNECTIONS_COPY.updateTitle)).toBeTruthy();
@@ -706,7 +734,8 @@ describe('Connections with core 0.34.0: older entries by update --check, and sev
     const button = within(region).getByRole('button', { name: CONNECTIONS_COPY.bringUpToDate }) as HTMLButtonElement;
     expect(button.disabled || button.getAttribute('aria-disabled') === 'true').toBe(true);
     fireEvent.click(button);
-    expect(within(region).getByText(CONNECTIONS_COPY.updateNotHere)).toBeTruthy();
+    // The test build's banner says it once; nothing beside the button repeats it (screen text design, T4).
+    expect(region.textContent).toBe(CONNECTIONS_COPY.bringUpToDate);
     expect((await view.findByRole('note')).textContent).toBe(testBanner('0.32.0'));
     expect(changes(bridge)).toEqual([]);
   });

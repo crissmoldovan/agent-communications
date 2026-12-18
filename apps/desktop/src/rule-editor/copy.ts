@@ -3,9 +3,9 @@ export const EDITOR_COPY = {
   edit: 'Edit…',
   newRule: 'New workflow…',
   newRuleTitle: 'New workflow',
-  newRuleBody:
-    'Name the workflow: letters, digits and . _ : @ -. Agents and the event service know it by this name, and it cannot change.',
   ruleName: 'Name',
+  /** Under the name field: what a name may be. Said once, so the dialog itself says nothing more. */
+  ruleNameHint: 'Letters, digits and . _ : @ -. It can’t change later.',
   ruleNameTaken: 'A workflow has this name already.',
   ruleNameWrong: 'Use letters, digits and . _ : @ - only, starting with a letter or a digit.',
   start: 'Start',
@@ -28,14 +28,15 @@ export const EDITOR_COPY = {
     thenDo: 'Then do',
     kept: "What's kept, and the limit",
   },
-  asText: 'Edited as text',
-  asTextBody: 'This part has no control here. It stays as it is; change it in Text.',
   editInText: 'Edit in Text',
   whenLine: { when: 'When', in: 'in' },
   folders: { inbox: 'the inbox', any: 'any folder' },
   account: 'Account',
   event: 'Event',
   folder: 'Folder',
+  where: 'Where',
+  chooseChannel: 'Choose a channel',
+  aChannel: 'A channel',
   passOn: 'Pass on messages that match',
   ofThese: 'of these:',
   matchWords: { any: 'any', all: 'all' },
@@ -52,7 +53,7 @@ export const EDITOR_COPY = {
   ifUnsure: "If it's unsure",
   unsure: { 'no-match': "Don't pass it on", hold: 'Hold it for me' },
   judgeLimits: (calls: number) => `It is asked at most ${calls} times an hour, as before.`,
-  noJudgeKnown: 'Set up a judge in Events → Judges first.',
+  noJudgeKnown: 'Set up judging first, in the workspace’s settings under AI.',
   judgeReading: 'Reading the judge’s details…',
   judgeUnreadable: 'That judge’s details could not be read.',
   actions: {
@@ -89,7 +90,8 @@ export const EDITOR_COPY = {
   busy: { queue: 'queue it until the session is free', 'queue-only': 'leave it in the Queue' },
   mode: 'Mode',
   modes: { manual: 'Asks first', acceptEdits: 'May edit files', plan: 'Only plans' },
-  windowOnly: 'An agent window you opened, bound to this lane: it is woken through the lane, and given the item there.',
+  windowOnly:
+    'An agent session you opened, bound to this lane: it is woken through the lane, and given the item there.',
   giveIt: 'Give it',
   toldLast: 'Told last',
   context: {
@@ -117,7 +119,7 @@ export const EDITOR_COPY = {
   assignee: 'Assignee',
   assignees: { me: 'Me', nobody: 'Nobody' },
   linearNotConnected: "Linear isn't connected",
-  connectFirst: 'Connect Linear in Settings → Integrations first.',
+  connectFirst: 'Connect Linear in its workspace first.',
   connectIt: 'Connect it',
   openIntegrations: 'Settings → Integrations',
   generated: (instruction: string) => `Written by a model: ${instruction}`,
@@ -147,6 +149,8 @@ export const REVIEW_COPY = {
   nothingRuns: 'Nothing runs until you approve.',
   whatChanges: 'What changes',
   whatLeaves: 'What leaves this Mac:',
+  localNotChecked: (address: string, model: string) =>
+    `The model server at ${address} didn’t answer, so nothing checked that it runs ${model} on this Mac. If it passes that model on, what this workflow asks it leaves this Mac.`,
   fingerprint: 'Fingerprint',
   typeToApprove: (id: string) => `Type ${id} to approve`,
   approve: 'Approve and switch on',
@@ -176,6 +180,22 @@ export const ANALYSE_COPY = {
   addKey: 'Add a key',
   noModelParts: 'No model ran: nothing in this workflow is a model’s to rewrite.',
   noModel: 'No model ran.',
+  notEnabled: 'No model ran: nothing Analyse can use is allowed in this workspace.',
+  /** Where Analyse's AI is chosen, and allowed with it: the workspace's AI part (N14). */
+  enableOne: 'Choose one in the workspace’s settings → AI',
+  /**
+   * Why the signed-in Claude or Codex gave no answer (screen text T6: what stopped it, in one line), by the event
+   * service's closed word; never the word itself.
+   */
+  program: {
+    PROGRAM_UNAVAILABLE: (name: string) => `${name} couldn’t be run on this Mac.`,
+    PROGRAM_FAILED: (name: string) => `${name} didn’t answer. It may not be signed in.`,
+    PROGRAM_VERSION_NOT_CHECKED: (name: string) => `This version of ${name} can’t be used yet.`,
+    PROGRAM_DEADLINE_EXCEEDED: (name: string) => `${name} took too long to answer.`,
+    TOOL_USE_REFUSED: (name: string) => `${name} tried to use a tool, so its answer was left out.`,
+  },
+  /** Where a signed-in program's sign-in is checked: AI accounts. */
+  checkSignIn: 'Check the sign-in in AI accounts',
   runOn: 'Run on',
   byModel: 'Written by a model',
   counted: (decisions: number, days: number) =>
@@ -195,4 +215,7 @@ export const ANALYSE_COPY = {
       ? 'One suggestion was not applied: its part changed since Analyse read it.'
       : `${n} suggestions were not applied: their parts changed since Analyse read them.`,
   unreadable: 'Analyse’s answer could not be read.',
+  /** A suggestion about one step of a workflow's flow: where it is, and in which step. */
+  inStep: (where: string, step: string) => `${where}, in ${step}`,
+  selectStep: (step: string) => `Show ${step} on the canvas`,
 } as const;

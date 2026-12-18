@@ -7,8 +7,10 @@ import { TerminalResult } from '../components/TerminalResult.tsx';
 import { UntrustedText } from '../components/UntrustedText.tsx';
 import { COPY } from '../copy.ts';
 import { AppDataProvider, useAppData } from '../data.tsx';
-import { INSTALL_COMMAND } from '../install.ts';
 import type { Call, CliResult, Installation } from '../ipc.ts';
+import { askFor } from '../navigation.tsx';
+import { FIRST_RUN_COPY } from '../screens/FirstRun.tsx';
+import { APPEARANCE_COPY } from '../screens/settings/AppearancePart.tsx';
 import { LOOKS, STORAGE_KEY } from '../theme.ts';
 import { cliKinds, createFakeBridge, EXAMPLE_INSTALLATION } from './fake-bridge.ts';
 import { renderApp } from './render.tsx';
@@ -36,28 +38,23 @@ describe('the app before anything is installed', () => {
     vi.useRealTimers();
   });
 
-  it('with no core launcher only the install screen shows and nothing runs', async () => {
+  it('with no core launcher only First run shows and nothing runs until Install', async () => {
     const notInstalled: Installation = { ...EXAMPLE_INSTALLATION, installed: false, version: null, present: [] };
     const bridge = createFakeBridge({ installation: async () => notInstalled });
     renderApp(bridge);
     await settle();
-    const lines = [
-      "agent-communications isn't installed for this user.",
-      'Run this in a terminal, then come back to this window:',
-      'If you keep its folders elsewhere with AGENT_COMMS_* variables, set the same folders in Settings.',
-    ];
-    for (const line of lines) expect(screen.getByText(line)).toBeTruthy();
-    expect(screen.getByText(INSTALL_COMMAND)).toBeTruthy();
-    // In that order.
-    const text = document.body.textContent ?? '';
-    const positions = [lines[0], lines[1], INSTALL_COMMAND, lines[2]].map((line) => text.indexOf(line ?? ''));
-    expect(positions).toEqual([...positions].sort((a, b) => a - b));
-    // No sections: only the install screen.
+    expect(screen.getByRole('heading', { name: FIRST_RUN_COPY.welcome })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: FIRST_RUN_COPY.install })).toBeTruthy();
+    expect(screen.getByText(FIRST_RUN_COPY.stepOf(1, 2))).toBeTruthy();
+    expect(screen.getByRole('button', { name: FIRST_RUN_COPY.installButton })).toBeTruthy();
+    // No sections: only First run, under its strip.
+    expect(document.querySelector('[data-slot="first-run-strip"]')).not.toBeNull();
     expect(screen.queryByRole('navigation')).toBeNull();
     expect(screen.queryByText('Overview')).toBeNull();
-    // And nothing runs, now or later.
+    // And nothing runs, now or later: no CLI call, and no install until the person asks.
     await advance(60_000);
     expect(bridge.calls.filter((call) => call.command === 'cli')).toEqual([]);
+    expect(bridge.calls.filter((call) => call.command === 'installTools')).toEqual([]);
   });
 });
 
@@ -109,6 +106,32 @@ describe('the data the screens share', () => {
     await act(async () => window.dispatchEvent(new Event('focus')));
     await settle();
     expect(count('approvalsPending')).toBe(7);
+  });
+
+  it('a slow read holds back none of the others, and is not started again while it is out', async () => {
+    // On the owner's busy Mac core's list of approvals took 3 to 30 seconds while the event service's status took a
+    // tenth of a second, and the poll read none of them again until the slowest had answered (2026-11-16).
+    const answers = createFakeBridge();
+    let answerApprovals: (result: CliResult) => void = () => undefined;
+    const bridge = createFakeBridge({
+      cli: (call) =>
+        call.kind === 'approvalsPending'
+          ? new Promise<CliResult>((resolve) => (answerApprovals = resolve))
+          : answers.cli(call),
+    });
+    renderApp(bridge);
+    await settle();
+    const count = (kind: Call['kind']) => cliKinds(bridge).filter((each) => each === kind).length;
+    expect(count('approvalsPending')).toBe(1);
+    expect(count('eventsStatus')).toBe(1);
+    await advance(60_000);
+    for (const kind of ['eventsStatus', 'updateStatus'] as const) expect(count(kind), kind).toBe(5);
+    expect(count('approvalsPending')).toBe(1);
+    // Once it answers, it is read again at its next turn.
+    await act(async () => answerApprovals({ status: 'ok', exit: 0, data: [] }));
+    await advance(15_000);
+    expect(count('approvalsPending')).toBe(2);
+    expect(count('eventsStatus')).toBe(6);
   });
 
   it('a slow read never puts back what a later one found gone', async () => {
@@ -218,71 +241,63 @@ describe('the data the screens share', () => {
 });
 
 describe('the shell', () => {
-  it('the sidebar has its sections in order, Queue after Overview, Messages after Queue, People after Messages, Projects after People, MCP connections after Accounts, Activity after Approvals, Workflows after Events, then Settings', async () => {
+  it('the sidebar has its sections in their groups (screens rework design §4): Today, Conversations, Automations, Agents, This Mac', async () => {
     renderApp(createFakeBridge());
     const navigation = await screen.findByRole('navigation', { name: 'Sections' });
-    // Each section's name, as its label holds it: a count or a New tag beside it is not its name.
+    // Each section's name, as its label holds it: a count or a New tag beside it is not its name. The cog beside the
+    // switcher is no section.
     const items = within(navigation)
       .getAllByRole('button')
-      .map((button) => button.querySelector('[data-slot="sidebar-item-label"]')?.textContent?.trim());
+      .flatMap((button) => button.querySelector('[data-slot="sidebar-item-label"]')?.textContent?.trim() ?? []);
     expect(items).toEqual([
       'Overview',
-      'Queue',
+      'Active work',
+      'Approvals',
       'Messages',
       'People',
-      'Projects',
-      'Accounts',
-      'MCP connections',
-      'Approvals',
-      'Activity',
-      'Your agents',
-      'Updates',
-      'Events',
       'Workflows',
-      'Doctor',
+      'Deliveries',
+      'Projects',
+      'Tools for agents',
+      'Activity',
+      'AI accounts',
       'Settings',
     ]);
     // Each opens its screen.
-    fireEvent.click(within(navigation).getByRole('button', { name: 'Doctor' }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Doctor' })).toBeTruthy();
-    expect(within(navigation).getByRole('button', { name: 'Doctor' }).getAttribute('aria-current')).toBe('page');
+    fireEvent.click(within(navigation).getByRole('button', { name: 'Settings' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeTruthy();
+    expect(within(navigation).getByRole('button', { name: 'Settings' }).getAttribute('aria-current')).toBe('page');
   });
 
-  it("the appearance menu offers soft, cue and terminal, soft's two typefaces, every density and three modes", async () => {
-    renderApp(createFakeBridge());
-    const trigger = await screen.findByRole('button', { name: 'Appearance' });
-    fireEvent.click(trigger);
-    const menu = await screen.findByRole('menu');
-    const items = within(menu)
-      .getAllByRole('menuitemcheckbox')
-      .map((item) => item.textContent?.trim());
-    expect(items).toEqual([
-      'soft',
-      'cue',
-      'terminal',
-      // Under soft, its typeface (0.34.0): Inter or SF Pro.
-      'Inter',
-      'SF Pro',
-      'ultra-compact',
-      'compact',
-      'normal',
-      'large',
-      'ultra-large',
-      'dark',
-      'light',
-      'system',
-    ]);
-    // The defaults are checked: soft in Inter, normal, system.
-    const checked = within(menu)
-      .getAllByRole('menuitemcheckbox')
-      .filter((item) => item.getAttribute('aria-checked') === 'true')
-      .map((item) => item.textContent?.trim());
-    expect(checked).toEqual(['soft', 'Inter', 'normal', 'system']);
+  it("Settings → Appearance offers Soft, Black and white and Terminal, soft's two typefaces, every density and three modes", async () => {
+    askFor({ screen: 'settings', section: 'appearance' });
+    renderApp(createFakeBridge(), { screen: 'settings' });
+    const part = await screen.findByRole('region', { name: APPEARANCE_COPY.title });
+    const themes = Array.from(part.querySelectorAll('[data-theme-choice]')).map((button) => button.textContent?.trim());
+    expect(themes).toEqual(['Soft', 'Black and white', 'Terminal']);
+    // Under soft, its typeface (0.34.0): Inter or SF Pro.
+    const faces = within(part).getByRole('group', { name: APPEARANCE_COPY.typeface });
+    expect(
+      within(faces)
+        .getAllByRole('button')
+        .map((button) => button.textContent?.trim()),
+    ).toEqual(['Inter', 'SF Pro']);
+    const densities = within(part).getByRole('group', { name: APPEARANCE_COPY.density });
+    expect(within(densities).getAllByRole('button')).toHaveLength(5);
+    const modes = within(part).getByRole('group', { name: APPEARANCE_COPY.mode });
+    expect(
+      within(modes)
+        .getAllByRole('button')
+        .map((button) => button.textContent?.trim()),
+    ).toEqual(['Light', 'Dark', 'Same as this Mac']);
+    // The defaults are chosen: soft in Inter, normal, the Mac's own mode.
+    expect(within(part).getByRole('button', { name: /^Soft/ }).getAttribute('aria-pressed')).toBe('true');
   });
 
   it('the app opens on the soft look, and cue and terminal can still be chosen, each with its own', async () => {
-    renderApp(createFakeBridge());
-    await screen.findByRole('button', { name: 'Appearance' });
+    askFor({ screen: 'settings', section: 'appearance' });
+    renderApp(createFakeBridge(), { screen: 'settings' });
+    const part = await screen.findByRole('region', { name: APPEARANCE_COPY.title });
     const root = document.documentElement;
     const axes = () => ({
       theme: root.getAttribute('data-theme'),
@@ -292,11 +307,8 @@ describe('the shell', () => {
     });
     await waitFor(() => expect(axes()).toEqual({ theme: 'soft', style: 'soft', font: 'inter', paint: 'glaze' }));
     expect(root.getAttribute('data-density')).toBe('normal');
-    // A choice keeps the menu open, so each is made from the one menu.
-    fireEvent.click(screen.getByRole('button', { name: 'Appearance' }));
-    const menu = await screen.findByRole('menu');
     for (const theme of ['cue', 'terminal', 'soft'] as const) {
-      fireEvent.click(within(menu).getByRole('menuitemcheckbox', { name: theme }));
+      fireEvent.click(part.querySelector(`[data-theme-choice="${theme}"]`) as HTMLElement);
       const { styleSet: style, font, paint } = LOOKS[theme];
       await waitFor(() => expect(axes()).toEqual({ theme, style, font, paint }));
       expect(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ theme, style, font, paint });

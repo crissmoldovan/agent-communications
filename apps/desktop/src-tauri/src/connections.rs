@@ -8,6 +8,7 @@
 use crate::allowlist::{ApprovalId, Call};
 use crate::build_info;
 use crate::ipc::{AppError, CliResult, TerminalCommand};
+use crate::tenants::Subscription;
 use crate::terminal::Prepared;
 use serde::{Deserialize, Serialize};
 
@@ -47,7 +48,28 @@ impl Call {
                     server: server.clone(),
                 },
             )),
-            Call::UpdateApproved { approval_id } => Some((approval_id, Call::Update {})),
+            // Update without a backup (0.37.0) answers only the `update --no-backup` the app prepared, and the update
+            // with one only the update with one.
+            Call::UpdateApproved {
+                approval_id,
+                no_backup,
+            } => Some((
+                approval_id,
+                Call::Update {
+                    no_backup: *no_backup,
+                },
+            )),
+            // Updates' level, rollback and background job (0.37.0, screens rework §9): each the very change the app
+            // prepared.
+            Call::UpdateLevelApproved { level, approval_id } => {
+                Some((approval_id, Call::UpdateLevel { level: *level }))
+            }
+            Call::UpdateRollbackApproved { approval_id } => {
+                Some((approval_id, Call::UpdateRollback {}))
+            }
+            Call::UpdateBackgroundJobApproved { approval_id } => {
+                Some((approval_id, Call::UpdateBackgroundJob { on: true }))
+            }
             // A rule's activation the app prepared with `eventsRuleEnable`, for this very digest (0.33.0): what
             // `Prepared::record` keeps for it is the approval that may answer it.
             Call::EventsRuleApprove { approval_id, .. } => Some((approval_id, self.clone())),
@@ -99,8 +121,26 @@ impl Call {
                 .answers_label_approval()
                 .or_else(|| self.answers_taking_approval())
                 .or_else(|| self.answers_search_approval())
-                .or_else(|| self.answers_connection_approval()),
+                .or_else(|| self.answers_connection_approval())
+                .or_else(|| self.answers_org_approval())
+                .or_else(|| self.answers_sign_in_approval())
+                .or_else(|| self.answers_account_approval())
+                .or_else(|| self.answers_activity_approval())
+                .or_else(|| self.answers_tenant_move())
+                .or_else(|| self.answers_channel_install()),
         }
+    }
+
+    /// Whether the call approves, in the app, an event service activation the app prepared, for its digest: a rule's, the
+    /// event service switched on, or a subscription. On a Mac each is answered only as a set (`approval_set`), behind
+    /// macOS's prompt, as every other answer is.
+    pub fn answers_activation(&self) -> bool {
+        matches!(
+            self,
+            Call::EventsRuleApprove { .. }
+                | Call::EventsCollectionApprove { .. }
+                | Call::EventsSubscriberApprove { .. }
+        )
     }
 }
 
@@ -122,7 +162,7 @@ impl Call {
             Call::McpInstall { .. }
                 | Call::McpInstallApproved { .. }
                 | Call::McpUninstall { .. }
-                | Call::Update {}
+                | Call::Update { .. }
                 | Call::UpdateApproved { .. }
         ) || self.changes_connection()
     }
@@ -137,13 +177,27 @@ pub fn refuse_in_test_build(call: &Call, identifier: &str) -> Result<(), AppErro
     Ok(())
 }
 
-/// The same for a change opened in the terminal, which runs the same words there.
+/// Why the test build opens no sign-in of Claude's or Codex's: the program's own sign-in signs in the person's real
+/// one — its own folder in their home, and their keychain — which the test build never changes (0.32.0).
+fn test_build_sign_in_refusal(account: Subscription) -> String {
+    format!(
+        "the test build doesn't sign in to {name}: it would sign in your real {name}, and the test build changes \
+nothing of your real apps. Sign in from your own Agent Comms, or with {name}'s own program",
+        name = account.name()
+    )
+}
+
+/// The same for a change opened in the terminal, which runs the same words there; and, in the test build, a
+/// subscription's sign-in (Sign in…), which would sign in the person's real Claude or Codex.
 pub fn refuse_terminal_in_test_build(
     command: &TerminalCommand,
     identifier: &str,
 ) -> Result<(), AppError> {
     match command {
         TerminalCommand::Change { call, .. } => refuse_in_test_build(call, identifier),
+        TerminalCommand::AiSignIn { account } if build_info::is_test(identifier) => {
+            Err(AppError::refused(test_build_sign_in_refusal(*account)))
+        }
         _ => Ok(()),
     }
 }
@@ -160,10 +214,10 @@ pub fn run_app_approval(
     let Some((id, answered)) = call.answers_app_approval() else {
         return Ok(run());
     };
-    prepared.take_for(id, &answered)?;
+    let held = prepared.take_for(id, &answered)?;
     let result = run();
     if !matches!(result, CliResult::Ok { .. }) {
-        prepared.restore(id, answered);
+        prepared.restore_held(id, held);
     }
     Ok(result)
 }
@@ -195,6 +249,18 @@ impl McpClient {
         McpClient::Gemini,
         McpClient::Vscode,
     ];
+
+    /// The app as a person reads it: what macOS's prompt names (`channel_install`).
+    pub fn name(self) -> &'static str {
+        match self {
+            McpClient::ClaudeCode => "Claude Code",
+            McpClient::ClaudeDesktop => "Claude Desktop",
+            McpClient::Codex => "Codex",
+            McpClient::Cursor => "Cursor",
+            McpClient::Gemini => "Gemini",
+            McpClient::Vscode => "VS Code",
+        }
+    }
 
     /// The app as core names it.
     pub fn word(self) -> &'static str {
@@ -241,6 +307,18 @@ impl McpServer {
             McpServer::Resend => "resend",
             McpServer::Whatsapp => "whatsapp",
             McpServer::Events => "events",
+        }
+    }
+
+    /// The server as a person reads it: what macOS's prompt names (`channel_install`).
+    pub fn name(self) -> &'static str {
+        match self {
+            McpServer::Core => "Agent Comms",
+            McpServer::Gmail => "Gmail",
+            McpServer::Slack => "Slack",
+            McpServer::Resend => "Resend",
+            McpServer::Whatsapp => "WhatsApp",
+            McpServer::Events => "the event service",
         }
     }
 
@@ -303,6 +381,14 @@ impl McpServers {
                 .map(|server| server.word())
                 .collect::<Vec<_>>()
                 .join(","),
+        }
+    }
+
+    /// Each server as a person reads it, in core's order.
+    pub fn names(&self) -> Vec<&'static str> {
+        match self {
+            McpServers::One(server) => vec![server.name()],
+            McpServers::Several(list) => list.0.iter().map(|server| server.name()).collect(),
         }
     }
 
@@ -546,6 +632,8 @@ mod tests {
                 approval_id: crate::allowlist::ID.into(),
                 preview: "p".into(),
                 expires_at: None,
+                profile: None,
+                label: None,
             },
         );
         prepared
@@ -898,6 +986,8 @@ mod tests {
                 approval_id: crate::allowlist::ID.into(),
                 preview: "p".into(),
                 expires_at: None,
+                profile: None,
+                label: None,
             },
         );
         let answer = |client: &str, server: serde_json::Value| {
@@ -1006,6 +1096,8 @@ mod tests {
                 approval_id: crate::allowlist::ID.into(),
                 preview: "p".into(),
                 expires_at: None,
+                profile: None,
+                label: None,
             },
         );
         assert!(run_app_approval(&prepared, &approved("codex", "gmail"), ok).is_err());
@@ -1023,6 +1115,81 @@ mod tests {
                 "APP_REFUSED"
             );
             assert!(refuse_in_test_build(each, "com.cueplusplus.agentcomms").is_ok());
+        }
+    }
+
+    /// Update without a backup (0.37.0, design 2026-11-20-backups-before-updates §3): `update --no-backup` prepared,
+    /// with the origin check's time, and `update --app-approval <id> --no-backup` only for the very update without a
+    /// backup the app prepared — never for one prepared with its backup, nor the other way round. It needs the core
+    /// that takes backups, opens in the terminal as itself, and is refused in the test build as every update is.
+    #[test]
+    fn update_without_a_backup_answers_only_the_update_without_one_the_app_prepared() {
+        use crate::allowlist::{ApprovalId, APP_APPROVAL_TIMEOUT, BACKUP_VERSION, ID};
+        let bare = call(json!({ "kind": "update", "noBackup": true }));
+        let words = bare.words().expect("words");
+        assert_eq!(words.words, ["update", "--no-backup"]);
+        assert!(words.pins && words.quiet_updates);
+        assert!(words.timeout >= APP_APPROVAL_TIMEOUT, "{:?}", words.timeout);
+        assert!(bare.prepares_change());
+        let answered =
+            call(json!({ "kind": "updateApproved", "approvalId": ID, "noBackup": true }));
+        let words = answered.words().expect("words");
+        assert_eq!(words.words, ["update", "--app-approval", ID, "--no-backup"]);
+        assert_eq!(words.timeout, Duration::from_secs(600));
+        for each in [&bare, &answered] {
+            assert_eq!(each.needs(), Some(BACKUP_VERSION), "{each:?}");
+        }
+        // Left out, or false, it is the update with its backup, as before: the JSON says nothing of it.
+        assert_eq!(
+            call(json!({ "kind": "update", "noBackup": false })),
+            call(json!({ "kind": "update" }))
+        );
+        assert_eq!(
+            serde_json::to_value(call(json!({ "kind": "update", "noBackup": false })))
+                .expect("json"),
+            json!({ "kind": "update" })
+        );
+        refused(json!({ "kind": "update", "noBackup": "yes" }));
+        refused(json!({ "kind": "updateApproved", "approvalId": ID, "noBackup": 1 }));
+        // Opened in the terminal, it is `update --no-backup` itself.
+        assert_eq!(
+            command_words(&TerminalCommand::Change {
+                call: bare.clone(),
+                revoke: ApprovalId::try_from(ID.to_string()).expect("an id"),
+            })
+            .expect("words")
+            .1,
+            ["update", "--no-backup"]
+        );
+        let ok = || crate::ipc::CliResult::Ok {
+            exit: 0,
+            data: json!({ "status": "updated", "ok": true }),
+        };
+        let pending = || crate::ipc::CliResult::ApprovalPending {
+            approval_id: ID.into(),
+            preview: "p".into(),
+            expires_at: None,
+            profile: None,
+            label: None,
+        };
+        let with_backup = call(json!({ "kind": "updateApproved", "approvalId": ID }));
+        // Prepared with its backup: only the answer with its backup takes it.
+        let prepared = crate::terminal::Prepared::default();
+        prepared.record(&call(json!({ "kind": "update" })), &pending());
+        assert!(run_app_approval(&prepared, &answered, ok).is_err());
+        assert!(run_app_approval(&prepared, &with_backup, ok).is_ok());
+        // Prepared without one: only the answer without one takes it, once.
+        let prepared = crate::terminal::Prepared::default();
+        prepared.record(&bare, &pending());
+        assert!(run_app_approval(&prepared, &with_backup, ok).is_err());
+        assert!(run_app_approval(&prepared, &answered, ok).is_ok());
+        assert!(
+            run_app_approval(&prepared, &answered, ok).is_err(),
+            "never twice"
+        );
+        const TEST: &str = "com.cueplusplus.agentcomms.test";
+        for each in [&bare, &answered] {
+            assert!(refuse_in_test_build(each, TEST).is_err(), "{each:?}");
         }
     }
 
@@ -1184,6 +1351,31 @@ mod tests {
         ));
     }
 
+    /// Sign in… on Claude or Codex runs the program's own sign-in in Terminal: the person's real one, which the test
+    /// build never changes (0.32.0, `commands.rs`'s rule). Refused there in plain words the row shows; the release opens it.
+    #[test]
+    fn the_test_build_never_signs_in_to_the_real_claude_or_codex() {
+        const TEST: &str = "com.cueplusplus.agentcomms.test";
+        const RELEASE: &str = "com.cueplusplus.agentcomms";
+        for account in crate::tenants::Subscription::ALL {
+            let sign_in = TerminalCommand::AiSignIn { account };
+            let refusal = refuse_terminal_in_test_build(&sign_in, TEST)
+                .expect_err("refused in the test build");
+            assert_eq!(refusal.code, "APP_REFUSED", "{account:?}");
+            for words in ["test build", account.name(), "your own Agent Comms"] {
+                assert!(
+                    refusal.message.contains(words),
+                    "{words}: {}",
+                    refusal.message
+                );
+            }
+            assert!(
+                refuse_terminal_in_test_build(&sign_in, RELEASE).is_ok(),
+                "{account:?}"
+            );
+        }
+    }
+
     /// A recorded account change (0.34.0), as `cli` records it when core answers it waiting for approval `ID`.
     fn prepared_change(value: serde_json::Value) -> crate::terminal::Prepared {
         let prepared = crate::terminal::Prepared::default();
@@ -1193,6 +1385,8 @@ mod tests {
                 approval_id: crate::allowlist::ID.into(),
                 preview: "p".into(),
                 expires_at: None,
+                profile: None,
+                label: None,
             },
         );
         prepared
@@ -1455,5 +1649,99 @@ mod tests {
         assert_eq!(ran.get(), 1, "never twice");
         // A subscription is never opened in the terminal as a change.
         assert!(!enable.prepares_change());
+    }
+
+    /// Updates' level, rollback and background job approved in the app (0.37.0, screens rework §9): core's own
+    /// `update` words with `--app-approval <id>`, each answering only the change the app prepared, once, and needing the
+    /// first core that takes them.
+    #[test]
+    fn updates_settings_are_approved_in_the_app_only_for_what_the_app_prepared() {
+        use crate::allowlist::{ID, UPDATE_SETTINGS_APP_APPROVAL_VERSION};
+        use crate::ipc::CliResult;
+        use crate::terminal::Prepared;
+        let as_words = |words: &[&str]| {
+            words
+                .iter()
+                .map(|word| word.to_string())
+                .collect::<Vec<_>>()
+        };
+        for (answer, prepared_with, words) in [
+            (
+                serde_json::json!({ "kind": "updateLevelApproved", "level": "never", "approvalId": ID }),
+                serde_json::json!({ "kind": "updateLevel", "level": "never" }),
+                as_words(&["update", "--level", "never", "--app-approval", ID]),
+            ),
+            (
+                serde_json::json!({ "kind": "updateRollbackApproved", "approvalId": ID }),
+                serde_json::json!({ "kind": "updateRollback" }),
+                as_words(&["update", "--rollback", "--app-approval", ID]),
+            ),
+            (
+                serde_json::json!({ "kind": "updateBackgroundJobApproved", "approvalId": ID }),
+                serde_json::json!({ "kind": "updateBackgroundJob", "on": true }),
+                as_words(&["update", "--background-job", "on", "--app-approval", ID]),
+            ),
+        ] {
+            let answer_call = call(answer.clone());
+            let built = answer_call.words().expect("words");
+            assert_eq!(built.product, crate::launchers::Product::Core, "{answer}");
+            assert_eq!(built.words, words, "{answer}");
+            assert_eq!(built.shape, Shape::Envelope, "{answer}");
+            assert!(!answer_call.prepares_change(), "{answer}");
+            assert!(!answer_call.edits_client_configs(), "{answer}");
+            assert_eq!(
+                answer_call.needs(),
+                Some(UPDATE_SETTINGS_APP_APPROVAL_VERSION)
+            );
+            assert_eq!(serde_json::to_value(&answer_call).expect("json"), answer);
+            let prepared = Prepared::default();
+            // Nothing recorded: refused before anything runs.
+            assert!(
+                run_app_approval(&prepared, &answer_call, || panic!("{answer} must not run"))
+                    .is_err()
+            );
+            prepared.record(
+                &call(prepared_with.clone()),
+                &CliResult::ApprovalPending {
+                    approval_id: ID.to_string(),
+                    preview: "a preview".into(),
+                    expires_at: None,
+                    profile: None,
+                    label: None,
+                },
+            );
+            let ran = run_app_approval(&prepared, &answer_call, || CliResult::Ok {
+                exit: 0,
+                data: serde_json::json!({}),
+            });
+            assert!(matches!(ran, Ok(CliResult::Ok { .. })), "{answer}");
+            assert!(run_app_approval(&prepared, &answer_call, || panic!("taken once")).is_err());
+        }
+        // Another level is another change; the job is only ever set up with it; and nothing else rides along.
+        let prepared = Prepared::default();
+        prepared.record(
+            &call(serde_json::json!({ "kind": "updateLevel", "level": "never" })),
+            &CliResult::ApprovalPending {
+                approval_id: ID.to_string(),
+                preview: "a preview".into(),
+                expires_at: None,
+                profile: None,
+                label: None,
+            },
+        );
+        let other = call(
+            serde_json::json!({ "kind": "updateLevelApproved", "level": "every-14-days", "approvalId": ID }),
+        );
+        assert!(run_app_approval(&prepared, &other, || panic!("not this one")).is_err());
+        refused(
+            serde_json::json!({ "kind": "updateBackgroundJobApproved", "on": false, "approvalId": ID }),
+        );
+        refused(
+            serde_json::json!({ "kind": "updateRollbackApproved", "approvalId": ID, "noVerify": true }),
+        );
+        refused(
+            serde_json::json!({ "kind": "updateLevelApproved", "level": "sometimes", "approvalId": ID }),
+        );
+        refused(serde_json::json!({ "kind": "updateLevelApproved", "level": "never" }));
     }
 }

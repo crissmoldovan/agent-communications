@@ -55,7 +55,7 @@ export function useApprovesHere(): boolean {
 }
 
 /** What the CLI said when it applied a change: nothing written, or what else it did. */
-function appliedLine(data: unknown, given: ChangeWords['applied']): string {
+export function appliedLine(data: unknown, given: ChangeWords['applied']): string {
   const words = typeof given === 'function' ? given(data) : given;
   const result = (typeof data === 'object' && data !== null ? data : {}) as Partial<BehaviourChangeResult>;
   const note = typeof result.note === 'string' && result.note !== '' ? result.note : null;

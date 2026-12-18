@@ -10,7 +10,9 @@ const LIMIT: number = grammar.limit;
 const APPROVAL_ID = new RegExp(grammar.approvalId, 'u');
 const ALIAS = new RegExp(grammar.alias, 'u');
 const NAME = new RegExp(grammar.name, 'u');
+const TENANT_WORD = new RegExp(grammar.tenantWord, 'u');
 const SLACK_CONVERSATION = new RegExp(grammar.slackConversation, 'u');
+const SLACK_USER = new RegExp(grammar.slackUser, 'u');
 const MAIL_CONVERSATION = new RegExp(grammar.mailConversation, 'u');
 const RESERVED: readonly string[] = grammar.reserved;
 const ACTS: readonly string[] = grammar.acts;
@@ -22,8 +24,10 @@ const WINDOW_ID = new RegExp(grammar.windowId, 'u');
 const DELIVERY_ID = new RegExp(grammar.deliveryId, 'u');
 const LOOPBACK_URL = new RegExp(grammar.loopbackUrl, 'u');
 const LOCAL_MODEL = new RegExp(grammar.localModel, 'u');
+const JUDGE_ROUTE = new RegExp(grammar.judgeRoute, 'u');
 const PERSON_ID = new RegExp(grammar.personId, 'u');
 const RUN_ID = new RegExp(grammar.runId, 'u');
+const RELAY_SESSION_ID = new RegExp(grammar.relaySessionId, 'u');
 const PROJECT_ID = new RegExp(grammar.projectId, 'u');
 const SEARCH_HANDLE = new RegExp(grammar.searchHandle, 'u');
 const SEARCH_MODEL_ADDRESS = new RegExp(grammar.searchModelAddress, 'u');
@@ -48,6 +52,11 @@ export function isAccountName(value: string): boolean {
   return parts !== null && !RESERVED.includes(parts[1] ?? '');
 }
 
+/** A workspace's word (0.37.0): an account name's first half, not a word Windows reserves. */
+export function isTenantWord(value: string): boolean {
+  return isPlainValue(value) && TENANT_WORD.test(value) && !RESERVED.includes(value);
+}
+
 /** A Slack conversation or person, or an address or `@domain`. */
 export function isConversation(value: string): boolean {
   return isPlainValue(value) && (SLACK_CONVERSATION.test(value) || MAIL_CONVERSATION.test(value));
@@ -56,6 +65,14 @@ export function isConversation(value: string): boolean {
 /** A Slack channel, DM or person, as Slack shows its id (0.34.0's "In one conversation"). */
 export function isSlackConversation(value: string): boolean {
   return isPlainValue(value) && SLACK_CONVERSATION.test(value);
+}
+
+/**
+ * A Slack user's id, as the Slack CLI's `people --ids` takes one (0.37.0): `U` or `W`, then 2 to 20 capitals and digits
+ * (`packages/slack/src/operations/read.ts`, `PERSON_ID`).
+ */
+export function isSlackUser(value: string): boolean {
+  return isPlainValue(value) && SLACK_USER.test(value);
 }
 
 /** An address, or `@domain` for everyone there (0.34.0's "For some people"). */
@@ -138,9 +155,30 @@ export function isLoopbackUrl(value: string): boolean {
   return port !== undefined && Number(port) >= 1 && Number(port) <= 65_535;
 }
 
-/** A local model's name: a letter or digit, then up to 127 letters, digits, `.`, `_`, `:`, `/` or `-`. */
+/** Whether a model's name says it runs in the cloud, as `…:cloud`, `…-cloud` or `…-cloud:latest`: the event service's own test. */
+export function isCloudModel(value: string): boolean {
+  return /cloud(?::[^:/]*)?$/iu.test(value.trim());
+}
+
+/** A local model's name: a letter or digit, then up to 127 letters, digits, `.`, `_`, `:`, `/` or `-`; not a cloud one. */
 export function isLocalModel(value: string): boolean {
-  return isPlainValue(value) && LOCAL_MODEL.test(value);
+  return isPlainValue(value) && LOCAL_MODEL.test(value) && !isCloudModel(value) && !namesARegistry(value);
+}
+
+/**
+ * Whether a model's name names a registry before it: a first part, before its first `/`, with a `.` or a `:` in it, or
+ * `localhost`. Rust's `names_a_registry` and the event service's `namesARegistry` refuse the same.
+ */
+function namesARegistry(value: string): boolean {
+  const slash = value.indexOf('/');
+  if (slash === -1) return false;
+  const first = value.slice(0, slash);
+  return first.includes('.') || first.includes(':') || first.toLowerCase() === 'localhost';
+}
+
+/** A judge route's id, as `judge routes` lists it and `judge setup --route` takes it (0.37). */
+export function isJudgeRoute(value: string): boolean {
+  return isPlainValue(value) && JUDGE_ROUTE.test(value);
 }
 
 /** A person's id, as core makes one (0.35.0, design 2026-10-26-local-search S5): `p_` and 26 of Crockford's letters. */
@@ -205,3 +243,8 @@ export const conversationSchema = z
   .string()
   .refine(isConversation, { message: 'A Slack channel or person id, or an address or @domain.' });
 export const actsSchema = z.string().refine(isActs, { message: 'none, or acts from the list, each once.' });
+
+/** A Claude Stream relay session's id (screens rework §10): `sess_` and a lowercase UUID. */
+export function isRelaySessionId(value: string): boolean {
+  return isPlainValue(value) && RELAY_SESSION_ID.test(value);
+}

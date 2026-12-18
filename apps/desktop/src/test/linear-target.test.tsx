@@ -20,9 +20,8 @@ const LABELS = [
 ];
 
 async function openRulesTab(): Promise<void> {
-  const tab = await screen.findByRole('tab', { name: /^Workflows\b/ });
-  fireEvent.click(tab);
-  await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+  // Workflows is a screen of its own (0.37 test round 3, spec §5.2): it opens at its list, with no tab to press.
+  await screen.findByRole('heading', { level: 1, name: 'Workflows' });
 }
 
 describe('the Linear target', () => {
@@ -36,7 +35,7 @@ describe('the Linear target', () => {
         },
       },
     });
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     await openRulesTab();
     const card = await waitFor(() => {
       const found = document.querySelector<HTMLElement>('[data-rule="invoices"]');
@@ -125,9 +124,7 @@ describe('the Linear target', () => {
         }),
       },
     });
-    renderApp(service.bridge, { screen: 'events' });
-    const tab = await screen.findByRole('tab', { name: /^Deliveries\b/ });
-    fireEvent.click(tab);
+    renderApp(service.bridge, { screen: 'deliveries' });
     const line = await waitFor(() => {
       const found = document.querySelector<HTMLElement>(`[data-delivery="${row.deliveryId}"]`);
       if (found === null) throw new Error('no row');
@@ -144,7 +141,6 @@ describe('the Linear target', () => {
       ]),
     );
     // An address that is not Linear's issue page is named, and never offered to open.
-    fireEvent.click(within(page).getByRole('button', { name: 'All deliveries' }));
     const other = await waitFor(() => {
       const found = document.querySelector<HTMLElement>(`[data-delivery="${odd.deliveryId}"]`);
       if (found === null) throw new Error('no row');

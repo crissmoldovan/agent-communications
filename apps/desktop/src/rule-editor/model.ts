@@ -62,8 +62,26 @@ export interface WhenView {
   accountId: string | null;
   /** Gmail's `inbox` or `any`; null for a list of labels or another channel's options (edited as text). */
   folder: 'inbox' | 'any' | null;
+  /**
+   * Slack's one conversation, picked by name (board `designer.html`, When · Where): `chosen` is its id, or null before
+   * one is. Null for another channel, and for a Slack source that watches several (edited as text).
+   */
+  slack: { chosen: string | null } | null;
   /** Whether a part of the section has no control here. */
   asText: boolean;
+}
+
+/**
+ * A Slack source's options as the picker reads them: the one conversation it watches, none yet, or null where they are
+ * anything else — several conversations, or a field the picker has no control for.
+ */
+function slackPick(options: JsonObject, present: boolean): { chosen: string | null } | null {
+  if (!present) return { chosen: null };
+  const keys = Object.keys(options).sort();
+  if (keys.join(',') !== 'channel,conversations' || options.channel !== 'slack') return null;
+  const ids = options.conversations;
+  if (!Array.isArray(ids) || ids.length > 1 || !ids.every((id) => typeof id === 'string' && id !== '')) return null;
+  return { chosen: (ids[0] as string | undefined) ?? null };
 }
 
 export function whenView(document: JsonObject): WhenView {
@@ -77,13 +95,29 @@ export function whenView(document: JsonObject): WhenView {
   const folder =
     channel === 'gmail' && (options.labels === 'inbox' || options.labels === 'any') ? options.labels : null;
   const gmailExtras = channel === 'gmail' && options.includeSpamTrash === true;
+  const slack = channel === 'slack' ? slackPick(options, isObject(source.options)) : null;
   return {
     channel,
     eventType: known ? eventType : null,
     accountId: ids.length === 1 ? (ids[0] as string) : null,
     folder,
-    asText: !known || ids.length !== 1 || (channel === 'gmail' ? folder === null || gmailExtras : true),
+    slack,
+    asText:
+      !known ||
+      ids.length !== 1 ||
+      (channel === 'gmail' ? folder === null || gmailExtras : channel === 'slack' ? slack === null : true),
   };
+}
+
+/**
+ * The document watching the one Slack conversation `id`: its options name that conversation and nothing else changes —
+ * the event, the account, every other part stay exactly as they were.
+ */
+export function setConversation(document: JsonObject, id: string): JsonObject {
+  const next = copyOf(document);
+  const source = isObject(next.source) ? next.source : {};
+  next.source = { ...source, options: { channel: 'slack', conversations: [id] } };
+  return next;
 }
 
 /** The default options of a channel's source: Gmail's inbox; another channel's options are written as text. */
@@ -138,6 +172,8 @@ export const TESTS: readonly { op: string; words: string }[] = [
   { op: 'startsWith', words: 'starts with' },
   { op: 'endsWith', words: 'ends with' },
   { op: 'domainIs', words: 'has the domain' },
+  // A field that is there, whatever it says: the canvas's own words for it ("The text is there").
+  { op: 'exists', words: 'is there' },
 ];
 
 /** The fields a condition's line offers, by their pointer. */
@@ -167,6 +203,8 @@ function lineOf(node: unknown): ConditionLine | null {
   const keys = Object.keys(node).sort().join();
   const op = text(node.op);
   if (op === null || !TESTS.some((test) => test.op === op) || typeof node.path !== 'string') return null;
+  // "Is there" tests for nothing: exactly a field and the test, as the rule text writes one.
+  if (op === 'exists') return keys === 'op,path' ? { path: node.path, op, value: '' } : null;
   if (typeof node.value !== 'string') return null;
   // The shapes the visual line writes back exactly: a case-blind text test, or a domain without its subdomains, as the
   // rule text writes one (`includeSubdomains: false`).
@@ -193,6 +231,7 @@ export function whichView(document: JsonObject): WhichView | null {
 }
 
 function nodeOf(line: ConditionLine): JsonObject {
+  if (line.op === 'exists') return { path: line.path, op: line.op };
   return line.op === 'domainIs'
     ? { path: line.path, op: line.op, value: line.value, includeSubdomains: false }
     : { path: line.path, op: line.op, value: line.value, caseSensitive: false };
@@ -269,7 +308,7 @@ export const NEW_JUDGE_LIMITS: JsonObject = {
   inputTokensPerRolling30Days: 1_000_000,
   concurrency: 1,
   maxInputTokens: 2000,
-  maxOutputTokens: 16,
+  maxOutputTokens: 64,
 };
 
 /**

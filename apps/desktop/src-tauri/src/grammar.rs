@@ -11,7 +11,8 @@
 //! address (`search/endpoint-rule.ts`), and a search's words and a person's label, free text core refuses only some
 //! characters in (`operations/search.ts`). Five are workflows' (0.36.0, plan 2026-10-27-workflows-0360 I7): a run's
 //! id, a project's id, a step's id, an outcome's word, and a catalogue example a workflow is tried on; a subscriber's
-//! id is a rule id's grammar.
+//! id is a rule id's grammar. One is the Slack CLI's (0.37.0): a Slack user's id, as `people --ids` takes it. One is a
+//! workspace's (0.37.0, design 2026-11-06-workspaces WS17): its word, an account name's first half.
 
 use regex::Regex;
 use serde::Deserialize;
@@ -27,8 +28,11 @@ struct Source {
     approval_id: String,
     alias: String,
     name: String,
+    tenant_word: String,
     reserved: Vec<String>,
     slack_conversation: String,
+    slack_user: String,
+    slack_channel: String,
     mail_conversation: String,
     acts: Vec<String>,
     session_key: String,
@@ -39,7 +43,9 @@ struct Source {
     delivery_id: String,
     loopback_url: String,
     local_model: String,
+    judge_route: String,
     run_id: String,
+    relay_session_id: String,
     project_id: String,
     step_id: String,
     outcome_word: String,
@@ -63,8 +69,11 @@ struct Grammar {
     approval_id: Regex,
     alias: Regex,
     name: Regex,
+    tenant_word: Regex,
     reserved: Vec<String>,
     slack_conversation: Regex,
+    slack_user: Regex,
+    slack_channel: Regex,
     mail_conversation: Regex,
     acts: Vec<String>,
     session_key: Regex,
@@ -75,7 +84,9 @@ struct Grammar {
     delivery_id: Regex,
     loopback_url: Regex,
     local_model: Regex,
+    judge_route: Regex,
     run_id: Regex,
+    relay_session_id: Regex,
     project_id: Regex,
     step_id: Regex,
     outcome_word: Regex,
@@ -97,8 +108,11 @@ static GRAMMAR: LazyLock<Grammar> = LazyLock::new(|| {
         approval_id: pattern(&source.approval_id),
         alias: pattern(&source.alias),
         name: pattern(&source.name),
+        tenant_word: pattern(&source.tenant_word),
         reserved: source.reserved,
         slack_conversation: pattern(&source.slack_conversation),
+        slack_user: pattern(&source.slack_user),
+        slack_channel: pattern(&source.slack_channel),
         mail_conversation: pattern(&source.mail_conversation),
         acts: source.acts,
         session_key: pattern(&source.session_key),
@@ -109,7 +123,9 @@ static GRAMMAR: LazyLock<Grammar> = LazyLock::new(|| {
         delivery_id: pattern(&source.delivery_id),
         loopback_url: pattern(&source.loopback_url),
         local_model: pattern(&source.local_model),
+        judge_route: pattern(&source.judge_route),
         run_id: pattern(&source.run_id),
+        relay_session_id: pattern(&source.relay_session_id),
         project_id: pattern(&source.project_id),
         step_id: pattern(&source.step_id),
         outcome_word: pattern(&source.outcome_word),
@@ -141,6 +157,14 @@ pub fn approval_id(value: &str) -> bool {
     plain(value) && GRAMMAR.approval_id.is_match(value)
 }
 
+/// A workspace's word (0.37.0): an account name's first half, not a word Windows reserves, as core's
+/// `ORGANISATION_PATTERN` holds it.
+pub fn tenant_word(value: &str) -> bool {
+    plain(value)
+        && GRAMMAR.tenant_word.is_match(value)
+        && !GRAMMAR.reserved.iter().any(|word| word == value)
+}
+
 /// An account: `organisation/platform[-qualifier]`, its organisation not a word Windows reserves, or a version-1 alias.
 pub fn account_name(value: &str) -> bool {
     if !plain(value) {
@@ -159,6 +183,18 @@ pub fn account_name(value: &str) -> bool {
 pub fn conversation(value: &str) -> bool {
     plain(value)
         && (GRAMMAR.slack_conversation.is_match(value) || GRAMMAR.mail_conversation.is_match(value))
+}
+
+/// A Slack user's id, as the Slack CLI's `people --ids` takes one (0.37.0): `U` or `W`, then 2 to 20 capitals and
+/// digits, the CLI's own `PERSON_ID` (`packages/slack/src/operations/read.ts`).
+pub fn slack_user(value: &str) -> bool {
+    plain(value) && GRAMMAR.slack_user.is_match(value)
+}
+
+/// A Slack conversation's id, as the Slack CLI's `channels --ids` takes one (screens rework §9): `C`, `G` or `D`, then 2
+/// to 20 capitals and digits, the CLI's own `CONVERSATION_ID` (`packages/slack/src/operations/read.ts`).
+pub fn slack_channel(value: &str) -> bool {
+    plain(value) && GRAMMAR.slack_channel.is_match(value)
 }
 
 /// `none`, or a comma list of known acts, each at most once.
@@ -229,16 +265,54 @@ pub fn loopback_url(value: &str) -> bool {
             .is_some_and(|port| (1..=65_535).contains(&port))
 }
 
+/// Whether a model's name says it runs in the cloud, as `…:cloud`, `…-cloud` or `…-cloud:latest`, in any case: the
+/// event service's own test (`isCloudModelName`, `domain/judge-routes.ts`) and the app's (`isCloudModel`,
+/// `src/grammar.ts`), the same pattern. A tag after the name changes nothing.
+static CLOUD_MODEL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)cloud(?::[^:/]*)?$").expect("the cloud model pattern compiles")
+});
+
+/// Whether a model's name says it runs in the cloud: see `CLOUD_MODEL`.
+fn cloud_model(value: &str) -> bool {
+    CLOUD_MODEL.is_match(value.trim())
+}
+
 /// A local model's name, as `judge setup local-endpoint --model` takes it: a letter or digit, then up to 127 letters,
-/// digits, `.`, `_`, `:`, `/` or `-`.
+/// digits, `.`, `_`, `:`, `/` or `-`. Never a cloud model, `…:cloud`, `…-cloud` or `…-cloud:latest`: a local judge's
+/// questions stay on this machine, and a cloud model's would leave it. The event service refuses it too.
 pub fn local_model(value: &str) -> bool {
-    plain(value) && GRAMMAR.local_model.is_match(value)
+    plain(value)
+        && GRAMMAR.local_model.is_match(value)
+        && !cloud_model(value)
+        && !names_a_registry(value)
+}
+
+/// Whether a model's name names a registry before it (security review of the screens rework, L4): a first part, before
+/// its first `/`, with a `.` or a `:` in it, or `localhost`, as Ollama and Docker read a host. The event service's
+/// `namesARegistry` (`packages/events-daemon/src/domain/judge-setup.ts`) refuses the same, so a model is only ever one of
+/// Ollama's library: `nimble`, `qwen2.5:7b`, `org/model_v1`.
+fn names_a_registry(value: &str) -> bool {
+    value.split_once('/').is_some_and(|(first, _)| {
+        first.contains('.') || first.contains(':') || first.eq_ignore_ascii_case("localhost")
+    })
+}
+
+/// A judge route's id, as `judge setup --route` takes it and `judge routes` lists it (0.37.0): a lowercase letter or
+/// digit, then up to 63 lowercase letters, digits, `.` or `-`. The event service checks it is a row of its table.
+pub fn judge_route(value: &str) -> bool {
+    plain(value) && GRAMMAR.judge_route.is_match(value)
 }
 
 /// A workflow run's id, as the event service makes it (0.36.0, spec §4.3): `wfr_` and 26 lowercase letters of
 /// Crockford's base 32, `0123456789abcdefghjkmnpqrstvwxyz`. A relay turn's `run_` id is never one.
 pub fn run_id(value: &str) -> bool {
     plain(value) && GRAMMAR.run_id.is_match(value)
+}
+
+/// A Claude Stream relay session's id (screens rework design 2026-11-16 §10): `sess_` and a lowercase UUID, as the relay
+/// names one and the event service's relay client takes it.
+pub fn relay_session_id(value: &str) -> bool {
+    plain(value) && GRAMMAR.relay_session_id.is_match(value)
 }
 
 /// A project's id, as `project show|remove` names one (0.36.0): 1 to 64 lowercase letters, digits and `-`, never
@@ -276,7 +350,9 @@ pub fn person_id(value: &str) -> bool {
     plain(value) && GRAMMAR.person_id.is_match(value)
 }
 
-/// A handle, as `search people` lists one and `search unlink` takes it: `email:<address>` or `slack:<team>/<user>`.
+/// A handle, as `search people` lists one and `search unlink` takes it: `email:<address>` or `slack:<team>/<user>`, and
+/// since 0.37.0 `linear:<organization>/<user>`, Linear's two ids lowercase UUIDs (discover people design §8), as core's
+/// `SEARCH_HANDLE` holds it.
 pub fn search_handle(value: &str) -> bool {
     plain(value) && GRAMMAR.search_handle.is_match(value)
 }
@@ -318,6 +394,20 @@ pub fn person_label(value: &str) -> bool {
         && value.trim() == value
         && value.chars().count() <= GRAMMAR.label_limit
         && !value.chars().any(refused_in_text)
+}
+
+/// Words someone else wrote, as the event service's `people match` checks a row's names and a handle's words (0.37.0,
+/// discover people design §6): 1 to `most` characters once trimmed, and none core refuses anywhere in them, a line break
+/// or a tab at either end included.
+pub fn trimmed_words(value: &str, most: usize) -> bool {
+    let trimmed = value.trim();
+    !trimmed.is_empty() && trimmed.chars().count() <= most && !value.chars().any(refused_in_text)
+}
+
+/// A provider's name for someone, as `search add` takes one (0.37.0): at most `most` characters, and none core refuses.
+/// Empty is taken: core then keeps no name.
+pub fn provider_words(value: &str, most: usize) -> bool {
+    value.chars().count() <= most && !value.chars().any(refused_in_text)
 }
 
 #[cfg(test)]
@@ -569,6 +659,83 @@ mod tests {
         assert!(!person_label(&"d".repeat(81)));
     }
 
+    /// A Linear handle (0.37.0, discover people design §8): `linear:`, the organization's id, `/`, the user's id, each a
+    /// lowercase UUID, as core's `SEARCH_HANDLE` holds it; nothing else of Linear's is a handle.
+    #[test]
+    fn a_linear_handle_is_two_lowercase_uuids() {
+        for good in [
+            "linear:0f8fad5b-d9cb-469f-a165-70867728950e/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+            "linear:00000000-0000-0000-0000-000000000000/ffffffff-ffff-ffff-ffff-ffffffffffff",
+            "linear:6ecd8c99-4036-403d-bf84-cf8400f67836/6ecd8c99-4036-403d-bf84-cf8400f67836",
+        ] {
+            assert!(search_handle(good), "{good}");
+        }
+        for bad in [
+            "linear:",
+            "linear:0f8fad5b-d9cb-469f-a165-70867728950e",
+            "linear:/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+            "linear:0F8FAD5B-D9CB-469F-A165-70867728950E/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+            "linear:0f8fad5b-d9cb-469f-a165-70867728950e/1B9D6BCD-BBFD-4B2D-9B5D-AB8DFBBD4BED",
+            "linear:0f8fad5b-d9cb-469f-a165-70867728950e/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed/6ecd8c99-4036-403d-bf84-cf8400f67836",
+            "linear:0f8fad5bd9cb469fa16570867728950e/1b9d6bcdbbfd4b2d9b5dab8dfbbd4bed",
+            "linear:0f8fad5b-d9cb-469f-a165-70867728950/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+            "linear:0f8fad5b-d9cb-469f-a165-70867728950g/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+            "linear:{0f8fad5b-d9cb-469f-a165-70867728950e}/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+            "linear:dana-reyes/mira-okafor",
+            "Linear:0f8fad5b-d9cb-469f-a165-70867728950e/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+            "-linear:0f8fad5b-d9cb-469f-a165-70867728950e/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+            " linear:0f8fad5b-d9cb-469f-a165-70867728950e/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+            "linear:0f8fad5b-d9cb-469f-a165-70867728950e/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed\n",
+            "linear:0f8fad5b-d9cb-469f-a165-70867728950e/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed --json",
+            "lnc_AAAAAAAAAAAAAAAA",
+        ] {
+            assert!(!search_handle(bad), "{bad:?}");
+        }
+    }
+
+    /// What `people match` and `search add` take of someone else's words (0.37.0): trimmed, the event service's row words
+    /// are 1 to their most characters; a provider's name is at most its most, and may be empty; neither has a character
+    /// core refuses anywhere in it.
+    #[test]
+    fn someone_else_s_words_are_checked_as_core_checks_a_label() {
+        for good in [
+            "Dana Reyes",
+            " Mira Okafor ",
+            "x",
+            "-dash",
+            "dana@acme.example",
+            "Ana-Maria",
+        ] {
+            assert!(trimmed_words(good, 120), "{good:?}");
+        }
+        assert!(trimmed_words(&"é".repeat(120), 120));
+        assert!(trimmed_words(&format!("  {}  ", "é".repeat(120)), 120));
+        for bad in [
+            "",
+            "   ",
+            "Dana\nReyes",
+            "Dana\tReyes",
+            "Dana Reyes\n",
+            "\tDana",
+            "Da\u{202e}na",
+            "Da\u{200b}na",
+            "Dana\u{7f}",
+            "Dana\u{85}",
+            "\u{feff}Dana",
+        ] {
+            assert!(!trimmed_words(bad, 120), "{bad:?}");
+        }
+        assert!(!trimmed_words(&"é".repeat(121), 120));
+        for good in ["", "Dana Reyes", " Mira  Okafor ", "-dash"] {
+            assert!(provider_words(good, 200), "{good:?}");
+        }
+        assert!(provider_words(&"d".repeat(200), 200));
+        assert!(!provider_words(&"d".repeat(201), 200));
+        for bad in ["Dana\nReyes", "Da\u{202e}na", "Dana\u{0}", "Dana\u{2028}"] {
+            assert!(!provider_words(bad, 200), "{bad:?}");
+        }
+    }
+
     /// Judge setup's two words (0.32.0): a URL on this machine, and a model's name; nothing else passes.
     #[test]
     fn a_local_model_server_is_on_this_machine_with_a_port() {
@@ -602,7 +769,14 @@ mod tests {
         ] {
             assert!(!loopback_url(bad), "{bad:?}");
         }
-        for good in ["nimble", "clef-flash", "llama3.2:3b", "org/model_v1"] {
+        for good in [
+            "nimble",
+            "clef-flash",
+            "llama3.2:3b",
+            "org/model_v1",
+            "cloudburst:7b",
+            "nimble-cloud/v1",
+        ] {
             assert!(local_model(good), "{good}");
         }
         for bad in [
@@ -613,8 +787,26 @@ mod tests {
             "--json",
             "../x",
             "m".repeat(129).as_str(),
+            "nimble:cloud",
+            "tev1-cloud",
+            "NIMBLE:CLOUD",
+            // A tag after the name changes nothing: the event service's `isCloudModelName` and the app's
+            // `isCloudModel` refuse these too.
+            "x-cloud:latest",
+            "Nimble-CLOUD:7b",
+            "nimble:cloud:",
+            // A registry's host before the name (L4): only Ollama's library is pulled from.
+            "registry.example.net/ns/m:tag",
+            "example.net/m",
+            "localhost:5000/m",
+            "localhost/ns/m",
+            "LOCALHOST/m",
+            "host:1/m",
         ] {
             assert!(!local_model(bad), "{bad:?}");
+        }
+        for good in ["qwen2.5:7b", "llama3.1", "org/model_v1", "org/model.v1:7b"] {
+            assert!(local_model(good), "{good}");
         }
     }
 

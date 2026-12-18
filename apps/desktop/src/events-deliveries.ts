@@ -8,6 +8,7 @@
  * 1 January 1970. Nothing here makes markup: a dry-run record's fields stay strings, which the screen shows as text a
  * sender wrote.
  */
+import { CLAUDE_STREAM_COPY, isStreamOff } from './claude-stream.ts';
 import { splitEnvelopes } from './envelope.ts';
 import { isDeliveryId, isRunId } from './grammar.ts';
 import { openableLink } from './queue.ts';
@@ -241,6 +242,8 @@ export function dryRunRemoved(
 export function lastAnswer(row: Pick<DeliveryRow, 'lastErrorCode' | 'lastStatus' | 'targetKind'>): string | null {
   const who = row.targetKind === 'webhook' ? 'the webhook' : 'the target';
   if (row.lastErrorCode === 'SESSION_BUSY') return 'the session was busy';
+  // Claude Stream off (design 2026-11-19-no-claude-stream-for-now §4): a delivery into a session, dead-lettered once.
+  if (isStreamOff(row.lastErrorCode)) return CLAUDE_STREAM_COPY.off;
   // `session-queue drop` (0.33.0) cancels a match that waited for a busy session, and says so in its last error.
   if (row.lastErrorCode === 'DROPPED_BY_PERSON') return 'the session was busy, and it was dropped while it waited';
   if (row.lastErrorCode === 'NETWORK') return `${who} could not be reached`;

@@ -2,8 +2,9 @@ import { expect, test } from '@playwright/test';
 import { installMockIpc } from './support/mock-ipc.ts';
 
 /*
- * Settings (0.28.0, desktop design D3) against the built UI with Tauri's IPC mocked: the app's updater and Start at
- * login first, then the four folders in use as literal paths, with the folder fields behind "Change folders…".
+ * Settings (0.28.0, desktop design D3; one part at a time since the sub-navigation design, 2026-11-11) against the built
+ * UI with Tauri's IPC mocked: it opens on General, the app's updater and Start at login; Folders, under Advanced, has
+ * the four folders in use as literal paths, with the folder fields behind "Change folders…".
  */
 
 const FOLDERS = {
@@ -42,19 +43,32 @@ function scenario(more: Record<string, unknown> = {}): Record<string, unknown> {
   };
 }
 
-test('Settings: the updater and Start at login first, then the folders in use, their fields behind Change folders…', async ({
+test('Settings: General first, with the updater and Start at login; Folders, its fields behind Change folders…', async ({
   page,
 }) => {
   await installMockIpc(page, scenario());
   await page.goto('/');
   await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Settings' }).click();
-  const app = page.getByRole('region', { name: 'This app' });
+  const app = page.getByRole('region', { name: 'General' });
   const updater = app.getByRole('region', { name: 'Updates for this app' });
   await expect(updater.getByText('Agent Comms 0.28.0 is available.')).toBeVisible();
   await expect(updater.getByRole('button', { name: 'Install and restart' })).toBeVisible();
   await expect(updater.getByRole('button', { name: 'Check for Updates' })).toBeEnabled();
   await expect(app.getByRole('switch', { name: 'Start at login' })).toBeVisible();
 
+  // The rail lists the parts in the board's order; Folders is last, under Advanced.
+  const rail = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(rail.locator('[data-part]')).toHaveText([
+    'General',
+    /^Appearance/,
+    /^Event service/,
+    /^Taking messages/,
+    /^Integrations/,
+    /^Search on this Mac/,
+    'Folders',
+  ]);
+  await rail.getByRole('button', { name: 'Folders' }).click();
+  await expect(app).toHaveCount(0);
   const folders = page.getByRole('region', { name: 'Folders', exact: true });
   const inUse = folders.getByRole('region', { name: 'Folders in use' });
   for (const folder of Object.values(FOLDERS)) await expect(inUse.getByText(folder, { exact: true })).toBeVisible();
@@ -73,12 +87,11 @@ test('Settings: the updater and Start at login first, then the folders in use, t
   await expect(folders.getByLabel('Config folder')).toBeVisible();
   await expect(folders.getByLabel('State folder')).toBeVisible();
   await expect(folders.getByLabel('Data folder')).toBeVisible();
-  // Its explanation is a hint beside it, the next stop from the keyboard.
+  // The fields stand alone, the next stop from the keyboard: who they are for is in the page's help (screen text
+  // design 2026-11-13, T3).
   await page.keyboard.press('Tab');
-  await expect(folders.getByRole('button', { name: 'Why name them here' })).toBeFocused();
-  await expect(page.getByRole('tooltip')).toHaveText(
-    'An app started from the Dock or the Start menu sees no shell variables, so it needs the same folders named here.',
-  );
+  await expect(folders.getByLabel('Config folder')).toBeFocused();
+  await expect(folders.getByRole('button', { name: 'Why name them here' })).toHaveCount(0);
 });
 
 test('Settings: when macOS does not answer about the login item, the switch is off and disabled, and the line says so', async ({

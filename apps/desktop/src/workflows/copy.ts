@@ -3,6 +3,7 @@
  * each step is called, what each of its outcomes is called on a wire, and the names of the gate's boxes. Plain words
  * only; what a workflow's author wrote — a label, a template, a step id — is shown as their text, never from here.
  */
+import type { ConnectRefusal } from './canvas.ts';
 import type { StepKind } from './flow.ts';
 
 /** Each kind of step, as a box and the palette call it. A deliver step is named by its target's kind (below). */
@@ -10,7 +11,9 @@ export const STEP_TITLES: Readonly<Record<StepKind, string>> = {
   condition: 'Condition',
   judge: 'Ask a judge',
   route: 'Which project?',
+  team: 'Which team?',
   'find-session': 'Find a session',
+  'find-issue': 'Find the thread’s issue',
   'start-session': 'Start a session',
   worktree: 'Make a worktree',
   deliver: 'Deliver',
@@ -80,6 +83,7 @@ export const OUTCOME_WORDS: Readonly<Record<string, string>> = {
   'timed-out': 'timed out',
   sent: 'sent',
   raised: 'raised',
+  found: 'found',
   otherwise: 'otherwise',
   branches: 'side by side',
 };
@@ -87,6 +91,14 @@ export const OUTCOME_WORDS: Readonly<Record<string, string>> = {
 /** An outcome's words. */
 export function outcomeWords(outcome: string): string {
   return OUTCOME_WORDS[outcome] ?? outcome;
+}
+
+/**
+ * An outcome as a wire on the canvas says it, where that is shorter than its words: Find a session's `watched`, a
+ * session the person runs, is "yours" (board `native-sessions.html`, `#find`).
+ */
+export function wireWords(outcome: string): string {
+  return outcome === 'watched' ? 'yours' : outcomeWords(outcome);
 }
 
 /** The words on the canvas itself. */
@@ -118,18 +130,34 @@ export const SETTINGS_COPY = {
   labelWrong: 'One line, at most 60 characters.',
   comesFrom: 'Comes from',
   goesOnTo: 'Goes on to',
+  goesTo: 'Goes on to',
+  /** An outcome, as "Goes on to" and "Comes from" say it (board `designer.html`): "When it’s busy", "when done". */
+  whenOutcome: (outcome: string) => `When it’s ${outcome}`,
+  /**
+   * The outcomes "Goes on to" says in words of their own, by their closed word: Find a session's `watched`, a session
+   * the person runs (board `native-sessions.html`, `#find`).
+   */
+  whenWords: { watched: 'one you run' } as Readonly<Record<string, string>>,
+  fromOutcome: (title: string, outcome: string) => `${title}, when ${outcome}`,
+  theWorkflow: 'The workflow',
+  otherwiseLabel: 'Otherwise',
+  stepMenu: (title: string) => `More for ${title}`,
+  raises: (count: number) =>
+    count === 0 ? 'Raises no events' : count === 1 ? 'Raises 1 event' : `Raises ${count} events`,
+  goesToBody: 'Where each outcome leads: the same as drawing its arrow on the canvas.',
+  goesToLabel: (outcome: string) => `${outcome} goes to`,
+  stopsHere: 'Stops here',
+  asOtherwise: 'Same as otherwise',
+  addBranch: 'Also starts',
+  removeBranch: (to: string) => `Stop starting ${to}`,
+  startsAt: 'The first step',
+  notStarted: 'Nothing yet: choose the first step.',
   nothingYet: 'Nothing yet: connect its input.',
   stops: 'stops',
   acts: 'Acts outside Agent Comms: listed when you approve',
   stays: 'Stays in Agent Comms',
   toFix: 'To fix',
-  asText: 'Edited as text',
-  asTextBody: 'This part has no control here. It stays as it is; change it in Text.',
   workflowSettings: 'Workflow settings',
-  workflowSettingsBody:
-    'For the whole workflow: its limits, where its events are named, what starts it, and a dry run.',
-  straightLine:
-    'A straight line: a step or a branch makes its next version a workflow with steps, approved like any other.',
   limits: 'Limits',
   limitWords: {
     runsPerHour: 'Runs an hour',
@@ -141,8 +169,7 @@ export const SETTINGS_COPY = {
     runMs: 'A run lasts at most, in hours',
   },
   chain: 'Started by another workflow',
-  chainBody:
-    'Patterns of events another workflow raises, one per line, such as acme.client-asks.issue.created. Its own messages still pass its own trigger and judge.',
+  chainBody: 'Patterns of events another workflow raises, one per line, such as acme.client-asks.issue.created.',
   chainPatterns: 'Patterns',
   within: 'Waits for one at most',
   shadow: 'Shadow',
@@ -160,11 +187,12 @@ export const SETTINGS_COPY = {
     unsureWords: { 'no-match': 'Take it as no', hold: 'Hold it for me' },
     looksAt: 'It looks at',
     none: 'Choose a judge',
-    noJudges: 'Set up a judge in Events → Judges first.',
+    noJudges: 'Set up judging first, in the workspace’s settings under AI.',
   },
   route: {
     projects: 'Projects',
     noProjects: 'No project yet: add one in Projects.',
+    projectsUnreadable: 'The projects could not be read.',
     by: 'Decided by',
     byWords: { hints: 'Your hints', 'hints judge': 'Your hints, then a judge', judge: 'A judge' },
   },
@@ -177,8 +205,9 @@ export const SETTINGS_COPY = {
       lane: 'In a lane',
       thread: 'This conversation',
     },
-    route: 'Which project step',
-    worktree: 'Which worktree step',
+    /** Where a session works, by the step that chose it (board `native-sessions.html`, `#step`, `#find`). */
+    inProject: (step: string) => `In the project ${step} chose`,
+    inWorktree: (step: string) => `In the worktree ${step} made`,
     folder: 'Folder',
     lane: 'Lane',
     threadBody:
@@ -186,9 +215,29 @@ export const SETTINGS_COPY = {
     with: 'With',
     providers: { claude: 'Claude Code', codex: 'Codex' },
     onlyIdle: 'Only an idle one',
-    mode: 'Mode',
-    modes: { manual: 'Asks first', acceptEdits: 'May edit files', plan: 'Only plans' },
-    acceptEditsOnly: 'May edit files only in a worktree this run made.',
+    /** Start a session's choices (native sessions design 2026-11-21 §9.1). */
+    runsOn: 'Runs on',
+    claude: 'Claude',
+    notEnabled: 'Not enabled here',
+    aiAccounts: 'AI accounts ›',
+    mode: 'May',
+    modes: { plan: 'Plan only', manual: 'Ask first', acceptEdits: 'Edit files' },
+    whereInfo: {
+      term: 'Where it works',
+      sentences: [
+        'Every session works in a fresh worktree of the project’s committed files: the one Make a worktree made, or one it makes itself.',
+        'It runs no commands, reaches no web page, gets none of your MCP servers, hooks or plugins, and sends nothing.',
+      ],
+    },
+    mayInfo: {
+      term: 'What it may do on its own',
+      label: 'What each lets it do',
+      sentences: [
+        'Plan only: it reads and plans, and changes nothing.',
+        'Ask first: it reads; a change it wants is refused, and listed for you when its turn ends.',
+        'Edit files: it may change any file in a branch worktree this run makes, code included. You see what it changed before you open it.',
+      ],
+    },
   },
   worktree: {
     project: 'Of the project chosen by',
@@ -225,25 +274,94 @@ export const SETTINGS_COPY = {
     fields: 'What the sender wrote, for subscribers allowed it',
   },
   split: { branches: 'Side by side, it starts' },
+  /** Which team? (design 2026-11-22-describe-linear §6.1, board `team`). */
+  team: {
+    teams: 'Teams',
+    add: '+ Add a team',
+    about: (key: string) => `What ${key} is for`,
+    takeOut: (key: string) => `Take ${key} out`,
+    noTeams: 'No Linear team in this workspace yet.',
+    /** Its "Goes on to" rows: each team by its key, then none and unsure. */
+    none: 'When none fits',
+    unsure: 'When it’s unsure',
+    teamOf: (key: string, connection: string) => `${key} · ${connection}`,
+  },
+  /** Find the thread's issue (§6.2, board `later`). */
+  findIssue: {
+    linear: 'Linear',
+    within: 'Made in the last',
+    days: (count: number) => (count === 1 ? '1 day' : `${count} days`),
+    none: 'When there’s none',
+    choose: 'Choose a team',
+  },
+  /** A Linear issue's and change's own fields (§8, boards `issue`, `change`, `stale`). */
+  linear: {
+    team: 'Team',
+    project: 'Project',
+    noProject: 'No project',
+    status: 'Status',
+    linearsDefault: 'Linear’s default',
+    priority: 'Priority',
+    addRule: '+ Add a rule',
+    rule: (n: number) => `Rule ${n}`,
+    when: 'when',
+    otherwise: 'otherwise',
+    takeOutRule: (n: number) => `Take rule ${n} out`,
+    ruleValue: (n: number) => `Priority of rule ${n}`,
+    ruleField: (n: number) => `Field of rule ${n}`,
+    ruleTest: (n: number) => `Test of rule ${n}`,
+    ruleWords: (n: number) => `What rule ${n} looks for`,
+    otherwiseLabel: 'Priority otherwise',
+    priorities: ['None', 'Urgent', 'High', 'Medium', 'Low'] as const,
+    labels: 'Labels',
+    noLabels: 'No labels in this team.',
+    assignee: 'Assignee',
+    me: 'Me',
+    nobody: 'Nobody',
+    due: 'Due',
+    noDue: 'No due date',
+    dueAfter: (days: number) => (days === 1 ? '1 day after it’s made' : `${days} days after it’s made`),
+    title: 'Title',
+    description: 'Description',
+    readFrom: (key: string) => `read from ${key}`,
+    gone: (key: string) => `Gone from ${key}`,
+    goneNamed: (name: string, key: string) => `${name} is gone from ${key}`,
+    leave: 'Leave it as it is',
+    issue: 'The issue',
+    found: (title: string) => `The one ${title} found`,
+    states: { started: 'Started', completed: 'Completed', canceled: 'Canceled' },
+    ruleEmpty: 'Say what the priority rule looks for.',
+  },
   remove: 'Remove this step',
 } as const;
 
-/** Try it (spec §7.7, §11.3): a draft walked over an example message, with the outcomes the person picks. */
-export const TRY_COPY = {
-  tryIt: 'Try it',
-  back: 'Back to editing',
-  title: 'Try it',
-  body: 'Pick what each step answers on its box, then try it on an example message. Nothing is sent, started or written: each step says what it would do. A step you leave answers with its first outcome.',
-  run: 'Try it',
-  again: 'Try it again',
-  clear: 'Clear the answers',
-  trying: 'Trying…',
-  answer: (stepId: string, outcome: string) => `${stepId} answers ${outcome}`,
-  path: 'The path it took',
-  noPath: 'It took no step: the example did not reach the workflow’s steps.',
-  wouldRaise: 'Would raise',
-  prompt: 'The session would be told',
-  issue: 'The issue would read',
-  fixFirst: 'Fix what the checks found first: a workflow is tried as it would be saved.',
-  unreadable: 'The answer could not be read.',
+/** Why an arrow may not be drawn: what a drag refuses silently, and "Goes to" says (0.37 layout §3). */
+export const CONNECT_COPY: Readonly<Record<ConnectRefusal, string>> = {
+  self: 'A step cannot go on to itself.',
+  'no-step': 'There is no such step.',
+  gate: 'The steps already start somewhere: the first step is wired from the last box before the steps, once.',
+  'no-outcome': 'This step has no such outcome.',
+  taken: 'That outcome already goes on to a step.',
+  'branch-twice': 'Side by side already starts that step.',
+  'branch-max': 'Side by side starts at most 8 steps.',
+  cycle: 'That would make a loop: that step already leads back here.',
+  meet: 'Two branches of a Side by side would meet there: each branch stays apart to its end.',
+};
+
+/** The editor's frame (0.37 layout §3): its toolbar, its panes, and its problems list. */
+export const EDITOR_LAYOUT_COPY = {
+  toolbar: 'The workflow’s tools',
+  steps: 'Steps',
+  properties: 'Properties',
+  foldSteps: 'Show the steps as icons',
+  unfoldSteps: 'Show the steps with their names',
+  resizeSteps: 'Resize the steps',
+  resizeProperties: 'Resize the properties',
+  openProperties: 'Properties',
+  problems: (count: number) => (count === 1 ? '1 to fix' : `${count} to fix`),
+  noProblems: 'Nothing to fix',
+  /** A workflow with no steps yet: on its canvas, and in its settings in place of the checks' lines (round 3, owner). */
+  noSteps: 'No steps yet. Add one from the steps on the left, or press Describe it.',
+  theWorkflow: 'The workflow',
+  showProblem: (where: string, message: string) => `${where}: ${message}`,
 } as const;

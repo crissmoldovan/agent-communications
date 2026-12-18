@@ -8,7 +8,7 @@ import { type Call, errorMessage } from '../ipc.ts';
  */
 export type ChangeOutcome =
   | { state: 'applied'; data: unknown }
-  | { state: 'needsTerminal'; call: Call; approvalId: string; preview: string }
+  | { state: 'needsTerminal'; call: Call; approvalId: string; preview: string; profile?: unknown }
   | { state: 'failed'; message: string; hint: string | null; code: string | null };
 
 /**
@@ -26,7 +26,13 @@ export function useChange(): { run(call: Call): Promise<ChangeOutcome> } {
             case 'ok':
               return { state: 'applied', data: result.data };
             case 'approvalPending':
-              return { state: 'needsTerminal', call, approvalId: result.approvalId, preview: result.preview };
+              return {
+                state: 'needsTerminal',
+                call,
+                approvalId: result.approvalId,
+                preview: result.preview,
+                ...(result.profile === undefined ? {} : { profile: result.profile }),
+              };
             case 'failed':
               return { state: 'failed', message: result.message, hint: result.hint, code: result.code };
             case 'version':

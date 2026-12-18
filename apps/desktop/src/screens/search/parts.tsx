@@ -3,22 +3,32 @@
  * Messages tabs, where Search's status is read and the indexer is run when a screen opens (S10), the line that says
  * nothing leaves this Mac, a message's story joined as the Messages screen joins it (S4), and a found message's card.
  */
-import { Button, Chip, Panel } from '@cueplusplus/ui';
+import { Button, Link } from '@cueplusplus/ui';
 import { Hash, Lock, Mail } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useBridge } from '../../bridge-context.tsx';
-import { OutsideText } from '../../components/OutsideText.tsx';
-import { COPY, type Screen } from '../../copy.ts';
+import { ListItem, RowLines, StatusMark } from '../../components/ListItems.tsx';
+import { OutsideText, SenderWords } from '../../components/OutsideText.tsx';
+import type { Screen } from '../../copy.ts';
 import { type Loadable, useAppData } from '../../data.tsx';
 import { supports } from '../../gates.ts';
+import { keptReading, keptWhenSlow, loadedAs, readKept } from '../../hooks/use-call.ts';
 import { useReloadOnReturn } from '../../hooks/use-reload-on-return.ts';
-import { errorMessage, type Product } from '../../ipc.ts';
-import { type AccountsInfo, readAccounts } from '../../messages/accounts.ts';
+import { type Bridge, type Call, errorMessage, type Product } from '../../ipc.ts';
+import { type AccountsInfo, keptAccounts, NO_ACCOUNTS, readAccounts } from '../../messages/accounts.ts';
 import { type JoinedMessage, join, takeContext } from '../../messages/join.ts';
-import type { Millis, TakesRead, TakingRead } from '../../messages/read.ts';
-import { cardSteps, type StoryContext } from '../../messages/story.ts';
-import { readTakes, readTakingSettings } from '../../messages/takes.ts';
+import { firstLine } from '../../messages/list.ts';
 import {
+  type Millis,
+  readActivityItems,
+  readMessagesPage,
+  type TakesRead,
+  type TakingRead,
+} from '../../messages/read.ts';
+import { keptTakes, readTakes, readTakingSettings } from '../../messages/takes.ts';
+import { activityRead, MESSAGES_LIMIT_MAX, messagesRead, SEARCH_PEOPLE, SEARCH_STATUS } from '../../screen-reads.ts';
+import {
+  envelopedText,
   foundBy,
   handleParts,
   type JoinedStories,
@@ -31,8 +41,8 @@ import {
   type SearchStatusView,
   type ToJoin,
 } from '../../search.ts';
-import { Said, StatusChip } from '../MessageParts.tsx';
-import type { MessagesReads } from '../Messages.tsx';
+import { Meaning, StatusWord } from '../MessageParts.tsx';
+import { MESSAGES_COPY, type MessagesReads } from '../Messages.tsx';
 import { MESSAGES_TABS_COPY, PEOPLE_COPY, SEARCH_COPY } from './copy.ts';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
@@ -86,36 +96,61 @@ export function useEventsJoin(): boolean {
   );
 }
 
+const LOADING = { state: 'loading' } as const;
+
+const statusOf = (read: Loadable<unknown>): Loadable<SearchStatusView> =>
+  loadedAs(read, readSearchStatus, SEARCH_COPY.unreadable);
+
+const peopleOf = (read: Loadable<unknown>): Loadable<PersonView[]> =>
+  loadedAs(read, readPeople, SEARCH_COPY.unreadable);
+
+/**
+ * One of Search's fixed reads, as a screen holds it (the owner, 2026-11-16: People took "a very long time to load"):
+ * what it said last in this run of the app at once, read again behind it — joining a read already out for the call (a
+ * preload, another screen's) as the screen opens, anew on `reload` — and a reading that only ran out of time stays.
+ * Nothing runs while not `enabled`. `answered`: a read made since the screen opened has answered.
+ */
+function useSearchRead<T>(
+  call: Call,
+  as: (read: Loadable<unknown>) => Loadable<T>,
+  enabled: boolean,
+): { value: Loadable<T>; answered: boolean; reload: () => Promise<void> } {
+  const bridge = useBridge();
+  const [value, setValue] = useState<Loadable<T>>(() => {
+    const kept = enabled ? keptReading<unknown>(bridge, call) : null;
+    return kept === null ? LOADING : as(kept.result);
+  });
+  const [answered, setAnswered] = useState(false);
+  const asked = useRef(0);
+  const read = useCallback(
+    async (join: boolean) => {
+      if (!enabled) return;
+      const ask = ++asked.current;
+      const next = as(await readKept<unknown>(bridge, call, { join }));
+      setAnswered(true);
+      if (ask === asked.current) setValue((previous) => keptWhenSlow(previous, next));
+    },
+    [bridge, call, as, enabled],
+  );
+  const reload = useCallback(() => read(false), [read]);
+  useEffect(() => {
+    if (enabled) {
+      const kept = keptReading<unknown>(bridge, call);
+      if (kept !== null) setValue((previous) => (previous.state === 'loading' ? as(kept.result) : previous));
+    }
+    void read(true);
+  }, [bridge, call, as, enabled, read]);
+  return { value, answered, reload };
+}
+
 /** `search status`, read when the screen opens, again on `reload` and when the window has the focus again. */
 export function useSearchStatus(enabled: boolean): {
   status: Loadable<SearchStatusView>;
   reload: () => Promise<void>;
 } {
-  const bridge = useBridge();
-  const [status, setStatus] = useState<Loadable<SearchStatusView>>({ state: 'loading' });
-  const asked = useRef(0);
-  const reload = useCallback(async () => {
-    if (!enabled) return;
-    const ask = ++asked.current;
-    let next: Loadable<SearchStatusView>;
-    try {
-      const result = await bridge.cli({ kind: 'searchStatus' });
-      if (result.status === 'ok') {
-        const read = readSearchStatus(result.data);
-        next = read === null ? { state: 'error', message: SEARCH_COPY.unreadable } : { state: 'ready', value: read };
-      } else {
-        next = { state: 'error', message: result.status === 'failed' ? result.message : SEARCH_COPY.unreadable };
-      }
-    } catch (error) {
-      next = { state: 'error', message: errorMessage(error) };
-    }
-    if (ask === asked.current) setStatus(next);
-  }, [bridge, enabled]);
-  useEffect(() => {
-    void reload();
-  }, [reload]);
+  const { value, reload } = useSearchRead(SEARCH_STATUS, statusOf, enabled);
   useReloadOnReturn(reload);
-  return { status, reload };
+  return { status: value, reload };
 }
 
 /**
@@ -143,35 +178,19 @@ export function useIndexOnOpen(enabled: boolean, after?: () => void): void {
   }, [bridge, enabled]);
 }
 
-/** The people Search keeps, read when the screen opens and again on `reload`; null until the first read answers. */
+/**
+ * The people Search keeps, read when the screen opens and again on `reload`; none until a read answers, or what was read
+ * when the screen was open last. `answered`: the read made as the screen opened has answered (People runs its indexer
+ * after it, so the list is not held back).
+ */
 export function usePeople(enabled = true): {
   people: PersonView[];
   loaded: Loadable<PersonView[]>;
+  answered: boolean;
   reload: () => Promise<void>;
 } {
-  const bridge = useBridge();
-  const [loaded, setLoaded] = useState<Loadable<PersonView[]>>({ state: 'loading' });
-  const asked = useRef(0);
-  const reload = useCallback(async () => {
-    if (!enabled) return;
-    const ask = ++asked.current;
-    let next: Loadable<PersonView[]>;
-    try {
-      const result = await bridge.cli({ kind: 'searchPeople' });
-      const people = result.status === 'ok' ? readPeople(result.data) : null;
-      next =
-        people !== null
-          ? { state: 'ready', value: people }
-          : { state: 'error', message: result.status === 'failed' ? result.message : SEARCH_COPY.unreadable };
-    } catch (error) {
-      next = { state: 'error', message: errorMessage(error) };
-    }
-    if (ask === asked.current) setLoaded(next);
-  }, [bridge, enabled]);
-  useEffect(() => {
-    void reload();
-  }, [reload]);
-  return { people: loaded.state === 'ready' ? loaded.value : [], loaded, reload };
+  const { value: loaded, answered, reload } = useSearchRead(SEARCH_PEOPLE, peopleOf, enabled);
+  return { people: loaded.state === 'ready' ? loaded.value : [], loaded, answered, reload };
 }
 
 /**
@@ -183,14 +202,14 @@ export function useAccountsInfo(): AccountsInfo {
   const { installation } = useAppData();
   const present = installation.state === 'ready' ? installation.value.present.join(',') : '';
   const resend = supports(installation.state === 'ready' ? installation.value.version : null, 'taking');
-  const [accounts, setAccounts] = useState<AccountsInfo>(() => ({
-    aliases: new Map(),
-    gmailAddresses: new Map(),
-    slackTeams: new Map(),
-  }));
+  // What was read when a screen was open last, at once, while the accounts are read again.
+  const [accounts, setAccounts] = useState<AccountsInfo>(
+    () => keptAccounts(bridge, present === '' ? [] : (present.split(',') as Product[]), { resend }) ?? NO_ACCOUNTS,
+  );
   useEffect(() => {
     let live = true;
-    void readAccounts(bridge, present === '' ? [] : (present.split(',') as Product[]), { resend }).then((read) => {
+    const products = present === '' ? [] : (present.split(',') as Product[]);
+    void readAccounts(bridge, products, { resend, join: true }).then((read) => {
       if (live) setAccounts(read);
     });
     return () => {
@@ -217,41 +236,58 @@ export function useStoryTakes(enabled: boolean): StoryTakes & { reload: () => Pr
   const bridge = useBridge();
   const { installation } = useAppData();
   const on = supports(installation.state === 'ready' ? installation.value.version : null, 'taking');
-  const [read, setRead] = useState<StoryTakes>(() => ({
-    takes: on ? { state: 'loading' } : 'off',
-    taking: on ? { state: 'loading' } : 'off',
-    readAt: Date.now(),
-  }));
+  // What Messages or a story read last, at once, while they are read again.
+  const [read, setRead] = useState<StoryTakes>(() => {
+    if (!on) return { takes: 'off', taking: 'off', readAt: Date.now() };
+    const kept = keptTakes(bridge);
+    return {
+      takes: kept.takes?.result ?? LOADING,
+      taking: kept.taking?.result ?? LOADING,
+      readAt: kept.takes?.at ?? Date.now(),
+    };
+  });
   const asked = useRef(0);
-  const reload = useCallback(async () => {
-    const ask = ++asked.current;
-    if (!on) {
-      setRead({ takes: 'off', taking: 'off', readAt: Date.now() });
-      return;
-    }
-    if (!enabled) return;
-    const [takes, taking] = await Promise.all([readTakes(bridge), readTakingSettings(bridge)]);
-    if (ask === asked.current) setRead({ takes, taking, readAt: Date.now() });
-  }, [bridge, on, enabled]);
+  const load = useCallback(
+    async (join: boolean) => {
+      const ask = ++asked.current;
+      if (!on) {
+        setRead({ takes: 'off', taking: 'off', readAt: Date.now() });
+        return;
+      }
+      if (!enabled) return;
+      const [takes, taking] = await Promise.all([readTakes(bridge, { join }), readTakingSettings(bridge, { join })]);
+      if (ask === asked.current) setRead({ takes, taking, readAt: Date.now() });
+    },
+    [bridge, on, enabled],
+  );
+  // After Take back, Give to… or I'll handle it: read anew.
+  const reload = useCallback(() => load(false), [load]);
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    void load(true);
+  }, [load]);
   return { ...read, reload };
 }
 
+/** A Slack user no one named: their handle's ids stay off the screen (W1). */
+export const SOMEONE_ON_SLACK = 'Someone on Slack';
+
 /**
  * Who a person is, in the words there are: the name the person gave them (their own words, as text); else the latest
- * name a sender gave, From outside; else their first handle.
+ * name a sender gave; else their first handle — a Slack user by the name they wrote under, or in words, never by the ids
+ * in their handle (screens rework design W1). A sender's words stand on their own (`SenderWords`, screen text T5), or,
+ * `inLine` — in a line of the app's own words, such as a button's "Only from" — boxed From outside.
  */
-export function PersonName({ person }: { person: PersonView }) {
+export function PersonName({ person, inLine = false }: { person: PersonView; inLine?: boolean }) {
   if (person.label !== null) return <span data-slot="person-label">{person.label}</span>;
-  if (person.name !== null) return <OutsideText text={person.name} />;
   const first = person.handles[0];
-  return first === undefined ? (
-    <span>{PEOPLE_COPY.someone}</span>
-  ) : (
-    <OutsideText text={handleParts(first.handle).shown} />
-  );
+  if (person.name === null && first !== undefined && first.handle.startsWith('slack:')) {
+    const named = first.name === null ? '' : envelopedText(first.name).trim();
+    if (named === '') return <span>{SOMEONE_ON_SLACK}</span>;
+    return inLine ? <OutsideText text={named} /> : <SenderWords text={named} />;
+  }
+  const sender = person.name ?? (first === undefined ? null : handleParts(first.handle).shown);
+  if (sender === null) return <span>{PEOPLE_COPY.someone}</span>;
+  return inLine ? <OutsideText text={sender} /> : <SenderWords text={sender} />;
 }
 
 /** Where the join reads activity from: as far back as Search keeps, Activity's days. */
@@ -289,6 +325,102 @@ export function useStories(
     };
   }, [bridge, key, days, withEvents, aliases]);
   return stories;
+}
+
+/** The most events one `messages list` reads (`allowlist.rs`, `MESSAGES_LIMIT_MAX`). */
+export { MESSAGES_LIMIT_MAX } from '../../screen-reads.ts';
+
+/** A message waiting for you: its id, as Search keeps it, and the account it came in to. */
+export interface WaitingMessage {
+  readonly sourceId: string;
+  readonly accountId: string | null;
+}
+
+/**
+ * The two reads the messages waiting for you since `since` are decided from: the event service's messages (`messages
+ * list`, one page of the most it gives) and what agents did (`activity items`). Window reads, kept by the day they start.
+ */
+function waitingReads(since: Millis): [Call, Call] {
+  return [messagesRead(since, MESSAGES_LIMIT_MAX), activityRead(since)];
+}
+
+/** The messages waiting for you in what the two reads said, joined as Messages joins them. */
+function waitingOf(listed: Loadable<unknown>, done: Loadable<unknown>): Loadable<readonly WaitingMessage[]> {
+  // None, when the event service isn't running, as Messages reads it (0.37 test round 3, spec §5.3).
+  const page = loadedAs(listed, readMessagesPage, MESSAGES_COPY.unreadable, { messages: [], next: null });
+  if (page.state !== 'ready') return page;
+  const activity = loadedAs(done, readActivityItems, MESSAGES_COPY.activityUnreadable);
+  if (activity.state !== 'ready') return activity;
+  return {
+    state: 'ready',
+    value: join(page.value.messages, activity.value).flatMap((message) =>
+      message.status.kind === 'waiting' && message.sourceId !== null
+        ? [{ sourceId: message.sourceId, accountId: message.accountId }]
+        : [],
+    ),
+  };
+}
+
+/**
+ * The messages waiting for you since `since`, as a person's page decides it of each of theirs. Two reads, whoever is
+ * listed, through the readings the screens keep: with `join`, reads already out for them are joined.
+ */
+async function readWaiting(bridge: Bridge, since: Millis, join: boolean): Promise<Loadable<readonly WaitingMessage[]>> {
+  const [listed, done] = waitingReads(since);
+  const [page, activity] = await Promise.all([
+    readKept<unknown>(bridge, listed, { join }),
+    readKept<unknown>(bridge, done, { join }),
+  ]);
+  return waitingOf(page, activity);
+}
+
+/** What the kept readings say waits for you since `since`; null unless both reads are kept. */
+function keptWaiting(bridge: Bridge, since: Millis): Loadable<readonly WaitingMessage[]> | null {
+  const [listed, done] = waitingReads(since);
+  const page = keptReading<unknown>(bridge, listed);
+  const activity = keptReading<unknown>(bridge, done);
+  return page === null || activity === null ? null : waitingOf(page.result, activity.result);
+}
+
+const NONE_WAITING: Loadable<readonly WaitingMessage[]> = { state: 'ready', value: [] };
+
+/**
+ * The messages waiting for you over Search's days (People's Waiting for you, board `People`), read once for everyone
+ * listed — when `enabled`, again when the window has the focus again — and never once a person. Only the event service
+ * puts a message in front of you, so with none, or one from before it kept messages, none waits; until it is known
+ * whether there is one, nothing is said.
+ */
+export function useWaiting(enabled: boolean, days: number): Loadable<readonly WaitingMessage[]> {
+  const bridge = useBridge();
+  const { installation, eventsVersion } = useAppData();
+  const withEvents = useEventsJoin();
+  const present = installation.state === 'ready' && installation.value.present.includes('events-daemon');
+  const known =
+    installation.state === 'ready' && (!present || eventsVersion === 'absent' || eventsVersion.state !== 'loading');
+  const asking = enabled && known && withEvents;
+  // What was read when the screen was open last, at once, while it is read again (joining a preload's read).
+  const [read, setRead] = useState<Loadable<readonly WaitingMessage[]>>(
+    () => (asking ? keptWaiting(bridge, joinSince(days)) : null) ?? LOADING,
+  );
+  const asked = useRef(0);
+  const load = useCallback(
+    async (join: boolean) => {
+      if (!asking) return;
+      const ask = ++asked.current;
+      const next = await readWaiting(bridge, joinSince(days), join);
+      if (ask === asked.current) setRead((previous) => keptWhenSlow(previous, next));
+    },
+    [bridge, asking, days],
+  );
+  const reload = useCallback(() => load(false), [load]);
+  useEffect(() => {
+    const kept = asking ? keptWaiting(bridge, joinSince(days)) : null;
+    if (kept !== null) setRead((previous) => (previous.state === 'loading' ? kept : previous));
+    void load(true);
+  }, [bridge, asking, days, load]);
+  useReloadOnReturn(reload);
+  if (!known) return { state: 'loading' };
+  return withEvents ? read : NONE_WAITING;
 }
 
 /**
@@ -349,13 +481,36 @@ export function storyOf(
 export function LocalLine({ why = SEARCH_COPY.localWhy }: { why?: string }) {
   return (
     <p
-      className="flex items-start gap-(--cue-space-2) rounded-control bg-ok-soft px-(--cue-space-3) py-(--cue-space-2) text-fg"
+      className="flex items-start gap-(--cue-space-2) rounded-control bg-(--cue-ok-soft) px-(--cue-space-3) py-(--cue-space-2) text-fg"
       data-slot="search-local"
     >
       <Lock aria-hidden="true" className="mt-(--cue-space-1) size-(--cue-icon-sm) shrink-0 text-ok" />
       <span>
         <span className="font-medium">{SEARCH_COPY.local}</span> <span className="text-fg-muted">{why}</span>
       </span>
+    </p>
+  );
+}
+
+/**
+ * That Search is off, as a status, with the way to Settings → Search on this Mac; what that means for what was kept is
+ * the page's help (screen text T3).
+ */
+export function SearchOff({ onSettings }: { onSettings?: (() => void) | undefined }) {
+  return (
+    <p role="status" className="flex flex-wrap items-center gap-x-(--cue-space-2)" data-slot="search-off">
+      <span className="font-medium text-fg">{SEARCH_COPY.off}</span>
+      {onSettings === undefined ? null : (
+        <Link
+          href="#search-settings"
+          onClick={(event) => {
+            event.preventDefault();
+            onSettings();
+          }}
+        >
+          {SEARCH_COPY.settings} ›
+        </Link>
+      )}
     </p>
   );
 }
@@ -386,110 +541,98 @@ export function whereLine(channel: 'gmail' | 'slack', alias: string): string {
   return `${channel === 'gmail' ? 'Gmail' : 'Slack'} · ${alias}`;
 }
 
-/** What was done with a message, as the Messages card says it: its steps, from the join; or that nothing was recorded. */
-export function WhatWasDone({ joined, context }: { joined: JoinedMessage | null; context: StoryContext }) {
-  const steps = joined === null ? [] : cardSteps(joined, context);
-  return (
-    <div
-      className="flex flex-col gap-(--cue-space-1) border-accent border-l-2 pl-(--cue-space-3)"
-      data-slot="search-done"
-    >
-      <span className="text-(length:--cue-text-label) font-medium text-fg-subtle">{SEARCH_COPY.done}</span>
-      {steps.length === 0 ? (
-        <span className="text-fg-muted">{SEARCH_COPY.nothingRecorded}</span>
-      ) : (
-        <span className="flex flex-wrap items-center gap-x-(--cue-space-2) gap-y-(--cue-space-1) text-fg">
-          {steps.map((step, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: the steps come in their order and never move.
-            <span key={index} className="contents">
-              {index === 0 ? null : (
-                <span aria-hidden="true" className="text-fg-subtle">
-                  ›
-                </span>
-              )}
-              <span data-slot="search-step">
-                <Said parts={step} />
-              </span>
-            </span>
-          ))}
-        </span>
-      )}
-    </div>
-  );
-}
-
 /**
- * One message Search found (board `Search`): who it is from and where, its state from the join, what it is about and
- * the words around what was asked — each the sender's, From outside — what was done with it, how it was found, and
- * its story. Slack's mismatch and unrenderable are said on it, as the Slack server says them (§7).
+ * One message Search found (board `Search`), as a row of its list in the list's shape (`RowLines`), the whole row opening
+ * its story beside it: what was said, and when; who and where, with its state from the join — each the sender's words
+ * standing on their own (`SenderWords`, screen text T5) — then the words around what was asked, when they say more.
+ * Under the row, outside its button: a preview only, or a hit found by meaning alone, each a quiet word whose hover says
+ * why (T2); and Slack's mismatch and unrenderable, as the Slack server says them (§7).
  */
 export function HitCard({
   hit,
   joined,
-  context,
+  current = false,
   onOpen,
-  onPerson,
 }: {
   hit: SearchHitView;
   /** Its story, once the join has read it; null when nothing recorded it, undefined while it is read. */
   joined: JoinedMessage | null | undefined;
-  context: StoryContext;
+  /** Its story is the one open beside the list. */
+  current?: boolean;
   onOpen?: (() => void) | undefined;
-  onPerson?: (() => void) | undefined;
 }) {
-  const found = foundBy(hit.rank);
+  const byMeaning = foundBy(hit.rank) === 'meaning';
+  const line = firstLine(hit.line);
+  const excerpt = hit.excerpt === '' || firstLine(hit.excerpt) === line ? null : hit.excerpt;
+  const warnings: string[] = [
+    ...(hit.flags.includes('mismatch') ? [SEARCH_COPY.mismatch] : []),
+    ...(hit.flags.includes('unrenderable') ? [SEARCH_COPY.unrenderable] : []),
+  ];
+  const marks = hit.partial || byMeaning;
   return (
-    <li data-hit={hit.sourceId} data-channel={hit.channel}>
-      <Panel className="flex flex-col gap-(--cue-space-3) p-(--cue-space-4)">
-        <div className="flex flex-wrap items-center gap-(--cue-space-2)">
-          <ChannelMark channel={hit.channel} />
-          {hit.from === null ? null : (
-            <span className="font-medium text-fg" data-slot="hit-from">
-              <OutsideText text={hit.from} />
-            </span>
-          )}
-          <span className="text-(length:--cue-text-label) text-fg-subtle">
-            {whereLine(hit.channel, hit.account.alias)} · <SentAt at={hit.at} />
+    <ListItem
+      current={current}
+      onOpen={onOpen ?? (() => undefined)}
+      disabled={onOpen === undefined}
+      item={{ 'data-hit': hit.sourceId, 'data-channel': hit.channel }}
+      data-slot="hit-open"
+      below={
+        !marks && warnings.length === 0 ? undefined : (
+          <span className="flex min-w-0 flex-col gap-(--cue-space-1) px-(--cue-space-2)">
+            {marks ? (
+              <span className="flex flex-wrap items-center gap-x-(--cue-space-3)">
+                {hit.partial ? (
+                  <Meaning meaning={SEARCH_COPY.partial} slot="hit-partial">
+                    <StatusMark tone="neutral">{SEARCH_COPY.partialChip}</StatusMark>
+                  </Meaning>
+                ) : null}
+                {byMeaning ? (
+                  <Meaning meaning={SEARCH_COPY.byMeaning} slot="hit-by-meaning">
+                    <StatusMark tone="info">{SEARCH_COPY.byMeaningChip}</StatusMark>
+                  </Meaning>
+                ) : null}
+              </span>
+            ) : null}
+            {warnings.map((warning) => (
+              <span key={warning} className="text-(length:--cue-text-label) text-warn">
+                {warning}
+              </span>
+            ))}
           </span>
-          <Chip tone="warn" variant="tag" data-slot="from-outside-label">
-            {COPY.fromOutside}
-          </Chip>
-          <span className="ml-auto">
-            {joined === null || joined === undefined ? null : <StatusChip message={joined} />}
+        )
+      }
+    >
+      <RowLines
+        title={
+          <span data-slot="hit-line">
+            <SenderWords text={line} />
           </span>
-        </div>
-        {hit.direction === 'out' ? <span className="text-fg-muted">{SEARCH_COPY.sent}</span> : null}
-        <span className="font-medium text-fg" data-slot="hit-line">
-          <OutsideText text={hit.line} />
+        }
+        when={<SentAt at={hit.at} />}
+        meta={
+          <>
+            {hit.from === null ? null : (
+              <>
+                <span data-slot="hit-from">
+                  <SenderWords text={firstLine(hit.from)} />
+                </span>
+                {' · '}
+              </>
+            )}
+            {whereLine(hit.channel, hit.account.alias)}
+            {hit.direction === 'out' ? ` · ${SEARCH_COPY.sent}` : ''}
+          </>
+        }
+        status={joined === null || joined === undefined ? null : <StatusWord message={joined} />}
+      />
+      {excerpt === null ? null : (
+        <span
+          data-slot="hit-excerpt"
+          className="line-clamp-2 text-(length:--cue-text-label) text-fg-muted leading-normal"
+        >
+          <SenderWords text={excerpt} />
         </span>
-        {hit.excerpt === '' ? null : (
-          <p
-            className="rounded-control bg-surface-2 px-(--cue-space-3) py-(--cue-space-2) text-fg"
-            data-slot="hit-excerpt"
-          >
-            <OutsideText text={hit.excerpt} />
-          </p>
-        )}
-        {joined === undefined ? null : <WhatWasDone joined={joined} context={context} />}
-        {hit.flags.includes('mismatch') ? <p className="text-warn">{SEARCH_COPY.mismatch}</p> : null}
-        {hit.flags.includes('unrenderable') ? <p className="text-warn">{SEARCH_COPY.unrenderable}</p> : null}
-        {hit.partial ? <p className="text-fg-muted">{SEARCH_COPY.partial}</p> : null}
-        <div className="flex flex-wrap items-center gap-(--cue-space-2)">
-          <span className="flex-1 text-(length:--cue-text-label) text-fg-subtle">
-            {found === null ? null : SEARCH_COPY.found[found]}
-          </span>
-          {onPerson === undefined ? null : (
-            <Button size="sm" variant="ghost" onClick={onPerson}>
-              {SEARCH_COPY.seePerson}
-            </Button>
-          )}
-          {onOpen === undefined ? null : (
-            <Button size="sm" variant="secondary" onClick={onOpen}>
-              {SEARCH_COPY.open}
-            </Button>
-          )}
-        </div>
-      </Panel>
-    </li>
+      )}
+    </ListItem>
   );
 }

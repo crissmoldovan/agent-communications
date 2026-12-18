@@ -39,7 +39,8 @@ export interface DecisionView {
   ruleVersion: number | null;
   /**
    * `matched`, `no-match`, `mapping-rejected`, `retention-expired` or `hold`; from 0.36.0 also a hold's end unanswered,
-   * `hold-expired` or `cancelled`, and a chained workflow's `awaiting-chain` or `not-chained`. Read as any word.
+   * `hold-expired` or `cancelled`, and a chained workflow's `awaiting-chain` or `not-chained`; from 0.37 `wall-stopped`,
+   * a message that arrived while its workflow was past its workspace's wall. Read as any word.
    */
   outcome: string;
   judge: JudgeAnswer | null;
@@ -112,6 +113,12 @@ export interface MessageEvent {
   source: MessageSource;
   /** The id the activity log names the same message by: a Gmail message id, or Slack's `<channelId>/<ts>`. */
   sourceId: string | null;
+  /**
+   * The thread it is in, as the event service keeps it from 0.37 (sub-navigation design T1): Gmail's thread id, or
+   * Slack's `<channelId>/<ts of the thread's first message>`. Null for WhatsApp and Resend, for a message it saw before,
+   * and from an older event service: such a message shows on its own.
+   */
+  thread: string | null;
   decisions: DecisionView[];
   deliveries: DeliveryView[];
   queueItem: QueueItemView | null;
@@ -163,6 +170,12 @@ export interface ItemLine {
   /** What a Slack acknowledgement did, when the line says. */
   act: 'reply' | 'reaction' | null;
   account: { id: string; alias: string | null } | null;
+  /**
+   * Recorded by this app's own command (0.37.0): the process nearest above it was the app, as core's `activity items`
+   * names it in the line's `ancestors`. The app reads a message to show it on the person's screen; that is never an
+   * agent's read. A name a process gives itself is what it said, never proof.
+   */
+  byApp?: boolean;
 }
 
 /** `activity items`, by item id. */
@@ -204,6 +217,23 @@ export function slackParts(id: string): { channelId: string; ts: string } | null
   if (!SLACK_ITEM.test(id)) return null;
   const [channelId = '', ts = ''] = id.split('/');
   return { channelId, ts };
+}
+
+/**
+ * The Slack direct message `channel`/`sourceId` belong to, by its conversation's id (`D…`); null for anything else. Read
+ * from the event's source when the event service saw it, else from the message's own id, which a message only an agent
+ * read also carries.
+ */
+export function directConversationOf(message: {
+  channel: string;
+  sourceId: string | null;
+  event?: { source?: { channelId?: string | null } } | null;
+}): string | null {
+  if (message.channel !== 'slack') return null;
+  const channelId =
+    message.event?.source?.channelId ??
+    (message.sourceId === null ? null : (slackParts(message.sourceId)?.channelId ?? null));
+  return channelId?.startsWith('D') === true ? channelId : null;
 }
 
 // ── The event service ──────────────────────────────────────────────────────────────────────────────────────────
@@ -312,6 +342,13 @@ function sourceOf(value: unknown): MessageSource {
   };
 }
 
+/** A thread as the event service keeps one: an id of printable ASCII, never text; anything else is none. */
+const THREAD = /^[!-~]{1,1024}$/;
+
+function threadOf(value: unknown): string | null {
+  return typeof value === 'string' && THREAD.test(value) ? value : null;
+}
+
 /** The id the activity log knows the message by: Gmail's message id, or Slack's `<channelId>/<ts>`. */
 function sourceIdOf(channel: string, source: MessageSource): string | null {
   if (channel === 'gmail') return source.messageId;
@@ -339,6 +376,7 @@ function messageOf(value: unknown): MessageEvent | null {
     observedAt: millisOf(value.observedAt),
     source,
     sourceId: sourceIdOf(channel, source),
+    thread: threadOf(value.thread),
     decisions: Array.isArray(value.decisions) ? value.decisions.flatMap((each) => decisionOf(each) ?? []) : [],
     deliveries: Array.isArray(value.deliveries) ? value.deliveries.flatMap((each) => deliveryOf(each) ?? []) : [],
     queueItem: queueItemOf(value.queueItem),
@@ -394,6 +432,21 @@ function windowOf(value: unknown): WindowRef | null {
   };
 }
 
+/** The app's own process, as a command's ancestors name it: this app, its test build, or its development build. */
+const APP_PROCESS = /^(?:agentcomms-desktop|Agent Comms(?: Test)?)(?:\.exe)?$/i;
+
+/** Whether a process's name, as `ps` gives it — a path, or its last part — is this app's own. */
+export function isAppProcess(name: string): boolean {
+  return APP_PROCESS.test(name.split(/[\\/]/).pop()?.trim() ?? '');
+}
+
+/** Whether a line's session was this app's own command: the nearest process above it is the app. */
+function byTheApp(session: unknown): boolean {
+  const ancestors = isRecord(session) && Array.isArray(session.ancestors) ? session.ancestors : [];
+  const nearest = ancestors[0];
+  return typeof nearest === 'string' && isAppProcess(nearest);
+}
+
 function lineOf(itemId: string, value: unknown): ItemLine | null {
   if (!isRecord(value)) return null;
   const session = windowOf(value.session);
@@ -421,6 +474,7 @@ function lineOf(itemId: string, value: unknown): ItemLine | null {
     channelId: word(value.channelId),
     act: value.act === 'reply' || value.act === 'reaction' ? value.act : null,
     account: accountId === null || account === null ? null : { id: accountId, alias: word(account.alias) },
+    ...(byTheApp(value.session) ? { byApp: true } : {}),
   };
 }
 

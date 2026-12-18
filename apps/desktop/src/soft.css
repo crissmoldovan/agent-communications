@@ -1,6 +1,6 @@
 /*
- * What the soft look needs that cue-ui 0.34.0 does not ship yet. `@cueplusplus/theme-soft` carries the colours and the
- * corners, cue-ui's `soft` style set the sans control, label, input, nav and display faces, sentence-case labels, the
+ * What the soft look needs that cue-ui 0.34.2 does not ship yet. `@cueplusplus/theme-soft` carries the colours and the
+ * corners, cue-ui's `soft` style set the sans faces (all but the data face), sentence-case labels, the
  * rimless panels and the movement curve, and the `glaze` pack the one-pixel resting shade (`theme.ts`, `LOOKS`). Each
  * value below is one the approved mockup needs, that the `soft` set leaves unset, and that a component would otherwise
  * draw as the console does: each is a gap reported to cue-ui, and goes when its set declares it. Scoped to `soft`, so
@@ -8,13 +8,9 @@
  */
 
 [data-theme="soft"] {
-  /* Faces (D3, D10): values, body copy and titles in the sans face too. Unset, each falls back to mono; mono stays for
-   * literal values, which the screens mark with `font-mono`. */
+  /* Faces (D3, D10): values in the sans face too, as body copy and titles are in the set since 0.34.1. Unset, it falls
+   * back to mono; mono stays for literal values, which the screens mark with `font-mono`. */
   --cue-style-data-face: var(--cue-font-sans);
-  --cue-style-body-face: var(--cue-font-sans);
-  --cue-style-title-face: var(--cue-font-sans);
-  --cue-style-page-title-face: var(--cue-font-sans);
-  --cue-style-empty-title-face: var(--cue-font-sans);
   /* A tag chip falls back to 0.06em tracking, the set's caps tracking reaching only the other chips. */
   --cue-style-chip-tracking: normal;
 

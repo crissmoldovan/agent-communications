@@ -1,104 +1,134 @@
-import {
-  Avatar,
-  Button,
-  Chip,
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-  Input,
-  Row,
-  Select,
-} from '@cueplusplus/ui';
-import { type ReactNode, useState } from 'react';
-import type { BehaviourReport, InboxView, LabelReport, LabelRule, WorkspaceView } from '../cli-types.ts';
-import { ChangePreview } from '../components/ChangePreview.tsx';
+/**
+ * Settings → Your agents (screens rework design 2026-11-16, §4, §6, §6a; board `settings.html`, How agents sign of 17
+ * Nov, #inline… and #sign-…; the owner's default-and-custom of 18 Nov): two parts, switched at the top. How agents sign —
+ * first Default, the main setting: the tag's rows (Name · Word · Icon, each with its switch, edited in place: `TagRows`)
+ * and one preview of the default tag. Then Custom: the accounts with a tag of their own, empty until Add custom picks one
+ * (core's `label custom`), under the workspace each is in; beside the list the chosen one — its three rows (Default where
+ * it follows the default), Remove custom, a Slack workspace's Posts, what goes as you there, and its preview, which is
+ * core's label for that account (`look`). Nothing here leaves the page. Sessions — the agent sessions of the last day and
+ * the lanes that wake them (`SessionsPart.tsx`).
+ *
+ * Every change — a switch, a value kept, Add custom, Remove custom, Posts — goes into one draft (`sign/Draft.tsx`, the
+ * owner's of 2026-11-18): the rows and the previews show it, marked Changed; a banner at the top counts what is not
+ * applied, and leaving asks first. Review and approve shows the whole set and approves it once: what only adds applies
+ * with it, and what loosens is one approval — in the app once macOS has confirmed the device's owner, in Terminal where
+ * nothing attests the app. An older core shows the label read-only, with the line that asks for an update.
+ */
+import { Avatar, Button, Chip, DropdownMenu, EmptyState, SegmentedControl } from '@cueplusplus/ui';
+import { Plus } from 'lucide-react';
+import { type ReactNode, useId, useState } from 'react';
+import { isSlackPersonId, isSlackPlaceId, type LineNames, type Part, slackIdPlace } from '../activity.ts';
+import type { InboxView, LabelAccountView, LabelReport, ResendAccountView, WorkspaceView } from '../cli-types.ts';
+import { InfoPopover } from '../components/InfoPopover.tsx';
+import { RowLines, StatusMark } from '../components/ListItems.tsx';
+import { LoadingSections } from '../components/Loading.tsx';
 import { NeedsNewerCli } from '../components/NeedsNewerCli.tsx';
+import type { PageHelpContent } from '../components/PageHelp.tsx';
+import { useScreenPart } from '../components/ScreenParts.tsx';
 import { ScreenState } from '../components/ScreenState.tsx';
-import { SectionPanel } from '../components/SectionPanel.tsx';
 import { UntrustedText } from '../components/UntrustedText.tsx';
-import { COPY, type Screen } from '../copy.ts';
-import { type Loadable, useAppData } from '../data.tsx';
+import type { Screen } from '../copy.ts';
+import { useAppData } from '../data.tsx';
 import { supports } from '../gates.ts';
-import { isAccountName, isConversation } from '../grammar.ts';
+import { isAccountName } from '../grammar.ts';
 import { useCall } from '../hooks/use-call.ts';
-import { type ChangeOutcome, useChange } from '../hooks/use-change.ts';
 import { useReloadOnReturn } from '../hooks/use-reload-on-return.ts';
-import { type Call, LABEL_WORDS, type TerminalOutcome } from '../ipc.ts';
-import { NavigationProvider, useNavigate } from '../navigation.tsx';
+import { LABEL_WORDS } from '../ipc.ts';
+import {
+  accountStates,
+  defaultStates,
+  LABEL_LOOK_COPY,
+  signsTagged,
+  type TagStates,
+  tagWords,
+  withPart,
+} from '../label-look.ts';
+import { NavigationProvider } from '../navigation.tsx';
+import { PeopleNamesProvider, usePeopleNames, useWantNames } from '../people-names.tsx';
+import { accountsRead } from '../screen-reads.ts';
+import { byWorkspace, type TenantViewV1 } from '../tenants.ts';
+import { Words } from './Activity.tsx';
+import { useSlackPlaces } from './activity-names.ts';
 import { ScreenFrame } from './Screen.tsx';
+import { SESSIONS_COPY, SessionsPart, useSessions } from './SessionsPart.tsx';
+import { DraftBar, LabelDraftProvider, useLabelDraft } from './sign/Draft.tsx';
+import { draftAccount, draftCustom, draftDefaults, draftedLook, draftFollowing, draftStyle } from './sign/draft.ts';
+import { ChangedMark, TAG_ROWS_COPY, TagEditProvider, TagRows } from './sign/TagRows.tsx';
+import { TenantMark } from './tenant/Switcher.tsx';
+import { useTenantView } from './tenant/TenantProvider.tsx';
+import { IN_NO_WORKSPACE, TenantTile } from './tenant/TenantRow.tsx';
 
-/** The calls this screen changes the label with (0.34.0). */
-type LabelChange = Extract<Call, { kind: 'labelWord' | 'labelName' | 'labelRuleAdd' | 'labelRuleRemove' }>;
-
-type Waiting = Extract<ChangeOutcome, { state: 'needsTerminal' }>;
-
-/** The screen's own words (the board `docs/prototypes/2026-10-26-0340-rework/YourAgents.dc.html`). */
+/** The screen's own words (boards `agents.html`, `settings.html`): labels and chips; what they mean is the help's (T3). */
 export const YOUR_AGENTS_COPY = {
   title: 'Your agents',
-  was: 'Called “Agent” before.',
-  intro:
-    'How the messages your agents write for you look to the people who get them. What agents may do is now set in each account.',
-  seen: 'When an agent writes for you, people see this',
-  slackCaption:
-    'Posted as you, with the tag at the start. Where an account posts as the Agent Comms app instead, Slack shows its APP badge.',
-  mailCaption: 'The tag is in the From line, the first thing people read.',
-  mailNoName:
-    'No name is set here, so the name is the one Gmail’s “Send mail as” gives this address. The tag is in the From line, the first thing people read.',
+  parts: 'Your agents’ parts',
+  sign: 'How agents sign',
+  sessions: 'Sessions',
+  /** How agents sign's two blocks (the owner, 2026-11-18): the main setting, then the accounts that override it. */
+  default: 'Default',
+  custom: TAG_ROWS_COPY.custom,
+  addCustom: TAG_ROWS_COPY.addCustom,
+  noCustom: 'No custom accounts yet.',
+  /** The ⓘ beside each block's name: what it is, never a line on the page (T3). */
+  defaultInfo: [
+    'The tag every account signs with, unless it has a custom one.',
+    ...TAG_ROWS_COPY.info.slice(1),
+  ] as readonly string[],
+  customInfo: [
+    'Accounts that sign with a tag of their own. Each part says Default while it follows the default above.',
+    'Remove custom puts an account back on the default.',
+  ] as readonly string[],
+  goesAsYouChip: 'Goes as you',
+  preview: 'Preview',
+  posts: 'Posts',
+  asApp: 'As the app',
+  asYou: 'As you',
+  goesAsYou: 'Goes as you',
+  everything: 'Everything',
+  nothing: 'Nothing',
+  /** How an account signs, under it in the list: `Gmail`, `Slack · as the app`, `Slack · as you`. */
+  signsApp: (channel: string) => `${channel} · as the app`,
+  signsYou: (channel: string) => `${channel} · as you`,
+  /** The chosen account's line under its name: `Gmail · Acme Studio`. */
+  where: (channel: string, workspace: string) => `${channel} · ${workspace}`,
   sample: 'Thanks, I’ll look at this today.',
+  sampleTime: '10:42',
+  subject: 'Re: Thursday’s review',
+  from: 'From',
+  to: 'To',
+  toName: 'David Example',
+  subjectTerm: 'Subject',
+  appBadge: 'APP',
   yourName: 'Your name',
-  theWord: 'The word after it',
-  notSet: 'Not set',
-  nameHint: 'Where Slack or Gmail already has a name for you, that one is used; this one is for where they have none.',
-  change: 'Change…',
-  everyone: 'This changes what everyone you write to sees',
-  everyoneApprove: 'This changes what everyone you write to sees. Approve it',
-  nameFieldHint:
-    'A name can’t hold brackets, quotes, @, commas, colons or semicolons, so nobody can fake a second tag.',
-  newName: 'Every message an agent sends from now on carries the new name.',
-  newWord: 'Every message an agent sends from now on carries the new word.',
-  wordField: 'The word after your name',
-  now: 'Now',
-  after: 'After',
-  next: 'Continue',
-  nextHint: 'Next you see exactly what changes, and approve it. On Windows and Linux you approve it in Terminal.',
-  approve: 'Approve',
-  cancelled: 'Cancelled: nothing was changed.',
-  exceptions: 'Exceptions',
-  exceptionsIntro:
-    'Every message an agent sends carries the tag, except where a line here says to send it as you, with no tag.',
-  addException: 'Add an exception…',
-  noExceptions: 'None: every message an agent sends is tagged.',
-  exceptionsHint:
-    'Removing one applies at once. Adding one asks you to approve it, because people would read those messages as if you wrote them yourself.',
-  matchesNone: 'matches no account',
-  remove: 'Remove',
-  asYou: 'Send some messages as you, with no tag?',
-  asYouApprove: 'Send some messages as you, with no tag? Approve it',
-  takeAway: 'Take this exception away? Approve it',
-  which: 'Which messages',
-  in: 'In',
-  removedAtOnce: 'Removed at once. Those messages carry the tag again.',
-  perAccount: 'Per account',
-  perAccountIntro:
-    'What agents may do in each account, and how their messages look there, is set in that account, under Agents here.',
-  open: 'Open in Accounts ›',
-  noAccounts: 'No account is connected yet.',
-  moved:
-    'This screen used to have tabs for behaviour rules and standing approvals. Both are now in each account, under Agents here.',
-  confirmInTerminal: 'Confirm it in Terminal. This screen reads it again when you come back to this window.',
-  voided: 'That approval had lapsed, so the change was prepared again: look it over, and approve it.',
+  yourAddress: 'Your address',
 } as const;
 
-/** The kinds of message an exception may be for, in the board's words: two kinds, or every kind. */
-const EXCEPTION_KINDS = [
-  { value: 'reaction', label: 'Reactions' },
-  { value: 'reply', label: 'Replies' },
-  { value: 'all', label: 'Every message' },
-] as const;
-type ExceptionKind = (typeof EXCEPTION_KINDS)[number]['value'];
+/** The page's help (T3): what it is, its parts, and how a change applies, which the page itself does not say. */
+export const YOUR_AGENTS_HELP: PageHelpContent = {
+  what: ['How the messages your agents write for you are signed, and the agent sessions your lanes wake.'],
+  parts: [
+    'How agents sign: Default — the tag’s name, word and icon, each with its switch — which every account uses; then Custom, the accounts with a tag of their own, each with its rows beside the list and how its messages look.',
+    'Sessions: the agent sessions of the last day, and the lane that wakes each one.',
+  ],
+  steps: [
+    'Change… edits a row in place: type the name, or pick the word or the icon from its strip, then ✓ (Enter) or ✕ (Esc).',
+    'Add custom gives an account a tag of its own. Its rows say Default while they follow the default; choosing the default’s value again follows it again. Remove custom puts the account back on the default.',
+    'Where Slack or Gmail already has a name for you, that one is used; the Name row is for where they have none, or for an account’s own.',
+    'Each change waits, marked Changed, until you press Review and approve on the banner: it shows every change, and Approve applies them together. Switching the word or the icon off, or a new name, word or icon, needs your approval — macOS asks for you once — and the rest applies with them. Leaving first asks whether to discard them.',
+    'A tag longer than Slack’s 80 characters is refused, never cut.',
+    SESSIONS_COPY.about,
+    SESSIONS_COPY.bindHint,
+    SESSIONS_COPY.noLanesHint,
+  ],
+};
 
-/** A kind of message, as a person says it. */
+/** `a`, `a and b`, `a, b and c`. */
+function listed(words: readonly string[]): string {
+  if (words.length <= 1) return words[0] ?? '';
+  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
+/** The kinds of message that go as you, as a person says them. */
 const KIND_WORDS: Record<string, string> = {
   post: 'new posts',
   reply: 'replies',
@@ -108,846 +138,849 @@ const KIND_WORDS: Record<string, string> = {
   send: 'new mail',
 };
 
-/** What an agent may start, as a person says it. */
-const ACT_VERBS: Record<string, string> = {
-  post: 'post',
-  reply: 'reply',
-  reaction: 'react',
-  edit: 'edit',
-  delete: 'delete',
-  file: 'share files',
-  send: 'send',
-};
-
-/** `a`, `a and b`, `a, b and c`. */
-function listed(words: readonly string[]): string {
-  if (words.length <= 1) return words[0] ?? '';
-  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+/** `reactions and replies` → `Reactions and replies`. */
+function capital(words: string): string {
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
-const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+/** One line of what goes as you: plain words, or what goes as you in one conversation, named as Activity names it. */
+export type GoesAsYouLine =
+  | { readonly kind: 'words'; readonly text: string }
+  | { readonly kind: 'place'; readonly what: string; readonly conversation: string };
 
-/** `<name> (<word>)`, with a stand-in where no name is set: the channel's own name for the person. */
-function phraseOf(name: string | null, word: string, stand: string): string {
-  return `${name ?? stand} (${word})`;
-}
-
-/** An exception, in plain words: which messages, where, and whether they go as the person or tagged. */
-export function exceptionText(rule: LabelRule): string {
-  const where = rule.conversation === undefined ? rule.account : `${rule.account} in ${rule.conversation}`;
-  const what = rule.kinds === undefined ? null : listed(rule.kinds.map((kind) => KIND_WORDS[kind] ?? kind));
-  if (rule.as === 'me') {
-    return what === null
-      ? `Every message on ${where} goes as you, without the tag`
-      : `${capital(what)} on ${where} go as you, without the tag`;
+/**
+ * What goes as you on an account, without the tag (board's Goes as you): Everything where its tag shows neither mark or
+ * every kind goes as you; else each kind a rule sends as you, and each conversation's; Nothing where none does.
+ */
+export function goesAsYouOf(report: LabelReport, view: LabelAccountView): GoesAsYouLine[] {
+  const words = (text: string): GoesAsYouLine => ({ kind: 'words', text });
+  const mine = view.kinds.filter((kind) => kind.identity === 'me');
+  if (view.labelled === false || (view.kinds.length > 0 && mine.length === view.kinds.length)) {
+    return [words(YOUR_AGENTS_COPY.everything)];
   }
-  return what === null ? `Every message on ${where} carries the tag` : `${capital(what)} on ${where} carry the tag`;
+  const kinds =
+    mine.length === 0 ? [] : [words(capital(listed(mine.map((kind) => KIND_WORDS[kind.kind] ?? kind.kind))))];
+  const places = report.rules.flatMap((each): GoesAsYouLine[] => {
+    const rule = each.rule;
+    if (rule === undefined || !each.matches || rule.account !== view.account || rule.as !== 'me') return [];
+    if (rule.conversation === undefined) return [];
+    const what = rule.kinds === undefined ? 'everything' : listed(rule.kinds.map((kind) => KIND_WORDS[kind] ?? kind));
+    return [{ kind: 'place', what: capital(what), conversation: rule.conversation }];
+  });
+  const all = [...kinds, ...places];
+  return all.length === 0 ? [words(YOUR_AGENTS_COPY.nothing)] : all;
 }
 
 /**
- * Your agents (0.34.0, B1; called Agent before): what people see when an agent writes for the person — a Slack message
- * and a mail's From line, made from the label's name and word — then the name and the word, each with Change…; the
- * exceptions to the tag, each with Remove, and Add…; and one line per account, each opening that account.
- *
- * A change goes to core once, without an approval: a tightening — an exception taken away that sent messages untagged —
- * applies there and then; a loosening — a new name or word, an exception that drops the tag — comes back with core's
- * preview, which the person approves here (`ChangePreview`'s `inApp`): the same words again with the approval the app
- * prepared. Where nothing attests the app (Windows and Linux) the preview offers Approve in Terminal instead. An older
- * core shows the label read-only, with the line that asks for an update.
+ * A Slack conversation a rule names by id, in words — as Activity names it (`slackIdPlace`): `#name`, `DM with <name>`,
+ * a group DM, else `a Slack DM` or `a Slack channel` — never the id, whatever its shape.
  */
+export function slackPlaceParts(account: string, id: string, names: LineNames): Part[] {
+  return (
+    slackIdPlace(account, id, names) ?? [
+      { text: id.startsWith('C') || id.startsWith('G') ? 'a Slack channel' : 'a Slack DM' },
+    ]
+  );
+}
+
+/** What goes as you on one account (board's Goes as you): a mail account's conversations as written. */
+function GoesAsYouList({ report, view }: { report: LabelReport; view: LabelAccountView }) {
+  const lines = goesAsYouOf(report, view);
+  const slackIds =
+    view.platform === 'slack' ? lines.flatMap((line) => (line.kind === 'place' ? [line.conversation] : [])) : [];
+  if (slackIds.length === 0) {
+    return <GoesAsYouLines lines={lines} place={(conversation) => <UntrustedText text={conversation} />} />;
+  }
+  // Only where a Slack conversation is named: the People list and Slack name its person or channel.
+  return (
+    <PeopleNamesProvider>
+      <SlackGoesAsYou account={view.account} lines={lines} ids={slackIds} />
+    </PeopleNamesProvider>
+  );
+}
+
+/** A Slack workspace's lines: each conversation named by Slack's own read of it, and its person by the People list's. */
+function SlackGoesAsYou({
+  account,
+  lines,
+  ids,
+}: {
+  account: string;
+  lines: readonly GoesAsYouLine[];
+  ids: readonly string[];
+}) {
+  const { installation } = useAppData();
+  const ready = installation.state === 'ready' ? installation.value : null;
+  const slackOn = ready?.present.includes('slack') === true && supports(ready.version, 'appApprovals');
+  const placeIds = [...new Set(ids.filter(isSlackPlaceId))].sort();
+  const wanted = JSON.stringify(isAccountName(account) && placeIds.length > 0 ? [[account, placeIds]] : []);
+  const slackPlace = useSlackPlaces(wanted, slackOn);
+  const people = usePeopleNames();
+  useWantNames([
+    ...ids.filter(isSlackPersonId),
+    ...placeIds.flatMap((id) => {
+      const withUser = slackPlace(account, id)?.withUserId;
+      return withUser == null ? [] : [withUser];
+    }),
+  ]);
+  const names: LineNames = { slackPlace, slackPerson: (id) => people.get(id) ?? null };
+  return (
+    <GoesAsYouLines
+      lines={lines}
+      place={(conversation) => <Words parts={slackPlaceParts(account, conversation, names)} />}
+    />
+  );
+}
+
+function GoesAsYouLines({
+  lines,
+  place,
+}: {
+  lines: readonly GoesAsYouLine[];
+  place: (conversation: string) => ReactNode;
+}) {
+  return (
+    <ul data-slot="sign-goes-as-you" className="m-0 flex list-none flex-col gap-(--cue-space-1) p-0 text-fg">
+      {lines.map((line) => (
+        <li key={line.kind === 'words' ? line.text : `${line.what}\u0000${line.conversation}`} className="break-words">
+          {line.kind === 'words' ? (
+            line.text
+          ) : (
+            <>
+              {line.what} in {place(line.conversation)}
+            </>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function YourAgents({ onScreen }: { onScreen: (screen: Screen) => void }) {
   return (
     <NavigationProvider onScreen={onScreen}>
-      <Board />
+      <Board onScreen={onScreen} />
     </NavigationProvider>
   );
 }
 
-function Board() {
+/** The switch between the two parts (board: "How agents sign | Sessions 4"), the sessions counted as listed (W4). */
+function PartSwitch({ part, count, onPick }: { part: string; count: number | null; onPick: (part: string) => void }) {
+  return (
+    <SegmentedControl
+      aria-label={YOUR_AGENTS_COPY.parts}
+      size="sm"
+      indicator
+      overflow="clip"
+      value={part}
+      onValueChange={onPick}
+      items={[
+        { value: 'sign', label: YOUR_AGENTS_COPY.sign },
+        {
+          value: 'sessions',
+          label: (
+            <span className="flex items-center gap-(--cue-space-2)">
+              {YOUR_AGENTS_COPY.sessions}
+              {count === null ? null : (
+                <span data-slot="sessions-count" className="font-normal text-fg-subtle tabular-nums">
+                  {count}
+                </span>
+              )}
+            </span>
+          ),
+        },
+      ]}
+    />
+  );
+}
+
+function Board({ onScreen }: { onScreen: (screen: Screen) => void }) {
+  const { part, pick } = useScreenPart({
+    key: 'agent',
+    parts: ['sign', 'sessions'],
+    fallback: 'sign',
+    screen: 'agent',
+  });
+  const sessions = useSessions();
+  const count = sessions.read.state === 'ready' ? sessions.read.rows.length : null;
+  // One heading for both parts, the switch at its right (the owner, 2026-11-18): opening Sessions changes nothing above
+  // it or to its left; its list and the session open split the content under it.
+  return (
+    <ScreenFrame
+      title={YOUR_AGENTS_COPY.title}
+      help={YOUR_AGENTS_HELP}
+      actions={<PartSwitch part={part} count={count} onPick={pick} />}
+    >
+      {part === 'sessions' ? <SessionsPart sessions={sessions} onScreen={onScreen} /> : <Signing />}
+    </ScreenFrame>
+  );
+}
+
+/** The channels whose accounts the list shows: those the label goes out on. */
+const SIGNED: ReadonlySet<string> = new Set(['slack', 'gmail', 'resend']);
+
+/** One account in How agents sign's list, with what its rows and its preview need. */
+interface SignAccount {
+  readonly view: LabelAccountView;
+  /** Gmail's address, the Slack workspace's name, a Resend account's name; the account's own name until those are read. */
+  readonly line: string;
+  /** The channel's own name for the person, where the app knows it (Slack's). */
+  readonly you: string | null;
+}
+
+/** The label, and the accounts' own lists the rows and the preview name: Slack's workspace and your name, Gmail's address. */
+function Signing() {
   const { installation } = useAppData();
   const found = installation.state === 'ready' ? installation.value : null;
   const version = found?.version ?? null;
   const present = found?.present ?? [];
   const canChange = supports(version, 'labelChanges');
   const label = useCall<LabelReport>({ kind: 'label' });
-  const behaviour = useCall<BehaviourReport>(supports(version, 'behaviour') ? { kind: 'behaviour' } : null);
-  const gmail = useCall<InboxView[]>(present.includes('gmail') ? { kind: 'accounts', product: 'gmail' } : null);
-  const slack = useCall<WorkspaceView[]>(present.includes('slack') ? { kind: 'accounts', product: 'slack' } : null);
-  useReloadOnReturn(async () => {
-    await Promise.all([label.reload(), behaviour.reload(), gmail.reload(), slack.reload()]);
-  });
-  const inboxes = gmail.result.state === 'ready' && Array.isArray(gmail.result.value) ? gmail.result.value : [];
-  const workspaces = slack.result.state === 'ready' && Array.isArray(slack.result.value) ? slack.result.value : [];
-
-  return (
-    <ScreenFrame title={YOUR_AGENTS_COPY.title}>
-      <p className="text-fg-muted">
-        {YOUR_AGENTS_COPY.intro} <span className="text-fg-subtle">{YOUR_AGENTS_COPY.was}</span>
-      </p>
-      {canChange ? null : <NeedsNewerCli feature="labelChanges" installed={version} />}
-      <ScreenState value={label.result}>
-        {(report) => (
-          <>
-            <Seen report={report} inboxes={inboxes} canChange={canChange} reload={label.reload} />
-            <Exceptions report={report} canChange={canChange} reload={label.reload} />
-            <PerAccount report={report} behaviour={behaviour.result} inboxes={inboxes} workspaces={workspaces} />
-            <p className="text-fg-subtle">{YOUR_AGENTS_COPY.moved}</p>
-          </>
-        )}
-      </ScreenState>
-    </ScreenFrame>
+  const gmail = useCall<InboxView[]>(present.includes('gmail') ? accountsRead('gmail') : null);
+  const slack = useCall<WorkspaceView[]>(present.includes('slack') ? accountsRead('slack') : null);
+  const resend = useCall<{ accounts?: ResendAccountView[] }>(
+    present.includes('resend') ? accountsRead('resend') : null,
   );
+  useReloadOnReturn(async () => {
+    await Promise.all([label.reload(), gmail.reload(), slack.reload(), resend.reload()]);
+  });
+  const mail = new Map(
+    (gmail.result.state === 'ready' && Array.isArray(gmail.result.value) ? gmail.result.value : []).map((inbox) => [
+      inbox.alias,
+      inbox.email,
+    ]),
+  );
+  const workspaces = new Map(
+    (slack.result.state === 'ready' && Array.isArray(slack.result.value) ? slack.result.value : []).map((workspace) => [
+      workspace.alias,
+      workspace,
+    ]),
+  );
+  const signAccounts = (report: LabelReport): SignAccount[] =>
+    report.accounts
+      .filter((view) => SIGNED.has(view.platform))
+      .map((view) => {
+        const workspace = workspaces.get(view.account);
+        const line = view.platform === 'gmail' ? mail.get(view.account) : workspace?.workspaceName;
+        return {
+          view,
+          line: line === undefined || line === '' ? view.account : line,
+          you: workspace?.you ?? null,
+        };
+      });
+  return (
+    <>
+      {canChange ? null : <NeedsNewerCli feature="labelChanges" installed={version} />}
+      <ScreenState value={label.result} loading={<LoadingSections sections={2} lines={3} />}>
+        {(report) => {
+          const accounts = signAccounts(report);
+          const of = (view: LabelAccountView) => accounts.find((each) => each.view.account === view.account);
+          return (
+            // Only a core that reports the parts' switches (L9) takes the rows' changes; an older one shows them read-only.
+            <LabelDraftProvider
+              report={report}
+              reload={label.reload}
+              canChange={canChange && report.show !== undefined}
+              yourName={(view) => of(view)?.you ?? null}
+              who={(view) => of(view)?.line ?? view.account}
+            >
+              <TagEditProvider>
+                <SignParts report={report} accounts={accounts} />
+              </TagEditProvider>
+            </LabelDraftProvider>
+          );
+        }}
+      </ScreenState>
+    </>
+  );
+}
+
+/** The channel's own name for the person in what an account sends, or the name setting where the app knows none. */
+function nameFor(report: LabelReport, account: SignAccount): string {
+  if (account.you !== null) return account.you;
+  if (report.name !== null) return report.name;
+  return account.view.platform === 'slack'
+    ? LABEL_LOOK_COPY.yourSlackName
+    : account.view.platform === 'gmail'
+      ? LABEL_LOOK_COPY.yourGmailName
+      : YOUR_AGENTS_COPY.yourName;
+}
+
+/** Two columns where there is room (board `.ts-split`): what a part is on the left, its rows on the right. */
+function Split({ lead, children, slot }: { lead: ReactNode; children: ReactNode; slot: string }) {
+  return (
+    <div
+      data-slot={slot}
+      className="grid min-w-0 grid-cols-1 items-start gap-(--cue-space-5) @min-[42rem]:grid-cols-[15.5rem_minmax(0,1fr)] @min-[42rem]:gap-(--cue-space-7)"
+    >
+      {lead}
+      {children}
+    </div>
+  );
+}
+
+/** A block's heading on the left column: its name, its count where it has one, its ⓘ, and its action at the end. */
+function Lead({
+  id,
+  title,
+  info,
+  count,
+  action,
+}: {
+  id: string;
+  title: string;
+  info?: ReactNode;
+  count?: number;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-control-lg min-w-0 items-center gap-(--cue-space-2)">
+      <h3 id={id} className="m-0 font-semibold text-(length:--cue-text-body) text-fg">
+        {title}
+      </h3>
+      {count === undefined ? null : (
+        <span data-slot="sign-count" className="text-(length:--cue-text-ui) text-fg-subtle tabular-nums">
+          {count}
+        </span>
+      )}
+      {info}
+      {action == null ? null : <span className="ml-auto flex shrink-0">{action}</span>}
+    </div>
+  );
+}
+
+function SignParts({ report, accounts }: { report: LabelReport; accounts: readonly SignAccount[] }) {
+  const defaultId = useId();
+  const { draft } = useLabelDraft();
+  const saved = defaultStates(report);
+  const defaults = draftDefaults(report, draft);
+  const words = report.words ?? [...LABEL_WORDS];
+  return (
+    <div className="@container flex w-full min-w-0 max-w-(--cue-measure-wide) flex-col gap-(--cue-space-6)">
+      <DraftBar />
+      <section aria-labelledby={defaultId} data-slot="sign-default" className="min-w-0">
+        <Split
+          slot="sign-tag"
+          lead={
+            <Lead
+              id={defaultId}
+              title={YOUR_AGENTS_COPY.default}
+              info={<InfoPopover term={YOUR_AGENTS_COPY.default} sentences={YOUR_AGENTS_COPY.defaultInfo} />}
+            />
+          }
+        >
+          <div className="flex min-w-0 flex-col gap-(--cue-space-4)">
+            <TagRows
+              scope={{ who: TAG_ROWS_COPY.everyAccount }}
+              states={defaults}
+              saved={saved}
+              defaults={defaults}
+              words={words}
+              standIn={TAG_ROWS_COPY.notSet}
+            />
+            <DefaultPreview defaults={defaults} />
+          </div>
+        </Split>
+      </section>
+      {accounts.length === 0 ? null : <CustomPart report={report} accounts={accounts} words={words} />}
+    </div>
+  );
+}
+
+/** The accounts in one workspace, as the list and the picker group them. */
+interface SignGroupOf {
+  readonly tenant: TenantViewV1 | null;
+  readonly items: readonly SignAccount[];
 }
 
 /**
- * One change to the label at a time, and what it came to: applied at once, waiting for the person's approval with
- * core's preview, or refused. `approved` is what the screen says once the person approves it here.
+ * Custom (the owner, 2026-11-18): the accounts with a tag of their own, by workspace (This Mac's, so never narrowed by
+ * the switcher), empty until Add custom picks one; beside the list the chosen one's rows and its preview. An account
+ * just added is chosen, and listed while core makes it.
  */
-function useLabelChange(reload: () => Promise<void>) {
-  const change = useChange();
-  const [waiting, setWaiting] = useState<{ change: Waiting; call: LabelChange; approved: string } | null>(null);
-  const [said, setSaid] = useState<{ text: string; done: boolean } | null>(null);
-  const [refused, setRefused] = useState<{ message: string; hint: string | null } | null>(null);
-  const [opened, setOpened] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const clear = () => {
-    setSaid(null);
-    setRefused(null);
-    setOpened(false);
-  };
-
-  /** Asks core once; true when it is settled here — applied, or refused — and false while it waits for approval. */
-  const run = async (call: LabelChange, words: { applied: string; approved: string }): Promise<boolean> => {
-    clear();
-    setBusy(true);
-    try {
-      const outcome = await change.run(call);
-      switch (outcome.state) {
-        case 'applied': {
-          setWaiting(null);
-          const data = (typeof outcome.data === 'object' && outcome.data !== null ? outcome.data : {}) as {
-            changed?: unknown;
-            note?: unknown;
-          };
-          const note = typeof data.note === 'string' && data.note !== '' ? data.note : null;
-          setSaid(
-            data.changed === false
-              ? { text: note ?? 'Nothing was changed.', done: false }
-              : { text: words.applied, done: true },
-          );
-          await reload();
-          return true;
-        }
-        case 'needsTerminal':
-          setWaiting({ change: outcome, call, approved: words.approved });
-          return false;
-        case 'failed':
-          setRefused({ message: outcome.message, hint: outcome.hint });
-          return true;
-      }
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const preview = (title: string): ReactNode => {
-    if (waiting === null) return null;
-    const { change: pending, call, approved } = waiting;
-    return (
-      <div className="flex flex-col gap-(--cue-space-2)">
-        <ChangePreview
-          key={pending.approvalId}
-          change={pending}
-          onDone={(done: TerminalOutcome | 'cancelled') => {
-            if (done === 'cancelled') {
-              setWaiting(null);
-              setSaid({ text: YOUR_AGENTS_COPY.cancelled, done: false });
-              return;
-            }
-            setOpened(true);
-          }}
-          inApp={{
-            title,
-            approve: YOUR_AGENTS_COPY.approve,
-            call: { ...call, appApproval: pending.approvalId },
-            failed: (message) => `Nothing was changed: ${message}`,
-            onApproved: () => {
-              setWaiting(null);
-              setSaid({ text: approved, done: true });
-              void reload();
-            },
-            // Spent by core: prepared again, and its new preview shown.
-            onVoid: () => {
-              setWaiting(null);
-              void run(call, { applied: approved, approved }).then((settled) => {
-                if (!settled) setSaid({ text: YOUR_AGENTS_COPY.voided, done: false });
-              });
-            },
-          }}
-        />
-        {opened ? <p className="text-fg-muted">{YOUR_AGENTS_COPY.confirmInTerminal}</p> : null}
-      </div>
-    );
-  };
-
-  const lines = (
-    <>
-      {said === null ? null : (
-        <p
-          role="status"
-          className={`rounded-control px-(--cue-space-3) py-(--cue-space-2) text-fg ${said.done ? 'bg-ok-subtle' : 'bg-surface-2'}`}
-        >
-          <UntrustedText text={said.text} />
-        </p>
-      )}
-      {refused === null ? null : (
-        <div className="flex flex-col gap-(--cue-space-1)">
-          <p role="alert" className="text-danger">
-            <UntrustedText text={refused.message} />
-          </p>
-          {refused.hint === null ? null : (
-            <p className="text-fg-muted">
-              <UntrustedText text={refused.hint} />
-            </p>
-          )}
-        </div>
-      )}
-    </>
-  );
-
-  return {
-    run,
-    busy,
-    waiting: waiting !== null,
-    preview,
-    lines,
-    cancelled: () => {
-      clear();
-      setSaid({ text: YOUR_AGENTS_COPY.cancelled, done: false });
-    },
-    clear,
-  };
-}
-
-/** A question the screen asks before it prepares a change: its heading, what it means, its fields and buttons. */
-function Ask({
-  title,
-  says,
-  children,
-  problem,
-  busy,
-  onNext,
-  onCancel,
+function CustomPart({
+  report,
+  accounts,
+  words,
 }: {
-  title: string;
-  says: string;
-  children: ReactNode;
-  problem: string | null;
-  busy: boolean;
-  onNext: () => void;
-  onCancel: () => void;
+  report: LabelReport;
+  accounts: readonly SignAccount[];
+  words: readonly string[];
 }) {
+  const listId = useId();
+  const { tenants } = useTenantView();
+  const labelDraft = useLabelDraft();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const custom = accounts.filter((each) => draftCustom(each.view, labelDraft.draft));
+  const others = accounts.filter((each) => !custom.includes(each));
+  const grouped = (list: readonly SignAccount[]): SignGroupOf[] =>
+    tenants.length === 0 ? [{ tenant: null, items: list }] : byWorkspace(tenants, list, (each) => each.view.account);
+  const groups = grouped(custom);
+  const ordered = groups.flatMap((group) => group.items);
+  const current = ordered.find((each) => each.view.account === chosen) ?? ordered[0];
+  // Only a core that says which accounts have a tag of their own makes one.
+  const canAdd = labelDraft.canChange && report.accounts.some((view) => view.custom !== undefined);
+  // Into the draft: the account is listed, and chosen, with every part following the default.
+  const add = (account: SignAccount) => {
+    setChosen(account.view.account);
+    labelDraft.setCustom(account.view.account, true);
+  };
+  const addButton = canAdd ? (
+    <AddCustom groups={grouped(others)} workspaces={tenants.length > 0} disabled={false} onAdd={add} />
+  ) : null;
+  const head = (
+    <Lead
+      id={listId}
+      title={YOUR_AGENTS_COPY.custom}
+      count={custom.length}
+      info={<InfoPopover term={YOUR_AGENTS_COPY.custom} sentences={YOUR_AGENTS_COPY.customInfo} />}
+      action={current === undefined ? null : addButton}
+    />
+  );
+  if (current === undefined) {
+    return (
+      <section
+        aria-labelledby={listId}
+        data-slot="sign-custom"
+        className="flex min-w-0 flex-col gap-(--cue-space-2) border-border border-t pt-(--cue-space-5)"
+      >
+        {head}
+        <div
+          data-slot="sign-custom-empty"
+          className="min-w-0 rounded-surface border border-border border-dashed py-(--cue-space-2)"
+        >
+          <EmptyState title={YOUR_AGENTS_COPY.noCustom} action={addButton ?? undefined} />
+        </div>
+      </section>
+    );
+  }
+  const workspace = groups.find((group) => group.items.includes(current))?.tenant;
   return (
     <section
-      aria-label={title}
-      className="flex flex-col gap-(--cue-space-3) rounded-surface bg-surface-2 px-(--cue-space-4) py-(--cue-space-4)"
+      aria-labelledby={listId}
+      data-slot="sign-custom"
+      className="min-w-0 border-border border-t pt-(--cue-space-5)"
     >
-      <div className="flex flex-col gap-(--cue-space-1)">
-        <h3 className="font-semibold text-fg">{title}</h3>
-        <p className="text-fg-muted">
-          <UntrustedText text={says} />
-        </p>
-      </div>
-      {children}
-      {problem === null ? null : (
-        <p role="alert" className="text-danger">
-          {problem}
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-(--cue-space-2)">
-        <Button variant="primary" loading={busy} onClick={onNext}>
-          {YOUR_AGENTS_COPY.next}
-        </Button>
-        <Button variant="ghost" disabled={busy} onClick={onCancel}>
-          {COPY.cancel}
-        </Button>
-        <span className="text-fg-subtle">{YOUR_AGENTS_COPY.nextHint}</span>
-      </div>
+      <Split
+        slot="sign-list"
+        lead={
+          <div className="flex min-w-0 flex-col gap-(--cue-space-1)">
+            {head}
+            {groups.map((group) => (
+              <SignGroup key={group.tenant?.word ?? ''} tenant={tenants.length === 0 ? undefined : group.tenant}>
+                {group.items.map((each) => (
+                  <SignRow
+                    key={each.view.account}
+                    report={report}
+                    account={each}
+                    current={each === current}
+                    changed={labelDraft.changes.some((change) => change.scope === each.view.account)}
+                    onChoose={() => setChosen(each.view.account)}
+                  />
+                ))}
+              </SignGroup>
+            ))}
+          </div>
+        }
+      >
+        <AccountPanel
+          key={current.view.account}
+          report={report}
+          account={current}
+          workspace={workspace === undefined ? null : (workspace?.label ?? IN_NO_WORKSPACE)}
+          words={words}
+        />
+      </Split>
     </section>
   );
 }
 
-/** Now and After, side by side: the tag as it reads, and as it will. */
-function NowAfter({ now, after }: { now: string; after: string }) {
+/**
+ * Add custom: a menu of the accounts with no tag of their own yet, under the workspace each is in, each by its channel's
+ * tile and its account; choosing one makes it custom. Nothing to choose, and it is off.
+ */
+function AddCustom({
+  groups,
+  workspaces,
+  disabled,
+  onAdd,
+}: {
+  groups: readonly SignGroupOf[];
+  workspaces: boolean;
+  disabled: boolean;
+  onAdd: (account: SignAccount) => void;
+}) {
+  const shown = groups.filter((group) => group.items.length > 0);
   return (
-    <div className="grid grid-cols-2 gap-(--cue-space-2)">
-      {(
-        [
-          [YOUR_AGENTS_COPY.now, now],
-          [YOUR_AGENTS_COPY.after, after],
-        ] as const
-      ).map(([term, phrase]) => (
-        <div key={term} className="flex min-w-0 flex-col gap-(--cue-space-1)">
-          <span className="font-medium text-fg-subtle">{term}</span>
-          <span className="rounded-control bg-surface-1 px-(--cue-space-3) py-(--cue-space-2) text-fg">
-            <UntrustedText text={`${phrase}: ${YOUR_AGENTS_COPY.sample}`} />
-          </span>
-        </div>
-      ))}
-    </div>
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger
+        disabled={disabled || shown.length === 0}
+        render={<Button size="sm" variant="secondary" icon={Plus} data-slot="add-custom" />}
+      >
+        {YOUR_AGENTS_COPY.addCustom}
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content align="end" aria-label={YOUR_AGENTS_COPY.addCustom} className="max-w-80">
+        {shown.map((group) => (
+          <DropdownMenu.Group key={group.tenant?.word ?? ''} data-workspace={group.tenant?.word}>
+            {workspaces ? (
+              <DropdownMenu.Label className="flex min-w-0 items-center gap-(--cue-space-2)">
+                {group.tenant === null ? null : <TenantMark tenant={group.tenant} />}
+                <span className="min-w-0 truncate [&_*]:whitespace-nowrap">
+                  <UntrustedText text={group.tenant?.label ?? IN_NO_WORKSPACE} />
+                </span>
+              </DropdownMenu.Label>
+            ) : null}
+            {group.items.map((each) => (
+              <DropdownMenu.Item
+                key={each.view.account}
+                data-account={each.view.account}
+                onClick={() => onAdd(each)}
+                trailing={<span className="text-fg-subtle">{each.view.channel}</span>}
+              >
+                <span className="flex min-w-0 items-center gap-(--cue-space-2)">
+                  <TenantTile>{each.view.channel.charAt(0)}</TenantTile>
+                  <span title={each.line} className="min-w-0 truncate [&_*]:whitespace-nowrap">
+                    <UntrustedText text={each.line} />
+                  </span>
+                </span>
+              </DropdownMenu.Item>
+            ))}
+          </DropdownMenu.Group>
+        ))}
+      </DropdownMenu.Content>
+    </DropdownMenu.Root>
   );
-}
-
-/** What a name the label cannot carry is, before anything is asked: core says the rest. */
-function nameProblem(name: string): string | null {
-  if (name === '') return 'Type a name: the tag needs one. Nothing was changed.';
-  if (/[()<>"@,;:\\]/.test(name)) return 'A name can’t hold ( ) < > " @ , ; : or \\. Nothing was changed.';
-  return null;
 }
 
 /**
- * The two previews — a Slack message and a mail's From line — then the name and the word, each with Change…: the
- * question, then core's preview, approved here.
+ * One workspace's accounts in the list, under its mark and label (as the app shows a workspace elsewhere), or under In
+ * no workspace; with no workspaces to show (`tenant` undefined), the rows alone.
  */
-function Seen({
-  report,
-  inboxes,
-  canChange,
-  reload,
-}: {
-  report: LabelReport;
-  inboxes: readonly InboxView[];
-  canChange: boolean;
-  reload: () => Promise<void>;
-}) {
-  const flow = useLabelChange(reload);
-  const [editing, setEditing] = useState<'name' | 'word' | null>(null);
-  const [draftName, setDraftName] = useState('');
-  const [draftWord, setDraftWord] = useState<string>(report.word);
-  const [problem, setProblem] = useState<string | null>(null);
-  const words = (report.words ?? LABEL_WORDS).filter((word): word is (typeof LABEL_WORDS)[number] =>
-    (LABEL_WORDS as readonly string[]).includes(word),
-  );
-
-  const slackAccount = report.accounts.find((account) => account.platform === 'slack');
-  const mailAccount = report.accounts.find((account) => account.platform === 'gmail');
-  const address =
-    (mailAccount === undefined ? undefined : inboxes.find((inbox) => inbox.alias === mailAccount.account))?.email ??
-    inboxes[0]?.email ??
-    'your address';
-  const slackPhrase = phraseOf(report.name, report.word, 'Your Slack name');
-  const mailPhrase = phraseOf(report.name, report.word, 'Your Gmail name');
-
-  const open = (what: 'name' | 'word') => {
-    flow.clear();
-    setProblem(null);
-    setDraftName(report.name ?? '');
-    setDraftWord(report.word);
-    setEditing(what);
-  };
-  const cancel = () => {
-    setEditing(null);
-    setProblem(null);
-    flow.cancelled();
-  };
-  const next = async () => {
-    setProblem(null);
-    if (editing === 'name') {
-      const name = draftName.trim();
-      const wrong = nameProblem(name);
-      if (wrong !== null) {
-        setProblem(wrong);
-        return;
-      }
-      if (name === report.name) {
-        setProblem('Nothing to change: that is your name already.');
-        return;
-      }
-      const reads = phraseOf(name, report.word, name);
-      await flow.run(
-        { kind: 'labelName', name },
-        { applied: `Changed. From now on, agents’ messages read “${reads}”.`, approved: approvedLine(reads) },
-      );
-      setEditing(null);
-      return;
-    }
-    if (editing === 'word') {
-      const word = words.find((each) => each === draftWord);
-      if (word === undefined || word === report.word) {
-        setProblem('Nothing to change: that is the word already.');
-        return;
-      }
-      const reads = phraseOf(report.name, word, 'Your name');
-      await flow.run(
-        { kind: 'labelWord', word },
-        { applied: `Changed. From now on, agents’ messages read “${reads}”.`, approved: approvedLine(reads) },
-      );
-      setEditing(null);
-    }
-  };
-
-  const nowPhrase = phraseOf(report.name, report.word, 'Your name');
-  const afterPhrase =
-    editing === 'name'
-      ? phraseOf(draftName.trim() === '' ? report.name : draftName.trim(), report.word, 'Your name')
-      : phraseOf(report.name, draftWord, 'Your name');
-
+function SignGroup({ tenant, children }: { tenant: TenantViewV1 | null | undefined; children: ReactNode }) {
+  const id = useId();
+  const rows = <ul className="m-0 flex min-w-0 list-none flex-col gap-(--cue-space-1) p-0">{children}</ul>;
+  if (tenant === undefined) return rows;
   return (
-    <SectionPanel title={YOUR_AGENTS_COPY.seen}>
-      <div className="grid grid-cols-1 gap-(--cue-space-4) md:grid-cols-2">
-        <figure aria-label="In Slack" className="m-0 flex min-w-0 flex-col gap-(--cue-space-2)">
-          <span className="font-medium text-fg-subtle">
-            {slackAccount === undefined ? 'In Slack' : `In Slack · ${slackAccount.account}`}
-          </span>
-          <div className="flex items-start gap-(--cue-space-3) rounded-surface bg-surface-2 p-(--cue-space-3)">
-            <span aria-hidden="true" className="flex shrink-0">
-              <Avatar fallback={(report.name ?? 'Y').charAt(0)} />
-            </span>
-            <div className="flex min-w-0 flex-col gap-(--cue-space-1)">
-              <span className="font-semibold text-fg">
-                <UntrustedText text={report.name ?? 'Your Slack name'} />
-              </span>
-              <span className="text-fg">
-                <span className="font-semibold">
-                  <UntrustedText text={`${slackPhrase}:`} />
-                </span>{' '}
-                {YOUR_AGENTS_COPY.sample}
-              </span>
-            </div>
-          </div>
-          <figcaption className="text-fg-subtle">{YOUR_AGENTS_COPY.slackCaption}</figcaption>
-        </figure>
-        <figure aria-label="In mail" className="m-0 flex min-w-0 flex-col gap-(--cue-space-2)">
-          <span className="font-medium text-fg-subtle">
-            {mailAccount === undefined ? 'In mail' : `In mail · ${mailAccount.account}`}
-          </span>
-          <div className="flex flex-col gap-(--cue-space-1) rounded-surface bg-surface-2 p-(--cue-space-3)">
-            <MailLine term="From">
-              <UntrustedText text={`"${mailPhrase}" <${address}>`} />
-            </MailLine>
-            <MailLine term="To">Someone &lt;someone@example.com&gt;</MailLine>
-            <MailLine term="Subject">Re: Thursday’s review</MailLine>
-            <span className="mt-(--cue-space-1) border-border border-t pt-(--cue-space-2) text-fg">
-              {YOUR_AGENTS_COPY.sample}
-            </span>
-          </div>
-          <figcaption className="text-fg-subtle">
-            {report.name === null ? YOUR_AGENTS_COPY.mailNoName : YOUR_AGENTS_COPY.mailCaption}
-          </figcaption>
-        </figure>
-      </div>
-      <div className="grid grid-cols-1 gap-(--cue-space-3) md:grid-cols-2">
-        <Fact term={YOUR_AGENTS_COPY.yourName}>
-          <span className="min-w-0 flex-1 font-medium text-fg">
-            {report.name === null ? (
-              <span className="text-fg-muted">{YOUR_AGENTS_COPY.notSet}</span>
-            ) : (
-              <UntrustedText text={report.name} />
-            )}
-          </span>
-          {canChange ? (
-            <Button size="sm" disabled={flow.busy} onClick={() => open('name')}>
-              {YOUR_AGENTS_COPY.change} <span className="sr-only">your name</span>
-            </Button>
-          ) : null}
-        </Fact>
-        <Fact term={YOUR_AGENTS_COPY.theWord}>
-          <span className="min-w-0 flex-1 font-medium text-fg">{report.word}</span>
-          {canChange ? (
-            <Button size="sm" disabled={flow.busy} onClick={() => open('word')}>
-              {YOUR_AGENTS_COPY.change} <span className="sr-only">the word</span>
-            </Button>
-          ) : null}
-        </Fact>
-      </div>
-      <p className="text-fg-subtle">{YOUR_AGENTS_COPY.nameHint}</p>
-      {editing === 'name' ? (
-        <Ask
-          title={YOUR_AGENTS_COPY.everyone}
-          says={YOUR_AGENTS_COPY.newName}
-          problem={problem}
-          busy={flow.busy}
-          onNext={() => void next()}
-          onCancel={cancel}
-        >
-          <Field name="name" invalid={problem !== null}>
-            <FieldLabel>{YOUR_AGENTS_COPY.yourName}</FieldLabel>
-            <Input
-              value={draftName}
-              onChange={(event) => {
-                setDraftName(event.target.value);
-                setProblem(null);
-              }}
-            />
-            <FieldDescription>{YOUR_AGENTS_COPY.nameFieldHint}</FieldDescription>
-            <FieldError issues={[]} />
-          </Field>
-          <NowAfter now={nowPhrase} after={afterPhrase} />
-        </Ask>
-      ) : null}
-      {editing === 'word' ? (
-        <Ask
-          title={YOUR_AGENTS_COPY.everyone}
-          says={YOUR_AGENTS_COPY.newWord}
-          problem={problem}
-          busy={flow.busy}
-          onNext={() => void next()}
-          onCancel={cancel}
-        >
-          <Field name="word">
-            <FieldLabel>{YOUR_AGENTS_COPY.wordField}</FieldLabel>
-            <Select
-              aria-label={YOUR_AGENTS_COPY.wordField}
-              items={words.map((word) => ({ value: word, label: word }))}
-              value={draftWord}
-              onValueChange={(value) => {
-                if (value !== null) setDraftWord(value);
-                setProblem(null);
-              }}
-            />
-          </Field>
-          <NowAfter now={nowPhrase} after={afterPhrase} />
-        </Ask>
-      ) : null}
-      {flow.preview(YOUR_AGENTS_COPY.everyoneApprove)}
-      {flow.lines}
-    </SectionPanel>
+    <section aria-labelledby={id} data-workspace={tenant?.word} className="flex min-w-0 flex-col gap-(--cue-space-1)">
+      <h4
+        id={id}
+        className="m-0 flex min-w-0 items-center gap-(--cue-space-2) px-(--cue-space-2) pt-(--cue-space-2) font-medium text-(length:--cue-text-label) text-fg-subtle"
+      >
+        {tenant === null ? null : <TenantMark tenant={tenant} />}
+        <span className="min-w-0 truncate [&_*]:whitespace-nowrap">
+          <UntrustedText text={tenant?.label ?? IN_NO_WORKSPACE} />
+        </span>
+      </h4>
+      {rows}
+    </section>
   );
-}
-
-const approvedLine = (reads: string): string => `Approved. From now on, agents’ messages read “${reads}”.`;
-
-function MailLine({ term, children }: { term: string; children: ReactNode }) {
-  return (
-    <span className="flex min-w-0 gap-(--cue-space-2)">
-      <span className="w-14 shrink-0 text-fg-subtle">{term}</span>
-      <span className="min-w-0 break-words text-fg">{children}</span>
-    </span>
-  );
-}
-
-function Fact({ term, children }: { term: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-(--cue-space-2) rounded-surface bg-surface-2 px-(--cue-space-3) py-(--cue-space-3)">
-      <span className="font-medium text-fg-subtle">{term}</span>
-      <div className="flex min-h-control-md items-center gap-(--cue-space-2)">{children}</div>
-    </div>
-  );
-}
-
-/** A rule's kinds as `--kinds` takes them, or none for every kind; null when one is not a kind the app passes on. */
-function kindsWord(kinds: readonly string[] | undefined): string | undefined | null {
-  if (kinds === undefined) return undefined;
-  if (kinds.length === 0 || kinds.some((kind) => !(kind in KIND_WORDS))) return null;
-  return kinds.join(',');
 }
 
 /**
- * The exceptions to the tag (`label rule`): each with Remove — taking one away that sent messages as the person applies
- * at once — and Add an exception…, which sends some messages as the person with no tag, and is approved here first.
+ * Whether an account goes as you whatever the kind: its tag shows neither mark, or every kind goes as you — as the draft
+ * would leave its parts (`states`), where it holds them.
  */
-function Exceptions({
+function goesAsYou(view: LabelAccountView, states: TagStates | null): boolean {
+  if (states !== null && tagWords(states) === null) return true;
+  return (states === null && view.labelled === false) || !signsTagged(view);
+}
+
+/**
+ * One custom account's row (board: tile, the account on one line, how it signs under it, Goes as you where it goes as
+ * you): the row chooses the account, and the chosen one is a soft ground.
+ */
+function SignRow({
   report,
-  canChange,
-  reload,
+  account,
+  current,
+  changed,
+  onChoose,
 }: {
   report: LabelReport;
-  canChange: boolean;
-  reload: () => Promise<void>;
+  account: SignAccount;
+  current: boolean;
+  changed: boolean;
+  onChoose: () => void;
 }) {
-  const flow = useLabelChange(reload);
-  const [adding, setAdding] = useState(false);
-  const labelled = report.accounts.filter((account) => account.kinds.length > 0);
-  const [account, setAccount] = useState<string | null>(null);
-  const [kind, setKind] = useState<ExceptionKind>('reaction');
-  const [problem, setProblem] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<string | null>(null);
-  // What the change waiting for approval does: an exception added, or one taken away that kept the tag.
-  const [asking, setAsking] = useState<'add' | 'remove'>('add');
-  const chosen = account ?? labelled[0]?.account ?? null;
-
-  const draft: LabelRule | null =
-    chosen === null ? null : { account: chosen, as: 'me', ...(kind === 'all' ? {} : { kinds: [kind] }) };
-  const what =
-    kind === 'all' ? 'every message agents send' : kind === 'reaction' ? 'agents’ reactions' : 'agents’ replies';
-  const says =
-    chosen === null
-      ? 'No account here labels what agents send.'
-      : `People will read ${what} on ${chosen} as if you wrote them yourself, with no “(${report.word})”.`;
-
-  const add = async () => {
-    setProblem(null);
-    if (draft === null || chosen === null || !isAccountName(chosen)) {
-      setProblem('Choose an account.');
-      return;
-    }
-    const view = labelled.find((each) => each.account === chosen);
-    if (kind !== 'all' && view !== undefined && !view.kinds.some((each) => each.kind === kind)) {
-      setProblem(
-        `${view.channel} has no ${KIND_WORDS[kind]} for agents to send. Choose ${kind === 'reaction' ? 'replies' : 'reactions'}, or every message.`,
-      );
-      return;
-    }
-    const text = exceptionText(draft);
-    setAsking('add');
-    await flow.run(
-      { kind: 'labelRuleAdd', account: chosen, as: 'me', ...(kind === 'all' ? {} : { kinds: kind }) },
-      { applied: `Changed. ${text}.`, approved: `Approved. ${text}.` },
-    );
-    setAdding(false);
-  };
-
-  const remove = async (rule: LabelRule, key: string) => {
-    flow.clear();
-    setAdding(false);
-    const kinds = kindsWord(rule.kinds);
-    if (
-      !isAccountName(rule.account) ||
-      (rule.conversation !== undefined && !isConversation(rule.conversation)) ||
-      kinds === null
-    ) {
-      setProblem('This exception names a place that cannot be passed on safely.');
-      return;
-    }
-    setProblem(null);
-    setAsking('remove');
-    setRemoving(key);
-    try {
-      await flow.run(
-        {
-          kind: 'labelRuleRemove',
-          account: rule.account,
-          as: rule.as,
-          ...(rule.conversation === undefined ? {} : { conversation: rule.conversation }),
-          ...(kinds === undefined ? {} : { kinds }),
-        },
-        {
-          applied:
-            rule.as === 'me' ? YOUR_AGENTS_COPY.removedAtOnce : `Removed at once. ${exceptionText(rule)} no longer.`,
-          approved: `Approved. ${exceptionText(rule)} no longer.`,
-        },
-      );
-    } finally {
-      setRemoving(null);
-    }
-  };
-
-  const adds = canChange && labelled.length > 0;
+  const { view, line } = account;
+  const { draft } = useLabelDraft();
+  const states = draftAccount(report, view, account.you, draft);
+  const how =
+    view.platform !== 'slack'
+      ? view.channel
+      : draftStyle(view, draft) === 'app' && view.appRoute !== false
+        ? YOUR_AGENTS_COPY.signsApp(view.channel)
+        : YOUR_AGENTS_COPY.signsYou(view.channel);
   return (
-    <SectionPanel
-      title={YOUR_AGENTS_COPY.exceptions}
-      actions={
-        adds ? (
+    <li
+      data-account={view.account}
+      data-current={current ? '' : undefined}
+      className={`flex min-w-0 rounded-control transition-colors duration-fast ${
+        current ? 'bg-(--cue-accent-soft)' : 'bg-transparent hover:bg-surface-2'
+      }`}
+    >
+      <button
+        type="button"
+        aria-current={current ? 'true' : undefined}
+        onClick={onChoose}
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-(--cue-space-3) rounded-control border-0 bg-transparent px-(--cue-space-2) py-(--cue-space-2) text-left text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+      >
+        <TenantTile>{view.channel.charAt(0)}</TenantTile>
+        <span className="min-w-0 flex-1">
+          <RowLines
+            title={
+              <span data-slot="sign-account" title={line}>
+                <UntrustedText text={line} />
+              </span>
+            }
+            meta={
+              <span className="flex min-w-0 items-center gap-(--cue-space-2)">
+                <span data-slot="sign-how">{how}</span>
+                {goesAsYou(view, states) ? <StatusMark tone="warn">{YOUR_AGENTS_COPY.goesAsYouChip}</StatusMark> : null}
+                {changed ? <ChangedMark /> : null}
+              </span>
+            }
+          />
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/**
+ * The chosen custom account (board `signPanel`): its name and where it is, and Remove custom, which puts it back on the
+ * default; its three rows; a Slack workspace's Posts; what goes as you there; and its preview — core's label for it, or,
+ * where the draft changes it, the tag as the draft would leave it. Each of these changes the draft only.
+ */
+function AccountPanel({
+  report,
+  account,
+  workspace,
+  words,
+}: {
+  report: LabelReport;
+  account: SignAccount;
+  workspace: string | null;
+  words: readonly string[];
+}) {
+  const { view, line } = account;
+  const labelDraft = useLabelDraft();
+  const { draft } = labelDraft;
+  const name = nameFor(report, account);
+  const saved = accountStates(report, view, account.you);
+  const states = draftAccount(report, view, account.you, draft);
+  const following = draftFollowing(report, draft, account.you);
+  const scope = { account: view.account, who: line };
+  const style = draftStyle(view, draft);
+  const { phrase, appName } = draftedLook(view, saved, states, name, draft);
+  return (
+    <div data-slot="sign-panel" data-account={view.account} className="flex min-w-0 flex-col gap-(--cue-space-3)">
+      <div className="flex min-h-control-lg min-w-0 items-center gap-(--cue-space-3)">
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span title={line} className="min-w-0 truncate font-medium text-fg [&_*]:whitespace-nowrap">
+            <UntrustedText text={line} />
+          </span>
+          <span className="min-w-0 truncate text-(length:--cue-text-label) text-fg-subtle [&_*]:whitespace-nowrap">
+            <UntrustedText text={workspace === null ? view.channel : YOUR_AGENTS_COPY.where(view.channel, workspace)} />
+          </span>
+        </span>
+        {states !== null && labelDraft.canChange ? (
           <Button
             size="sm"
-            disabled={flow.busy}
-            onClick={() => {
-              flow.clear();
-              setProblem(null);
-              setKind('reaction');
-              setAccount(null);
-              setAdding(true);
-            }}
+            variant="ghost"
+            data-slot="remove-custom"
+            className="shrink-0"
+            onClick={() => labelDraft.setCustom(view.account, false)}
           >
-            {YOUR_AGENTS_COPY.addException}
+            {TAG_ROWS_COPY.removeCustom}
           </Button>
-        ) : undefined
-      }
-    >
-      <p className="text-fg-muted">{YOUR_AGENTS_COPY.exceptionsIntro}</p>
-      {report.rules.length === 0 ? (
-        <p className="rounded-control bg-surface-2 px-(--cue-space-3) py-(--cue-space-2) text-fg-muted">
-          {YOUR_AGENTS_COPY.noExceptions}
-        </p>
-      ) : (
-        <ul aria-label={YOUR_AGENTS_COPY.exceptions} className="flex flex-col">
-          {report.rules.map((each) => {
-            const key = `${each.text}`;
-            return (
-              <li key={key} className="border-border border-t first:border-t-0">
-                <Row>
-                  <span className="flex min-w-0 flex-1 flex-wrap items-center gap-(--cue-space-2) text-fg">
-                    <UntrustedText text={each.rule === undefined ? each.text : exceptionText(each.rule)} />
-                    {each.matches ? null : (
-                      <Chip tone="warn" variant="tag">
-                        {YOUR_AGENTS_COPY.matchesNone}
-                      </Chip>
-                    )}
-                  </span>
-                  {canChange && each.rule !== undefined ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      loading={removing === key}
-                      disabled={flow.busy && removing !== key}
-                      onClick={() => {
-                        if (each.rule !== undefined) void remove(each.rule, key);
-                      }}
-                    >
-                      {YOUR_AGENTS_COPY.remove}
-                    </Button>
-                  ) : null}
-                </Row>
-              </li>
-            );
-          })}
-        </ul>
+        ) : null}
+      </div>
+      {states === null ? null : (
+        <TagRows
+          scope={scope}
+          states={states}
+          saved={view.custom === false ? null : saved}
+          defaults={following}
+          words={words}
+          standIn={name}
+        />
       )}
-      {canChange ? <p className="text-fg-subtle">{YOUR_AGENTS_COPY.exceptionsHint}</p> : null}
-      {adding ? (
-        <Ask
-          title={YOUR_AGENTS_COPY.asYou}
-          says={says}
-          problem={problem}
-          busy={flow.busy}
-          onNext={() => void add()}
-          onCancel={() => {
-            setAdding(false);
-            setProblem(null);
-            flow.cancelled();
-          }}
-        >
-          <div className="grid grid-cols-2 gap-(--cue-space-3)">
-            <Field name="kinds">
-              <FieldLabel>{YOUR_AGENTS_COPY.which}</FieldLabel>
-              <Select
-                aria-label={YOUR_AGENTS_COPY.which}
-                items={EXCEPTION_KINDS.map((each) => ({ value: each.value, label: each.label }))}
-                value={kind}
-                onValueChange={(value) => {
-                  const found = EXCEPTION_KINDS.find((each) => each.value === value);
-                  if (found !== undefined) setKind(found.value);
-                  setProblem(null);
-                }}
+      <dl className="m-0 grid grid-cols-[5.5rem_minmax(0,1fr)] items-start gap-x-(--cue-space-3) gap-y-(--cue-space-2) text-(length:--cue-text-ui)">
+        {view.platform === 'slack' && style !== undefined ? (
+          <>
+            <dt className="flex min-h-control-md items-center text-fg-subtle">{YOUR_AGENTS_COPY.posts}</dt>
+            <dd className="m-0 flex min-w-0 items-center gap-(--cue-space-2)">
+              <SegmentedControl
+                aria-label={YOUR_AGENTS_COPY.posts}
+                size="sm"
+                indicator
+                value={style === 'app' ? 'app' : 'you'}
+                disabled={!labelDraft.canChange}
+                onValueChange={(value: string) =>
+                  labelDraft.setStyle(view.account, value === 'app' ? 'app' : 'labelled')
+                }
+                items={[
+                  { value: 'app', label: YOUR_AGENTS_COPY.asApp },
+                  { value: 'you', label: YOUR_AGENTS_COPY.asYou },
+                ]}
               />
-            </Field>
-            <Field name="account">
-              <FieldLabel>{YOUR_AGENTS_COPY.in}</FieldLabel>
-              <Select
-                aria-label={YOUR_AGENTS_COPY.in}
-                items={labelled.map((each) => ({ value: each.account, label: each.account }))}
-                value={chosen}
-                onValueChange={(value) => {
-                  setAccount(value);
-                  setProblem(null);
-                }}
-              />
-            </Field>
-          </div>
-        </Ask>
-      ) : problem === null ? null : (
-        <p role="alert" className="text-danger">
-          {problem}
-        </p>
-      )}
-      {flow.preview(asking === 'add' ? YOUR_AGENTS_COPY.asYouApprove : YOUR_AGENTS_COPY.takeAway)}
-      {flow.lines}
-    </SectionPanel>
+              {style !== view.style ? <ChangedMark /> : null}
+            </dd>
+          </>
+        ) : null}
+        <dt className="text-fg-subtle">{YOUR_AGENTS_COPY.goesAsYou}</dt>
+        <dd className="m-0 min-w-0">
+          {states !== null && tagWords(states) === null ? (
+            <GoesAsYouLines lines={[{ kind: 'words', text: YOUR_AGENTS_COPY.everything }]} place={() => null} />
+          ) : (
+            <GoesAsYouList report={report} view={view} />
+          )}
+        </dd>
+      </dl>
+      <SignPreview view={view} line={line} name={name} phrase={phrase} appName={appName} />
+    </div>
   );
 }
 
-/** What agents may do on an account (`behaviour`), in a sentence; null when it was not read. */
-function mayText(behaviour: Loadable<BehaviourReport>, account: string): string | null {
-  if (behaviour.state !== 'ready') return null;
-  const view = behaviour.value.accounts.find((each) => each.account === account);
-  if (view === undefined) return null;
-  const acts = (allowed: readonly string[] | 'all', only: boolean): string =>
-    allowed === 'all'
-      ? 'anything this account allows'
-      : allowed.length === 0
-        ? 'nothing'
-        : `${only ? 'only ' : ''}${listed(allowed.map((act) => ACT_VERBS[act] ?? act))}`;
-  const base =
-    view.allowed === 'all'
-      ? 'Agents may do anything this account allows'
-      : view.allowed.length === 0
-        ? 'Agents may do nothing here'
-        : `Agents may ${acts(view.allowed, false)}`;
-  const places = view.conversations.map((each) => `in ${each.conversation}, ${acts(each.allowed, true)}`);
-  return `${[base, ...places].join('; ')}.`;
-}
-
-/** How agents' messages look on an account (`label`), in a sentence. */
-function looksText(view: LabelReport['accounts'][number]): string | null {
-  if (view.style !== undefined) {
-    if (view.appRoute === false || view.style === 'labelled') return 'Their messages go as you, tagged.';
-    return 'Their messages go as the Agent Comms app, with Slack’s APP badge, where it can post; elsewhere as you, tagged.';
-  }
-  if (view.kinds.length === 0) return view.note ?? null;
-  const untagged = view.kinds
-    .filter((kind) => kind.identity === 'me')
-    .map((kind) => KIND_WORDS[kind.kind] ?? kind.kind);
-  if (untagged.length === view.kinds.length) return 'Their messages go as you, with no tag.';
-  const tagged =
-    view.phrase === null ? 'Their mail carries the tag in the From line' : `The From line reads “${view.phrase}”`;
-  return untagged.length === 0 ? `${tagged}.` : `${tagged}, except ${listed(untagged)}, which go as you.`;
-}
-
-/** One line per account: what agents may do there and how they look, each opening that account in Accounts. */
-function PerAccount({
-  report,
-  behaviour,
-  inboxes,
-  workspaces,
+/** A preview under its caption, on a quiet card: the default's, or one account's. */
+function PreviewFigure({
+  slot,
+  account,
+  look,
+  children,
 }: {
-  report: LabelReport;
-  behaviour: Loadable<BehaviourReport>;
-  inboxes: readonly InboxView[];
-  workspaces: readonly WorkspaceView[];
+  slot: string;
+  account?: string | undefined;
+  look: string;
+  children: ReactNode;
 }) {
-  const navigate = useNavigate();
+  const id = useId();
   return (
-    <SectionPanel title={YOUR_AGENTS_COPY.perAccount}>
-      <p className="text-fg-muted">{YOUR_AGENTS_COPY.perAccountIntro}</p>
-      {report.accounts.length === 0 ? (
-        <p className="text-fg-muted">{YOUR_AGENTS_COPY.noAccounts}</p>
+    <figure
+      aria-labelledby={id}
+      data-slot={slot}
+      data-account={account}
+      data-look={look}
+      className="m-0 flex min-w-0 flex-col gap-(--cue-space-2)"
+    >
+      <figcaption id={id} className="px-(--cue-space-1) font-medium text-(length:--cue-text-label) text-fg-subtle">
+        {YOUR_AGENTS_COPY.preview}
+      </figcaption>
+      <div className="min-w-0 rounded-surface border border-border bg-surface-1 p-(--cue-space-3)">{children}</div>
+    </figure>
+  );
+}
+
+/**
+ * The default tag's one preview: a mail From it, as the rows say it — the name setting, else Your name, where the name
+ * shows — or the name alone where it shows neither the word nor an icon, and goes as you.
+ */
+function DefaultPreview({ defaults }: { defaults: TagStates }) {
+  const name = defaults.name.value ?? YOUR_AGENTS_COPY.yourName;
+  const shown = tagWords(withPart(defaults, 'name', { value: name })) ?? name;
+  return (
+    <PreviewFigure slot="sign-default-preview" look="mail">
+      <MailLook shown={shown} address={YOUR_AGENTS_COPY.yourAddress} />
+    </PreviewFigure>
+  );
+}
+
+/** A person's initials, for a preview's picture. */
+function initials(name: string): string {
+  const letters = name
+    .split(/\s+/u)
+    .filter((part) => part !== '')
+    .map((part) => [...part][0] ?? '')
+    .join('');
+  return [...letters].slice(0, 2).join('').toUpperCase();
+}
+
+/**
+ * The chosen account's preview (board's Preview), as core makes its label (`look`): a mail's From — the name it shows,
+ * the address on its own line — To, Subject and the words; a Slack post as the app, with Slack's APP badge, or as the
+ * person, the tag before its words. Where the account goes as you, it shows no tag.
+ */
+function SignPreview({
+  view,
+  line,
+  name,
+  phrase,
+  appName,
+}: {
+  view: LabelAccountView;
+  line: string;
+  name: string;
+  phrase: string | null;
+  appName: string | null;
+}) {
+  const kind = view.platform !== 'slack' ? 'mail' : appName !== null && phrase !== null ? 'app' : 'you';
+  return (
+    <PreviewFigure slot="sign-preview" account={view.account} look={kind}>
+      {kind === 'mail' ? (
+        <MailLook shown={phrase ?? name} address={line} />
       ) : (
-        <ul aria-label={YOUR_AGENTS_COPY.perAccount} className="flex flex-col">
-          {report.accounts.map((view) => {
-            const detail =
-              view.platform === 'gmail'
-                ? inboxes.find((inbox) => inbox.alias === view.account)?.email
-                : view.platform === 'slack'
-                  ? workspaces.find((workspace) => workspace.alias === view.account)?.workspaceName
-                  : undefined;
-            const summary = [mayText(behaviour, view.account), looksText(view)]
-              .filter((part): part is string => part !== null)
-              .join(' ');
-            return (
-              <li key={view.account}>
-                <Row
-                  interactive
-                  className="items-start rounded-control"
-                  aria-label={`${view.account}: open in Accounts`}
-                  disabled={navigate === null}
-                  onClick={() => navigate?.({ screen: 'accounts', account: view.account })}
-                >
-                  <span aria-hidden="true" className="flex shrink-0">
-                    <Avatar fallback={view.account.charAt(0)} />
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col gap-(--cue-space-1) text-left">
-                    <span className="flex flex-wrap items-center gap-x-(--cue-space-2)">
-                      <span className="font-medium text-fg">{view.account}</span>
-                      <span className="text-fg-subtle">
-                        <UntrustedText text={detail === undefined ? view.channel : `${view.channel} · ${detail}`} />
-                      </span>
-                    </span>
-                    {summary === '' ? null : (
-                      <span className="text-fg-muted">
-                        <UntrustedText text={summary} />
-                      </span>
-                    )}
-                  </span>
-                  <span aria-hidden="true" className="shrink-0 font-medium text-accent">
-                    {YOUR_AGENTS_COPY.open}
-                  </span>
-                </Row>
-              </li>
-            );
-          })}
-        </ul>
+        <SlackLook app={kind === 'app'} name={kind === 'app' ? (appName ?? name) : name} phrase={phrase} />
       )}
-    </SectionPanel>
+    </PreviewFigure>
+  );
+}
+
+/** A mail as its recipient sees it: From, the shown name and the address under it; To; Subject; the words. */
+function MailLook({ shown, address }: { shown: string; address: string }) {
+  const term = 'text-fg-subtle';
+  const value = 'm-0 min-w-0 truncate text-fg [&_*]:whitespace-nowrap';
+  return (
+    <div className="flex min-w-0 flex-col gap-(--cue-space-3) text-(length:--cue-text-ui)">
+      <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-(--cue-space-3) gap-y-(--cue-space-1)">
+        <dt className={term}>{YOUR_AGENTS_COPY.from}</dt>
+        <dd className="m-0 flex min-w-0 flex-col">
+          <span data-slot="look-from" title={shown} className={`${value} font-semibold`}>
+            <UntrustedText text={shown} />
+          </span>
+          <span data-slot="look-address" title={address} className={`${value} text-fg-muted`}>
+            <UntrustedText text={address} />
+          </span>
+        </dd>
+        <dt className={term}>{YOUR_AGENTS_COPY.to}</dt>
+        <dd className={value}>{YOUR_AGENTS_COPY.toName}</dd>
+        <dt className={term}>{YOUR_AGENTS_COPY.subjectTerm}</dt>
+        <dd className={value}>{YOUR_AGENTS_COPY.subject}</dd>
+      </dl>
+      <p className="m-0 border-border border-t pt-(--cue-space-2) text-fg">{YOUR_AGENTS_COPY.sample}</p>
+    </div>
+  );
+}
+
+/**
+ * A Slack post: as the app, its name core's app-post name, with Slack's APP badge; or as the person, under their name,
+ * the tag before its words — none where `phrase` is null.
+ */
+function SlackLook({ app, name, phrase }: { app: boolean; name: string; phrase: string | null }) {
+  return (
+    <div className="flex min-w-0 items-start gap-(--cue-space-3)">
+      <span aria-hidden="true" className="flex shrink-0">
+        <Avatar fallback={app ? 'A' : initials(name)} />
+      </span>
+      <div className="flex min-w-0 flex-col gap-(--cue-space-1)">
+        <span className="flex min-w-0 flex-wrap items-center gap-x-(--cue-space-2)">
+          <span data-slot="look-who" className="min-w-0 break-words font-semibold text-fg">
+            <UntrustedText text={name} />
+          </span>
+          {app ? <Chip variant="tag">{YOUR_AGENTS_COPY.appBadge}</Chip> : null}
+          <span className="text-(length:--cue-text-label) text-fg-subtle">{YOUR_AGENTS_COPY.sampleTime}</span>
+        </span>
+        <span className="break-words text-fg">
+          {app || phrase === null ? null : (
+            <>
+              <span data-slot="look-tag" className="font-semibold">
+                <UntrustedText text={`${phrase}:`} />
+              </span>{' '}
+            </>
+          )}
+          {YOUR_AGENTS_COPY.sample}
+        </span>
+      </div>
+    </div>
   );
 }

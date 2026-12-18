@@ -1,5 +1,6 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { installMockIpc } from './support/mock-ipc.ts';
+import { openSection } from './support/sections.ts';
 
 /*
  * The owner's workflow, made in the app end to end (0.36.0, plan G2, spec §11.2–§11.3) against the built UI, with
@@ -235,9 +236,9 @@ async function calls(page: Page, kind: string): Promise<Recorded[]> {
 }
 
 /**
- * Drags a palette step onto the canvas, dropped `at` a point of the canvas's own box. The canvas is as wide as the
- * window leaves it, and a drop beyond its edge lands on the page around it (CI, 2026-10-27), so a point outside it is
- * refused here, saying so. Returns where the drop was aimed, for the message of an expectation that the step arrived.
+ * Drags a palette step onto the canvas, dropped `at` a point of the canvas's own box. The canvas fills what the
+ * palette and the properties leave of the window (0.37), and a drop beyond its edge lands on the panes around it (CI,
+ * 2026-10-27), so a point outside it is refused here, saying so. Returns where the drop was aimed, for the message of an expectation that the step arrived.
  */
 async function dragOn(editor: Locator, item: string, at: { x: number; y: number }): Promise<string> {
   const canvas = editor.locator('.react-flow');
@@ -266,22 +267,19 @@ test('a workflow made on an empty canvas by dragging, two events ticked, approve
   await page.setViewportSize({ width: 1600, height: 1000 });
   await installMockIpc(page, scenario());
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Events' }).click();
-  await page.getByRole('tab', { name: /^Workflows\b/ }).click();
+  await openSection(page, /^Workflows/);
 
-  // A new workflow, from an empty canvas.
+  // A new workflow, from an empty canvas: the start page's other way in, and no name yet (0.37 round 4 §1.1).
   await page.getByRole('button', { name: 'New workflow…' }).click();
-  const named = page.getByRole('dialog', { name: 'New workflow' });
-  await named.getByRole('textbox', { name: 'Name' }).fill('tell-me');
-  await named.getByRole('radio', { name: /^An empty canvas/ }).check();
-  await named.getByRole('button', { name: 'Start' }).click();
-  const editor = page.getByRole('region', { name: 'New workflow tell-me' });
+  await page.getByRole('button', { name: 'Start from scratch' }).click();
+  const editor = page.getByRole('region', { name: 'New workflow', exact: true });
   await expect(editor.locator('.react-flow')).toBeVisible();
   await expect(editor.locator('[data-step]')).toHaveCount(0);
 
   // Two steps, each dragged from the palette to where it should go.
-  // Side by side: a step is 240 pixels wide (`NODE_WIDTH`), dropped by its top-left corner, and the canvas is 550 wide
-  // whatever the window, so the second starts 30 pixels after the first ends.
+  // Side by side: a step is 240 pixels wide (`NODE_WIDTH`), dropped by its top-left corner, and at this window the
+  // canvas is some 780 wide between the steps and the properties (0.37), so the second starts 30 pixels after the first
+  // ends, well inside it.
   const waited = await dragOn(editor, 'wait-time', { x: 20, y: 200 });
   await expect(editor.locator('[data-step="wait-1"]'), waited).toBeVisible();
   const told = await dragOn(editor, 'notify', { x: 290, y: 200 });
@@ -289,8 +287,9 @@ test('a workflow made on an empty canvas by dragging, two events ticked, approve
   await expect(tell, told).toBeVisible();
   await tell.getByRole('textbox', { name: 'It says' }).fill('Time to look at it again');
 
-  // A wire drawn from the wait's "elapsed" to the notice's input. Typing in the notice's settings may have scrolled the
-  // canvas partly out of the window: it comes back first, so both handles are where the mouse can reach them.
+  // A wire drawn from the wait's "elapsed" to the notice's input. The notice's settings are in the properties pane,
+  // which scrolls on its own, so typing there moves no canvas (0.37); it is still brought into view first, so both
+  // handles are where the mouse can reach them.
   await editor.locator('.react-flow').evaluate((element) => element.scrollIntoView({ block: 'center' }));
   const from = editor.locator('[data-step="wait-1"] [data-outcome="elapsed"] .react-flow__handle');
   const to = editor.locator('[data-step="notify-1"] .react-flow__handle.target');
@@ -307,8 +306,9 @@ test('a workflow made on an empty canvas by dragging, two events ticked, approve
   // Two events ticked: the wait's elapsed, and the notice's notified. Each step shows the mark.
   await editor.locator('.react-flow__node[data-id="wait-1"]').click();
   await editor.locator('[data-settings="wait-1"] [data-event="elapsed"]').click();
+  // With no name yet it says the stand-in; what is stored, below, is under the name given at the first save.
   await expect(editor.locator('[data-settings="wait-1"] [data-slot="event-name"]')).toContainText(
-    'acme.tell-me.wait-1.<event>',
+    'acme.new-workflow.wait-1.<event>',
   );
   await editor.locator('.react-flow__node[data-id="notify-1"]').click();
   await editor.locator('[data-settings="notify-1"] [data-event="notified"]').click();
@@ -316,10 +316,15 @@ test('a workflow made on an empty canvas by dragging, two events ticked, approve
   await expect(editor.locator('[data-step="notify-1"] [data-slot="emit-mark"]')).toHaveText('1');
   await expect(editor.getByText(/to fix before it can be saved/)).toHaveCount(0);
 
-  // Review and approve…: saved as version 1, prepared, and approved in the app by typing its id.
+  // Review and approve…: named, as this is its first save, saved as version 1, prepared, and approved in the app by typing
+  // its id.
   await editor.getByRole('button', { name: 'Review and approve…' }).click();
-  const approval = page.getByRole('dialog', { name: 'Approve version 1 of tell-me' });
-  await expect(approval.getByRole('region', { name: 'What it does, step by step' })).toBeVisible();
+  const naming = page.getByRole('dialog', { name: 'Name this workflow' });
+  await naming.getByRole('textbox', { name: 'Name' }).fill('tell-me');
+  await naming.getByRole('button', { name: 'Save' }).click();
+  // A page in the editor's frame (L7): a first version, approved by its name; what it does numbered down the left.
+  const approval = page.getByRole('region', { name: 'Approve tell-me' });
+  await expect(approval.locator('[data-slot="review-everything"]')).toBeVisible();
   const approve = approval.getByRole('button', { name: 'Approve and switch on' });
   await expect(approve).toBeDisabled();
   await approval.getByRole('textbox', { name: 'Type tell-me to approve' }).fill('tell-me');
@@ -337,6 +342,8 @@ test('a workflow made on an empty canvas by dragging, two events ticked, approve
 
   // Its page, and one of its runs: drawn on its version's canvas, lit along the path it took.
   const workflow = page.getByRole('region', { name: 'Workflow tell-me' });
+  // Runs is one of its page's tabs (L3, board `workflows.html`).
+  await workflow.getByRole('tablist', { name: 'Parts of this workflow' }).getByRole('tab', { name: /^Runs/ }).click();
   await workflow.getByRole('region', { name: 'Runs' }).locator(`[data-run="${RUN_ID}"]`).click();
   const run = page.getByRole('region', { name: 'A run of tell-me' });
   await expect(run.locator('.react-flow [data-step="wait-1"]')).toHaveAttribute('data-run', 'taken');

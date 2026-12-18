@@ -27,9 +27,63 @@ pub const VERSION_LIMIT: u64 = 1_000_000;
 
 /// The target kinds the editor makes or changes (design §3.4–§3.6): the dry-run log, the Queue, a Linear issue and an
 /// agent session; and since 0.36.0 a Linear change, which comments on, updates or closes the issue a workflow made
-/// (spec 2026-10-27-workflows §4.2). A webhook or a stream is never one: its URL and signing secret are set at the
-/// terminal.
+/// (spec 2026-10-27-workflows §4.2). A webhook is one too from 0.37.0 (screens rework §9), with a plain URL only
+/// (`plain_webhook`): its signing secret, and a secret URL, are made at the terminal (events design D2). A stream is
+/// never one.
 pub const TARGET_KINDS: [&str; 5] = ["dry-run", "queue", "linear", "session", "linear-change"];
+
+/// Whether a webhook target document holds a plain URL and nothing secret (screens rework §9): its `url` exactly `{
+/// "kind": "plain", "value": <text> }`, and no field whose name says it is a secret, a token or a key. A secret URL —
+/// its `kind` `secret`, set with `target url set` — and the signing secret, made with `target secret create`, stay the
+/// person's at the terminal (D2); the event service checks the rest of the document, and the URL's policy, itself.
+fn plain_webhook(map: &serde_json::Map<String, Value>) -> bool {
+    let secretive = map.keys().any(|key| {
+        let key = key.to_ascii_lowercase();
+        ["secret", "token", "password", "key"]
+            .iter()
+            .any(|word| key.contains(word))
+    });
+    let plain_url = matches!(map.get("url"), Some(Value::Object(url))
+        if url.len() == 2
+            && url.get("kind").and_then(Value::as_str) == Some("plain")
+            && url.get("value").and_then(Value::as_str).is_some_and(|value| !secret_path_host(value)));
+    !secretive && plain_url
+}
+
+/// The webhook hosts whose address is itself the secret (security review L3), as the event service lists them
+/// (`SECRET_PATH_HOSTS`, `packages/events-daemon/src/domain/webhook-target.ts`): Slack's incoming webhooks, Discord's,
+/// Microsoft Teams', Zapier's, IFTTT's and Telegram's bot API. One of them is a secret URL, made with `target url set`,
+/// never a plain one.
+pub const SECRET_PATH_HOSTS: [&str; 9] = [
+    "hooks.slack.com",
+    "discord.com",
+    "discordapp.com",
+    "canary.discord.com",
+    "ptb.discord.com",
+    "outlook.office.com",
+    "hooks.zapier.com",
+    "maker.ifttt.com",
+    "api.telegram.org",
+];
+
+/// Whether a plain URL's host is one of `SECRET_PATH_HOSTS`, or a Teams tenant's `….webhook.office.com`.
+fn secret_path_host(value: &str) -> bool {
+    let rest = value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"))
+        .unwrap_or(value);
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = if host_port.starts_with('[') {
+        host_port
+    } else {
+        host_port.split(':').next().unwrap_or(host_port)
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    SECRET_PATH_HOSTS.contains(&host.as_str()) || host.ends_with(".webhook.office.com")
+}
 
 /// The most a subscriber document may be, in bytes of compact JSON (0.36.0): as a target's.
 pub const SUBSCRIBER_DOCUMENT_LIMIT: usize = 16 * 1024;
@@ -51,6 +105,17 @@ pub const DESCRIBE_DRAFT_LIMIT: usize = RULE_DOCUMENT_LIMIT;
 
 /// The most a whole Describe it request may be, in bytes of compact JSON: inside the 64 KB the model is sent.
 pub const DESCRIBE_REQUEST_LIMIT: usize = 64 * 1024;
+
+/// The most turns a conversation's request carries (0.37.0 round 3, design 2026-10-29-describe-test-bench §1.2).
+pub const DESCRIBE_TURNS_LIMIT: usize = 40;
+
+/// The most a conversation's request may be, in bytes of compact JSON: its words, its turns — ten examples of up to
+/// 8,000 characters among them — and the draft. The event service bounds each part again.
+pub const DESCRIBE_CONVERSATION_LIMIT: usize = 256 * 1024;
+
+/// The most accounts a conversation may look things up in (0.37.0 round 4, design 2026-10-30 §3.5), as the event service
+/// takes them (`DESCRIBE_V2_LIMITS.lookups`).
+pub const DESCRIBE_LOOKUPS_LIMIT: usize = 64;
 
 fn whole_version(value: Option<&Value>) -> bool {
     value
@@ -140,9 +205,15 @@ impl TryFrom<Value> for TargetDocument {
             ));
         }
         let kind = map.get("kind").and_then(Value::as_str);
-        if !kind.is_some_and(|kind| TARGET_KINDS.contains(&kind)) {
+        if kind == Some("webhook") {
+            if !plain_webhook(map) {
+                return Err(AppError::refused(
+                    "the app makes a webhook target with a plain URL and nothing secret: a secret URL and the signing secret are made at the terminal",
+                ));
+            }
+        } else if !kind.is_some_and(|kind| TARGET_KINDS.contains(&kind)) {
             return Err(AppError::refused(
-                "the app makes a dry-run log, a Queue, a Linear issue, a Linear change or an agent session target, and no other",
+                "the app makes a dry-run log, a Queue, a Linear issue, a Linear change, an agent session or a webhook target, and no other",
             ));
         }
         if compact(&value).len() > TARGET_DOCUMENT_LIMIT {
@@ -283,6 +354,9 @@ impl TryFrom<Value> for DescribeRequest {
                 "what Describe it is asked is one JSON object",
             ));
         };
+        if map.contains_key("v") {
+            return conversation_turn(map, &value).map(|()| DescribeRequest(value.clone()));
+        }
         if map
             .keys()
             .any(|key| !["words", "example", "answers", "draft"].contains(&key.as_str()))
@@ -349,6 +423,112 @@ impl DescribeRequest {
     pub fn bytes(&self) -> Vec<u8> {
         compact(&self.0)
     }
+
+    /// Whether it is a conversation's turn (version 2, 0.37.0 round 3), which needs the events CLI of 0.37.0.
+    pub fn is_conversation(&self) -> bool {
+        self.0.get("v").and_then(Value::as_u64) == Some(2)
+    }
+}
+
+/// A Claude session's id, as the CLI writes one: a UUID in lower case — exactly the canonical form, so it is never a
+/// path, a flag or anything else (`workflow describe --forget` takes it too, 0.37.0 round 4, security review L7).
+pub fn session_id(value: &str) -> bool {
+    let parts: Vec<&str> = value.split('-').collect();
+    parts.len() == 5
+        && parts.iter().zip([8, 4, 4, 4, 12]).all(|(part, length)| {
+            part.len() == length
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+}
+
+/// A conversation's turn (0.37.0 round 3 §1.2, §1.11): `v: 2`; `words`, 1 to `DESCRIBE_WORDS_LIMIT` characters;
+/// `turns`, at most `DESCRIBE_TURNS_LIMIT` objects, each with a `kind`; `draft`, its text or its document, at most
+/// `DESCRIBE_DRAFT_LIMIT` bytes, or null; `session`, a UUID or null; and, from round 4 (design 2026-10-30 §3.5),
+/// `lookups`, the accounts it may look things up in — `{ accounts }`, 1 to `DESCRIBE_LOOKUPS_LIMIT` account names, each
+/// once — or null, or left out. Nothing else is taken, and the whole is at most `DESCRIBE_CONVERSATION_LIMIT` bytes. The
+/// event service reads each turn strictly.
+fn conversation_turn(map: &Map<String, Value>, value: &Value) -> Result<(), AppError> {
+    if map
+        .keys()
+        .any(|key| !["v", "words", "turns", "draft", "session", "lookups"].contains(&key.as_str()))
+        || map.get("v").and_then(Value::as_u64) != Some(2)
+    {
+        return Err(AppError::refused(
+            "a conversation's turn is its version, words, turns, draft, session and look-ups, and nothing else",
+        ));
+    }
+    let words = map.get("words").and_then(Value::as_str).unwrap_or("");
+    if words.trim().is_empty() || words.chars().count() > DESCRIBE_WORDS_LIMIT {
+        return Err(AppError::refused(
+            "Describe it is given your words: 1 to 4,000 characters",
+        ));
+    }
+    let turns_fit = map
+        .get("turns")
+        .and_then(Value::as_array)
+        .is_some_and(|turns| {
+            turns.len() <= DESCRIBE_TURNS_LIMIT
+                && turns
+                    .iter()
+                    .all(|turn| turn.get("kind").is_some_and(Value::is_string))
+        });
+    if !turns_fit {
+        return Err(AppError::refused(
+            "a conversation carries at most 40 turns, each of a kind",
+        ));
+    }
+    match map.get("draft") {
+        Some(Value::Null) => {}
+        Some(draft @ (Value::String(_) | Value::Object(_)))
+            if compact(draft).len() <= DESCRIBE_DRAFT_LIMIT => {}
+        _ => {
+            return Err(AppError::refused(
+                "the draft sent along is its text or its document, at most 48 KiB, or none",
+            ))
+        }
+    }
+    match map.get("session") {
+        Some(Value::Null) => {}
+        Some(Value::String(id)) if session_id(id) => {}
+        _ => {
+            return Err(AppError::refused(
+                "a conversation's session is a Claude session's id, or none",
+            ))
+        }
+    }
+    match map.get("lookups") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(lookups)) if lookups_fit(lookups) => {}
+        _ => return Err(AppError::refused(
+            "the accounts it may look things up in are 1 to 64 account names, each once, or none",
+        )),
+    }
+    if compact(value).len() > DESCRIBE_CONVERSATION_LIMIT {
+        return Err(AppError::refused(
+            "a conversation's turn is at most 256 KiB",
+        ));
+    }
+    Ok(())
+}
+
+/// Whether a conversation's look-ups are `{ accounts }` and nothing else: 1 to `DESCRIBE_LOOKUPS_LIMIT` account names,
+/// each once.
+fn lookups_fit(lookups: &Map<String, Value>) -> bool {
+    let Some(accounts) = lookups.get("accounts").and_then(Value::as_array) else {
+        return false;
+    };
+    let names: Vec<&str> = accounts.iter().filter_map(Value::as_str).collect();
+    lookups.len() == 1
+        && !names.is_empty()
+        && names.len() == accounts.len()
+        && names.len() <= DESCRIBE_LOOKUPS_LIMIT
+        && names.iter().all(|name| grammar::account_name(name))
+        && names
+            .iter()
+            .enumerate()
+            .all(|(at, name)| !names[..at].contains(name))
 }
 
 /// A rule's version, as `rule enable <rule> <version>` names it: a whole number from 1 to `VERSION_LIMIT`.
@@ -397,21 +577,31 @@ impl Integration {
     }
 }
 
-/// The provider Analyse's model runs on (design §3.3, `rule analyse --provider`): OpenRouter or Anthropic, each with the
-/// person's own key. Closed; with none named, the event service picks one that has a key.
+/// What Analyse's model runs on (design §3.3, `rule analyse --provider`): the person's own signed-in Claude or Codex on
+/// this Mac (owner decision 2026-11-18), or OpenRouter or Anthropic with their own key. Closed; with none named, the
+/// event service takes the workspace's choice, or one that has a key. Named or not, it runs only where it is enabled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AnalyseProvider {
+    Claude,
+    Codex,
     Openrouter,
     Anthropic,
 }
 
 impl AnalyseProvider {
-    pub const ALL: [AnalyseProvider; 2] = [AnalyseProvider::Openrouter, AnalyseProvider::Anthropic];
+    pub const ALL: [AnalyseProvider; 4] = [
+        AnalyseProvider::Claude,
+        AnalyseProvider::Codex,
+        AnalyseProvider::Openrouter,
+        AnalyseProvider::Anthropic,
+    ];
 
     /// The provider as `rule analyse --provider` takes it.
     pub fn word(self) -> &'static str {
         match self {
+            AnalyseProvider::Claude => "claude",
+            AnalyseProvider::Codex => "codex",
             AnalyseProvider::Openrouter => "openrouter",
             AnalyseProvider::Anthropic => "anthropic",
         }
@@ -541,6 +731,31 @@ pub fn prepared_activation(data: &Value) -> Option<(String, String)> {
         .then(|| (approval.to_string(), digest_of.to_string()))
 }
 
+/// The one line macOS names an activation the app prepared by, when the person approves it in the app (`approval_set`):
+/// the event service's answer carries no line about it, so it is built here from the call that prepared it alone — its
+/// rule's or subscriber's id, which has passed its grammar, and its version — never from anything the window or a
+/// sender wrote. Whole, never cut: a set whose words do not fit one prompt is the terminal's. None for every other call.
+pub fn activation_line(call: &crate::allowlist::Call) -> Option<String> {
+    use crate::allowlist::Call;
+    Some(match call {
+        Call::EventsRuleEnable { rule_id, version } => format!(
+            "Switch on the workflow {}, version {}",
+            rule_id.as_str(),
+            u64::from(*version)
+        ),
+        Call::EventsEnableAll {} => "Switch on watching your accounts".to_string(),
+        Call::EventsSubscriberEnable {
+            subscriber_id,
+            version,
+        } => format!(
+            "Let the subscriber {} receive events, version {}",
+            subscriber_id.as_str(),
+            u64::from(*version)
+        ),
+        _ => return None,
+    })
+}
+
 /// The approval view as the window may read it: every challenge the view issued taken out — the view's own and each
 /// pending selector's — so that nothing but the CLI, at the person's press, ever answers one.
 pub fn without_challenges(mut data: Value) -> Value {
@@ -619,6 +834,91 @@ mod tests {
         ] {
             assert!(TargetDocument::try_from(bad.clone()).is_err(), "{bad}");
         }
+    }
+
+    /// A webhook target from the app (0.37.0, screens rework §9): a plain URL, and nothing secret. A secret URL, a signing
+    /// secret, a token or a key in the document is refused: each is the person's at the terminal (D2).
+    #[test]
+    fn a_webhook_target_has_a_plain_url_and_nothing_secret() {
+        let plain = json!({
+            "targetId": "acme-hook",
+            "version": 1,
+            "kind": "webhook",
+            "url": { "kind": "plain", "value": "https://hooks.acme.example/agent-comms" },
+            "approvedAddressSet": ["203.0.113.10"],
+            "signing": "standard-webhooks",
+            "ordering": "strict",
+            "retryLimit": 20,
+            "representation": "enveloped"
+        });
+        assert!(TargetDocument::try_from(plain.clone()).is_ok());
+        let mut lookalike = plain.clone();
+        lookalike["url"]["value"] = json!("https://hooks.slack.com.acme.example/agent-comms");
+        assert!(
+            TargetDocument::try_from(lookalike).is_ok(),
+            "a look-alike host is not Slack's"
+        );
+        let with = |field: &str, value: Value| {
+            let mut changed = plain.clone();
+            changed[field] = value;
+            changed
+        };
+        for bad in [
+            with(
+                "url",
+                json!({ "kind": "secret", "scheme": "https", "host": "hooks.acme.example", "port": 443, "sha256": "a".repeat(64) }),
+            ),
+            with(
+                "url",
+                json!({ "kind": "plain", "value": "https://hooks.acme.example", "secret": "fake" }),
+            ),
+            with(
+                "url",
+                json!({ "kind": "plain", "url": "https://hooks.acme.example" }),
+            ),
+            with("url", json!({ "kind": "plain", "value": 7 })),
+            with("url", json!("https://hooks.acme.example")),
+            // A host whose address is the secret (L3): a secret URL, made with `target url set`.
+            with(
+                "url",
+                json!({ "kind": "plain", "value": "https://hooks.slack.com/services/T0EXAMPLE/B0EXAMPLE/fake" }),
+            ),
+            with(
+                "url",
+                json!({ "kind": "plain", "value": "https://Discord.com:443/api/webhooks/1/fake" }),
+            ),
+            with(
+                "url",
+                json!({ "kind": "plain", "value": "https://acme.webhook.office.com/webhookb2/fake" }),
+            ),
+            with(
+                "url",
+                json!({ "kind": "plain", "value": "https://api.telegram.org./bot1:fake/sendMessage" }),
+            ),
+            with("signingSecret", json!("whsec_fake")),
+            with("secret", json!("fake")),
+            with("token", json!("fake")),
+            with("apiKey", json!("fake")),
+            with("password", json!("fake")),
+            json!({ "targetId": "acme-hook", "version": 1, "kind": "webhook" }),
+        ] {
+            assert!(TargetDocument::try_from(bad.clone()).is_err(), "{bad}");
+        }
+    }
+
+    /// The hosts whose address is the secret are the event service's own list, so the app refuses what it refuses.
+    #[test]
+    fn the_secret_path_hosts_are_the_event_services() {
+        let service =
+            include_str!("../../../../packages/events-daemon/src/domain/webhook-target.ts");
+        let listed = service
+            .split("const SECRET_PATH_HOSTS: readonly string[] = [")
+            .nth(1)
+            .and_then(|rest| rest.split("];").next())
+            .expect("SECRET_PATH_HOSTS");
+        let quoted: Vec<&str> = listed.split('\'').skip(1).step_by(2).collect();
+        assert_eq!(quoted, SECRET_PATH_HOSTS);
+        assert!(service.contains("['.webhook.office.com']"));
     }
 
     /// A Linear change is a target the editor makes (0.36.0): it takes a team and what it changes, and nothing secret.
@@ -717,6 +1017,26 @@ mod tests {
         }
     }
 
+    /// A folder project (workspaces design WS38): its `repo` is null and its folders' kind `folder`. Rust checks no repo,
+    /// and the event service checks the rest; this pins that a null passes, so the app can make one.
+    #[test]
+    fn project_document_takes_a_null_repo() {
+        assert!(ProjectDocument::try_from(json!({ "projectId": "site", "repo": null })).is_ok());
+        let folder = json!({
+            "projectId": "scratch",
+            "name": "scratch",
+            "repo": null,
+            "profile": "",
+            "hints": { "senderDomains": [], "slackConversations": [], "people": [] },
+            "folders": [{ "folder": "/example/home/work/acme scratch [1]", "kind": "folder", "defaultBranch": null, "worktreeRoot": null }]
+        });
+        let document = ProjectDocument::try_from(folder.clone()).expect("a folder project");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&document.bytes()).expect("json"),
+            folder
+        );
+    }
+
     /// Describe it (0.36.0, spec §11.4): the words, an example, up to five answers and the draft; nothing else, and
     /// within bounds.
     #[test]
@@ -771,6 +1091,76 @@ mod tests {
         }
         let words: Vec<&str> = DescribeProvider::ALL.iter().map(|p| p.word()).collect();
         assert_eq!(words, ["claude-cli", "openrouter", "anthropic"]);
+        // A conversation's turn (0.37.0 round 3 §1.2): its version, words, turns, draft and session, and nothing else.
+        let turn = json!({
+            "v": 2,
+            "words": "When a client asks, open an issue.",
+            "turns": [
+                { "kind": "answers", "answers": [{ "questionId": "q1", "question": "Which team?", "answer": "CUE", "typed": false }] },
+                { "kind": "examples", "examples": [{ "type": "slack.message.posted", "from": "Sam", "where": null, "subject": null, "text": "x".repeat(8000), "attachments": [], "account": null }] }
+            ],
+            "draft": { "ruleId": "client-asks", "version": 1 },
+            "session": "6a0c3f1e-2b4d-4c5e-8f60-718293a4b5c6"
+        });
+        let request = DescribeRequest::try_from(turn.clone()).expect("a conversation's turn");
+        assert!(request.is_conversation());
+        assert!(
+            !DescribeRequest::try_from(json!({ "words": "Open an issue." }))
+                .expect("a request")
+                .is_conversation()
+        );
+        let with = |key: &str, value: Value| {
+            let mut changed = turn.clone();
+            changed[key] = value;
+            changed
+        };
+        assert!(DescribeRequest::try_from(with("session", json!(null))).is_ok());
+        assert!(DescribeRequest::try_from(with("draft", json!(null))).is_ok());
+        assert!(DescribeRequest::try_from(with("turns", json!([]))).is_ok());
+        // What it may look things up in (0.37.0 round 4 §3.5): account names, each once, or none.
+        assert!(DescribeRequest::try_from(with("lookups", json!(null))).is_ok());
+        assert!(DescribeRequest::try_from(with(
+            "lookups",
+            json!({ "accounts": ["acme/slack", "acme/gmail"] })
+        ))
+        .is_ok());
+        let sixty_five: Vec<String> = (0..65).map(|n| format!("org{n}/slack")).collect();
+        let forty_one: Vec<Value> = (0..41)
+            .map(|_| json!({ "kind": "message", "text": "x", "about": null }))
+            .collect();
+        for bad in [
+            with("v", json!(3)),
+            with("words", json!("")),
+            with("session", json!("not-a-session")),
+            with("session", json!("6A0C3F1E-2B4D-4C5E-8F60-718293A4B5C6")),
+            with("turns", json!(forty_one)),
+            with("turns", json!([{ "text": "no kind" }])),
+            with("turns", json!("x")),
+            with("draft", json!(7)),
+            with("draft", json!("x".repeat(DESCRIBE_DRAFT_LIMIT))),
+            with("example", json!("a v1 field")),
+            with("lookups", json!({ "accounts": [] })),
+            with(
+                "lookups",
+                json!({ "accounts": ["acme/slack", "acme/slack"] }),
+            ),
+            with("lookups", json!({ "accounts": ["../etc"] })),
+            with("lookups", json!({ "accounts": ["acme/slack", 7] })),
+            with(
+                "lookups",
+                json!({ "accounts": ["acme/slack"], "tools": ["slack_post_send"] }),
+            ),
+            with("lookups", json!({ "accounts": sixty_five })),
+            with("lookups", json!(["acme/slack"])),
+            with(
+                "turns",
+                json!((0..10)
+                    .map(|_| json!({ "kind": "message", "text": "x".repeat(30_000) }))
+                    .collect::<Vec<_>>()),
+            ),
+        ] {
+            assert!(DescribeRequest::try_from(bad.clone()).is_err(), "{bad}");
+        }
         for bad in ["claude", "typesafe", "OpenRouter", ""] {
             assert!(
                 serde_json::from_value::<DescribeProvider>(json!(bad)).is_err(),

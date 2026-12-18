@@ -82,6 +82,13 @@ pub fn on_run_event(app: &AppHandle, event: RunEvent) {
                 QuitRoute::Ask | QuitRoute::StopThenQuit | QuitRoute::Later => api.prevent_exit(),
             }
         }
+        // Quitting ends every streaming call's group (0.37.0 round 3 §1.3): no Describe it turn outlives the app; nor
+        // does a Claude or Codex sign-in waiting in the background (security review L1).
+        RunEvent::Exit => {
+            app.state::<crate::AppState>().streams.end_all();
+            crate::ai_sign_in::SIGN_INS.end_all();
+            crate::installer::INSTALLS.end_all(crate::installer::QUIT_GRACE);
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => show(app),
         _ => {}
@@ -120,14 +127,22 @@ pub fn on_menu_event(app: &AppHandle, event: MenuEvent) {
     }
 }
 
-/// Builds the main window: 1200×800, never smaller than 900×600, its title bar over the app's header on macOS.
+/// Builds the main window: 1200×800, never smaller than 1016×600, its title bar over the app's header on macOS. 1016 is
+/// the main sidebar with its names, a screen's rail, a list and its detail, each at its least, with their seams
+/// (`MIN_WINDOW_PX` in `src/components/Workspace.tsx`): nothing in the frame folds by itself (the owner, 2026-11-18).
 ///
 /// It goes nowhere but the app's own origin, opens no other window and downloads nothing.
+///
+/// Tauri's own drag-and-drop handler is off. It is there to turn files dropped on the window into Tauri events, and
+/// while it is on it takes every drop, so the page's own HTML5 drag and drop never gets one: a step dragged from the
+/// workflow designer's palette onto its canvas landed nowhere (the owner's 0.37 test build, 2026-10-29). The app takes
+/// no files dropped on its window and listens for none of Tauri's drag-drop events.
 pub fn build_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
         .title("Agent Comms")
         .inner_size(1200.0, 800.0)
-        .min_inner_size(900.0, 600.0)
+        .min_inner_size(1016.0, 600.0)
+        .disable_drag_drop_handler()
         .on_navigation(is_app_origin)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false);
@@ -225,6 +240,27 @@ mod tests {
         assert!(exit.contains("api.prevent_exit()"), "{exit}");
         let lib = include_str!("lib.rs");
         assert!(lib.contains(".on_menu_event(window::on_menu_event)"));
+    }
+
+    /// The page's own drag and drop reaches it: the main window is built with Tauri's drag-drop handler off, which would
+    /// otherwise take every drop for files (the designer's palette, 0.37). The builder keeps its options to itself, so
+    /// this reads the code that builds it; nothing in the app listens for Tauri's drag-drop events instead.
+    #[test]
+    fn the_main_window_leaves_drag_and_drop_to_the_page() {
+        let source = include_str!("window.rs");
+        let code = &source[..source.find("#[cfg(test)]").expect("the tests")];
+        let build = &code[code
+            .find("pub fn build_main(")
+            .expect("the main window's builder")..];
+        let build = &build[..build.find("builder.build()").expect("its end")];
+        assert!(build.contains(".disable_drag_drop_handler()"), "{build}");
+        for listener in [
+            "on_drag_drop_event",
+            "DragDropEvent",
+            "WindowEvent::DragDrop",
+        ] {
+            assert!(!code.contains(listener), "window.rs listens for {listener}");
+        }
     }
 
     #[test]

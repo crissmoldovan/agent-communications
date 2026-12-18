@@ -63,7 +63,7 @@ describe('Quit', () => {
 
   it('Stop it with Remember my answer calls answerQuit(false, true)', async () => {
     const bridge = createFakeBridge();
-    renderApp(bridge, { screen: 'events' });
+    renderApp(bridge, { screen: 'workflows' });
     const dialog = await quitPressed(bridge, 1);
     const remember = within(dialog).getByRole('checkbox', { name: 'Remember my answer' });
     fireEvent.click(remember);

@@ -8,6 +8,11 @@
  * A step that delivers gets a target of its own, version 1, made as the rule editor makes one (`newTarget`); a session
  * target in a flow is the session the flow chose (`find: { flow: true }`, W5). A webhook is one already set up at the
  * terminal, chosen in the step's settings: its address and key are never made here.
+ *
+ * While Claude Stream is off (design 2026-11-19-no-claude-stream-for-now §4), the steps that work only through it are not
+ * offered, and not made from a drag that names one. Native sessions (design 2026-11-21 §5, §9.1) made every session step
+ * the palette has Agent Comms' own — finding or starting one, delivering to the session the steps found, waiting on its
+ * turn or for it to come free — so none is left out now: the set below is empty, kept for a step that needs it again.
  */
 import { freshTargetId, isObject, type Json, type JsonObject, newTarget, targetsIn } from '../rule-editor/model.ts';
 import { applyNodeDrop, type BoxTone, flowOfDocument, freshStepId, stepDefaults, targetOf } from './canvas.ts';
@@ -53,11 +58,15 @@ export const PALETTE_GROUPS: readonly { readonly name: string; readonly items: r
   },
   {
     name: 'Linear',
+    // Which team? and Find the thread's issue join the four (design 2026-11-22-describe-linear §12), each before the
+    // steps it leads to: a team's issue, and the change of an earlier run's.
     items: [
-      item('linear-create', 'deliver', 'Create', 'output'),
-      item('linear-update', 'deliver', 'Update', 'output'),
-      item('linear-comment', 'deliver', 'Comment', 'output'),
-      item('linear-close', 'deliver', 'Close', 'output'),
+      item('team', 'team', 'Which team?'),
+      item('linear-create', 'deliver', 'Create an issue', 'output'),
+      item('find-issue', 'find-issue', 'Find the thread’s issue'),
+      item('linear-update', 'deliver', 'Update the issue', 'output'),
+      item('linear-comment', 'deliver', 'Comment on the issue', 'output'),
+      item('linear-close', 'deliver', 'Close the issue', 'output'),
     ],
   },
   {
@@ -72,12 +81,24 @@ export const PALETTE_GROUPS: readonly { readonly name: string; readonly items: r
   {
     name: 'Wait',
     items: [
-      item('wait-turn', 'wait', 'For a session’s turn to end'),
-      item('wait-free', 'wait', 'For a session to be free'),
-      item('wait-time', 'wait', 'For a time'),
+      item('wait-turn', 'wait', 'Wait for the turn to end'),
+      item('wait-free', 'wait', 'Wait for a free session'),
+      item('wait-time', 'wait', 'Wait for a time'),
     ],
   },
 ];
+
+/** The items that work only through Claude Stream (§4): offered only while it is used. None, with native sessions. */
+export const NEEDS_CLAUDE_STREAM: ReadonlySet<string> = new Set<string>();
+
+/** The palette's groups as offered: while Claude Stream is off, without its items, and without a group left empty. */
+export function paletteGroups(streamOff: boolean): typeof PALETTE_GROUPS {
+  if (!streamOff) return PALETTE_GROUPS;
+  return PALETTE_GROUPS.map((group) => ({
+    name: group.name,
+    items: group.items.filter((each) => !NEEDS_CLAUDE_STREAM.has(each.id)),
+  })).filter((group) => group.items.length > 0);
+}
 
 /** A palette item, by the id a drag carried; null for anything else. */
 export function paletteItem(id: string): PaletteItem | null {
@@ -124,10 +145,14 @@ function lastWhere(document: JsonObject, take: (step: JsonObject) => boolean): S
 const deliversTo = (document: JsonObject, kind: string) => (step: JsonObject) =>
   step.kind === 'deliver' && targetOf(document, step)?.kind === kind;
 
-/** What the palette knows beside the document: the target ids already taken, and the webhooks set up at the terminal. */
+/**
+ * What the palette knows beside the document: the target ids already taken, the webhooks set up at the terminal, and
+ * whether Claude Stream is off.
+ */
 export interface DropContext {
   readonly takenTargetIds: ReadonlySet<string>;
   readonly webhooks: readonly JsonObject[];
+  readonly streamOff?: boolean;
 }
 
 /** A step and a target for item `id`, before it is added: the defaults with what the workflow already says. */
@@ -137,7 +162,7 @@ function made(
   context: DropContext,
 ): { kind: StepKind; step: JsonObject; target?: JsonObject } | null {
   const chosen = paletteItem(id);
-  if (chosen === null) return null;
+  if (chosen === null || (context.streamOff === true && NEEDS_CLAUDE_STREAM.has(id))) return null;
   const ruleId = typeof document.ruleId === 'string' ? document.ruleId : 'workflow';
   const taken = new Set([
     ...context.takenTargetIds,
@@ -174,6 +199,28 @@ function made(
       return { kind: 'judge', step: { ...base, ask: { ...(base.ask as JsonObject), inputs } } };
     case 'route':
       return { kind: 'route', step: { ...base, inputs } };
+    case 'team':
+      // Its judge looks at what the workflow keeps, as a judge step's does; its teams are picked in its settings.
+      return { kind: 'team', step: { ...base, judge: { ...(base.judge as JsonObject), inputs }, inputs } };
+    case 'find-issue': {
+      // Where an issue this workflow makes would be: the last Create an issue's connection and team, else none yet.
+      const made = issue === null ? null : targetOf(document, stepsWith(document).find(([at]) => at === issue)?.[1]);
+      const connection = isObject(made?.connection) ? made.connection : null;
+      const team = isObject(made?.team) ? made.team : null;
+      return {
+        kind: 'find-issue',
+        step:
+          connection === null || team === null
+            ? base
+            : {
+                ...base,
+                in: {
+                  connection: { id: String(connection.id ?? ''), organization: String(connection.organization ?? '') },
+                  team: { id: String(team.id ?? ''), key: String(team.key ?? '') },
+                },
+              },
+      };
+    }
     case 'find-session':
       return { kind: 'find-session', step: { ...base, in: route === null ? { folder: '' } : { project: route } } };
     case 'find-thread':
@@ -183,7 +230,8 @@ function made(
         kind: 'start-session',
         step: {
           ...base,
-          in: worktree !== null ? { worktree } : route !== null ? { project: route } : { folder: '' },
+          // A session works in a fresh worktree of a project (design 2026-11-21 §2): never a folder of its own.
+          in: worktree !== null ? { worktree } : { project: route ?? '' },
         },
       };
     case 'worktree':
@@ -249,8 +297,8 @@ function made(
 }
 
 /**
- * The document with palette item `id` dropped on it as a new step, and that step's id; null for an id that is no item.
- * A webhook already among the workflow's targets is not added twice.
+ * The document with palette item `id` dropped on it as a new step, and that step's id; null for an id that is no item,
+ * or one not offered while Claude Stream is off. A webhook already among the workflow's targets is not added twice.
  */
 export function dropItem(
   document: JsonObject,

@@ -12,10 +12,14 @@
  * `checkFlow` says what is wrong; nothing here throws on a document a person is still editing.
  */
 import type { Edge, Node } from '@xyflow/react';
+import { fieldName, type RulePart } from '../events-rules.ts';
 import { canonical, copyOf, isObject, type Json, type JsonObject, targetsIn } from '../rule-editor/model.ts';
-import { DELIVER_TITLES, FIND_TITLES, GATE_TITLES, outcomeWords, STEP_TITLES, WAIT_TITLES } from './copy.ts';
+import type { StepMark } from './compare.ts';
+import { DELIVER_TITLES, FIND_TITLES, GATE_TITLES, outcomeWords, STEP_TITLES, WAIT_TITLES, wireWords } from './copy.ts';
 import {
   connectionAllowed,
+  cycleStep,
+  describeStep,
   FLOW_BOUNDS,
   type FlowDocumentV1,
   type FlowStep,
@@ -25,7 +29,17 @@ import {
   type StepId,
   type StepKind,
 } from './flow.ts';
-import { boxHeight, layout, NODE_HEIGHT, NODE_WIDTH, type Point, type Positions } from './layout.ts';
+import {
+  boxHeight,
+  boxWidth,
+  type LayoutDirection,
+  layout,
+  NODE_HEIGHT,
+  NODE_WIDTH,
+  type Point,
+  type Positions,
+  titleLines,
+} from './layout.ts';
 
 export type { Point, Positions } from './layout.ts';
 
@@ -61,6 +75,8 @@ export interface StepBox extends Record<string, unknown> {
   readonly stepId: StepId;
   readonly kind: StepKind | null;
   readonly title: string;
+  /** What the step does, in `describeStep`'s words (round 3 §1.9): the box's title, its id small beneath. */
+  readonly sentence: readonly RulePart[];
   /** The author's label, their text. */
   readonly label: string | null;
   readonly tone: BoxTone;
@@ -73,7 +89,17 @@ export interface StepBox extends Record<string, unknown> {
   readonly entry: boolean;
   /** Whether a try (`workflow test`) took this step: its box is drawn live. */
   readonly lit: boolean;
+  /** What the split canvas marks on it (0.37 round 3 §1.1): new or changed, being decided, asked about, shown, its place on a case's path. */
+  readonly mark: StepMark;
+  /**
+   * Which way the flow reads: down, the default, a box's arrow in is on its top and its outcomes sit side by side along
+   * its foot, each handle under its words; across, its arrow in is on its left and each outcome is a row, its handle on
+   * the right.
+   */
+  readonly direction?: LayoutDirection;
 }
+
+const UNMARKED: StepMark = { change: null, undecided: false, asked: false, shown: false, n: null };
 
 export interface GateBox extends Record<string, unknown> {
   readonly role: 'gate';
@@ -82,6 +108,8 @@ export interface GateBox extends Record<string, unknown> {
   readonly tone: BoxTone;
   /** Whether its arrow out goes anywhere: the keep box's goes to the flow's start. */
   readonly wired: boolean;
+  /** Which way the flow reads: its arrows in and out on its top and bottom when down, the default; else left and right. */
+  readonly direction?: LayoutDirection;
 }
 
 export type CanvasNode = Node<StepBox, 'step'> | Node<GateBox, 'gate'>;
@@ -197,6 +225,223 @@ export function stepTitle(document: JsonObject, step: Json | undefined): string 
   }
 }
 
+/**
+ * One step in plain words (0.37 round 3 §1.9): `describeStep`'s sentence — the event service's own words for the step,
+ * as its approval says it — so the canvas, Describe it's questions and the test cases name a step alike. A draft
+ * the person or a model is still writing can hold a step `describeStep` cannot say yet (a judge with no question, a
+ * condition half typed): it is then its kind's name, and a step the flow does not hold is its id.
+ */
+export function stepSentence(document: JsonObject, stepId: string): RulePart[] {
+  const { flow } = flowOfDocument(document);
+  const step = stepsOf(flow)[stepId];
+  if (!isObject(step)) return [{ text: stepId, kind: 'value' }];
+  try {
+    const rule = { ...document, targets: targetsIn(document), flow } as unknown as Parameters<typeof describeStep>[0];
+    const parts = describeStep(rule, stepId);
+    // A field the draft leaves out comes out as no text, or as "undefined" or "NaN" in the module's own words: the
+    // kind's name says more than that.
+    const unsaid = (part: RulePart) =>
+      typeof part.text !== 'string' || (part.kind === 'plain' && /\b(?:undefined|NaN)\b/.test(part.text));
+    if (parts.some(unsaid)) throw new Error('unsaid');
+    // A field the event catalogue gives no label comes out as its pointer ("check whether /author/userId is …"): the
+    // fields messages most often carry are named in words here, as the workflow's page names them (owner feedback
+    // 2026-10-30).
+    return inWords(
+      document,
+      parts.map((part) => {
+        const name = part.kind === 'plain' ? null : fieldName(part.text);
+        return name === null ? part : { text: name, kind: 'plain' };
+      }),
+    );
+  } catch {
+    return [{ text: stepTitle(document, step as JsonObject), kind: 'plain' }];
+  }
+}
+
+/** A template's field of a step's output, in words: what `{{steps.<id>.<field>}}` stands for. */
+const OUTPUT_WORDS: Readonly<Record<string, string>> = {
+  project: 'the project',
+  projectName: 'the project',
+  identifier: 'the issue',
+  url: 'the issue’s link',
+  summary: 'the session’s summary',
+  branch: 'the branch',
+  path: 'the worktree',
+  teamKey: 'the team',
+};
+
+/** The pointer a mapping's key path names (`author.name` → `/author/name`), or null where the mapping has none. */
+function mappedPointer(document: JsonObject, path: string): string | null {
+  let at: Json | undefined = document.mapping;
+  for (const key of path.split('.')) at = isObject(at) ? at[key] : undefined;
+  return isObject(at) && typeof at.$path === 'string' ? at.$path : null;
+}
+
+/** One part of a template held in its slot's own words: the slot's words in a sentence, and its name on a chip. */
+interface SlotWords {
+  /** In a sentence: "the author's name", "the project from Which project?". */
+  readonly words: string;
+  /** On a chip: "Author's name", "Project". */
+  readonly name: string;
+}
+
+const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
+const bare = (words: string) => capital(words.replace(/^the /u, ''));
+
+/** A template's slot (`author.name`, `steps.route.project`, `run`) in words; null for one the app cannot read. */
+function slotWords(document: JsonObject, inner: string): SlotWords | null {
+  if (inner === 'run') return { words: 'the run', name: 'The run' };
+  const output = /^steps\.([^.]+)\.([^.]+)$/u.exec(inner);
+  if (output !== null) {
+    const [, stepId = '', field = ''] = output;
+    const step = stepsOf(flowOfDocument(document).flow)[stepId];
+    if (!isObject(step as Json)) return null;
+    const what = OUTPUT_WORDS[field] ?? field;
+    return { words: `${what} from ${stepTitle(document, step as JsonObject)}`, name: bare(what) };
+  }
+  const pointer = mappedPointer(document, inner);
+  const name = pointer === null ? null : fieldName(pointer);
+  return name === null ? null : { words: name, name: bare(name) };
+}
+
+/** A template's slot syntax: `{{ … }}`, as the event service reads it. */
+const SLOT = /\{\{\s*([^{}]+?)\s*\}\}/gu;
+
+/** One part of a template: text as its author wrote it, or a slot as written, with its words. */
+export type TemplatePart =
+  | { readonly kind: 'text'; readonly text: string }
+  | {
+      readonly kind: 'slot';
+      /** The slot exactly as the template holds it, `{{…}}` and all: what is written back. */
+      readonly raw: string;
+      /** Its name on a chip (W1: never its `{{…}}`); the slot's own words where the app cannot name it. */
+      readonly name: string;
+      /** Its words in a sentence, for a tooltip; null where the app cannot say them. */
+      readonly words: string | null;
+    };
+
+/**
+ * A template in parts (screens rework, W1, board `designer.html`: "Sender's name asks about Project"): its text, and each
+ * slot as a part of its own with its name, so a field can show it as a chip and write the template back unchanged.
+ */
+export function templateParts(document: JsonObject, text: string): TemplatePart[] {
+  const parts: TemplatePart[] = [];
+  let at = 0;
+  for (const found of text.matchAll(SLOT)) {
+    const start = found.index ?? 0;
+    if (start > at) parts.push({ kind: 'text', text: text.slice(at, start) });
+    const inner = found[1] ?? '';
+    const said = slotWords(document, inner);
+    parts.push({ kind: 'slot', raw: found[0], name: said?.name ?? inner, words: said?.words ?? null });
+    at = start + found[0].length;
+  }
+  if (at < text.length) parts.push({ kind: 'text', text: text.slice(at) });
+  return parts;
+}
+
+/**
+ * A template written into a step (a title, a notice, a branch) in words (screens rework, W1: no `{{templates}}`): a
+ * mapped field by its name ("the author's name"), a step's output by what it is and the step's title ("the project
+ * Which project? chose"), the run as "the run". One the app cannot read is left as the author wrote it.
+ */
+export function templateWords(document: JsonObject, text: string): string {
+  return text.replace(SLOT, (whole, inner: string) => slotWords(document, inner)?.words ?? whole);
+}
+
+/** The outputs a template may name, by the kind of step that gives them (`{{steps.<id>.<field>}}`). */
+const OUTPUTS_OF: Readonly<Record<string, readonly string[]>> = {
+  route: ['project'],
+  // Which team?'s team, by its key (§6.1): never a Linear name.
+  team: ['teamKey'],
+  'linear-issue': ['identifier', 'url'],
+  turnEnd: ['summary'],
+  worktree: ['branch', 'path'],
+};
+
+/** The mapping's key paths that name a field (`author.name`), in the mapping's order. */
+function mappedKeys(document: JsonObject): string[] {
+  const found: string[] = [];
+  const walk = (node: Json | undefined, path: readonly string[]) => {
+    if (!isObject(node)) return;
+    if (typeof node.$path === 'string') {
+      found.push(path.join('.'));
+      return;
+    }
+    for (const [key, child] of Object.entries(node)) walk(child, [...path, key]);
+  };
+  walk(document.mapping, []);
+  return found;
+}
+
+/**
+ * What + Insert offers a template (board `designer.html`): each field the workflow keeps, by its name, and each output a
+ * step of it gives — the project Which project? chose, the issue a Linear step made, a session's summary, a worktree's
+ * branch — named and told apart by the step's title. Each is the slot it writes, `{{…}}`, and its words.
+ */
+export function templateSlots(
+  document: JsonObject,
+): { readonly raw: string; readonly name: string; readonly words: string }[] {
+  const fields = mappedKeys(document).flatMap((key) => {
+    const said = slotWords(document, key);
+    return said === null ? [] : [{ raw: `{{${key}}}`, name: said.name, words: said.words }];
+  });
+  // A straight line has no steps of its own to name: only the fields it keeps.
+  if (!isObject(document.flow)) return fields;
+  const steps = stepsOf(flowOfDocument(document).flow);
+  const outputs = Object.entries(steps).flatMap(([id, step]) => {
+    if (!isObject(step as Json)) return [];
+    const each = step as JsonObject;
+    const kind =
+      each.kind === 'route'
+        ? 'route'
+        : each.kind === 'team'
+          ? 'team'
+          : each.kind === 'worktree'
+            ? 'worktree'
+            : each.kind === 'wait' && isObject(each.for) && typeof each.for.turnEnd === 'string'
+              ? 'turnEnd'
+              : each.kind === 'deliver' && targetOf(document, each)?.kind === 'linear'
+                ? 'linear-issue'
+                : null;
+    return (kind === null ? [] : (OUTPUTS_OF[kind] ?? [])).flatMap((field) => {
+      const said = slotWords(document, `steps.${id}.${field}`);
+      return said === null ? [] : [{ raw: `{{steps.${id}.${field}}}`, name: said.name, words: said.words }];
+    });
+  });
+  return [...fields, ...outputs];
+}
+
+/**
+ * A sentence in the person's words (screens rework, W1): a step named by its id is named by its title, and a template
+ * it quotes is said in words (`templateWords`). What the author wrote stays theirs, still marked as theirs.
+ */
+export function inWords(document: JsonObject, parts: readonly RulePart[]): RulePart[] {
+  const steps = stepsOf(flowOfDocument(document).flow);
+  return parts.map((part) => {
+    if (part.kind === 'value' && Object.hasOwn(steps, part.text))
+      return { text: stepTitle(document, steps[part.text] as JsonObject), kind: 'value' };
+    return part.text.includes('{{') ? { ...part, text: templateWords(document, part.text) } : part;
+  });
+}
+
+/** A sentence's parts as one string: for a name a control reads aloud, or an option of a list. */
+export function partsText(parts: readonly RulePart[]): string {
+  return parts.map((part) => part.text).join('');
+}
+
+/**
+ * An outcome as its wire says it: a Which team? step's team by its key (design 2026-11-22-describe-linear §6.1, board
+ * `team`: "ACME", "CLI"), any other in its words.
+ */
+export function stepOutcomeWords(step: Json | undefined, outcome: string): string {
+  if (isObject(step) && step.kind === 'team' && Array.isArray(step.candidates)) {
+    const candidate = step.candidates.find((each) => isObject(each) && each.outcome === outcome);
+    if (isObject(candidate) && isObject(candidate.team) && typeof candidate.team.key === 'string')
+      return candidate.team.key;
+  }
+  return wireWords(outcome);
+}
+
 /** A step's handles: one per outcome it can have and `otherwise`, or a split's one for its branches. */
 function handlesOf(step: JsonObject, steps: Readonly<Record<string, unknown>>): HandleView[] {
   const reaches = (to: Json | undefined) => typeof to === 'string' && to !== 'end' && Object.hasOwn(steps, to);
@@ -210,7 +455,7 @@ function handlesOf(step: JsonObject, steps: Readonly<Record<string, unknown>>): 
   const handles: HandleView[] = outcomes.map((outcome) => {
     const own = Object.hasOwn(arrows, outcome) ? arrows[outcome] : undefined;
     const wired = reaches(own);
-    return { id: outcome, words: outcomeWords(outcome), wired, stops: !wired && (own === 'end' || !covered) };
+    return { id: outcome, words: stepOutcomeWords(step, outcome), wired, stops: !wired && (own === 'end' || !covered) };
   });
   handles.push({ id: 'otherwise', words: outcomeWords('otherwise'), wired: covered, stops: false });
   return handles;
@@ -240,13 +485,21 @@ function wireTaken(step: JsonObject, from: string, outcome: string, to: string, 
 /**
  * The canvas: a box per gate part and per step, each where `positions` kept it or where `layout` puts it, a wire per
  * arrow, and the gate's last box wired to the flow's start. `problems` counts what is wrong with each step; `lit` is a
- * try's path, whose boxes and wires are drawn live.
+ * try's path, whose boxes and wires are drawn live; `marks` is what the split canvas says of each step.
  */
 export function toGraph(
   document: JsonObject,
   positions: Positions,
-  options: { problems?: ReadonlyMap<string, number>; selected?: string | null; lit?: Lit | null } = {},
+  options: {
+    problems?: ReadonlyMap<string, number>;
+    selected?: string | null;
+    lit?: Lit | null;
+    marks?: ReadonlyMap<string, StepMark> | null;
+    /** Which way the flow reads: top to bottom, the default since the owner's word of 2026-11-03, or left to right. */
+    direction?: LayoutDirection;
+  } = {},
 ): { nodes: CanvasNode[]; edges: CanvasEdge[] } {
+  const direction = options.direction ?? 'down';
   const lit = options.lit ?? null;
   const live = (on: boolean): WireData => (on ? { live: true } : {});
   const { flow } = flowOfDocument(document);
@@ -258,13 +511,24 @@ export function toGraph(
     const raw = steps[id];
     handles.set(id, handlesOf(isObject(raw) ? (raw as JsonObject) : {}, steps));
   }
-  // A step's box is its header, a row for its id and label, and a row per outcome.
-  const heightOf = (id: string) => (handles.has(id) ? boxHeight(1 + (handles.get(id)?.length ?? 0)) : NODE_HEIGHT);
+  // A step's box is its title, what it does on up to three lines, a row for its id and label, then its outcomes: read
+  // across, a row each; read down, side by side along its foot, a row for their words and one for "Stops" when one
+  // of them stops there.
+  const outcomeRows = (id: string) => {
+    const own = handles.get(id) ?? [];
+    if (direction !== 'down') return own.length;
+    return own.length === 0 ? 0 : own.some((handle) => handle.stops) ? 2 : 1;
+  };
+  const heightOf = (id: string) =>
+    handles.has(id) ? boxHeight(1 + outcomeRows(id), titleLines(partsText(stepSentence(document, id)))) : NODE_HEIGHT;
+  const widthOf = (id: string) => (handles.has(id) ? boxWidth(handles.get(id)?.length ?? 0, direction) : NODE_WIDTH);
   const placed = layout(
     flow,
     positions,
     gates.map((part) => GATE[part]),
     heightOf,
+    direction,
+    widthOf,
   );
   const where = (id: string): Point => placed[id] ?? { x: 0, y: 0 };
   const start = typeof flow.start === 'string' && Object.hasOwn(steps, flow.start) ? flow.start : null;
@@ -282,6 +546,7 @@ export function toGraph(
       title: GATE_TITLES[part],
       tone: part === 'trigger' ? 'input' : 'processing',
       wired: index < gates.length - 1 || start !== null,
+      direction,
     },
   }));
   const edges: CanvasEdge[] = [];
@@ -310,7 +575,7 @@ export function toGraph(
       id,
       type: 'step',
       position: where(id),
-      width: NODE_WIDTH,
+      width: widthOf(id),
       height: heightOf(id),
       selected: options.selected === id,
       data: {
@@ -318,6 +583,7 @@ export function toGraph(
         stepId: id,
         kind,
         title: stepTitle(document, step),
+        sentence: stepSentence(document, id),
         label: typeof step.label === 'string' ? step.label : null,
         tone: kind !== null && ACTS.has(kind) ? 'output' : 'processing',
         handles: handles.get(id) ?? [],
@@ -325,6 +591,8 @@ export function toGraph(
         problems: options.problems?.get(id) ?? 0,
         entry: id === start,
         lit: lit?.path.includes(id) ?? false,
+        mark: options.marks?.get(id) ?? UNMARKED,
+        direction,
       },
     });
     if (kind === 'split') {
@@ -351,7 +619,7 @@ export function toGraph(
           target: to,
           targetHandle: IN,
           type: 'signal',
-          label: outcomeWords(outcome),
+          label: stepOutcomeWords(step, outcome),
           data:
             lit !== null && wireTaken(step, id, outcome, to, lit)
               ? { live: true }
@@ -385,7 +653,7 @@ export function stepDefaults(kind: StepKind): FlowStep {
     inputTokensPerRolling30Days: 1_000_000,
     concurrency: 1,
     maxInputTokens: 2000,
-    maxOutputTokens: 16,
+    maxOutputTokens: 64,
   };
   const steps: Record<StepKind, unknown> = {
     condition: {
@@ -395,7 +663,16 @@ export function stepDefaults(kind: StepKind): FlowStep {
     },
     judge: { kind, ask, next: {} },
     route: { kind, candidates: [], by: ['hints'], inputs: [], next: {} },
+    // Which team? and Find the thread's issue (design 2026-11-22-describe-linear §6): their teams are picked in settings;
+    // a team's judge is asked of each team's own words, so it starts with that question.
+    team: { kind, candidates: [], judge: { ...ask, question: 'Is this message for this team?' }, inputs: [], next: {} },
     'find-session': { kind, in: { folder: '' }, provider: 'claude', next: {} },
+    'find-issue': {
+      kind,
+      in: { connection: { id: '', organization: '' }, team: { id: '', key: '' } },
+      withinDays: 90,
+      next: {},
+    },
     'start-session': { kind, in: { folder: '' }, provider: 'claude', mode: 'manual', next: {} },
     worktree: { kind, project: '', base: 'default', branch: 'ac/{{run}}', cleanup: 'keep', next: {} },
     deliver: { kind, target: { targetId: '', version: 1 }, next: {} },
@@ -432,40 +709,81 @@ export function applyNodeDrop(
   return settled(next);
 }
 
+/** Why an arrow may not be drawn, in a word: what `connectRefusal` says, in `CONNECT_COPY`'s words. */
+export type ConnectRefusal =
+  | 'self'
+  | 'no-step'
+  | 'gate'
+  | 'no-outcome'
+  | 'taken'
+  | 'branch-twice'
+  | 'branch-max'
+  | 'cycle'
+  | 'meet';
+
 /**
- * The document with an arrow from `from`'s `outcome` to `to`, or null when the arrow may not be drawn: an outcome the
- * step does not have, a second arrow from one outcome, a cycle, two branches of one split meeting (`connectionAllowed`,
- * the event service's own check), a split's ninth branch, or the gate wired twice. From the gate's last box, the arrow
- * is the flow's start.
+ * The arrow from `from`'s `outcome` to `to`: the document with it, or why it may not be drawn — an outcome the step does
+ * not have, a second arrow from one outcome, a cycle, two branches of one split meeting (`connectionAllowed`, the event
+ * service's own check), a split's ninth branch, or the gate wired twice. From the gate's last box, the arrow is the
+ * flow's start. The canvas's drag and the properties' "Goes to" both ask this, so each refuses what the other would.
  */
-export function applyConnect(document: JsonObject, from: string, outcome: string, to: string): JsonObject | null {
+function connect(
+  document: JsonObject,
+  from: string,
+  outcome: string,
+  to: string,
+): { ok: true; document: JsonObject } | { ok: false; why: ConnectRefusal } {
+  const refuse = (why: ConnectRefusal) => ({ ok: false as const, why });
   const { flow } = flowOfDocument(document);
   const steps = stepsOf(flow);
-  if (to === from || !Object.hasOwn(steps, to)) return null;
+  if (to === from) return refuse('self');
+  if (!Object.hasOwn(steps, to)) return refuse('no-step');
   if (from === GATE.keep || from === GATE.judge || from === GATE.condition) {
     const last = GATE[gateParts(document).at(-1) ?? 'keep'];
-    if (from !== last || (typeof flow.start === 'string' && Object.hasOwn(steps, flow.start))) return null;
+    if (from !== last || (typeof flow.start === 'string' && Object.hasOwn(steps, flow.start))) return refuse('gate');
     const { next, flow: written } = editable(document);
     written.start = to;
-    return settled(next);
+    return { ok: true, document: settled(next) };
   }
   const step = steps[from];
-  if (!isObject(step)) return null;
+  if (!isObject(step)) return refuse('no-step');
   if (step.kind === 'split') {
     const branches = Array.isArray(step.branches) ? step.branches : [];
-    if (outcome !== BRANCHES || branches.includes(to) || branches.length >= FLOW_BOUNDS.splitMax) return null;
+    if (outcome !== BRANCHES) return refuse('no-outcome');
+    if (branches.includes(to)) return refuse('branch-twice');
+    if (branches.length >= FLOW_BOUNDS.splitMax) return refuse('branch-max');
   } else {
     const outcomes = isKind(step.kind) ? outcomesOf(step as unknown as FlowStep) : [];
-    if (outcome !== 'otherwise' && !outcomes.includes(outcome)) return null;
+    if (outcome !== 'otherwise' && !outcomes.includes(outcome)) return refuse('no-outcome');
     const own = arrowsOf(step)[outcome];
-    if (own !== undefined && own !== 'end') return null;
+    if (own !== undefined && own !== 'end') return refuse('taken');
   }
-  if (!connectionAllowed(flow, { stepId: from, outcome }, to)) return null;
+  if (!connectionAllowed(flow, { stepId: from, outcome }, to)) {
+    // Which of the event service's two refusals it is: the arrow drawn, a cycle, or else branches that meet.
+    const changed: JsonObject =
+      step.kind === 'split'
+        ? { ...step, branches: [...(Array.isArray(step.branches) ? step.branches : []), to] }
+        : { ...step, next: { ...arrowsOf(step), [outcome]: to } };
+    const after = { ...steps, [from]: changed } as unknown as Parameters<typeof cycleStep>[0];
+    return refuse(cycleStep(after) !== null ? 'cycle' : 'meet');
+  }
   const { next, steps: written } = editable(document);
   const changed = written[from] as JsonObject;
   if (changed.kind === 'split') changed.branches = [...(Array.isArray(changed.branches) ? changed.branches : []), to];
   else changed.next = { ...arrowsOf(changed), [outcome]: to };
-  return settled(next);
+  return { ok: true, document: settled(next) };
+}
+
+/** The document with an arrow from `from`'s `outcome` to `to`, or null when the arrow may not be drawn (`connect`). */
+export function applyConnect(document: JsonObject, from: string, outcome: string, to: string): JsonObject | null {
+  const made = connect(document, from, outcome, to);
+  return made.ok ? made.document : null;
+}
+
+/** Why the arrow from `from`'s `outcome` to `to` may not be drawn, or null when it may: what `applyConnect` refuses. */
+export function connectRefusal(document: JsonObject, from: string, outcome: string, to: string): ConnectRefusal | null {
+  const made = connect(document, from, outcome, to);
+  return made.ok ? null : made.why;
 }
 
 /**

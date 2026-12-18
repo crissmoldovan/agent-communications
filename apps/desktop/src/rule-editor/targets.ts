@@ -86,7 +86,7 @@ export interface SessionView {
   context: ContextView[] | null;
   /**
    * What the session is told last, as its author wrote it; null when the target tells it nothing. The card has no
-   * control for it: it is shown, marked "Edited as text", and kept as it was.
+   * control for it: it is shown, with Edit in Text, and kept as it was.
    */
   instruction: string | null;
 }

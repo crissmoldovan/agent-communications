@@ -8,15 +8,14 @@
  * Who has it is the person's view: the holder's folder and client, which no agent sees of another session (T7). A
  * session's note on a hand-back is its words, and may carry a sender's: it shows only through `UntrustedText`.
  */
-import { Button, Chip, Dialog, EmptyState, Panel, Row, Spinner } from '@cueplusplus/ui';
+import { Button, Chip, Dialog, EmptyState, Panel, Row } from '@cueplusplus/ui';
 import { Hand, Send, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readSessions, type SessionView } from '../activity.ts';
 import { useBridge } from '../bridge-context.tsx';
-import { SectionPanel } from '../components/SectionPanel.tsx';
+import { LoadingPanelRows, LoadingRows } from '../components/Loading.tsx';
 import { UntrustedText } from '../components/UntrustedText.tsx';
 import { Ago } from '../components/When.tsx';
-import { COPY } from '../copy.ts';
 import type { Loadable } from '../data.tsx';
 import { isAccountName, isSessionKey } from '../grammar.ts';
 import { type Call, errorMessage } from '../ipc.ts';
@@ -24,7 +23,7 @@ import { clientWords } from '../lanes.ts';
 import type { JoinedMessage } from '../messages/join.ts';
 import { isItemId } from '../messages/read.ts';
 import { agentIn, REASON_WORDS, type StoryContext, whoHasIt } from '../messages/story.ts';
-import { Problem } from './MessageParts.tsx';
+import { Meaning, PlainSection, Problem } from './MessageParts.tsx';
 
 export const TAKE_ACTIONS_COPY = {
   who: 'Who has it',
@@ -35,29 +34,31 @@ export const TAKE_ACTIONS_COPY = {
   giveTo: 'Give to…',
   handle: 'I’ll handle it',
   handedBack: 'Handed back',
-  appliesAtOnce: 'Each applies at once: it changes only which of your sessions acts on it.',
+  appliesAtOnce:
+    'Take back, Give to… and I’ll handle it each apply at once: they change only which of your sessions acts on a message.',
+  cannotChip: 'Can’t change here',
   cannot:
     'Who has it can’t be changed from here: the app doesn’t know this message’s account by name, or its id is one it can’t pass on.',
   released: 'Taken back. Any session may take it again.',
   kept: 'You’re handling it. Every session is refused it until you let them take it.',
   given: (who: string) =>
     `Given to ${who}. It has 15 minutes to take it; until then every other session is refused it.`,
-  pickerTitle: 'Give this message to an agent window',
+  pickerTitle: 'Give this message to an agent session',
   pickerBody:
-    'Agent windows from the last 24 hours. The one you choose has 15 minutes to take it before it acts on it; until then every other session is refused it.',
-  give: 'Give to this window',
-  noWindows: 'No agent windows in the last 24 hours.',
-  noWindowsHint: 'A window shows here once its agent has used Agent Comms.',
+    'Agent sessions from the last 24 hours. The one you choose has 15 minutes to take it before it acts on it; until then every other session is refused it.',
+  give: 'Give to this session',
+  noWindows: 'No agent sessions in the last 24 hours.',
+  noWindowsHint: 'A session shows here once its agent has used Agent Comms.',
   hidden: (count: number) =>
     `${count} more not listed: a command, the event service or a process on its own can’t be told from another.`,
-  windowsUnreadable: 'Recent windows could not be read.',
+  windowsUnreadable: 'Recent sessions could not be read.',
   folderUnknown: 'Folder unknown',
   lastSeen: 'Last seen',
   close: 'Close',
 } as const;
 
 /** The account and the message's id, as `takes` takes them; null when the app cannot pass either on. */
-function target(message: JoinedMessage): { account: string; message: string } | null {
+export function takeTarget(message: JoinedMessage): { account: string; message: string } | null {
   const account = message.accountAlias;
   const id = message.takeId;
   if (account === null || id === null || !isAccountName(account) || !isItemId(id)) return null;
@@ -65,10 +66,30 @@ function target(message: JoinedMessage): { account: string; message: string } | 
 }
 
 /**
- * The story's Who has it (board MessageStory): who has the message and what that means, each hand-back with its
- * reason and the session's note, and the person's three overrides.
+ * The story's Who has it (board MessageStory): who has the message — what that means, and since when, its hover (screen
+ * text T1) — each hand-back with its reason and the session's note, and the person's three overrides.
  */
 export function WhoHasIt({
+  message,
+  context,
+  onChanged,
+  loading = false,
+}: {
+  message: JoinedMessage;
+  context: StoryContext;
+  onChanged: () => Promise<void>;
+  /** Who has it is still being read (owner feedback 2026-11-08): its place says so, and nothing is offered yet. */
+  loading?: boolean;
+}) {
+  // A plain part of the story, not a boxed card (screens rework design 2026-11-16, L5).
+  return (
+    <PlainSection title={TAKE_ACTIONS_COPY.who}>
+      {loading ? <LoadingRows rows={1} /> : <WhoHasItNow message={message} context={context} onChanged={onChanged} />}
+    </PlainSection>
+  );
+}
+
+function WhoHasItNow({
   message,
   context,
   onChanged,
@@ -80,10 +101,11 @@ export function WhoHasIt({
   const who = whoHasIt(message, context);
   const backs = message.touches.filter((touch) => touch.kind === 'handed-back');
   return (
-    <SectionPanel title={TAKE_ACTIONS_COPY.who}>
-      <div className="flex flex-col gap-(--cue-space-1)" data-slot="who-has-it" data-state={who.state}>
-        <span className="font-semibold text-fg">{who.title}</span>
-        <span className="text-fg-muted">{who.line}</span>
+    <>
+      <div className="flex" data-slot="who-has-it" data-state={who.state}>
+        <Meaning meaning={who.line} slot="who-has-it-title">
+          <span className="font-semibold text-fg">{who.title}</span>
+        </Meaning>
       </div>
       {backs.length === 0 ? null : (
         <ul aria-label={TAKE_ACTIONS_COPY.handedBack} className="flex flex-col gap-(--cue-space-2)">
@@ -113,13 +135,14 @@ export function WhoHasIt({
         </ul>
       )}
       <TakeButtons message={message} context={context} onChanged={onChanged} />
-    </SectionPanel>
+    </>
   );
 }
 
 /**
  * Take back, Give to… and I'll handle it, for one message: those that change who has it now. Each runs its `takes`
- * command at once, says what it did, and reads again.
+ * command at once, says what it did, and reads again; that each applies at once is the page's help. A message the app
+ * can't name to `takes` offers none: a chip says so, and why is its hover.
  */
 export function TakeButtons({
   message,
@@ -134,8 +157,18 @@ export function TakeButtons({
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const [problem, setProblem] = useState<{ message: string; hint: string | null } | null>(null);
-  const named = target(message);
-  if (named === null) return <p className="text-(length:--cue-text-label) text-fg-muted">{TAKE_ACTIONS_COPY.cannot}</p>;
+  const named = takeTarget(message);
+  if (named === null) {
+    return (
+      <div>
+        <Meaning meaning={TAKE_ACTIONS_COPY.cannot} slot="take-cannot">
+          <Chip tone="neutral" variant="tinted">
+            {TAKE_ACTIONS_COPY.cannotChip}
+          </Chip>
+        </Meaning>
+      </div>
+    );
+  }
   const state = whoHasIt(message, context).state;
   const act = async (key: string, call: Call, done: string) => {
     setBusy(key);
@@ -202,7 +235,6 @@ export function TakeButtons({
           </Button>
         )}
       </div>
-      <p className="text-(length:--cue-text-label) text-fg-muted">{TAKE_ACTIONS_COPY.appliesAtOnce}</p>
       {said === null ? null : (
         <p role="status" className="text-fg">
           {said}
@@ -255,15 +287,28 @@ function useRecentWindows(): Loadable<SessionView[]> {
   return read;
 }
 
-/** Give to…: a picker of the agent windows of the last 24 hours, grouped ones only, as the Lanes panel lists them. */
-function GiveTo({ disabled, onGive }: { disabled: boolean; onGive: (window: string, who: string) => void }) {
+/**
+ * Give to…: a picker of the agent windows of the last 24 hours, grouped ones only, as the Lanes panel lists them. Its
+ * button is the screen's to style: the primary action on Active work's header (`variant`).
+ */
+export function GiveTo({
+  disabled,
+  onGive,
+  variant = 'secondary',
+  label = TAKE_ACTIONS_COPY.giveTo,
+}: {
+  disabled: boolean;
+  onGive: (window: string, who: string) => void;
+  variant?: 'primary' | 'secondary';
+  label?: string;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger
         render={
-          <Button size="sm" variant="secondary" icon={Send} disabled={disabled}>
-            {TAKE_ACTIONS_COPY.giveTo}
+          <Button size="sm" variant={variant} icon={Send} disabled={disabled}>
+            {label}
           </Button>
         }
       />
@@ -288,7 +333,13 @@ function GiveTo({ disabled, onGive }: { disabled: boolean; onGive: (window: stri
 
 function Windows({ onGive }: { onGive: (window: string, who: string) => void }) {
   const sessions = useRecentWindows();
-  if (sessions.state === 'loading') return <Spinner label={COPY.loading} />;
+  if (sessions.state === 'loading') {
+    return (
+      <Panel>
+        <LoadingPanelRows rows={3} detail end="button" />
+      </Panel>
+    );
+  }
   if (sessions.state === 'error') return <Problem message={sessions.message} />;
   const windows = sessions.value.filter((session) => session.grouped && isSessionKey(session.key));
   const hidden = sessions.value.length - windows.length;
@@ -300,7 +351,7 @@ function Windows({ onGive }: { onGive: (window: string, who: string) => void }) 
         <Panel data-slot="give-windows">
           {windows.map((session) => {
             const client = clientWords(session.client);
-            const who = session.folder === null ? 'an agent window' : `the agent in ${session.folder}`;
+            const who = session.folder === null ? 'an agent session' : `the agent in ${session.folder}`;
             return (
               <Row key={session.key} data-window={session.key} className="items-center gap-(--cue-space-4)">
                 <span className="flex min-w-0 flex-1 flex-col gap-(--cue-space-1)">

@@ -1,8 +1,10 @@
 /**
  * The visual rule editor (0.33.0, the approved prototype's RuleEdit): five sections — when, which messages, ask a
  * judge, then do, and what's kept and the limit — each reading its part of the canonical rule document and writing back
- * only the fields it has a control for (`rule-editor/model.ts`). A part with no control here says "Edited as text" and
- * is left exactly as it is. Every value the rule's author wrote is shown in a field, or as text, never as markup.
+ * only the fields it has a control for (`rule-editor/model.ts`). A part with no control here is left exactly as it is,
+ * with one quiet Edit in Text where it would be (screens rework, W2: no "Edited as text" chip and no line explaining
+ * it). Each section is a plain section under a hairline, never a boxed card (L5). Every value the rule's author wrote
+ * is shown in a field, or as text, never as markup.
  */
 import {
   Button,
@@ -10,7 +12,6 @@ import {
   IconButton,
   Input,
   Link,
-  Panel,
   SegmentedControl,
   Select,
   Slider,
@@ -21,6 +22,8 @@ import {
 import { X } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import type { AccountNames } from '../../account-aliases.ts';
+import { LoadingLine } from '../../components/Loading.tsx';
+import { SenderWords } from '../../components/OutsideText.tsx';
 import { UntrustedText } from '../../components/UntrustedText.tsx';
 import { judgeName } from '../../events-rules.ts';
 import { isLaneName } from '../../grammar.ts';
@@ -45,6 +48,7 @@ import {
   NEW_LINE,
   newTarget,
   setAccount,
+  setConversation,
   setEvent,
   setFolder,
   setJudge,
@@ -69,6 +73,8 @@ import {
   setSession,
 } from '../../rule-editor/targets.ts';
 import { DAY_MS, HOUR_MS } from '../../rule-editor/time.ts';
+import { readSlackConversations, type SlackConversation } from '../projects/Routing.tsx';
+import { TemplateField } from '../workflows/TemplateField.tsx';
 import { AuthorText, Problem } from './parts.tsx';
 
 /**
@@ -87,6 +93,8 @@ export interface JudgeChoice {
 export interface VisualContext {
   names: AccountNames;
   judges: readonly JudgeChoice[];
+  /** The judges are still being read: until they are, none is said to be missing. */
+  judgesLoading?: boolean;
   /** Ask `choice` (its document read with `judge show` first, when it is not yet), or no judge. */
   onChooseJudge: (choice: JudgeChoice | null) => void;
   /** A judge's document is being read. */
@@ -97,10 +105,14 @@ export interface VisualContext {
   /** Every target id the event service has, so a new target gets one of its own. */
   takenTargetIds: ReadonlySet<string>;
   onEditAsText: () => void;
-  onIntegrations: (() => void) | null;
+  /** Where a check's fix is: Settings' Integrations, or the Linear page. */
+  onIntegrations: ((fix?: 'integrations' | 'linear') => void) | null;
 }
 
-/** A numbered section, as the prototype draws it. */
+/**
+ * A numbered section, as the board draws it (`designer.html`, L5): a plain section under a hairline — its number quiet
+ * before its title, its switch at the title's end — never a boxed card. The first of a list has no hairline above it.
+ */
 function Section({
   number,
   title,
@@ -114,48 +126,137 @@ function Section({
 }) {
   const id = useId();
   return (
-    <section aria-labelledby={id}>
-      <Panel className="flex flex-col gap-(--cue-space-3) p-(--cue-space-4)">
-        <div className="flex items-center gap-(--cue-space-2)">
-          <span
-            aria-hidden="true"
-            className="flex size-(--cue-icon-md) items-center justify-center rounded-control bg-accent-subtle text-(length:--cue-text-label) text-accent"
-          >
-            {number}
-          </span>
-          <h3 id={id} className="font-semibold text-fg">
-            {title}
-          </h3>
-          {action === undefined ? null : <span className="ml-auto">{action}</span>}
-        </div>
-        {children}
-      </Panel>
+    <section
+      aria-labelledby={id}
+      data-slot="rule-section"
+      className="flex flex-col gap-(--cue-space-3) border-border border-t pt-(--cue-space-3) first:border-t-0 first:pt-0"
+    >
+      <div className="flex items-center gap-(--cue-space-2)">
+        <span aria-hidden="true" className="text-(length:--cue-text-label) text-fg-subtle tabular-nums">
+          {number}
+        </span>
+        <h3 id={id} className="m-0 font-semibold text-fg">
+          {title}
+        </h3>
+        {action === undefined ? null : <span className="ml-auto">{action}</span>}
+      </div>
+      {children}
     </section>
   );
 }
 
-/** A part with no control here: it stays as it is, and the person changes it in Text. */
+/**
+ * A part with no control here: it stays exactly as it is, and the one thing said is where it is changed — Edit in Text,
+ * a quiet action (screens rework, W2: no "Edited as text" chip and no line explaining it).
+ */
 export function AsText({ onEditAsText }: { onEditAsText: () => void }) {
   return (
-    <div data-slot="edited-as-text" className="flex flex-wrap items-center gap-(--cue-space-2)">
-      <Chip tone="neutral" variant="tag">
-        {COPY.asText}
-      </Chip>
-      <span className="text-fg-muted">{COPY.asTextBody}</span>
-      <Button size="sm" variant="ghost" onClick={onEditAsText}>
+    <div data-slot="edited-as-text" className="flex">
+      <Button size="sm" variant="ghost" className="-ml-(--cue-space-2) text-accent" onClick={onEditAsText}>
         {COPY.editInText}
       </Button>
     </div>
   );
 }
 
-/** A label and its control, in the prototype's two columns. */
+/**
+ * A label and its control: the label above its controls where the room it is given is narrow, as in the workflow
+ * editor's properties beside the canvas; beside them, in a column as wide as the label and at most 9rem, only where
+ * that room is 36rem or more (round 3, the owner's second look: "What's kept" split into two equal halves, the controls
+ * crammed into one). The room is the line's own container's (`@container`), not the window's, so every use follows it.
+ */
 export function Line({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-1 items-center gap-(--cue-space-2) sm:grid-cols-[8.5rem_minmax(0,1fr)]">
-      <span className="text-(length:--cue-text-label) text-fg-muted">{label}</span>
-      <div className="flex min-w-0 flex-wrap items-center gap-(--cue-space-2)">{children}</div>
+    <div data-slot="line" className="@container">
+      <div className="grid grid-cols-1 items-center gap-x-(--cue-space-3) gap-y-(--cue-space-1) @xl:grid-cols-[fit-content(9rem)_minmax(0,1fr)]">
+        <span className="text-(length:--cue-text-label) text-fg-muted">{label}</span>
+        <div className="flex min-w-0 flex-wrap items-center gap-(--cue-space-2)">{children}</div>
+      </div>
     </div>
+  );
+}
+
+/**
+ * A choice that is no choice says its value: where the one item offered is the one chosen (Slack's one event, a
+ * workspace's one account), its words stand in the line, and a select is drawn only where there is something to pick.
+ */
+function OneOrSelect({
+  label,
+  value,
+  items,
+  onValueChange,
+}: {
+  label: string;
+  value: string | null;
+  items: readonly { value: string; label: string }[];
+  onValueChange: (value: string) => void;
+}) {
+  const [only] = items;
+  if (items.length === 1 && only !== undefined && only.value === value)
+    return (
+      <span data-slot="when-value" data-of={label} className="font-medium text-fg">
+        {only.label}
+      </span>
+    );
+  return (
+    <Select
+      aria-label={label}
+      value={value}
+      items={[...items]}
+      onValueChange={(next) => {
+        if (next !== null) onValueChange(next);
+      }}
+    />
+  );
+}
+
+/** A Slack conversation by the name Slack gives it: `#name` for a channel; a group's name as it is. */
+function ChannelName({ conversation }: { conversation: SlackConversation }) {
+  if (conversation.name === null) return <>{COPY.aChannel}</>;
+  return (
+    <span data-slot="channel-name">
+      {conversation.isMpim ? null : '#'}
+      <SenderWords text={conversation.name} />
+    </span>
+  );
+}
+
+/**
+ * Slack's one conversation, picked by the name Slack gives it (board `designer.html`, When · Where): the conversations
+ * the account is in, as Projects' picker reads them (`channels --workspace <account> --limit 200`), a direct message
+ * left out. A name is the workspace's text, shown as text and marked From outside, never read as markup. One stored that
+ * the list does not name — one the account has left — is "a channel", never its id (W1). A list that cannot be read
+ * leaves the conversation as it is, with Edit in Text.
+ */
+function SlackWhere({
+  workspace,
+  chosen,
+  onChoose,
+  onEditAsText,
+}: {
+  workspace: string;
+  chosen: string | null;
+  onChoose: (id: string) => void;
+  onEditAsText: () => void;
+}) {
+  const read = useCall<unknown>({ kind: 'slackChannelList', workspace }).result;
+  if (read.state === 'loading') return <LoadingLine wide label={COPY.where} />;
+  if (read.state === 'error') return <AsText onEditAsText={onEditAsText} />;
+  const listed = readSlackConversations(read.value, workspace).filter((each) => !each.isIm);
+  const items = [
+    ...listed.map((each) => ({ value: each.id, label: <ChannelName conversation={each} /> })),
+    ...(chosen !== null && !listed.some((each) => each.id === chosen) ? [{ value: chosen, label: COPY.aChannel }] : []),
+  ];
+  return (
+    <Select
+      aria-label={COPY.where}
+      value={chosen}
+      placeholder={COPY.chooseChannel}
+      items={items}
+      onValueChange={(id) => {
+        if (id !== null && id !== chosen) onChoose(id);
+      }}
+    />
   );
 }
 
@@ -170,30 +271,35 @@ export function When({
 }) {
   const view = whenView(document);
   const accounts = [...context.names.entries()].map(([id, name]) => ({ id, name }));
+  // The Slack account it watches, by the name its conversations are read through.
+  const watched = view.accountId === null ? undefined : context.names.get(view.accountId);
+  const slackAccount = watched?.channel === 'slack' ? watched.alias : null;
   const events = EVENTS.filter((each) => each.channel === (view.channel ?? 'gmail'));
+  const eventItems = events.map((each) => ({ value: each.type, label: each.words }));
+  const accountItems = [
+    ...accounts.map(({ id, name }) => ({ value: id, label: name.alias })),
+    ...(view.accountId !== null && !context.names.has(view.accountId)
+      ? [{ value: view.accountId, label: view.accountId }]
+      : []),
+  ];
   return (
     <Section number={1} title={COPY.sections.when}>
       <div className="flex flex-wrap items-center gap-(--cue-space-2)">
         <span>{COPY.whenLine.when}</span>
-        <Select
-          aria-label={COPY.event}
+        <OneOrSelect
+          label={COPY.event}
           value={view.eventType}
-          items={events.map((each) => ({ value: each.type, label: each.words }))}
-          onValueChange={(type) => type !== null && onChange(setEvent(document, type))}
+          items={eventItems}
+          onValueChange={(type) => onChange(setEvent(document, type))}
         />
         <span>{COPY.whenLine.in}</span>
-        <Select
-          aria-label={COPY.account}
+        <OneOrSelect
+          label={COPY.account}
           value={view.accountId}
-          items={[
-            ...accounts.map(({ id, name }) => ({ value: id, label: name.alias })),
-            ...(view.accountId !== null && !context.names.has(view.accountId)
-              ? [{ value: view.accountId, label: view.accountId }]
-              : []),
-          ]}
+          items={accountItems}
           onValueChange={(id) => {
-            const name = id === null ? undefined : context.names.get(id);
-            if (id !== null && name !== undefined) onChange(setAccount(document, id, name.channel));
+            const name = context.names.get(id);
+            if (name !== undefined) onChange(setAccount(document, id, name.channel));
           }}
         />
         {view.channel === 'gmail' && view.folder !== null ? (
@@ -209,6 +315,17 @@ export function When({
                 { value: 'any', label: COPY.folders.any },
               ]}
               onValueChange={(folder) => onChange(setFolder(document, folder as 'inbox' | 'any'))}
+            />
+          </>
+        ) : null}
+        {view.slack !== null && slackAccount !== null ? (
+          <>
+            <span>{COPY.whenLine.in}</span>
+            <SlackWhere
+              workspace={slackAccount}
+              chosen={view.slack.chosen}
+              onChoose={(id) => onChange(setConversation(document, id))}
+              onEditAsText={context.onEditAsText}
             />
           </>
         ) : null}
@@ -246,23 +363,22 @@ function ConditionRow({
         aria-label={`${COPY.test} ${index + 1}`}
         value={line.op}
         items={TESTS.map((each) => ({ value: each.op, label: each.words }))}
-        onValueChange={(op) => op !== null && onLine({ ...line, op })}
+        onValueChange={(op) => op !== null && onLine({ ...line, op, value: op === 'exists' ? '' : line.value })}
       />
-      <Input
-        aria-label={`${COPY.value} ${index + 1}`}
-        className="min-w-40 flex-1"
-        value={line.value}
-        spellCheck={false}
-        onValueChange={(value: string) => onLine({ ...line, value })}
-      />
-      <IconButton
-        icon={X}
-        aria-label={COPY.removeCondition}
-        variant="ghost"
-        size="sm"
-        disabled={only}
-        onClick={onRemove}
-      />
+      {/* "Is there" tests for nothing: it has no value to type. */}
+      {line.op === 'exists' ? null : (
+        <Input
+          aria-label={`${COPY.value} ${index + 1}`}
+          className="min-w-40 flex-1"
+          value={line.value}
+          spellCheck={false}
+          onValueChange={(value: string) => onLine({ ...line, value })}
+        />
+      )}
+      {/* The only line is not taken off: no × for it, rather than one that does nothing on a row of its own. */}
+      {only ? null : (
+        <IconButton icon={X} aria-label={COPY.removeCondition} variant="ghost" size="sm" onClick={onRemove} />
+      )}
     </div>
   );
 }
@@ -377,7 +493,9 @@ export function Judge({
       {context.judgeReading ? <p className="text-fg-muted">{COPY.judgeReading}</p> : null}
       {context.judgeProblem === null ? null : <Problem message={context.judgeProblem} />}
       {view === null ? (
-        usable.length === 0 ? (
+        usable.length === 0 && context.judgesLoading === true ? (
+          <LoadingLine wide />
+        ) : usable.length === 0 ? (
           <p className="text-fg-muted">{COPY.noJudgeKnown}</p>
         ) : null
       ) : (
@@ -826,14 +944,21 @@ function SessionAction({
  */
 function LinearLabels({
   team,
+  connection,
   chosen,
   onChosen,
 }: {
   team: string | null;
+  /** The Linear connection whose key reads them; none for the one old key. */
+  connection?: string | undefined;
   chosen: readonly { id: string; name: string }[];
   onChosen: (labels: { id: string; name: string }[]) => void;
 }) {
-  const read = useCall<unknown>(team === null ? null : { kind: 'integrationShow', integration: 'linear', team }).result;
+  const read = useCall<unknown>(
+    team === null
+      ? null
+      : { kind: 'integrationShow', integration: 'linear', team, ...(connection === undefined ? {} : { connection }) },
+  ).result;
   const listed =
     read.state === 'ready' && isObject(read.value) && Array.isArray(read.value.labels)
       ? read.value.labels.flatMap((label) =>
@@ -870,11 +995,17 @@ function LinearLabels({
 export function LinearAction({
   target,
   linear,
+  connection,
   onTarget,
   onEditAsText,
+  document,
 }: {
+  /** The workflow, which names the slots of its title and description (W1: chips, never `{{…}}`). */
+  document: JsonObject;
   target: JsonObject;
   linear: LinearState | null;
+  /** The Linear connection the step goes through, once it has chosen one. */
+  connection?: string | undefined;
   onTarget: (next: JsonObject) => void;
   onEditAsText: () => void;
 }) {
@@ -906,11 +1037,11 @@ export function LinearAction({
         {view.title === null ? (
           <AsText onEditAsText={onEditAsText} />
         ) : view.title.kind === 'text' ? (
-          <Input
-            aria-label={COPY.title}
-            className="min-w-40 flex-1"
+          <TemplateField
+            label={COPY.title}
+            document={document}
             value={view.title.text}
-            onValueChange={(text: string) => onTarget(setLinear(target, { ...view, title: { kind: 'text', text } }))}
+            onValue={(text) => onTarget(setLinear(target, { ...view, title: { kind: 'text', text } }))}
           />
         ) : (
           <Input
@@ -928,14 +1059,12 @@ export function LinearAction({
         {view.description === null || view.description.kind !== 'text' ? (
           <AsText onEditAsText={onEditAsText} />
         ) : (
-          <Textarea
-            aria-label={COPY.description}
-            className="w-full"
-            rows={2}
+          <TemplateField
+            multiline
+            label={COPY.description}
+            document={document}
             value={view.description.text}
-            onChange={(event) =>
-              onTarget(setLinear(target, { ...view, description: { kind: 'text', text: event.target.value } }))
-            }
+            onValue={(text) => onTarget(setLinear(target, { ...view, description: { kind: 'text', text } }))}
           />
         )}
       </Line>
@@ -945,6 +1074,7 @@ export function LinearAction({
         ) : (
           <LinearLabels
             team={linear?.connected === true && view.teamKey !== '' ? view.teamKey : null}
+            connection={connection}
             chosen={view.labels}
             onChosen={(labels) => onTarget(setLinear(target, { ...view, labels }))}
           />
@@ -1035,6 +1165,7 @@ function Then({
                 extra={linearOff ? <Chip tone="warn">{COPY.linearNotConnected}</Chip> : undefined}
               >
                 <LinearAction
+                  document={document}
                   target={target}
                   linear={context.linear}
                   onTarget={onTarget}
@@ -1051,7 +1182,7 @@ function Then({
                           href="#integrations"
                           onClick={(event) => {
                             event.preventDefault();
-                            context.onIntegrations?.();
+                            context.onIntegrations?.('linear');
                           }}
                         >
                           {COPY.openIntegrations}
@@ -1100,15 +1231,18 @@ export function Kept({
   document,
   onChange,
   context,
+  number = 5,
 }: {
   document: JsonObject;
   onChange: (next: JsonObject) => void;
   context: VisualContext;
+  /** Its place: fifth after Then do, fourth where there is none (the designer's settings, whose steps do). */
+  number?: number;
 }) {
   const kept = keptView(document);
   const cap = typeof document.deliveryRateCap === 'number' ? document.deliveryRateCap : null;
   return (
-    <Section number={5} title={COPY.sections.kept}>
+    <Section number={number} title={COPY.sections.kept}>
       <Line label={COPY.keep}>
         {kept === null ? (
           <AsText onEditAsText={context.onEditAsText} />

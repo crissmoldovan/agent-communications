@@ -65,7 +65,7 @@ function Problem({ text }: { text: string | null }) {
 /**
  * The first automatic start, on a Mac where the service has run before (P1): asked when the supervisor says so, and
  * once. It closes the moment it is answered, without waiting for the answer to come back: the supervisor keeps it and
- * says the service is starting, and the Events screen shows that, or, if the answer fails, why, in its service section.
+ * says the service is starting, and Settings → Event service shows that, or, if the answer fails, why.
  */
 export function FirstStartQuestion() {
   const bridge = useBridge();

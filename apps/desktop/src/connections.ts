@@ -112,6 +112,17 @@ export interface UpdateCheckView {
   /** Each app's older entries: the server, and the oldest version one of its entries starts. */
   older: Partial<Record<McpClient, Partial<Record<McpServer, string>>>>;
   anyBehind: boolean;
+  /**
+   * Each entry behind, as the report names it: its app, the entry's name and the file it is in, and the version it
+   * starts. A connection is behind when its own entry is one of these (Tools for agents' Older version).
+   */
+  behind: readonly {
+    client: McpClient;
+    name: string | null;
+    path: string | null;
+    scope: string | null;
+    version: string;
+  }[];
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -152,17 +163,25 @@ export function readUpdateCheck(value: unknown): UpdateCheckView | null {
   if (!isRecord(value) || !Array.isArray(value.behind)) return null;
   const latestOf = isRecord(value.latest) ? text(value.latest[CORE_PACKAGE]) : null;
   const older: UpdateCheckView['older'] = {};
+  const behind: UpdateCheckView['behind'][number][] = [];
   for (const item of value.behind) {
     if (!isRecord(item) || item.kind !== 'registration') continue;
     if (!isClient(item.client) || !isServer(item.channel)) continue;
     const version = text(item.version);
     if (version === null) continue;
+    behind.push({
+      client: item.client,
+      name: text(item.name),
+      path: text(item.path),
+      scope: text(item.scope),
+      version,
+    });
     const byServer = older[item.client] ?? {};
     older[item.client] = byServer;
     const seen = byServer[item.channel];
     byServer[item.channel] = seen === undefined ? version : (oldest([seen, version]) ?? version);
   }
-  return { latest: latestOf, older, anyBehind: value.behind.length > 0 };
+  return { latest: latestOf, older, anyBehind: value.behind.length > 0, behind };
 }
 
 /**

@@ -9,10 +9,20 @@ const APP = fileURLToPath(new URL('../../', import.meta.url));
 const read = (path: string): string => readFileSync(`${APP}${path}`, 'utf8');
 
 /**
- * The twenty-five commands the app's Rust side answers, each granted as `allow-<name>`: Phase C's fourteen, the event
+ * The thirty-eight commands the app's Rust side answers, each granted as `allow-<name>`: Phase C's fourteen, the event
  * service's seven (desktop 0.27.0), `provider_key_set` (0.32.0), which hands an AI provider's key to the CLI on stdin,
- * `app_build` (0.32.0), which build this is, and `workflow_positions` and `set_workflow_positions` (0.36.0), where the
- * designer keeps a workflow's boxes.
+ * `app_build` (0.32.0), which build this is, `workflow_positions` and `set_workflow_positions` (0.36.0), where the
+ * designer keeps a workflow's boxes, `cli_stream` and `cli_stream_cancel` (0.37.0), Describe it's progress as it
+ * works and its Stop, `pick_profile_file` and `open_profile_drop` (0.37.0), a profile's path and never its contents, and
+ * `linear_key_call` (0.37.0), which hands a Linear connection's key to the CLI on stdin, `pick_folder` (0.37.0), a
+ * folder's path from the same dialog, `project_home_folder` (0.37.0), the folder Agent Comms keeps for a project with
+ * none of its own, `ai_sign_in` (0.37.0), Claude's or Codex's sign-in run in the background, and `event_secret` (0.37.0),
+ * a subscriber's or target's secret made or set in the app, an address on the CLI's stdin, and `lane_bind`, `laya_setup`,
+ * `delivery_resend` and `summary_release` (0.37.0), the person's four other acts in the app, each behind macOS's
+ * device-owner prompt, and
+ * `channel_secret_call` (0.37.0), a Slack app's client secret or a Resend key on the channel's stdin, `reveal_folder`
+ * (0.37.0), a folder a read gave revealed in Finder, and `open_working_folders_link` (0.37.0), Claude Stream's own link to
+ * add working folders, built in Rust, and `sessions_on` (0.37.0), Start sessions turned on, behind the same prompt.
  */
 const COMMANDS = [
   'installation',
@@ -37,9 +47,27 @@ const COMMANDS = [
   'open_full_disk_access',
   'answer_quit',
   'provider_key_set',
+  'linear_key_call',
   'app_build',
   'workflow_positions',
   'set_workflow_positions',
+  'cli_stream',
+  'cli_stream_cancel',
+  'pick_profile_file',
+  'open_profile_drop',
+  'pick_folder',
+  'project_home_folder',
+  'ai_sign_in',
+  'install_tools',
+  'event_secret',
+  'lane_bind',
+  'laya_setup',
+  'delivery_resend',
+  'summary_release',
+  'channel_secret_call',
+  'reveal_folder',
+  'open_working_folders_link',
+  'sessions_on',
 ];
 
 /** Phase C's no-egress policy, with the one inline script — the pre-paint script — pinned by its hash (DA7, DA14). */
@@ -111,7 +139,7 @@ describe('the content policy', () => {
     expect(html).not.toMatch(/https?:\/\//);
   });
 
-  it('capabilities grant only events, dragging and the twenty-five commands', () => {
+  it('capabilities grant only events, dragging and the forty commands', () => {
     const capability = JSON.parse(read('src-tauri/capabilities/default.json'));
     expect(capability.windows).toEqual(['main']);
     expect([...capability.permissions].sort()).toEqual(

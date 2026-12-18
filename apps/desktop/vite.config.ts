@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
@@ -18,9 +19,16 @@ function prepaint(): Plugin {
   };
 }
 
+/**
+ * cue-ui's elements barrel imports `ActivityGraph`'s optional peer, `heat-graph`, which the app does not install and
+ * never renders: it resolves to a stand-in that draws nothing (`src/stubs/heat-graph.ts`), in the build and the tests.
+ */
+const HEAT_GRAPH_STUB = fileURLToPath(new URL('./src/stubs/heat-graph.ts', import.meta.url));
+
 export default defineConfig({
   plugins: [react(), tailwindcss(), prepaint()],
   clearScreen: false,
+  resolve: { alias: { 'heat-graph': HEAT_GRAPH_STUB } },
   build: {
     target: ['es2022', 'chrome105', 'safari15'],
     // A font is always a file of its own: inlined as a `data:` URI it would be refused, since the content policy has no
@@ -34,5 +42,8 @@ export default defineConfig({
     // Vitest's 5 s is too short on CI's slower macOS Intel runner: a different screen test passed it on each of 0.29.0's
     // dry runs (Settings, Activity, Doctor). 15 s keeps a hang a failure without failing a slow machine.
     testTimeout: 15_000,
+    // The elements barrel is run through Vite rather than Node, so its import of `heat-graph` meets the alias above;
+    // the rest of cue-ui is loaded as Node loads it.
+    server: { deps: { inline: [/@cueplusplus\/ui\/dist\/elements\//] } },
   },
 });

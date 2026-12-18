@@ -2,14 +2,16 @@
 //!
 //! The app starts `<data>/launch/events-daemon run` detached, through DA4's launcher and pins, with its output in a
 //! capped log, and records what it started in its own settings folder (`event-service.json`). A watchdog asks
-//! the events CLI's `status` every 15 seconds, and a pure decision, `decide`, chooses what to do: start, adopt, restart,
-//! say it was stopped from outside, give up, restart on a new version, ask first, or nothing. Every side effect is
-//! `apply`'s. The window's commands — the switch, the first-start answer, Try again, Restart to use it — only record
+//! `status` every 15 seconds — of the running service itself, over its control socket, as the window's reads are asked
+//! (`direct_reads`), and of the events CLI when the service cannot answer there — and a pure decision, `decide`,
+//! chooses what to do: start, adopt, restart, say it was stopped from outside, give up, restart on a new version, ask
+//! first, or nothing. Every side effect is `apply`'s. The window's commands — the switch, the first-start answer, Try again, Restart to use it — only record
 //! what the person asked for and wake the watchdog, which does it at once: none of them runs the events CLI, so the
 //! window never waits for it (0.27.1).
 
 use crate::allowlist::{service_run, Call};
 use crate::commands::context;
+use crate::direct_reads;
 use crate::ipc::{AppError, CliResult, EventServiceState, EventServiceStatus};
 use crate::launchers::{check_launcher, find_launcher, launcher_path, program_for, Product};
 use crate::paths::{resolve_folders, Folders, PathEnv, Platform};
@@ -111,7 +113,9 @@ pub enum ChildExit {
 pub enum Process {
     /// The record names no process.
     NoneRecorded,
-    /// It runs: the app's own child, or the recorded PID, still `events-daemon run`.
+    /// It runs: the app's own child, or the recorded PID, still `events-daemon run` — or, when its command line could
+    /// not be read at this look, still running while `status` or the owner lock says the service runs
+    /// (`Supervisor::kept_unread`).
     Alive,
     /// The app's own child ended, so how it ended is known.
     Exited(ChildExit),
@@ -130,12 +134,15 @@ pub struct StopMarker {
 
 /// Why an owner stopped cleanly: a stop request through its control socket — the events CLI's `stop`, the events_stop
 /// tool, the app's own switch — is the person's; a signal — a logout, a shutdown, a kill — is not, and counts as a
-/// crash (the lead's call, amending D4).
+/// crash (the lead's call, amending D4). `restore` is core's `backup restore` stopping it to put a backup back
+/// (the event service's own `stop --for restore`; design 2026-11-20-backups-before-updates): neither the person's stop
+/// nor a crash, so the switch stays on and the service runs again once the restore is done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StopReason {
     Request,
     Signal,
+    Restore,
 }
 
 /// What the watchdog saw.
@@ -150,6 +157,9 @@ pub struct Observation {
     pub installed: bool,
     /// The version the launcher's `.current` names.
     pub installed_version: Option<String>,
+    /// Whether core's `backup restore` says it is under way (`<state>/events/restoring.json`, written within
+    /// `RESTORE_FRESH`): nothing is started over a database being put back.
+    pub restoring: bool,
 }
 
 /// What the watchdog does next.
@@ -157,29 +167,46 @@ pub struct Observation {
 pub enum Action {
     Start,
     Adopt,
-    Restart { after: Duration },
+    Restart {
+        after: Duration,
+    },
     MarkStoppedFromOutside,
     GiveUp,
     RestartForVersion,
     AskFirstStart,
+    /// Started again at once after a restore stopped it: no wait, and no failure counted.
+    StartAfterRestore,
     Nothing,
 }
 
 /// The heart of the supervisor: what to do, from what the app keeps and what it saw. Nothing is done while the switch
-/// is off. Otherwise, by what became of the process the record names:
+/// is off. While it is on, the switch means "keep it running" (the owner, 2026-11-20): the app recovers from every stop
+/// but one by request, whoever started the service. By what became of the process the record names:
 /// - **alive:** nothing, unless it is the app's own, answering, and the launcher now names another version (D5);
-/// - **the app's child ended**, or **its recorded PID is gone:** another owner running is adopted (Review Focus 1); a
-///   stop by request — a marker for that PID, newer than its start, with reason `request` (P2), and for the child an
-///   exit 0 too — turns the switch off (D4); anything else, a stop by signal (a logout, a shutdown, a kill) included,
-///   is a crash, restarted after 1 s, 5 s, then 30 s, until the fifth within ten minutes gives up;
-/// - **none:** an adopted service that is no longer running turns the switch off, since it was never the app's (D4);
-///   an owner running is adopted; after giving up, or with no launcher, nothing; a database from before with the
-///   first-start question unsettled asks first (P1); otherwise the app starts one.
+/// - **the app's child ended**, **the recorded PID is gone**, or **an adopted service whose PID was not found no longer
+///   runs:** another owner running is adopted (Review Focus 1); a stop by request — a marker for that service, newer
+///   than its start, with reason `request` (P2), and for the child an exit 0 too — turns the switch off (D4); anything
+///   else is a crash — a stop by a signal (a logout, a shutdown, a kill, Ctrl-C at a terminal), an exit that is not 0,
+///   a PID gone with no marker — restarted after 1 s, 5 s, then 30 s, until the fifth within ten minutes gives up;
+/// - **none:** an owner running is adopted; after giving up, or with no launcher, nothing; a database from before with
+///   the first-start question unsettled asks first (P1); otherwise the app starts one.
+///
+/// A service the app adopted is recovered as its own is: one a terminal started that stops by a signal — Ctrl-C there
+/// included — while the switch is on is started again, by the app, as the app's. That amends D4, which left an adopted
+/// service down and the switch off (the owner's call, 2026-11-20, after the app's own service, taken for an adopted one,
+/// was stopped by a signal and stayed down).
 pub fn decide(record: &ServiceRecord, observed: &Observation, now: SystemTime) -> Action {
     if !record.wanted {
         return Action::Nothing;
     }
     let running = observed.owner == Owner::Running;
+    // A restore under way: nothing is started, restarted or counted over a database being put back. One it has started
+    // already is adopted as any is, below.
+    if observed.restoring && !running {
+        return Action::Nothing;
+    }
+    let by_request = stopped_by_request(record, observed.marker.as_ref());
+    let by_restore = stopped_for_restore(record, observed.marker.as_ref());
     match observed.process {
         Process::Alive => {
             if running
@@ -197,9 +224,9 @@ pub fn decide(record: &ServiceRecord, observed: &Observation, now: SystemTime) -
         Process::Exited(exit) => {
             if running {
                 Action::Adopt
-            } else if exit == ChildExit::Code(0)
-                && stopped_by_request(record, observed.marker.as_ref())
-            {
+            } else if by_restore {
+                Action::StartAfterRestore
+            } else if exit == ChildExit::Code(0) && by_request {
                 Action::MarkStoppedFromOutside
             } else {
                 crashed(record, now)
@@ -208,8 +235,9 @@ pub fn decide(record: &ServiceRecord, observed: &Observation, now: SystemTime) -
         Process::Gone => {
             if running {
                 Action::Adopt
-            } else if !record.started_by_app || stopped_by_request(record, observed.marker.as_ref())
-            {
+            } else if by_restore {
+                Action::StartAfterRestore
+            } else if by_request {
                 Action::MarkStoppedFromOutside
             } else {
                 crashed(record, now)
@@ -217,10 +245,12 @@ pub fn decide(record: &ServiceRecord, observed: &Observation, now: SystemTime) -
         }
         Process::NoneRecorded => {
             if adopted(record) {
-                return if observed.owner == Owner::NotRunning {
-                    Action::MarkStoppedFromOutside
-                } else {
-                    Action::Nothing
+                // Its PID was not found, so only `status` says it went; a status that could not be read is no stop.
+                return match observed.owner {
+                    Owner::Running | Owner::Unknown => Action::Nothing,
+                    Owner::NotRunning if by_restore => Action::StartAfterRestore,
+                    Owner::NotRunning if by_request => Action::MarkStoppedFromOutside,
+                    Owner::NotRunning => crashed(record, now),
                 };
             }
             if running {
@@ -247,21 +277,28 @@ fn differs(running: Option<&str>, installed: Option<&str>) -> bool {
     matches!((running, installed), (Some(running), Some(installed)) if running != installed)
 }
 
-/// Whether the marker is this service's: for its PID, and newer than its start (P2).
+/// Whether the marker is this service's: for its PID, and newer than its start or its adoption (P2). An adopted service
+/// whose PID was not found is the one owner of this state folder there was since it was adopted, so a marker for any
+/// PID, newer than that, is its.
 fn marked(record: &ServiceRecord, marker: Option<&StopMarker>) -> bool {
-    let (Some(marker), Some(pid), Some(started)) = (
-        marker,
-        record.pid,
-        record.started_at.as_deref().and_then(parse_iso),
-    ) else {
+    let (Some(marker), Some(started)) = (marker, record.started_at.as_deref().and_then(parse_iso))
+    else {
         return false;
     };
-    marker.pid == pid && parse_iso(&marker.at).is_some_and(|at| at > started)
+    record
+        .pid
+        .map_or(!record.started_by_app, |pid| marker.pid == pid)
+        && parse_iso(&marker.at).is_some_and(|at| at > started)
 }
 
 /// Whether the person stopped the app's service: its marker says a stop by request. A stop by signal is a crash.
 fn stopped_by_request(record: &ServiceRecord, marker: Option<&StopMarker>) -> bool {
     marked(record, marker) && marker.is_some_and(|marker| marker.reason == StopReason::Request)
+}
+
+/// Whether core's `backup restore` stopped the app's service: its marker says `restore`. The switch stays on.
+fn stopped_for_restore(record: &ServiceRecord, marker: Option<&StopMarker>) -> bool {
+    marked(record, marker) && marker.is_some_and(|marker| marker.reason == StopReason::Restore)
 }
 
 /// The failures the record keeps, as times; one it cannot read is dropped.
@@ -317,7 +354,8 @@ fn forget(record: &ServiceRecord) -> ServiceRecord {
 /// - **adopted:** not the app's, since now; its PID and version unknown until `apply` reads them from its command
 ///   line, and never the installed version;
 /// - **stopped from outside:** forgotten, and the switch off (D4);
-/// - **a restart, or giving up:** forgotten, with a failure at `now`.
+/// - **a restart, or giving up:** forgotten, with a failure at `now`. A restart brings back a service that ran, so it
+///   is never a first start: the first-start question (P1) never holds it back, an adopted service's included.
 pub fn recorded(record: &ServiceRecord, action: Action, now: SystemTime) -> ServiceRecord {
     match action {
         Action::Nothing | Action::AskFirstStart | Action::Start | Action::RestartForVersion => {
@@ -334,7 +372,16 @@ pub fn recorded(record: &ServiceRecord, action: Action, now: SystemTime) -> Serv
             wanted: false,
             ..forget(record)
         },
-        Action::Restart { .. } | Action::GiveUp => ServiceRecord {
+        Action::Restart { .. } => ServiceRecord {
+            recent_failures: with_failure(record, now),
+            first_start_answered: true,
+            ..forget(record)
+        },
+        Action::StartAfterRestore => ServiceRecord {
+            first_start_answered: true,
+            ..forget(record)
+        },
+        Action::GiveUp => ServiceRecord {
             recent_failures: with_failure(record, now),
             ..forget(record)
         },
@@ -697,10 +744,49 @@ fn looked_again<T>(mut look: impl FnMut() -> Option<T>) -> Option<T> {
 /// Whether the process `pid` is still `events-daemon run`, read from its command line (Review Focus 3). A PID that has
 /// since gone to another program, one the app cannot read, the app itself, and PIDs 0 and 1 are not.
 pub fn is_our_service(pid: u32) -> bool {
+    pid_is(pid, process_args) == Pid::Service
+}
+
+/// What a recorded PID is now, by its command line, as `args_of` reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pid {
+    /// `events-daemon run`.
+    Service,
+    /// A process of this user's that runs, whose command line could not be read this time: on a Mac short of memory
+    /// the kernel's answer can fail (2026-11-20). Only `status` or the owner lock can then say it is the service.
+    Unread,
+    /// Gone, another user's, or another program: what a reused PID is (Review Focus 3).
+    Other,
+}
+
+/// What `pid` is: its command line, read by `args_of`, says whether it is `events-daemon run`; one that cannot be read
+/// is `Unread` while the PID still runs as this user's (`kill(pid, 0)`), and `Other` once it has gone. The app itself,
+/// and PIDs 0 and 1, are never the service.
+fn pid_is(pid: u32, args_of: fn(u32) -> Option<Vec<String>>) -> Pid {
     if pid <= 1 || pid == std::process::id() {
-        return false;
+        return Pid::Other;
     }
-    process_args(pid).is_some_and(|args| is_service_command_line(&args))
+    match args_of(pid) {
+        Some(args) if is_service_command_line(&args) => Pid::Service,
+        Some(_) => Pid::Other,
+        None if signalable(pid) => Pid::Unread,
+        None => Pid::Other,
+    }
+}
+
+/// Whether `pid` is a process this user may signal: `kill(pid, 0)`, which sends nothing. One that has gone, or is
+/// another user's, is not.
+fn signalable(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: kill with signal 0 sends nothing and touches no memory: it only says whether the PID can be signalled.
+        libc::pid_t::try_from(pid).is_ok_and(|pid| unsafe { libc::kill(pid, 0) } == 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
 }
 
 /// The words a process was started with: on macOS from the kernel (`KERN_PROCARGS2`), on Linux from `/proc`.
@@ -879,14 +965,19 @@ pub const WATCH_EVERY: Duration = Duration::from_secs(15);
 /// first `SOON_FOR` after the start.
 const SOON: Duration = Duration::from_secs(2);
 const SOON_FOR: Duration = Duration::from_secs(60);
-/// How long a stop waits for the service to go, after the CLI's stop and again after a signal.
+/// How long a stop waits for the service to go, after each time it is asked through the events CLI's `stop`.
 pub const STOP_WAIT: Duration = Duration::from_secs(20);
+/// How many times a stop asks, through the events CLI's `stop`, before the app says the service did not stop: once, and
+/// once more. Never a signal after that (the owner, 2026-11-28).
+pub const STOP_ASKS: u32 = 2;
 /// The service's output, in `<state>/events`.
 pub const LOG_FILE: &str = "service.log";
 /// Task 1's clean-stop marker, in `<state>/events`.
 pub const MARKER_FILE: &str = "last-stop.json";
 /// The service's database, in `<state>/events`: the app only asks whether it exists (P1), and never opens it.
 pub const DATABASE_FILE: &str = "events.sqlite";
+/// The file the service holds while it runs and removes as it stops (`acquireEventOwnerLock`).
+const LOCK_FILE: &str = "events.lock";
 /// How many of the log's last lines the window is shown when the app gives up.
 pub const LOG_TAIL_LINES: usize = 20;
 /// The event the window hears the state by, whenever it changes.
@@ -903,6 +994,84 @@ const MARKER_GRACE: Duration = Duration::from_secs(1);
 /// The clean-stop marker in `events`, when there is one the app can read.
 fn read_marker(events: &Path) -> Option<StopMarker> {
     read_small(&events.join(MARKER_FILE), 4096).and_then(|text| parse_marker(&text))
+}
+
+/// `<state>/events/restoring.json`: core's `backup restore` under way, `{"version":1,"pid":…,"at":"<ISO>"}`, its time
+/// renewed every minute while it works.
+pub const RESTORING_FILE: &str = "restoring.json";
+/// How long a restore's note holds since it was last renewed: one left by a restore that never finished is not waited
+/// on past this.
+pub const RESTORE_FRESH: Duration = Duration::from_secs(10 * 60);
+/// How far ahead of this Mac's clock a note's time may be and still hold; one further ahead is stale.
+pub const RESTORE_SKEW: Duration = Duration::from_secs(2 * 60);
+
+/// Whether the restore's note holds at `now`: version 1, its time renewed within `RESTORE_FRESH` and not beyond
+/// `RESTORE_SKEW` ahead, and its process — by `alive` — still running and still the restore.
+pub fn restoring_at(text: &str, now: SystemTime, alive: impl Fn(u32) -> bool) -> bool {
+    #[derive(Deserialize)]
+    struct Note {
+        version: u64,
+        pid: u32,
+        at: String,
+    }
+    let Ok(note) = serde_json::from_str::<Note>(text) else {
+        return false;
+    };
+    let fresh = parse_iso(&note.at).is_some_and(|at| match now.duration_since(at) {
+        Ok(age) => age <= RESTORE_FRESH,
+        Err(ahead) => ahead.duration() <= RESTORE_SKEW,
+    });
+    note.version == 1 && fresh && alive(note.pid)
+}
+
+/// Whether a command line is core's `backup restore`: `backup`, then — past any options, and the value of one that takes
+/// a value — `restore`: `backup restore`, `backup --json restore`, `backup --settings restore`.
+pub fn is_restore_command_line(args: &[String]) -> bool {
+    const TAKES_A_VALUE: [&str; 6] = [
+        "--config-dir",
+        "--state-dir",
+        "--data-dir",
+        "--secrets-dir",
+        "--downloads-dir",
+        "--reason",
+    ];
+    args.iter().enumerate().any(|(at, word)| {
+        if word != "backup" {
+            return false;
+        }
+        let mut rest = args[at + 1..].iter();
+        while let Some(next) = rest.next() {
+            if next.starts_with("--") {
+                if TAKES_A_VALUE.contains(&next.as_str()) {
+                    rest.next();
+                }
+                continue;
+            }
+            return next == "restore";
+        }
+        false
+    })
+}
+
+/// Whether `pid` is a restore still running: its command line says so, or — read this time it could not be — it still
+/// runs as this user's, which only the note's freshness then bounds. Never the app itself, nor PIDs 0 and 1.
+fn restore_alive(pid: u32, args_of: fn(u32) -> Option<Vec<String>>) -> bool {
+    if pid <= 1 || pid == std::process::id() {
+        return false;
+    }
+    match args_of(pid) {
+        Some(args) => is_restore_command_line(&args),
+        None => signalable(pid),
+    }
+}
+
+fn restore_under_way(
+    events: &Path,
+    now: SystemTime,
+    args_of: fn(u32) -> Option<Vec<String>>,
+) -> bool {
+    read_small(&events.join(RESTORING_FILE), 4096)
+        .is_some_and(|text| restoring_at(&text, now, |pid| restore_alive(pid, args_of)))
 }
 
 /// `<state>/events`: the service's own folder, where its log and its marker are too.
@@ -964,7 +1133,34 @@ pub fn log_tail(path: &Path, lines: usize) -> Vec<String> {
     kept[kept.len().saturating_sub(lines)..].to_vec()
 }
 
-/// What the events CLI's `status` said, read: `owner` is `running` or `not-running`; anything else is unknown.
+/// Where the service stands by its lock file, for when `status` gave no answer: held, with the process the app knows of
+/// alive, it runs; gone, with that process gone too, it does not; anything else — a process still coming up before it
+/// takes its lock, a lock left by one no longer known — stays unknown. Nothing is opened or locked: the file is only
+/// looked at.
+fn owner_by_lock(events: &Path, alive: bool) -> Owner {
+    match (lock_held(events), alive) {
+        (true, true) => Owner::Running,
+        (false, false) => Owner::NotRunning,
+        _ => Owner::Unknown,
+    }
+}
+
+/// Whether the owner lock is there: the service holds it while it runs, and removes it as it stops, after its control
+/// socket has closed. Only looked at, never opened.
+fn lock_held(events: &Path) -> bool {
+    fs::symlink_metadata(events.join(LOCK_FILE)).is_ok()
+}
+
+/// What `status` says of the owner: asked of the running service over its control socket, and of the events CLI only
+/// when the service cannot answer there — not running, not of a release the direct reads were checked against, or not
+/// this user's (`direct_reads::run`). The reply is the one the CLI prints, so the owner reads the same either way; but the
+/// CLI is a Node process the watchdog started every 15 seconds, the window shown or not, which took 0.15 to 0.42 seconds
+/// of CPU each on the owner's Mac (2026-11-16), and the socket's answer starts nothing.
+pub(crate) fn status_owner(ctx: &RunContext) -> Owner {
+    owner_of(&direct_reads::run(&Call::EventsStatus {}, ctx))
+}
+
+/// What `status` said, read: `owner` is `running` or `not-running`; anything else is unknown.
 fn owner_of(result: &CliResult) -> Owner {
     let CliResult::Ok { data, .. } = result else {
         return Owner::Unknown;
@@ -1107,6 +1303,17 @@ pub struct Supervisor {
     /// Set, by the window's thread, the moment Quit is pressed (`on_quit`): from then on nothing is started, unless the
     /// person answers Keep running (`start_before_quit`).
     quit_pressed: Arc<AtomicBool>,
+    /// How a process's command line is read: `process_args`, or a test's stand-in for a Mac too busy to answer.
+    args_of: fn(u32) -> Option<Vec<String>>,
+    /// The recorded PID whose command line could not be read at the last look, kept as the service the record knows
+    /// of because it still ran and `status` or the owner lock said the service runs. Never adopted over, nor taken for
+    /// gone; read again at every look. Never signalled: the app sends the service no signal at all.
+    kept_unread: Option<u32>,
+    /// Set when the service was asked to stop, twice, and still ran (the owner, 2026-11-28): the window says it did not
+    /// stop, and the watchdog asks nothing more by itself until the person tries again, or it goes.
+    did_not_stop: bool,
+    /// How long each ask of a stop is waited for: `STOP_WAIT`, unless a test says otherwise.
+    stop_wait: Duration,
 }
 
 impl Supervisor {
@@ -1138,6 +1345,10 @@ impl Supervisor {
             stopping_for_quit: false,
             stopping_shown: false,
             quit_pressed: Arc::new(AtomicBool::new(false)),
+            args_of: process_args,
+            kept_unread: None,
+            did_not_stop: false,
+            stop_wait: STOP_WAIT,
         }
     }
 
@@ -1151,6 +1362,12 @@ impl Supervisor {
             quit_pressed,
             ..self
         }
+    }
+
+    /// The supervisor, waiting `stop_wait` after each ask of a stop: a test's, so one that does not stop is seen soon.
+    #[cfg(test)]
+    pub fn with_stop_wait(self, stop_wait: Duration) -> Self {
+        Supervisor { stop_wait, ..self }
     }
 
     fn save(&self) {
@@ -1178,24 +1395,85 @@ impl Supervisor {
         }
     }
 
-    /// What became of the process the record names: the app's child is asked; a PID from an earlier run is read.
+    /// What became of the process the record names: the app's child is asked; a PID from an earlier run is read, and
+    /// one whose command line cannot be read is still the service while the last look kept it (`kept_unread`).
     fn process(&mut self) -> Process {
-        if let Some(child) = &mut self.child {
-            return match child.try_wait() {
-                Ok(None) => Process::Alive,
-                Ok(Some(status)) => Process::Exited(exit_of(status)),
-                Err(_) => Process::Gone,
+        if let Some(process) = self.child_process() {
+            return process;
+        }
+        recorded_process(self.read_pid(), self.kept_unread)
+    }
+
+    /// How the app's own child stands, when there is one: its exit is known.
+    fn child_process(&mut self) -> Option<Process> {
+        let child = self.child.as_mut()?;
+        Some(match child.try_wait() {
+            Ok(None) => Process::Alive,
+            Ok(Some(status)) => Process::Exited(exit_of(status)),
+            Err(_) => Process::Gone,
+        })
+    }
+
+    /// The recorded PID, and what it is now, when the record names one.
+    fn read_pid(&self) -> Option<(u32, Pid)> {
+        self.record.pid.map(|pid| (pid, pid_is(pid, self.args_of)))
+    }
+
+    /// A look's process: the app's child, or the recorded PID read once, before `status` is asked, as it always was — a
+    /// service that ends between the two is seen alive and not answering, which waits, never as gone while `status`
+    /// still says it runs. A recorded PID that still runs but whose command line cannot be read is kept as the service
+    /// the record knows of while `status` says the service runs, or its owner lock is there (Review Focus 3 kept: a PID
+    /// whose command line is read and is another program's is never the service). The owner is `status`'s, or, with no
+    /// answer, the lock's, beside that process.
+    fn look_at_process(&mut self, ctx: &RunContext, now: SystemTime) -> (Process, Owner) {
+        let child = self.child_process();
+        let seen = if child.is_some() {
+            None
+        } else {
+            self.read_pid()
+        };
+        let asked = status_owner(ctx);
+        let events = events_dir(&ctx.folders);
+        let kept = match seen {
+            Some((pid, Pid::Unread)) if asked == Owner::Running || lock_held(&events) => Some(pid),
+            _ => None,
+        };
+        if let Some(pid) = kept.filter(|pid| Some(*pid) != self.kept_unread) {
+            let whose = if self.record.started_by_app {
+                "the service it started"
+            } else {
+                "the service it watches"
             };
+            self.note(
+                ctx,
+                now,
+                &format!(
+                    "Agent Comms could not read what process {pid} runs; it still runs and the event service is up, so Agent Comms keeps it as {whose}."
+                ),
+            );
         }
-        match self.record.pid {
-            Some(pid) if is_our_service(pid) => Process::Alive,
-            Some(_) => Process::Gone,
-            None => Process::NoneRecorded,
-        }
+        self.kept_unread = kept;
+        let process = child.unwrap_or_else(|| recorded_process(seen, kept));
+        self.owner = match asked {
+            Owner::Unknown => owner_by_lock(&events, process == Process::Alive),
+            known => known,
+        };
+        (process, self.owner)
     }
 
     fn owner_now(&mut self, ctx: &RunContext) -> Owner {
-        self.owner = owner_of(&run(&Call::EventsStatus {}, ctx));
+        let asked = status_owner(ctx);
+        // A `status` that gave no answer — the events CLI is a Node process, and on a busy Mac it can take longer than a
+        // call's time (owner feedback 2026-10-30: "Starting…" stayed while the service had started) — is read from what
+        // the service leaves on disk instead: its lock file, which it holds while it runs and removes as it stops, beside
+        // the process the app knows of.
+        self.owner = match asked {
+            Owner::Unknown => {
+                let alive = self.process() == Process::Alive;
+                owner_by_lock(&events_dir(&ctx.folders), alive)
+            }
+            known => known,
+        };
         self.owner
     }
 
@@ -1204,17 +1482,21 @@ impl Supervisor {
     ///
     /// The service writes its marker after its control socket closes, so `status` can say it is not running while its
     /// process still is (Task 1). A recorded PID that is still `events-daemon run` is therefore alive, whatever
-    /// `status` says, and `decide` waits for it. Once it is gone, or the app's child has exited 0, with no marker for it
-    /// yet, the marker is read once more, after `MARKER_GRACE`, before it can count as a crash.
-    fn observe(&mut self, ctx: &RunContext) -> Observation {
-        let process = self.process();
-        let owner = self.owner_now(ctx);
+    /// `status` says, and `decide` waits for it. Once it is gone, or the app's child has exited 0, or an adopted
+    /// service whose PID was not found no longer runs, with no marker for it yet, the marker is read once more, after
+    /// `MARKER_GRACE`, before it can count as a crash.
+    fn observe(&mut self, ctx: &RunContext, now: SystemTime) -> Observation {
+        let (process, owner) = self.look_at_process(ctx, now);
         let events = events_dir(&ctx.folders);
         let installed_version = installed_version(&ctx.folders, ctx.platform);
         self.installed_version = installed_version.clone();
         let mut marker = read_marker(&events);
-        let ended = matches!(process, Process::Gone | Process::Exited(ChildExit::Code(0)));
-        if ended && self.record.started_by_app && !marked(&self.record, marker.as_ref()) {
+        let ended = match process {
+            Process::Gone | Process::Exited(ChildExit::Code(0)) => true,
+            Process::NoneRecorded => adopted(&self.record) && owner == Owner::NotRunning,
+            Process::Alive | Process::Exited(_) => false,
+        };
+        if ended && self.record.started_at.is_some() && !marked(&self.record, marker.as_ref()) {
             thread::sleep(MARKER_GRACE);
             marker = read_marker(&events);
         }
@@ -1225,6 +1507,7 @@ impl Supervisor {
             database_exists: fs::symlink_metadata(events.join(DATABASE_FILE)).is_ok(),
             installed: find_launcher(&ctx.folders, ctx.platform, Product::EventsDaemon).is_some(),
             installed_version,
+            restoring: restore_under_way(&events, now, self.args_of),
         }
     }
 
@@ -1252,13 +1535,27 @@ impl Supervisor {
             self.restart_due = None;
             self.restarting = true;
         }
-        let observed = self.observe(ctx);
-        let action = decide(&self.record, &observed, now);
+        let observed = self.observe(ctx, now);
+        // Said not to have stopped until it is no longer known to run.
+        if self.did_not_stop
+            && observed.owner == Owner::NotRunning
+            && observed.process != Process::Alive
+        {
+            self.did_not_stop = false;
+        }
+        let action = match decide(&self.record, &observed, now) {
+            // A stop that did not take is not asked again at every look: the person's Try again asks (the owner,
+            // 2026-11-28).
+            Action::RestartForVersion if self.did_not_stop => Action::Nothing,
+            action => action,
+        };
         self.apply(ctx, action, &observed, now);
         self.restarting = false;
     }
 
-    /// Does what `decide` chose.
+    /// Does what `decide` chose. Every choice that changes what runs, or the switch, is a line in the service's log,
+    /// saying what the app saw — the service it knew of, how it ended, the clean-stop marker — and what it did, so the
+    /// tail shown on giving up, or read later, says why.
     fn apply(&mut self, ctx: &RunContext, action: Action, observed: &Observation, now: SystemTime) {
         match action {
             Action::Nothing => {
@@ -1273,6 +1570,20 @@ impl Supervisor {
             }
             Action::AskFirstStart => self.first_start_question = true,
             Action::Start => self.start(ctx, observed, now),
+            Action::StartAfterRestore => {
+                self.note(
+                    ctx,
+                    now,
+                    &format!(
+                        "The event service{} was stopped for a restore ({}); Agent Comms starts it again.",
+                        which(&self.record),
+                        marker_words(observed.marker.as_ref())
+                    ),
+                );
+                self.child = None;
+                self.record = recorded(&self.record, action, now);
+                self.start(ctx, observed, now);
+            }
             Action::RestartForVersion => {
                 self.note(
                     ctx,
@@ -1298,8 +1609,10 @@ impl Supervisor {
                     ctx,
                     now,
                     &format!(
-                        "The event service stopped {}; Agent Comms starts it again in {} s.",
-                        how(observed.process),
+                        "The event service{} stopped {} ({}); Agent Comms starts it again in {} s.",
+                        which(&self.record),
+                        how(&self.record, observed),
+                        marker_words(observed.marker.as_ref()),
                         after.as_secs()
                     ),
                 );
@@ -1313,8 +1626,10 @@ impl Supervisor {
                     ctx,
                     now,
                     &format!(
-                        "The event service stopped {}. It stopped 5 times in 10 minutes, so Agent Comms stopped restarting it.",
-                        how(observed.process)
+                        "The event service{} stopped {} ({}). It stopped 5 times in 10 minutes, so Agent Comms stopped restarting it.",
+                        which(&self.record),
+                        how(&self.record, observed),
+                        marker_words(observed.marker.as_ref())
                     ),
                 );
                 self.child = None;
@@ -1323,20 +1638,50 @@ impl Supervisor {
             }
             Action::Adopt => {
                 let own = self.child.take().map(|child| child.id());
+                let before = match (self.record.pid, observed.process) {
+                    (Some(pid), Process::Exited(_)) => format!(
+                        "; the one it started (process {pid}) stopped {}",
+                        how(&self.record, observed)
+                    ),
+                    (Some(pid), _) => format!(
+                        "; the one it knew of (process {pid}) is no longer the event service"
+                    ),
+                    (None, _) => String::new(),
+                };
                 self.record = recorded(&self.record, action, now);
                 if let Some((pid, version)) = find_adopted(&ctx.folders, own) {
                     self.record.pid = Some(pid);
                     self.record.version = version;
                 }
+                let found = match self.record.pid {
+                    Some(pid) => format!(" (process {pid})"),
+                    None => String::new(),
+                };
+                self.note(
+                    ctx,
+                    now,
+                    &format!(
+                        "Agent Comms found the event service running{found} and watches it{before}."
+                    ),
+                );
                 self.save();
             }
             Action::MarkStoppedFromOutside => {
                 let at = observed
                     .marker
                     .as_ref()
-                    .filter(|marker| Some(marker.pid) == self.record.pid)
+                    .filter(|marker| marked(&self.record, Some(marker)))
                     .map(|marker| marker.at.clone())
                     .unwrap_or_else(|| iso(now));
+                self.note(
+                    ctx,
+                    now,
+                    &format!(
+                        "The event service{} was stopped by request ({}), so Agent Comms turned its switch off.",
+                        which(&self.record),
+                        marker_words(observed.marker.as_ref())
+                    ),
+                );
                 self.child = None;
                 self.record = recorded(&self.record, action, now);
                 self.stopped_from_outside_at = Some(at);
@@ -1410,23 +1755,40 @@ impl Supervisor {
         self.save();
     }
 
-    /// Stops the running service through the events CLI's `stop`, and waits for it to go. Only when that does not stop it
-    /// is the recorded PID sent SIGTERM, and only once it is checked to be `events-daemon run` (Review Focus 3).
-    /// Whether it went.
+    /// Stops the running service through the events CLI's `stop`, its control connection, and waits for it to go: asked
+    /// once, and once more when it has not gone within the wait. Never a signal (the owner, 2026-11-28): the app sends the
+    /// service none, whatever its PID. One still running after the second wait is said not to have stopped
+    /// (`did_not_stop`), with a line in the log, and stays the service the record knows of. Whether it went.
     fn stop(&mut self, ctx: &RunContext) -> bool {
+        self.did_not_stop = false;
         let asked_at = SystemTime::now();
-        let asked = matches!(
-            run(&Call::EventsStop {}, ctx),
-            CliResult::Ok { exit: 0, .. }
-        );
-        let mut gone = asked && self.wait_gone(ctx, STOP_WAIT, asked_at);
-        if !gone && self.terminate() {
-            gone = self.wait_gone(ctx, STOP_WAIT, asked_at);
+        let mut gone = false;
+        for _ in 0..STOP_ASKS {
+            // Waited for even when the ask was refused: a service still starting has no control connection yet, and one
+            // letting go has closed it already.
+            let _ = run(&Call::EventsStop {}, ctx);
+            gone = self.wait_gone(ctx, self.stop_wait, asked_at);
+            if gone {
+                break;
+            }
         }
-        if let Some(mut child) = self.child.take() {
-            let _ = child.try_wait();
+        if gone {
+            if let Some(mut child) = self.child.take() {
+                let _ = child.try_wait();
+            }
         }
-        self.owner_now(ctx);
+        let owner = self.owner_now(ctx);
+        if !gone && (owner == Owner::Running || self.process() == Process::Alive) {
+            self.did_not_stop = true;
+            self.note(
+                ctx,
+                SystemTime::now(),
+                &format!(
+                    "The event service{} did not stop when Agent Comms asked it twice. Agent Comms sends it no signal.",
+                    which(&self.record)
+                ),
+            );
+        }
         gone
     }
 
@@ -1461,24 +1823,6 @@ impl Supervisor {
             self.record.pid.is_none_or(|pid| marker.pid == pid)
                 && parse_iso(&marker.at).is_some_and(|at| at >= since)
         })
-    }
-
-    /// SIGTERM to the recorded PID, only for a service the app started, and only while it is `events-daemon run`;
-    /// whether one was sent. An adopted one is only ever asked through the events CLI.
-    fn terminate(&self) -> bool {
-        #[cfg(unix)]
-        if let Some(pid) = self
-            .record
-            .pid
-            .filter(|pid| self.record.started_by_app && is_our_service(*pid))
-        {
-            if let Ok(pid) = libc::pid_t::try_from(pid) {
-                // SAFETY: kill takes a PID and a signal and touches no memory; the PID was just checked to be the
-                // service's.
-                return unsafe { libc::kill(pid, libc::SIGTERM) } == 0;
-            }
-        }
-        false
     }
 
     /// How long the watchdog sleeps: until a restart is due, a little while a start is not answering yet, else 15 s.
@@ -1590,6 +1934,8 @@ impl Supervisor {
             },
             first_start_question: self.first_start_question,
             full_disk_access: self.full_disk_access.clone(),
+            did_not_stop: self.did_not_stop
+                && (self.owner == Owner::Running || process == Process::Alive),
         }
     }
 
@@ -1611,6 +1957,7 @@ impl Supervisor {
         self.restart_due = None;
         self.restarting = false;
         self.first_start_question = false;
+        self.did_not_stop = false;
         self.record.first_start_answered = true;
         self.record.wanted = on;
         if on {
@@ -1635,6 +1982,7 @@ impl Supervisor {
         self.restart_due = None;
         self.restarting = false;
         self.first_start_question = false;
+        self.did_not_stop = false;
         self.record.wanted = true;
         self.record.first_start_answered = true;
         self.record.recent_failures.clear();
@@ -1665,7 +2013,7 @@ impl Supervisor {
     /// The start the person asked for: a service the app knew of that is no longer there is forgotten, so it starts
     /// one, or adopts one running — also after an adopted one went, or a stop from outside (D4).
     fn start_as_asked(&mut self, ctx: &RunContext, now: SystemTime) {
-        let mut observed = self.observe(ctx);
+        let mut observed = self.observe(ctx, now);
         if observed.owner != Owner::Running && observed.process != Process::Alive {
             self.child = None;
             self.record = forget(&self.record);
@@ -1676,22 +2024,37 @@ impl Supervisor {
         self.save();
     }
 
-    /// The switch's off: whatever runs is stopped through the events CLI's `stop`, and forgotten.
+    /// The switch's off: whatever runs is stopped through the events CLI's `stop`, and forgotten, and the log says so.
+    /// One that did not stop is kept, said not to have stopped, with the switch off: the person's Try again asks again,
+    /// and so does the app's next run (`Supervisor::new`).
     fn stop_as_asked(&mut self, ctx: &RunContext) {
-        let observed = self.observe(ctx);
+        let now = SystemTime::now();
+        let observed = self.observe(ctx, now);
         if observed.owner == Owner::Running || observed.process == Process::Alive {
+            self.note(
+                ctx,
+                now,
+                &format!(
+                    "The event service's switch was turned off, so Agent Comms stops the event service{}.",
+                    which(&self.record)
+                ),
+            );
             self.stop(ctx);
+        }
+        self.stopping_shown = false;
+        if self.did_not_stop {
+            self.save();
+            return;
         }
         self.child = None;
         self.record = forget(&self.record);
-        self.stopping_shown = false;
         self.save();
     }
 
     /// Restart to use it (D5): whatever runs is stopped, and once it has let go of the database (`wait_gone`) the app
     /// starts the version installed now, as its own.
     fn restart_as_asked(&mut self, ctx: &RunContext, now: SystemTime) {
-        let observed = self.observe(ctx);
+        let observed = self.observe(ctx, now);
         let running = observed.owner == Owner::Running || observed.process == Process::Alive;
         if running && !self.stop(ctx) {
             // Still holding the database: nothing is started over it, which it would refuse, as a crash. The watchdog
@@ -1702,7 +2065,7 @@ impl Supervisor {
         self.child = None;
         self.record = forget(&self.record);
         self.restarting = true;
-        let observed = self.observe(ctx);
+        let observed = self.observe(ctx, now);
         let action = decide(&self.record, &observed, now);
         self.apply(ctx, action, &observed, now);
         self.restarting = false;
@@ -1738,20 +2101,78 @@ impl Supervisor {
         if std::mem::take(&mut self.requested) == Requested::Stop {
             self.stop_as_asked(ctx);
         } else if self.app_service_running() {
-            self.stop(ctx);
-            self.record = forget(&self.record);
+            self.note(
+                ctx,
+                SystemTime::now(),
+                &format!(
+                    "Agent Comms stops the event service{} as it quits, as asked; it starts it again when it next opens.",
+                    which(&self.record)
+                ),
+            );
+            // One that did not stop stays known, so the next run finds the service it started.
+            if self.stop(ctx) || !self.did_not_stop {
+                self.record = forget(&self.record);
+            }
             self.save();
         }
         self.stopping_for_quit = false;
     }
 }
 
-/// How a crash ended, for the log.
-fn how(process: Process) -> String {
-    match process {
+/// What a recorded PID, read as `seen`, is: alive while it is `events-daemon run`, or while it still runs, its command
+/// line unread, as the PID `kept`; otherwise gone.
+fn recorded_process(seen: Option<(u32, Pid)>, kept: Option<u32>) -> Process {
+    match seen {
+        None => Process::NoneRecorded,
+        Some((_, Pid::Service)) => Process::Alive,
+        Some((pid, Pid::Unread)) if kept == Some(pid) => Process::Alive,
+        Some(_) => Process::Gone,
+    }
+}
+
+/// How a service ended, for the log: the child's exit, or what its marker says; with neither, no clean stop.
+fn how(record: &ServiceRecord, observed: &Observation) -> String {
+    match observed.process {
         Process::Exited(ChildExit::Code(code)) => format!("with exit code {code}"),
         Process::Exited(ChildExit::Signal(signal)) => format!("on signal {signal}"),
-        _ => "without a clean stop".into(),
+        _ => match observed.marker.as_ref() {
+            Some(marker) if marked(record, Some(marker)) && marker.reason == StopReason::Signal => {
+                "after a signal".into()
+            }
+            _ => "without a clean stop".into(),
+        },
+    }
+}
+
+/// Which service the record knew of, for the log: its PID when known, and whether the app started it or found it
+/// running.
+fn which(record: &ServiceRecord) -> String {
+    let whose = if record.started_by_app {
+        "which Agent Comms started"
+    } else {
+        "which Agent Comms found running"
+    };
+    match record.pid {
+        Some(pid) => format!(" (process {pid}, {whose})"),
+        None if record.started_at.is_some() => format!(" ({whose})"),
+        None => String::new(),
+    }
+}
+
+/// The clean-stop marker the watchdog read, for the log: its reason, PID and time, or that there was none.
+fn marker_words(marker: Option<&StopMarker>) -> String {
+    match marker {
+        Some(marker) => format!(
+            "stop marker: {}, process {}, at {}",
+            match marker.reason {
+                StopReason::Request => "request",
+                StopReason::Signal => "signal",
+                StopReason::Restore => "restore",
+            },
+            marker.pid,
+            marker.at
+        ),
+        None => "no stop marker".into(),
     }
 }
 
@@ -1771,6 +2192,7 @@ pub fn unavailable() -> EventServiceState {
         log_tail: Vec::new(),
         first_start_question: false,
         full_disk_access: FULL_DISK_ACCESS_NOT_NEEDED.into(),
+        did_not_stop: false,
     }
 }
 
@@ -2068,6 +2490,8 @@ fn requested_state(shown: &EventServiceState, request: Request) -> EventServiceS
             .filter(|_| !on || request == Request::Restart),
         log_tail: Vec::new(),
         first_start_question: false,
+        // A request asks again, whatever the last stop came to.
+        did_not_stop: false,
         ..shown.clone()
     }
 }
@@ -2350,6 +2774,26 @@ pub fn answer_quit(app: &AppHandle, keep: bool, remember: bool) -> Result<(), Ap
 
 #[cfg(test)]
 mod tests {
+
+    /// For a `status` that gave no answer, the lock file says where the service stands (owner feedback 2026-10-30):
+    /// held with the app's process alive, running; gone with it gone, not running; anything else, unknown.
+    #[test]
+    fn a_status_with_no_answer_is_read_from_the_lock_file() {
+        let dir = tempfile::tempdir().expect("a folder");
+        assert_eq!(owner_by_lock(dir.path(), false), Owner::NotRunning);
+        assert_eq!(
+            owner_by_lock(dir.path(), true),
+            Owner::Unknown,
+            "coming up, before it takes its lock"
+        );
+        fs::write(dir.path().join(LOCK_FILE), b"").expect("a lock");
+        assert_eq!(owner_by_lock(dir.path(), true), Owner::Running);
+        assert_eq!(
+            owner_by_lock(dir.path(), false),
+            Owner::Unknown,
+            "a lock left by one no longer known"
+        );
+    }
     use super::*;
     use serde_json::json;
     use std::fs;
@@ -2397,6 +2841,7 @@ mod tests {
             database_exists: false,
             installed: true,
             installed_version: Some("0.26.2".into()),
+            restoring: false,
         }
     }
 
@@ -2792,25 +3237,110 @@ mod tests {
         );
     }
 
+    /// A service a terminal started, which the app adopted, is kept running while the switch is on, as the app's own is
+    /// (the owner, 2026-11-20, amending D4): gone with no marker, or stopped by a signal — Ctrl-C at its terminal, a
+    /// logout — it is restarted, counted toward giving up; only a stop by request turns the switch off. With its PID
+    /// found or not.
     #[test]
-    fn a_terminal_started_service_that_goes_away_is_not_restarted() {
-        assert_eq!(
-            decide(&adopted(), &seen(Running, Process::NoneRecorded), now()),
-            Nothing
-        );
-        let went = seen(NotRunning, Process::NoneRecorded);
-        let action = decide(&adopted(), &went, now());
-        assert_eq!(action, MarkStoppedFromOutside);
-        let after = recorded(&adopted(), action, now());
-        assert!(!after.wanted, "the Events screen offers Start (D4)");
-        assert_eq!(after.started_at, None);
-        assert!(after.recent_failures.is_empty());
-        assert_eq!(decide(&after, &went, now()), Nothing);
-        // A status that could not be read is not a stop.
-        assert_eq!(
-            decide(&adopted(), &seen(Unknown, Process::NoneRecorded), now()),
-            Nothing
-        );
+    fn a_terminal_started_service_that_goes_away_is_restarted_unless_stopped_by_request() {
+        let first = Restart {
+            after: Duration::from_secs(1),
+        };
+        let with_pid = ServiceRecord {
+            pid: Some(PID),
+            ..adopted()
+        };
+        let marker = |pid: u32, reason: StopReason| StopMarker {
+            pid,
+            at: "2026-10-25T11:30:00.000Z".into(),
+            reason,
+        };
+        for (record, gone) in [
+            (adopted(), Process::NoneRecorded),
+            (with_pid.clone(), Process::Gone),
+        ] {
+            let what = format!("{:?} {gone:?}", record.pid);
+            // Running, or a status that could not be read: nothing.
+            if gone == Process::NoneRecorded {
+                assert_eq!(decide(&record, &seen(Running, gone), now()), Nothing);
+                assert_eq!(
+                    decide(&record, &seen(Unknown, gone), now()),
+                    Nothing,
+                    "a status that could not be read is not a stop"
+                );
+            }
+            let with = |marker: Option<StopMarker>| Observation {
+                marker,
+                ..seen(NotRunning, gone)
+            };
+            // Gone with no marker: restarted, the switch on, counted, and no first-start question in its way.
+            let action = decide(&record, &with(None), now());
+            assert_eq!(action, first, "{what}");
+            let after = recorded(&record, action, now());
+            assert!(after.wanted, "{what}");
+            assert_eq!(after.started_at, None, "forgotten: {what}");
+            assert_eq!(after.recent_failures.len(), 1, "{what}");
+            assert!(after.first_start_answered, "{what}");
+            let fresh_database = Observation {
+                database_exists: true,
+                ..seen(NotRunning, Process::NoneRecorded)
+            };
+            assert_eq!(
+                decide(&after, &fresh_database, now()),
+                Start,
+                "started at its wait, as the app's own: {what}"
+            );
+            // Stopped by a signal — Ctrl-C at its terminal: restarted too.
+            assert_eq!(
+                decide(&record, &with(Some(marker(PID, StopReason::Signal))), now()),
+                first,
+                "{what}"
+            );
+            // Stopped by request: the switch turns off, and nothing is restarted.
+            let action = decide(
+                &record,
+                &with(Some(marker(PID, StopReason::Request))),
+                now(),
+            );
+            assert_eq!(action, MarkStoppedFromOutside, "{what}");
+            let after = recorded(&record, action, now());
+            assert!(!after.wanted, "{what}");
+            assert!(after.recent_failures.is_empty(), "{what}");
+            assert_eq!(decide(&after, &with(None), now()), Nothing, "{what}");
+            // A stop by request from before it was adopted is no stop of it: a crash.
+            let older = StopMarker {
+                at: "2026-10-25T10:00:00.000Z".into(),
+                ..marker(PID, StopReason::Request)
+            };
+            assert_eq!(decide(&record, &with(Some(older)), now()), first, "{what}");
+            // Signalled the fifth time in ten minutes: given up, as any crash is.
+            let four = ServiceRecord {
+                recent_failures: failures(&[
+                    "2026-10-25T11:51:00.000Z",
+                    "2026-10-25T11:53:00.000Z",
+                    "2026-10-25T11:55:00.000Z",
+                    "2026-10-25T11:58:00.000Z",
+                ]),
+                ..record.clone()
+            };
+            assert_eq!(
+                decide(&four, &with(Some(marker(PID, StopReason::Signal))), now()),
+                GiveUp,
+                "{what}"
+            );
+        }
+        // Its PID found, a stop by request for another PID is not its: a crash. Its PID not found, any PID's marker
+        // newer than its adoption is its, since it was the one owner of this state folder.
+        let other = Observation {
+            marker: Some(marker(PID + 1, StopReason::Request)),
+            ..seen(NotRunning, Process::Gone)
+        };
+        assert_eq!(decide(&with_pid, &other, now()), first);
+        let unknown = Observation {
+            marker: Some(marker(PID + 1, StopReason::Request)),
+            ..seen(NotRunning, Process::NoneRecorded)
+        };
+        assert_eq!(decide(&adopted(), &unknown, now()), MarkStoppedFromOutside);
     }
 
     #[test]
@@ -3045,7 +3575,8 @@ mod tests {
             Nothing,
             "only reported (D5)"
         );
-        // With its PID found: alive is nothing, gone is a stop from outside, never restarted (D4).
+        // With its PID found: alive is nothing; gone with no marker is a crash, restarted as the app's own (D4 as
+        // amended 2026-11-20), never a restart on the version (D5).
         let with_pid = ServiceRecord {
             pid: Some(PID),
             ..known
@@ -3060,7 +3591,9 @@ mod tests {
         );
         assert_eq!(
             decide(&with_pid, &seen(NotRunning, Process::Gone), now()),
-            MarkStoppedFromOutside
+            Restart {
+                after: Duration::from_secs(1)
+            }
         );
     }
 
@@ -3576,20 +4109,265 @@ mod tests {
         );
     }
 
-    /// A stand-in for `<data>/launch/events-daemon`, in a temporary installation: `status` reads a file, `stop` asks
-    /// the running one to stop through another, and `run` runs until it is asked — or crashes, or is refused as a
-    /// second owner, when told to. It writes what it was given beside itself. No real service is ever started.
+    /// A restore stops the service with its own marker (core's `backup restore`, design 2026-11-20): the switch stays on,
+    /// nothing is started while the restore says it is under way, and then the service is started again at once — no
+    /// wait, no failure counted — or the one the restore started is adopted. The app's own and an adopted one alike.
+    #[test]
+    fn a_service_stopped_for_a_restore_keeps_the_switch_on_and_runs_again_once_it_is_done() {
+        let marker = |pid: u32| StopMarker {
+            pid,
+            at: "2026-10-25T11:30:00.000Z".into(),
+            reason: StopReason::Restore,
+        };
+        let adopted_with_pid = ServiceRecord {
+            pid: Some(PID),
+            ..adopted()
+        };
+        for (record, gone) in [
+            (app_started(), Process::Gone),
+            (app_started(), Process::Exited(ChildExit::Code(0))),
+            (adopted_with_pid, Process::Gone),
+            (adopted(), Process::NoneRecorded),
+        ] {
+            let what = format!("{:?} {gone:?}", record.pid);
+            let stopped = Observation {
+                marker: Some(marker(PID)),
+                ..seen(NotRunning, gone)
+            };
+            let restoring = Observation {
+                restoring: true,
+                ..stopped.clone()
+            };
+            assert_eq!(
+                decide(&record, &restoring, now()),
+                Nothing,
+                "{what}: waits for the restore"
+            );
+            let action = decide(&record, &stopped, now());
+            assert_eq!(action, StartAfterRestore, "{what}");
+            let after = recorded(&record, action, now());
+            assert!(after.wanted, "the switch stays on: {what}");
+            assert!(
+                after.recent_failures.is_empty(),
+                "no failure counted: {what}"
+            );
+            assert_eq!(
+                (after.pid, after.started_at.as_deref()),
+                (None, None),
+                "{what}"
+            );
+            assert!(after.first_start_answered, "{what}");
+            // The restore started one already: adopted, never a second.
+            let running = Observation {
+                marker: Some(marker(PID)),
+                ..seen(Running, gone)
+            };
+            let expected = if gone == Process::NoneRecorded {
+                Nothing
+            } else {
+                Adopt
+            };
+            assert_eq!(decide(&record, &running, now()), expected, "{what}");
+            assert_eq!(
+                decide(
+                    &record,
+                    &Observation {
+                        restoring: true,
+                        ..running
+                    },
+                    now()
+                ),
+                expected,
+                "{what}: one running is no restore to wait for"
+            );
+        }
+        // A restore marker for another service is no restore of this one: a crash, as before.
+        let other = Observation {
+            marker: Some(marker(PID + 1)),
+            ..seen(NotRunning, Process::Gone)
+        };
+        assert!(matches!(
+            decide(&app_started(), &other, now()),
+            Restart { .. }
+        ));
+        // While a restore is under way, nothing is started on a fresh Mac either.
+        let fresh_restoring = Observation {
+            restoring: true,
+            ..seen(NotRunning, Process::NoneRecorded)
+        };
+        assert_eq!(decide(&fresh(), &fresh_restoring, now()), Nothing);
+        // The marker and the restore's note, as core writes them.
+        assert_eq!(
+            parse_marker(
+                "{\"version\":1,\"pid\":4242,\"at\":\"2026-10-25T11:30:00.000Z\",\"reason\":\"restore\"}"
+            )
+            .map(|marker| marker.reason),
+            Some(StopReason::Restore)
+        );
+        let note = |at: &str| format!("{{\"version\":1,\"pid\":77,\"at\":\"{at}\"}}");
+        let alive = |pid: u32| pid == 77;
+        assert!(restoring_at(
+            &note("2026-10-25T11:55:00.000Z"),
+            now(),
+            alive
+        ));
+        assert!(
+            !restoring_at(&note("2026-10-25T11:45:00.000Z"), now(), alive),
+            "a note older than ten minutes"
+        );
+        assert!(
+            restoring_at(&note("2026-10-25T12:01:30.000Z"), now(), alive),
+            "a clock a little behind the restore's"
+        );
+        assert!(
+            !restoring_at(&note("2026-10-25T12:05:00.000Z"), now(), alive),
+            "a note dated beyond two minutes ahead is stale (H1)"
+        );
+        assert!(
+            !restoring_at(&note("2026-10-25T11:59:00.000Z"), now(), |_| false),
+            "a note whose process has gone, or is not the restore, holds nothing (H1)"
+        );
+        assert!(!restoring_at(
+            "{\"version\":2,\"pid\":77,\"at\":\"2026-10-25T11:59:00.000Z\"}",
+            now(),
+            alive
+        ));
+        assert!(!restoring_at("not a note", now(), alive));
+        assert!(is_restore_command_line(&[
+            "node".into(),
+            "cli.mjs".into(),
+            "backup".into(),
+            "restore".into(),
+            "20261120T101530Z-0.37.0".into(),
+        ]));
+        assert!(!is_restore_command_line(&["backup".into(), "list".into()]));
+        let words = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        for line in [
+            "node cli.mjs backup --json restore 20261120T101530Z-0.37.0",
+            "node cli.mjs backup --settings restore 20261120T101530Z-0.37.0",
+            "node cli.mjs --json backup --replace-before-restore --settings restore before-restore",
+            "node cli.mjs backup --state-dir /made/up/state restore before-restore",
+        ] {
+            assert!(is_restore_command_line(&words(line)), "{line}");
+        }
+        for line in [
+            "node cli.mjs backup --json list",
+            "node cli.mjs backup --reason restore create",
+            "node cli.mjs restore backup",
+        ] {
+            assert!(!is_restore_command_line(&words(line)), "{line}");
+        }
+    }
+
+    /// The same through the watchdog's looks, with a stand-in service: stopped for a restore while the restore's note is
+    /// there, nothing runs; once it is gone, the next look starts it again, the switch on and no failure counted.
+    #[cfg(unix)]
+    #[test]
+    fn after_a_restore_the_watchdog_starts_the_service_again_with_the_switch_on() {
+        let fake = Fake::new();
+        let mut supervisor = fake.supervisor(ServiceRecord::default());
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        let pid = supervisor.record().pid.expect("started");
+        eventually("it runs", || fake.has("running"));
+        // Core's restore, a process whose command line is `backup restore`: its note first, then the clean stop.
+        let mut restore = Command::new("/bin/sh")
+            .args(["-c", "sleep 30; :", "backup", "restore"])
+            .spawn()
+            .expect("a stand-in restore");
+        let events = events_dir(&fake.ctx.folders);
+        let note = |at: SystemTime| {
+            format!(
+                "{{\"version\":1,\"pid\":{},\"at\":\"{}\"}}\n",
+                restore.id(),
+                iso(at)
+            )
+        };
+        fs::write(events.join(RESTORING_FILE), note(SystemTime::now()))
+            .expect("the restore's note");
+        fake.mark("for-restore");
+        // The fake's marker is to the second: past the start's second, so it is newer than the start.
+        std::thread::sleep(Duration::from_millis(1100));
+        fake.mark("stop");
+        eventually("it stopped", || !fake.has("running"));
+        eventually("its marker says restore", || {
+            read_marker(&events).is_some_and(|marker| marker.reason == StopReason::Restore)
+        });
+        fake.unmark("for-restore");
+        fake.unmark("run-argv");
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        assert!(
+            !fake.has("run-argv"),
+            "nothing started while the restore is under way"
+        );
+        assert!(supervisor.record().wanted);
+        // A note dated well ahead of this clock holds nothing (H1): the next look starts it again.
+        fs::write(
+            events.join(RESTORING_FILE),
+            note(SystemTime::now() + Duration::from_secs(5 * 60)),
+        )
+        .expect("a note from the future");
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        let _ = restore.kill();
+        let _ = restore.wait();
+        let again = supervisor.record().pid.expect("started again");
+        assert_ne!(again, pid);
+        eventually("it runs again", || fake.has("running"));
+        let kept = load_record(&fake.app);
+        assert!(kept.wanted, "the switch stays on");
+        assert!(kept.recent_failures.is_empty(), "no failure counted");
+        assert_eq!(supervisor.state(&fake.ctx).stopped_from_outside_at, None);
+        assert!(fake.log().contains("was stopped for a restore"));
+        fake.finish(&mut supervisor);
+    }
+
+    /// A note's process must still be the restore (H1): one that has ended, or another program, holds nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_note_holds_only_while_its_restore_runs() {
+        let mut restore = Command::new("/bin/sh")
+            .args(["-c", "sleep 30; :", "backup", "restore"])
+            .spawn()
+            .expect("a stand-in restore");
+        let mut other = Command::new("/bin/sh")
+            .args(["-c", "sleep 30; :", "backup", "list"])
+            .spawn()
+            .expect("another program");
+        let (restore_pid, other_pid) = (restore.id(), other.id());
+        eventually("its command line is read", || {
+            restore_alive(restore_pid, process_args)
+        });
+        assert!(!restore_alive(other_pid, process_args), "not the restore");
+        let _ = restore.kill();
+        let _ = restore.wait();
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(!restore_alive(restore_pid, process_args), "gone");
+        assert!(!restore_alive(1, process_args));
+        assert!(
+            !restore_alive(std::process::id(), process_args),
+            "the app itself"
+        );
+    }
+
+    /// A stand-in for `<data>/launch/events-daemon`, in a temporary installation: `status` reads a file — or gives no
+    /// answer, as on a busy Mac, when told to — `stop` asks the running one to stop through another — or, told to be
+    /// deaf, says it will and does not — and `run` runs until it is asked — or crashes, or is refused as a second owner,
+    /// when told to. Marked `signalled`, it ends as a SIGTERM from outside (a logout) ends the service: a marker saying
+    /// `signal`, and exit 0. Nothing here is ever sent a signal. It writes what it was given beside itself. No real
+    /// service is ever started.
     #[cfg(unix)]
     const FAKE_SERVICE: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 printf '%s\n' "$1" >> "$here/calls"
 case $1 in
   status)
+    if [ -f "$here/mute" ]; then exit 75; fi
     if [ -f "$here/running" ]; then printf '{"owner":"running","enabled":false,"paused":false}\n'
     else printf '{"owner":"not-running"}\n'; fi
     exit 0 ;;
   stop)
     printf '%s\n' "$@" > "$here/stop-argv"
+    if [ -f "$here/running" ] && [ -f "$here/deaf" ]; then printf '{"stopping":true}\n'; exit 0; fi
     if [ -f "$here/running" ]; then : > "$here/stop"; printf '{"stopping":true}\n'; exit 0; fi
     printf 'the local event service is not running\n' >&2
     exit 69 ;;
@@ -3612,12 +4390,12 @@ case $1 in
         > "$state/events/last-stop.json.tmp"
       mv "$state/events/last-stop.json.tmp" "$state/events/last-stop.json"
     }
-    trap 'rm -f "$here/running"; marker signal; exit 0' TERM
     : > "$here/running"
     printf 'the service runs\n'
-    while [ ! -f "$here/stop" ]; do sleep 0.1; done
+    while [ ! -f "$here/stop" ] && [ ! -f "$here/signalled" ]; do sleep 0.1; done
+    if [ -f "$here/signalled" ]; then rm -f "$here/signalled" "$here/running"; marker signal; exit 0; fi
     rm -f "$here/stop" "$here/running"
-    marker request
+    if [ -f "$here/for-restore" ]; then marker restore; else marker request; fi
     exit 0 ;;
 esac
 exit 64
@@ -3693,6 +4471,11 @@ exit 64
             Supervisor::new(record, Some(self.app.clone()), Platform::current())
         }
 
+        /// How many times the events CLI's `stop` was run since the calls were last cleared.
+        fn stops(&self) -> usize {
+            self.calls().iter().filter(|call| *call == "stop").count()
+        }
+
         /// Stops whatever the test left running.
         fn finish(&self, supervisor: &mut Supervisor) {
             self.mark("stop");
@@ -3761,6 +4544,9 @@ exit 64
         assert_eq!(stop.lines().take(2).collect::<Vec<_>>(), ["stop", "--json"]);
         assert!(!fake.has("running"));
         assert!(supervisor.child.is_none());
+        assert!(fake.log().contains(&format!(
+            "The event service's switch was turned off, so Agent Comms stops the event service (process {pid}, which Agent Comms started).\n"
+        )));
         let state = supervisor.state(&fake.ctx);
         assert_eq!(state.status, EventServiceStatus::Stopped);
         assert!(!state.wanted);
@@ -3772,6 +4558,167 @@ exit 64
         fake.unmark("run-argv");
         supervisor.tick(&fake.ctx, SystemTime::now());
         assert!(!fake.has("run-argv"));
+        fake.finish(&mut supervisor);
+    }
+
+    /// A service that does not stop when the switch is turned off is asked once more, through the events CLI's `stop`,
+    /// and then said not to have stopped: never sent a signal (the owner, 2026-11-28). The app keeps knowing it, asks
+    /// nothing more by itself, and the switch's off asks again, when the person tries again.
+    #[cfg(unix)]
+    #[test]
+    fn a_service_that_does_not_stop_is_asked_twice_never_signalled_and_said_not_to_have_stopped() {
+        let fake = Fake::new();
+        let mut supervisor = fake
+            .supervisor(ServiceRecord::default())
+            .with_stop_wait(Duration::from_millis(600));
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        eventually("it runs", || fake.has("running"));
+        let pid = supervisor.record().pid.expect("started");
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        fake.mark("deaf");
+        fake.unmark("calls");
+        supervisor.set_wanted(false);
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        assert_eq!(fake.stops(), 2, "asked, then asked once more");
+        assert!(fake.has("running"), "still running: nothing ended it");
+        assert_eq!(supervisor.process(), Process::Alive);
+        let state = supervisor.state(&fake.ctx);
+        assert!(state.did_not_stop);
+        assert!(!state.wanted);
+        assert_eq!(state.status, EventServiceStatus::Running);
+        assert_eq!(supervisor.record().pid, Some(pid), "still known");
+        assert!(
+            load_record(&fake.app).started_at.is_some(),
+            "kept, so the app's next run asks again"
+        );
+        assert!(fake.log().contains(&format!(
+            "The event service (process {pid}, which Agent Comms started) did not stop when Agent Comms asked it twice. Agent Comms sends it no signal.\n"
+        )));
+        // The watchdog does not ask again by itself.
+        fake.unmark("calls");
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        assert_eq!(fake.stops(), 0);
+        assert!(supervisor.state(&fake.ctx).did_not_stop);
+        // Try again is the switch's off once more: stopping, and this time it listens.
+        fake.unmark("deaf");
+        supervisor.set_wanted(false);
+        let state = supervisor.state(&fake.ctx);
+        assert!(!state.did_not_stop);
+        assert_eq!(state.status, EventServiceStatus::Stopping);
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        assert_eq!(fake.stops(), 1);
+        assert!(!fake.has("running"));
+        let state = supervisor.state(&fake.ctx);
+        assert!(!state.did_not_stop);
+        assert_eq!(state.status, EventServiceStatus::Stopped);
+        assert_eq!(load_record(&fake.app).started_at, None, "and forgotten");
+        fake.finish(&mut supervisor);
+    }
+
+    /// One that does not stop and later goes by itself, with the switch off: forgotten at the next look, and no longer
+    /// said not to have stopped.
+    #[cfg(unix)]
+    #[test]
+    fn a_service_that_did_not_stop_and_then_went_is_forgotten() {
+        let fake = Fake::new();
+        let mut supervisor = fake
+            .supervisor(ServiceRecord::default())
+            .with_stop_wait(Duration::from_millis(300));
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        eventually("it runs", || fake.has("running"));
+        fake.mark("deaf");
+        supervisor.set_wanted(false);
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        assert!(supervisor.state(&fake.ctx).did_not_stop);
+        fake.mark("stop");
+        eventually("it goes", || !fake.has("running"));
+        eventually("its process ends", || {
+            matches!(supervisor.process(), Process::Exited(_))
+        });
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        let state = supervisor.state(&fake.ctx);
+        assert!(!state.did_not_stop);
+        assert_eq!(state.status, EventServiceStatus::Stopped);
+        assert_eq!(supervisor.record().started_at, None);
+        fake.finish(&mut supervisor);
+    }
+
+    /// A newer version installed, and the app's own service does not stop for it: asked twice, never signalled, said not
+    /// to have stopped, and not asked again at every look. Try again — Restart to use it — asks again.
+    #[cfg(unix)]
+    #[test]
+    fn a_version_restart_whose_service_does_not_stop_is_said_and_not_asked_again_at_every_look() {
+        let fake = Fake::new();
+        let mut supervisor = fake
+            .supervisor(ServiceRecord::default())
+            .with_stop_wait(Duration::from_millis(300));
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        eventually("it runs", || fake.has("running"));
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        let pid = supervisor.record().pid.expect("started");
+        fs::write(
+            fake.path("events-daemon.current"),
+            "current=0.27.0-events-daemon\n",
+        )
+        .expect("a newer version");
+        fake.mark("deaf");
+        fake.unmark("calls");
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        assert_eq!(fake.stops(), 2);
+        assert!(fake.has("running"));
+        assert_eq!(
+            supervisor.record().pid,
+            Some(pid),
+            "the old one, still known"
+        );
+        let state = supervisor.state(&fake.ctx);
+        assert!(state.did_not_stop);
+        assert!(state.wanted);
+        // Not asked again at the next look.
+        fake.unmark("calls");
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        assert_eq!(fake.stops(), 0);
+        assert!(supervisor.state(&fake.ctx).did_not_stop);
+        // Restart to use it asks again; heard this time, the version installed now starts.
+        fake.unmark("deaf");
+        supervisor.restart();
+        assert!(!supervisor.state(&fake.ctx).did_not_stop);
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        assert_eq!(fake.stops(), 1);
+        let again = supervisor.record().pid.expect("started again");
+        assert_ne!(again, pid);
+        assert_eq!(supervisor.record().version.as_deref(), Some("0.27.0"));
+        eventually("the new one runs", || fake.has("running"));
+        supervisor.set_wanted(false);
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        fake.finish(&mut supervisor);
+    }
+
+    /// Quit's Stop it, with a service that does not stop: asked twice, never signalled, and still known, so the app's
+    /// next run finds the service it started rather than one to adopt.
+    #[cfg(unix)]
+    #[test]
+    fn quitting_with_a_service_that_does_not_stop_asks_twice_and_keeps_it_known() {
+        let fake = Fake::new();
+        let mut supervisor = fake
+            .supervisor(ServiceRecord::default())
+            .with_stop_wait(Duration::from_millis(300));
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        eventually("it runs", || fake.has("running"));
+        let pid = supervisor.record().pid.expect("started");
+        fake.mark("deaf");
+        fake.unmark("calls");
+        supervisor.stop_for_quit(&fake.ctx);
+        assert_eq!(fake.stops(), 2);
+        assert!(fake.has("running"));
+        let kept = load_record(&fake.app);
+        assert_eq!(kept.pid, Some(pid));
+        assert!(kept.started_by_app);
+        assert!(kept.wanted);
+        assert!(fake
+            .log()
+            .contains("did not stop when Agent Comms asked it twice"));
+        fake.unmark("deaf");
         fake.finish(&mut supervisor);
     }
 
@@ -4369,8 +5316,8 @@ exit 64
         fake.finish(&mut next);
     }
 
-    /// The app's own service, stopped from outside: a SIGTERM — a logout — restarts it with the switch on; a stop
-    /// request at a terminal turns the switch off.
+    /// The app's own service, stopped from outside: a SIGTERM — a logout, shown by the stand-in, not sent — restarts it
+    /// with the switch on; a stop request at a terminal turns the switch off.
     #[cfg(unix)]
     #[test]
     fn a_signal_from_outside_restarts_the_service_and_a_stop_request_turns_the_switch_off() {
@@ -4381,8 +5328,8 @@ exit 64
         // The fake's marker is to the second: past the start's second, so it is newer than the start.
         std::thread::sleep(Duration::from_millis(1100));
         let pid = supervisor.record().pid.expect("started");
-        // SAFETY: kill takes a PID and a signal; the PID is this test's own child.
-        assert_eq!(unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) }, 0);
+        // A SIGTERM from outside, as the stand-in shows one: it ends as the service does on one. Nothing is sent.
+        fake.mark("signalled");
         eventually("it stops", || {
             matches!(supervisor.process(), Process::Exited(ChildExit::Code(0)))
         });
@@ -4415,6 +5362,208 @@ exit 64
             .stopped_from_outside_at
             .is_some());
         fake.finish(&mut supervisor);
+    }
+
+    /// The fake service, started as a terminal starts it, for this state folder: running once it says so.
+    #[cfg(unix)]
+    fn from_a_terminal(fake: &Fake) -> std::process::Child {
+        let child = std::process::Command::new(fake.path("events-daemon"))
+            .args(["run", "--state-dir", &fake.ctx.folders.state_dir])
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("started");
+        eventually("it runs", || fake.has("running"));
+        fake.unmark("run-argv");
+        child
+    }
+
+    /// A service the app adopted, stopped by a signal — a logout, Ctrl-C at its terminal — while the switch is on: the
+    /// app starts its own after the wait, the first-start question never in its way; and one stopped by request turns
+    /// the switch off (the owner, 2026-11-20, amending D4). Each decision is a line in the log, with the marker read.
+    #[cfg(unix)]
+    #[test]
+    fn an_adopted_service_stopped_by_a_signal_is_restarted_and_one_stopped_by_request_turns_the_switch_off(
+    ) {
+        let fake = Fake::new();
+        // The service has run on this Mac before: a database is there, and the first-start question was never asked.
+        let events = events_dir(&fake.ctx.folders);
+        fs::create_dir_all(&events).expect("events");
+        fs::write(events.join(DATABASE_FILE), "").expect("a database from before");
+        let mut terminal = from_a_terminal(&fake);
+        let pid = terminal.id();
+        let mut supervisor = fake.supervisor(ServiceRecord::default());
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        assert!(!supervisor.record().started_by_app);
+        assert_eq!(supervisor.record().pid, Some(pid));
+        assert!(fake.log().contains(&format!(
+            "Agent Comms found the event service running (process {pid}) and watches it.\n"
+        )));
+        // The fake's marker is to the second: past the adoption's second, so it is newer than the adoption.
+        std::thread::sleep(Duration::from_millis(1100));
+        // A SIGTERM from outside — Ctrl-C at its terminal — as the stand-in shows one. Nothing is sent.
+        fake.mark("signalled");
+        let _ = terminal.wait();
+        let signalled = SystemTime::now();
+        supervisor.tick(&fake.ctx, signalled);
+        assert!(
+            supervisor.record().wanted,
+            "a signal is not the person's stop"
+        );
+        assert_eq!(supervisor.record().recent_failures.len(), 1);
+        assert_eq!(
+            supervisor.restart_due,
+            Some(signalled + Duration::from_secs(1))
+        );
+        let state = supervisor.state(&fake.ctx);
+        assert_eq!(state.status, EventServiceStatus::Starting);
+        assert_eq!(state.stopped_from_outside_at, None);
+        let log = fake.log();
+        assert!(
+            log.contains(&format!(
+                "The event service (process {pid}, which Agent Comms found running) stopped after a signal (stop marker: signal, process {pid}, at "
+            )),
+            "{log}"
+        );
+        assert!(
+            log.contains("); Agent Comms starts it again in 1 s.\n"),
+            "{log}"
+        );
+        assert!(!fake.has("run-argv"), "not before its wait");
+        // At its wait the app starts its own, and asks nothing first.
+        supervisor.tick(&fake.ctx, signalled + Duration::from_secs(1));
+        assert!(supervisor.record().started_by_app, "the app's own now");
+        let state = supervisor.state(&fake.ctx);
+        assert!(!state.first_start_question);
+        assert_eq!(state.restarts, 1);
+        eventually("the app's own runs", || fake.has("running"));
+        supervisor.set_wanted(false);
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        fake.finish(&mut supervisor);
+
+        // Another, stopped by request — the event service's `stop` at its terminal: the switch turns off, and nothing
+        // starts.
+        let fake = Fake::new();
+        let mut terminal = from_a_terminal(&fake);
+        let pid = terminal.id();
+        let mut supervisor = fake.supervisor(ServiceRecord::default());
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        assert_eq!(supervisor.record().pid, Some(pid));
+        std::thread::sleep(Duration::from_millis(1100));
+        fake.mark("stop");
+        let _ = terminal.wait();
+        supervisor.tick(&fake.ctx, SystemTime::now());
+        assert!(!supervisor.record().wanted);
+        assert!(supervisor
+            .state(&fake.ctx)
+            .stopped_from_outside_at
+            .is_some());
+        assert!(supervisor.restart_due.is_none());
+        assert!(!fake.has("run-argv"), "a stop by request is not restarted");
+        let log = fake.log();
+        assert!(
+            log.contains(&format!(
+                "The event service (process {pid}, which Agent Comms found running) was stopped by request (stop marker: request, process {pid}, at "
+            )),
+            "{log}"
+        );
+        assert!(
+            log.contains("), so Agent Comms turned its switch off.\n"),
+            "{log}"
+        );
+        fake.finish(&mut supervisor);
+    }
+
+    /// After a window restart the app's service is no longer its child, and on a busy Mac its command line may not be
+    /// read (2026-11-20). While its PID still runs and `status` — or, with no answer, the owner lock — says the service
+    /// runs, it stays the app's own: never adopted, never taken for gone, read again at each look, and said once in
+    /// the log. A PID whose command line is read and is another program's is still never the app's, nor signalled.
+    #[cfg(unix)]
+    #[test]
+    fn the_apps_own_service_whose_command_line_cannot_be_read_is_kept_and_never_adopted() {
+        let fake = Fake::new();
+        // The window before the restart started it.
+        let mut before = fake.supervisor(ServiceRecord::default());
+        before.tick(&fake.ctx, SystemTime::now());
+        eventually("it runs", || fake.has("running"));
+        let pid = before.record().pid.expect("started");
+        // The window after: the record it kept, no child, and no command line read.
+        let mut after = fake.supervisor(load_record(&fake.app));
+        after.args_of = |_| None;
+        for _ in 0..3 {
+            after.tick(&fake.ctx, SystemTime::now());
+        }
+        assert!(after.record().started_by_app, "never adopted");
+        assert_eq!(after.record().pid, Some(pid));
+        assert_eq!(
+            after.record().recent_failures.len(),
+            0,
+            "never taken for gone"
+        );
+        let state = after.state(&fake.ctx);
+        assert_eq!(state.status, EventServiceStatus::Running);
+        assert_eq!(state.started_by.as_deref(), Some("app"));
+        assert!(after.app_service_running(), "the quit question is about it");
+        let kept = format!(
+            "Agent Comms could not read what process {pid} runs; it still runs and the event service is up, so Agent Comms keeps it as the service it started.\n"
+        );
+        let log = fake.log();
+        assert_eq!(log.matches(&kept).count(), 1, "said once: {log}");
+        assert!(!log.contains("found the event service running"), "{log}");
+        // `status` gives no answer: the owner lock, still held, says it runs.
+        fake.mark("mute");
+        fs::write(events_dir(&fake.ctx.folders).join(LOCK_FILE), "").expect("the lock");
+        after.tick(&fake.ctx, SystemTime::now());
+        assert!(after.record().started_by_app);
+        assert_eq!(after.record().pid, Some(pid));
+        assert_eq!(after.state(&fake.ctx).status, EventServiceStatus::Running);
+        fake.unmark("mute");
+        fs::remove_file(events_dir(&fake.ctx.folders).join(LOCK_FILE)).expect("no lock");
+        // Read again at the next look: its command line, readable now, says it is the service.
+        after.args_of = process_args;
+        after.tick(&fake.ctx, SystemTime::now());
+        assert!(after.record().started_by_app);
+        assert_eq!(after.kept_unread, None);
+
+        // A recorded PID whose command line is read and is another program — a reused PID — is not the app's, though
+        // the service runs: the one that runs is adopted, and the other program is sent nothing.
+        let mut other = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .expect("sleep started");
+        std::thread::sleep(Duration::from_millis(200));
+        let reused = ServiceRecord {
+            pid: Some(other.id()),
+            ..load_record(&fake.app)
+        };
+        let mut stranger = Supervisor::new(reused, None, Platform::current());
+        stranger.tick(&fake.ctx, SystemTime::now());
+        assert!(!stranger.record().started_by_app);
+        assert_eq!(stranger.record().pid, Some(pid), "the service that runs");
+        assert!(
+            other.try_wait().expect("asked").is_none(),
+            "never signalled"
+        );
+        let _ = other.kill();
+        let _ = other.wait();
+
+        // Stopped by request while its command line can't be read: once its PID has gone, the switch turns off.
+        after.args_of = |_| None;
+        after.tick(&fake.ctx, SystemTime::now());
+        assert_eq!(after.kept_unread, Some(pid));
+        std::thread::sleep(Duration::from_millis(1100));
+        fake.mark("stop");
+        eventually("it stops", || {
+            matches!(before.process(), Process::Exited(ChildExit::Code(0)))
+        });
+        after.tick(&fake.ctx, SystemTime::now());
+        assert!(!after.record().wanted);
+        assert!(after.state(&fake.ctx).stopped_from_outside_at.is_some());
+        assert!(fake.log().contains(&format!(
+            "The event service (process {pid}, which Agent Comms started) was stopped by request (stop marker: request, process {pid}, at "
+        )));
+        fake.finish(&mut before);
+        fake.finish(&mut after);
+        fake.finish(&mut stranger);
     }
 
     #[cfg(unix)]
@@ -4465,21 +5614,30 @@ exit 64
             supervisor.tick(&fake.ctx, start + Duration::from_secs(later));
         }
         assert!(!fake.has("run-argv"), "an adopted service is left alone");
-        // The terminal's service goes: not restarted, the switch off, and said so (D4).
+        assert!(fake.log().contains(
+            "Agent Comms found the event service running and watches it; the one it started"
+        ));
+        // The terminal's service goes, with no stop by request: the switch stays on, and the app starts its own after
+        // the wait the second failure gets (D4 as amended 2026-11-20).
         fake.unmark("running");
-        supervisor.tick(&fake.ctx, start + Duration::from_secs(8));
-        assert!(!supervisor.record().wanted);
-        let state = supervisor.state(&fake.ctx);
-        assert_eq!(state.status, EventServiceStatus::Stopped);
-        assert!(state.stopped_from_outside_at.is_some());
-        assert!(!fake.has("run-argv"));
-        // The switch on again starts the app's own, at once.
         fake.unmark("refuse");
-        supervisor.set_wanted(true);
-        supervisor.tick(&fake.ctx, SystemTime::now());
-        assert!(supervisor.record().started_by_app);
-        assert!(supervisor.record().recent_failures.is_empty());
-        assert_eq!(supervisor.state(&fake.ctx).stopped_from_outside_at, None);
+        supervisor.tick(&fake.ctx, start + Duration::from_secs(8));
+        assert!(supervisor.record().wanted);
+        assert_eq!(supervisor.record().recent_failures.len(), 2);
+        let state = supervisor.state(&fake.ctx);
+        assert_eq!(state.status, EventServiceStatus::Starting);
+        assert_eq!(state.stopped_from_outside_at, None);
+        assert_eq!(
+            supervisor.next_wait(start + Duration::from_secs(8)),
+            Duration::from_secs(5)
+        );
+        assert!(!fake.has("run-argv"), "not before its wait");
+        assert!(fake.log().contains(
+            "The event service (which Agent Comms found running) stopped without a clean stop (no stop marker); Agent Comms starts it again in 5 s."
+        ));
+        supervisor.tick(&fake.ctx, start + Duration::from_secs(13));
+        assert!(supervisor.record().started_by_app, "the app's own now");
+        assert_eq!(supervisor.state(&fake.ctx).restarts, 2);
         eventually("it runs", || fake.has("running"));
         supervisor.set_wanted(false);
         supervisor.tick(&fake.ctx, SystemTime::now());
@@ -4522,13 +5680,15 @@ exit 64
             Some("0.26.2"),
             "Restart to use it"
         );
-        // It goes: not the app's, so not restarted, and the switch is off (D4).
+        // It goes, killed with no clean stop: restarted, by the app, after its wait, with the switch left on (D4 as
+        // amended 2026-11-20).
         let _ = runtime.kill();
         let _ = runtime.wait();
         fake.unmark("running");
         supervisor.tick(&fake.ctx, SystemTime::now());
-        assert!(!supervisor.record().wanted);
-        assert!(!fake.has("run-argv"));
+        assert!(supervisor.record().wanted);
+        assert!(supervisor.restart_due.is_some());
+        assert!(!fake.has("run-argv"), "not before its wait");
         // Started without the launcher's runtime path: its version is unknown, and nothing is offered.
         let mut other = terminal(fake.dir.path().join("elsewhere/events-daemon"));
         fake.mark("running");
@@ -4693,6 +5853,10 @@ exit 0
             .log_tail
             .last()
             .is_some_and(|line| line.ends_with("so Agent Comms stopped restarting it.")));
+        // What it saw, each time: the service it started, how it ended, and the marker, here none.
+        assert!(state.log_tail.last().is_some_and(|line| line.contains(
+            ", which Agent Comms started) stopped with exit code 1 (no stop marker). It stopped 5 times in 10 minutes"
+        )));
         // No more tries, an hour later either.
         fake.unmark("run-argv");
         supervisor.tick(&fake.ctx, at + Duration::from_secs(3600));

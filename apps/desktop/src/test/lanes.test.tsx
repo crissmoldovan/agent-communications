@@ -1,22 +1,31 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readSessions } from '../activity.ts';
+import { APPROVE_CARD_COPY } from '../components/ApproveCard.tsx';
+import { IN_APP_COPY } from '../components/ApproveInApp.tsx';
+import { JOURNEY_COPY } from '../components/Journey.tsx';
 import { COPY } from '../copy.ts';
-import type { Call, TerminalCommand } from '../ipc.ts';
+import type { Call, PersonAct, TerminalCommand } from '../ipc.ts';
 import {
   filterLanes,
+  folderWords,
+  freeLanes,
+  HOME_FOLDER,
   itemLane,
   type LaneView,
   narrowingRule,
-  pickerWindows,
   readLaneList,
   readUnbound,
-  shortWindowId,
+  sessionRows,
+  sessionTitle,
   shownFolder,
 } from '../lanes.ts';
+import { askFor } from '../navigation.tsx';
 import { readQueueList } from '../queue.ts';
-import { QUEUE_LIMIT } from '../screens/Queue.tsx';
-import { LANES_COPY, pickerAfterLine, unbindTitle } from '../screens/QueueLanes.tsx';
+import { lastPart } from '../screens/projects/standing.ts';
+import { callsWords, SESSIONS_COPY, shortAgo } from '../screens/SessionsPart.tsx';
+import { SETTINGS_COPY } from '../screens/Settings.tsx';
+import { YOUR_AGENTS_COPY, YOUR_AGENTS_HELP } from '../screens/YourAgents.tsx';
 import {
   createFakeBridge,
   type FakeBridge,
@@ -26,18 +35,21 @@ import {
   fakeQueue,
   LANE_LIST,
   LANES_INSTALLATION,
+  ok,
   QUEUE_LISTS,
   RECENT_SESSIONS,
 } from './fake-bridge.ts';
 import { renderApp } from './render.tsx';
 
+// Binding in the app is a Mac's (screens rework §8, B1's note): jsdom is none, so a test is one only where it says so.
+const platform = vi.hoisted(() => ({ mac: false }));
+vi.mock('../platform.ts', () => ({ isMac: () => platform.mac }));
+afterEach(() => {
+  platform.mac = false;
+});
+
 /** A screen that reads under a loaded machine: each test is given room. */
 const SLOW = { timeout: 30_000 };
-
-const main = (): HTMLElement => screen.getByRole('main');
-
-/** The open fixture's items, by the rule each matched. */
-const OPEN_BY_RULE = Object.fromEntries(QUEUE_LISTS.open.items.map((item) => [item.rule.id, item.id]));
 
 /** The open item David's rule sent to his lane. */
 const DAVID_ITEM = QUEUE_LISTS.open.items.find(
@@ -56,7 +68,7 @@ const OLDER_OPEN = QUEUE_LISTS.open.items.map(({ lane: _lane, ...rest }) => rest
  */
 function bridgeAt(
   events = '0.31.0',
-  fixtures: Partial<Record<Call['kind'], Fixture>> = {},
+  fixtures: Partial<Record<Call['kind'] | PersonAct['kind'], Fixture>> = {},
   handlers: Parameters<typeof createFakeBridge>[0] = {},
 ): FakeBridge {
   return createFakeBridge(
@@ -81,45 +93,47 @@ const laneCalls = (bridge: FakeBridge): Call[] => cliCalls(bridge).filter((call)
 const terminals = (bridge: FakeBridge): TerminalCommand[] =>
   bridge.calls.filter((call) => call.command === 'openInTerminal').map((call) => call.args as TerminalCommand);
 
-/** The Queue screen, its Open view's cards there. */
-async function openQueue(bridge: FakeBridge): Promise<HTMLElement> {
-  renderApp(bridge, { screen: 'queue' });
-  await screen.findByRole('heading', { level: 1, name: 'Queue' });
-  const view = await within(main()).findByRole('region', { name: 'Open' });
-  await waitFor(() => expect(view.querySelector('li[data-item]')).not.toBeNull());
-  return view;
+/**
+ * Settings → Your agents → Sessions, where the lanes moved when the Queue folded into Active work (screens rework design
+ * §6), once its sessions are read: the list of sessions.
+ */
+async function openSessions(bridge: FakeBridge): Promise<HTMLElement> {
+  askFor({ screen: 'agent', part: 'sessions' });
+  renderApp(bridge, { screen: 'agent' });
+  return screen.findByRole('list', { name: SESSIONS_COPY.label }, SLOW);
 }
 
-/** The Lanes view, once it has stopped loading. */
-async function openLanes(bridge: FakeBridge): Promise<HTMLElement> {
-  await openQueue(bridge);
-  fireEvent.click(await within(main()).findByRole('tab', { name: /^Lanes\b/ }));
-  const view = await within(main()).findByRole('region', { name: LANES_COPY.tab });
-  await waitFor(() => expect(within(view).queryByRole('status', { name: COPY.loading })).toBeNull());
-  return view;
+/** A session's row in the list, by its activity key. */
+async function sessionRow(key: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const found = document.querySelector<HTMLElement>(`li[data-session="${key}"]`);
+    if (found === null) throw new Error(`no session ${key}`);
+    return found;
+  });
 }
 
-/** A lane's row, once it is there. */
-async function laneRow(view: HTMLElement, name: string): Promise<HTMLElement> {
-  await waitFor(() => expect(view.querySelector(`[data-lane="${name}"]`)).not.toBeNull());
-  return view.querySelector(`[data-lane="${name}"]`) as HTMLElement;
+/** Opens a session from its row: its page beside the list. */
+async function openSession(key: string): Promise<HTMLElement> {
+  fireEvent.click(within(await sessionRow(key)).getByRole('button'));
+  return waitFor(() => {
+    const page = document.querySelector<HTMLElement>('[data-slot="session-page"]');
+    if (page === null) throw new Error('no session page');
+    return page;
+  });
 }
 
-/** Chooses `option` in the filter named `name`, as a pointer does, after `look` sees every option it offers. */
-async function choose(name: string, option: string, look?: (options: (string | null)[]) => void): Promise<void> {
-  fireEvent.click(await within(main()).findByRole('combobox', { name }));
-  const item = await screen.findByRole('option', { name: option });
-  look?.((await screen.findAllByRole('option')).map((each) => each.textContent));
-  fireEvent.pointerMove(item);
-  fireEvent.mouseMove(item);
-  fireEvent.click(item);
-  await waitFor(() => expect(within(main()).getByRole('combobox', { name }).textContent).toContain(option));
+/** The approve card in a dialog. */
+async function cardIn(dialog: HTMLElement): Promise<HTMLElement> {
+  return waitFor(() => {
+    const found = dialog.querySelector<HTMLElement>('[data-slot="approve-card"]');
+    if (found === null) throw new Error('no card');
+    return found;
+  });
 }
 
-/** The ids of the cards a view shows, once they have settled. */
-function shown(view: HTMLElement): string[] {
-  return Array.from(view.querySelectorAll<HTMLElement>('li[data-item]')).map((each) => each.dataset.item ?? '');
-}
+/** The window David's lane is bound to, and the one no lane is: their activity keys. */
+const BOUND = '3f9a1c2e7b4d5a60';
+const FREE = '7c1e5b9a0d2f4e68';
 
 const lanes = (): LaneView[] => readLaneList(LANE_LIST, '/example/home') ?? [];
 
@@ -193,11 +207,6 @@ describe('Lanes: what the app reads', () => {
     expect(shownFolder('/example/home/work', '')).toBe('/example/home/work');
   });
 
-  it("a window's id in short: its first eight characters", () => {
-    expect(shortWindowId('0f8b5c3e-2d41-4a7e-9c11-5b2e8d7f6a90')).toBe('0f8b5c3e');
-    expect(shortWindowId('3f9a1c2e7b4d5a60')).toBe('3f9a1c2e');
-  });
-
   it("reads `lane unbind`'s answer: the lane it unbound", () => {
     expect(readUnbound({ lane: 'david', unbound: true })).toBe('david');
     expect(readUnbound({ lane: 'david', unbound: false })).toBeNull();
@@ -250,213 +259,190 @@ describe('Lanes: what the app reads', () => {
     ).toEqual(['david', 'billing']);
   });
 
-  it('the picker offers the grouped windows only, says which is bound already, and counts the rest', () => {
+  it('Sessions lists each grouped window seen, with its lane, then each bound window not seen; never a command', () => {
     const sessions = readSessions(RECENT_SESSIONS)?.sessions ?? [];
-    const picker = pickerWindows(sessions, lanes());
-    expect(picker.windows.map((each) => [each.session.key, each.boundTo])).toEqual([
-      ['7c1e5b9a0d2f4e68', null],
-      ['3f9a1c2e7b4d5a60', 'david'],
+    const rows = sessionRows(sessions, lanes());
+    expect(rows.map((row) => [row.key, row.lane?.name ?? null, row.bindable])).toEqual([
+      ['7c1e5b9a0d2f4e68', null, true],
+      ['3f9a1c2e7b4d5a60', 'david', false],
     ]);
-    // The event service's session and a command's: not grouped under one agent window.
-    expect(picker.hidden).toBe(2);
-    expect(pickerWindows([], lanes())).toEqual({ windows: [], hidden: 0 });
-  });
-});
-
-describe('Lanes: the gate', () => {
-  it(
-    'an events service older than 0.31.0 gets the update line in Lanes, and no lane call, filter or chip',
-    SLOW,
-    async () => {
-      const bridge = bridgeAt('0.30.0');
-      const open = await openQueue(bridge);
-      expect(within(main()).queryByRole('combobox', { name: LANES_COPY.lane })).toBeNull();
-      expect(open.querySelector('[data-slot="queue-lane"]')).toBeNull();
-      fireEvent.click(await within(main()).findByRole('tab', { name: /^Lanes\b/ }));
-      const view = await within(main()).findByRole('region', { name: LANES_COPY.tab });
-      expect(await within(view).findByText(COPY.updateToUse)).toBeTruthy();
-      expect(await within(view).findByText('Needs 0.31.0 or later; this machine has 0.30.0.')).toBeTruthy();
-      expect(laneCalls(bridge)).toEqual([]);
-      // The queue's own calls are as 0.30.0 makes them.
-      for (const call of cliCalls(bridge).filter((each) => each.kind === 'queueList')) {
-        expect(Object.keys(call).sort()).toEqual(['kind', 'limit', 'state']);
-      }
-    },
-  );
-
-  it('0.31.0, and a pull request build of it, read the lanes', SLOW, async () => {
-    for (const version of ['0.31.0', '0.31.0-feat-0.31']) {
-      const bridge = bridgeAt(version);
-      const view = await openLanes(bridge);
-      expect(await laneRow(view, 'david')).toBeTruthy();
-      expect(laneCalls(bridge)).toContainEqual({ kind: 'laneList' });
-      // Reading changes nothing: no unbind, no terminal.
-      expect(laneCalls(bridge).filter((call) => call.kind !== 'laneList')).toEqual([]);
-      expect(terminals(bridge)).toEqual([]);
-      cleanup();
-    }
-  });
-});
-
-describe('Lanes: the panel', () => {
-  it(
-    'each lane: its name, rules and channels, open count, and the window bound to it, or that none is',
-    SLOW,
-    async () => {
-      const view = await openLanes(bridgeAt());
-      const david = await laneRow(view, 'david');
-      expect(within(david).getByText('david')).toBeTruthy();
-      expect(within(david).getByText('1 open')).toBeTruthy();
-      // Rules by the names the counts give them, then the channels.
-      expect(david.querySelector('[data-slot="lane-rules"]')?.textContent).toBe('David on Slack · Slack');
-      // The window: its folder with the home as ~, in mono; its client as it says; since when.
-      const folder = david.querySelector<HTMLElement>('[data-slot="lane-folder"]');
-      expect(folder?.textContent).toBe('~/work/acme-site');
-      expect(folder?.className).toContain('font-mono');
-      expect(david.querySelector('[data-slot="lane-client"]')?.textContent).toContain(
-        `claude-code 2.1.0, ${LANES_COPY.asTheClientSays}`,
-      );
-      expect(david.querySelector('[data-slot="lane-since"] time')?.getAttribute('datetime')).toBe(
-        '2026-10-25T09:12:03.000Z',
-      );
-      // Its session id, short and in mono, so two windows in one folder are told apart.
-      const id = david.querySelector<HTMLElement>('[data-slot="lane-window-id"]');
-      expect(id?.textContent).toBe('0f8b5c3e');
-      expect(id?.className).toContain('font-mono');
-      expect(within(david).getByRole('button', { name: LANES_COPY.unbind })).toBeTruthy();
-      expect(within(david).queryByRole('button', { name: LANES_COPY.bind })).toBeNull();
-      // An unbound lane: Not bound, and Bind a window….
-      const billing = await laneRow(view, 'billing');
-      expect(within(billing).getByText('2 open')).toBeTruthy();
-      expect(billing.querySelector('[data-slot="lane-rules"]')?.textContent).toBe('Invoices, Receipts · Gmail, Resend');
-      expect(billing.querySelector('[data-slot="lane-binding"]')?.textContent).toBe(LANES_COPY.notBound);
-      expect(within(billing).getByRole('button', { name: LANES_COPY.bind })).toBeTruthy();
-      expect(within(billing).queryByRole('button', { name: LANES_COPY.unbind })).toBeNull();
-      // The Lanes tab counts its lanes.
-      expect((await within(main()).findByRole('tab', { name: /^Lanes\b/ })).textContent).toContain('2');
-    },
-  );
-
-  /** Focuses the hint named `name` in `within` and waits for a tooltip that says `text`. */
-  async function hint(scope: HTMLElement, name: string, text: string): Promise<void> {
-    const trigger = await within(scope).findByRole('button', { name });
-    await act(async () => {
-      trigger.focus();
-    });
-    await waitFor(async () => {
-      const tips = await screen.findAllByRole('tooltip');
-      expect(tips.map((tip) => tip.textContent)).toContain(text);
-    });
-    await act(async () => {
-      trigger.blur();
-    });
-  }
-
-  it('what a lane is stays reachable beside the tabs, and says other windows never see its items', SLOW, async () => {
-    await openLanes(bridgeAt());
-    await hint(main(), 'About lanes', LANES_COPY.about);
-    // B4: windows not bound to a lane never see its items; the person sees them all.
-    expect(LANES_COPY.about).toContain('Other agent windows never see its items');
-  });
-
-  it('why binding is at the terminal stays reachable beside Bind a window…, in its exact words', SLOW, async () => {
-    expect(LANES_COPY.bindHint).toBe('You bind it at the terminal, so an agent can never bind itself.');
-    const view = await openLanes(bridgeAt());
-    await hint(
-      await laneRow(view, 'billing'),
-      'About binding',
-      'You bind it at the terminal, so an agent can never bind itself.',
+    expect(rows[1]?.calls).toEqual({ read: 7, write: 3, approval: 0 });
+    // A window a lane is bound to that was not seen in the range still shows, from its binding: bound, so not bindable.
+    const unseen = sessionRows([], lanes());
+    expect(unseen.map((row) => [row.key, row.lane?.name, row.bindable, row.calls])).toEqual([
+      ['3f9a1c2e7b4d5a60', 'david', false, null],
+    ]);
+    expect(unseen[0]?.firstSeen).toBe('2026-10-25T09:12:03.000Z');
+    expect(freeLanes(lanes()).map((lane) => lane.name)).toEqual(['billing']);
+    expect(freeLanes([...lanes(), { ...(lanes()[1] as LaneView), name: 'Odd Lane', actionable: false }])).toHaveLength(
+      1,
     );
   });
 
-  it('that a client names itself stays reachable beside it', SLOW, async () => {
-    const view = await openLanes(bridgeAt());
-    await hint(await laneRow(view, 'david'), 'About the client', LANES_COPY.clientHint);
-  });
-
-  it("a bound window's full session id, and its activity key, stay reachable beside its short id", SLOW, async () => {
-    const view = await openLanes(bridgeAt());
-    await hint(
-      await laneRow(view, 'david'),
-      LANES_COPY.windowIdLabel,
-      'Session id 0f8b5c3e-2d41-4a7e-9c11-5b2e8d7f6a90. Activity key 3f9a1c2e7b4d5a60.',
-    );
-  });
-
-  it(
-    'a window bound by its activity key alone shows that key, short, with the whole key in the hint',
-    SLOW,
-    async () => {
-      const byKey = structuredClone(LANE_LIST);
-      const window = byKey.lanes[0]?.binding?.window as { sessionId: string | null };
-      window.sessionId = null;
-      const view = await openLanes(bridgeAt('0.31.0', { laneList: byKey }));
-      const david = await laneRow(view, 'david');
-      await waitFor(() => expect(david.querySelector('[data-slot="lane-window-id"]')?.textContent).toBe('3f9a1c2e'));
-      await hint(david, LANES_COPY.windowIdLabel, 'Activity key 3f9a1c2e7b4d5a60.');
-    },
-  );
-
-  it('with no lane, it says so and how to make one', SLOW, async () => {
-    const view = await openLanes(bridgeAt('0.31.0', { laneList: { lanes: [] } }));
-    expect(await within(view).findByText(LANES_COPY.noLanes)).toBeTruthy();
-    expect(await within(view).findByText(LANES_COPY.noLanesHint)).toBeTruthy();
-    expect(within(main()).queryByRole('combobox', { name: LANES_COPY.lane })).toBeNull();
-  });
-
-  it('a lane whose name is outside the grammar is shown, with neither Unbind nor Bind', SLOW, async () => {
-    const bridge = bridgeAt('0.31.0', {
-      laneList: { lanes: [{ name: 'Odd Lane', rules: [], channels: [], open: 0, binding: null }] },
-    });
-    const view = await openLanes(bridge);
-    const row = await laneRow(view, 'Odd Lane');
-    expect(within(row).getByText('Odd Lane')).toBeTruthy();
-    expect(within(row).queryByRole('button')).toBeNull();
-  });
-
-  it('a lane list that cannot be read says what went wrong, and the items still show', SLOW, async () => {
-    const bridge = bridgeAt();
-    const cli = bridge.cli;
-    bridge.cli = async (call) =>
-      call.kind === 'laneList' ? failed('EVENTS_NOT_RUNNING', 'The event service is not running.') : cli(call);
-    const view = await openLanes(bridge);
-    expect((await within(view).findByRole('alert')).textContent).toBe('The event service is not running.');
-    // No lane is listed, so no filter; the items are as they were, each with the lane the event service says it is in.
-    fireEvent.click(await within(main()).findByRole('tab', { name: /^Open\b/ }));
-    const open = await within(main()).findByRole('region', { name: 'Open' });
-    await waitFor(() => expect(shown(open)).toHaveLength(QUEUE_LISTS.open.items.length));
-    expect(
-      Array.from(open.querySelectorAll<HTMLElement>('[data-slot="queue-lane"]')).map((chip) => chip.dataset.itemLane),
-    ).toEqual(['david', 'billing', 'billing']);
-    expect(within(main()).queryByRole('combobox', { name: LANES_COPY.lane })).toBeNull();
+  it('a session is named by its folder: a worktree by its project and its own name', () => {
+    expect(sessionTitle('~/work/acme-site')).toBe('acme-site');
+    expect(sessionTitle('~/work/acme-site-wt/ac-acme-123')).toBe('acme-site · ac-acme-123');
+    expect(sessionTitle('/srv/code/billing-tool/')).toBe('billing-tool');
+    expect(sessionTitle('C:\\Users\\example\\notes')).toBe('notes');
+    expect(sessionTitle(null)).toBeNull();
+    // The home itself is Home wherever a folder names something (owner, 2026-11-17); a path in it stays `~/…`.
+    expect(sessionTitle('~')).toBe(HOME_FOLDER);
+    expect(lastPart('~')).toBe(HOME_FOLDER);
+    expect(lastPart('~/work/acme-site')).toBe('acme-site');
+    expect([folderWords('~'), folderWords('~/work/acme-site'), folderWords('/srv/code')]).toEqual([
+      'Home',
+      '~/work/acme-site',
+      '/srv/code',
+    ]);
+    expect(shortAgo('2026-10-25T09:40:12.000Z', Date.parse('2026-10-25T09:43:30.000Z'))).toBe('3 min');
+    expect(shortAgo('2026-10-25T06:40:12.000Z', Date.parse('2026-10-25T09:43:30.000Z'))).toBe('3 h');
+    expect(shortAgo('2026-10-22T06:40:12.000Z', Date.parse('2026-10-25T09:43:30.000Z'))).toBe('3 d');
+    expect(callsWords({ read: 14, write: 2, approval: 1 })).toBe('Read 14 · Wrote 2 · 1 approval asked');
+    expect(callsWords({ read: 0, write: 0, approval: 0 })).toBe(SESSIONS_COPY.noCalls);
   });
 });
 
-describe('Lanes: Unbind', () => {
+describe('Sessions: the gate', () => {
+  it('an events service older than 0.31.0 asks for an update, and makes no lane call', SLOW, async () => {
+    const bridge = bridgeAt('0.30.0');
+    askFor({ screen: 'agent', part: 'sessions' });
+    renderApp(bridge, { screen: 'agent' });
+    expect(await screen.findByText('Needs 0.31.0 or later; this machine has 0.30.0.', {}, SLOW)).toBeTruthy();
+    expect(laneCalls(bridge)).toEqual([]);
+  });
+
+  it("before core's activity log, it asks for an update and reads no sessions", SLOW, async () => {
+    const bridge = bridgeAt('0.31.0', {}, { installation: async () => ({ ...LANES_INSTALLATION, version: '0.28.0' }) });
+    askFor({ screen: 'agent', part: 'sessions' });
+    renderApp(bridge, { screen: 'agent' });
+    expect(await screen.findByText('Needs 0.29.0 or later; this machine has 0.28.0.', {}, SLOW)).toBeTruthy();
+    expect(cliCalls(bridge).map((call) => call.kind)).not.toContain('activitySessions');
+  });
+});
+
+describe('Sessions: the list beside the session', () => {
   it(
-    'asks first: Cancel runs nothing; Unbind runs exactly `lane unbind <lane>`, once, and the lane is unbound',
+    'lists the agent sessions of the last day with their lanes, and the lane no session has above them',
     SLOW,
     async () => {
       const bridge = bridgeAt();
-      const view = await openLanes(bridge);
-      const david = await laneRow(view, 'david');
-      fireEvent.click(within(david).getByRole('button', { name: LANES_COPY.unbind }));
-      const dialog = await screen.findByRole('alertdialog', { name: unbindTitle('david') });
-      expect(within(dialog).getByText(LANES_COPY.unbindBody)).toBeTruthy();
-      fireEvent.click(within(dialog).getByRole('button', { name: COPY.cancel }));
-      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      const list = await openSessions(bridge);
+      await waitFor(() => expect(list.querySelectorAll('li[data-session]')).toHaveLength(2));
+      // Grouped windows only, newest first: the event service's and a command's are not agent sessions.
+      expect(
+        Array.from(list.querySelectorAll<HTMLElement>('li[data-session]')).map((each) => each.dataset.session),
+      ).toEqual([FREE, BOUND]);
+      const bound = await sessionRow(BOUND);
+      expect(bound.querySelector('[data-slot="row-title"]')?.textContent).toBe('acme-site');
+      expect(bound.querySelector('[data-slot="row-meta"]')?.textContent).toBe('Claude Code');
+      expect(bound.querySelector('[data-slot="status-mark"]')?.textContent).toBe(SESSIONS_COPY.laneOf('david'));
+      expect((await sessionRow(FREE)).querySelector('[data-slot="status-mark"]')?.textContent).toBe(
+        SESSIONS_COPY.noLane,
+      );
+      // billing has no session: said above the rows, with Bind….
+      const unbound = document.querySelector('[data-slot="sessions-unbound"]') as HTMLElement;
+      expect(unbound.textContent).toContain(`billing ${SESSIONS_COPY.hasNoSession}`);
+      expect(within(unbound).getByRole('button', { name: SESSIONS_COPY.bind })).toBeTruthy();
+      // The switch counts the sessions listed (W4).
+      await waitFor(() => expect(document.querySelector('[data-slot="sessions-count"]')?.textContent).toBe('2'));
+      // Reading changes nothing: no unbind, no terminal.
+      expect(laneCalls(bridge).filter((call) => call.kind !== 'laneList')).toEqual([]);
+      expect(cliCalls(bridge)).toContainEqual({ kind: 'activitySessions', since: '24h' });
+      expect(terminals(bridge)).toEqual([]);
+    },
+  );
+
+  it('a session’s page: its app and folder, its lane with Unbind…, its calls; no raw ids on it', SLOW, async () => {
+    await openSessions(bridgeAt());
+    const page = await openSession(BOUND);
+    expect(page.querySelector('[data-slot="detail-title"]')?.textContent).toBe('acme-site');
+    const meta = page.querySelector('[data-slot="detail-meta"]')?.textContent ?? '';
+    expect(meta).toContain('Claude Code');
+    expect(meta).toContain('~/work/acme-site');
+    const lane = page.querySelector('[data-slot="session-lane"]') as HTMLElement;
+    expect(lane.textContent).toContain('david');
+    expect(lane.textContent).toContain(SESSIONS_COPY.openWords(1));
+    // The lane's workflow by its name, as the queue's counts give it; never its id.
+    expect(lane.textContent).toContain('David on Slack');
+    expect(within(lane).getByRole('button', { name: SESSIONS_COPY.unbind })).toBeTruthy();
+    expect(page.querySelector('[data-slot="session-calls"]')?.textContent).toContain('Read 7 · Wrote 3');
+    // What a lane is, in its ⓘ (I1), not a line on the page.
+    expect(within(page).getByRole('button', { name: 'About Lane' })).toBeTruthy();
+    for (const id of [BOUND, '0f8b5c3e']) expect(page.textContent).not.toContain(id);
+    // A session no lane wakes: Bind a lane….
+    const free = await openSession(FREE);
+    expect(free.querySelector('[data-slot="session-lane"]')?.textContent).toContain(SESSIONS_COPY.noLaneWakes);
+    expect(within(free).getByRole('button', { name: SESSIONS_COPY.bindALane })).toBeTruthy();
+  });
+
+  it('no agent session in the last day: one empty state', SLOW, async () => {
+    const lone = { ...RECENT_SESSIONS, sessions: RECENT_SESSIONS.sessions.filter((each) => !each.grouped) };
+    askFor({ screen: 'agent', part: 'sessions' });
+    renderApp(bridgeAt('0.31.0', { activitySessions: lone, laneList: { lanes: [] } }), { screen: 'agent' });
+    expect(await screen.findByText(SESSIONS_COPY.noSessions, {}, SLOW)).toBeTruthy();
+    expect(document.querySelector('[data-slot="page-empty"]')).not.toBeNull();
+  });
+
+  it('a lane list that cannot be read: one error state, with Try again', SLOW, async () => {
+    const bridge = bridgeAt();
+    const cli = bridge.cli;
+    let reads = 0;
+    bridge.cli = async (call) => {
+      if (call.kind !== 'laneList') return cli(call);
+      reads += 1;
+      return failed('CLI_FAILED', 'The lanes could not be listed.');
+    };
+    askFor({ screen: 'agent', part: 'sessions' });
+    renderApp(bridge, { screen: 'agent' });
+    expect(await screen.findByText(SESSIONS_COPY.couldNotRead, {}, SLOW)).toBeTruthy();
+    expect(screen.getByText('The lanes could not be listed.')).toBeTruthy();
+    const before = reads;
+    fireEvent.click(screen.getByRole('button', { name: COPY.tryAgain }));
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+  });
+
+  it('what a lane is, and why binding is at the terminal, are the help’s, in their words', () => {
+    expect(YOUR_AGENTS_HELP.steps).toContain(SESSIONS_COPY.about);
+    expect(SESSIONS_COPY.about).toContain('Other agent sessions never see its items');
+    expect(YOUR_AGENTS_HELP.steps).toContain(SESSIONS_COPY.bindHint);
+    expect(SESSIONS_COPY.bindHint).toBe(
+      'You bind it yourself, in the app or at the terminal, so an agent can never bind itself.',
+    );
+  });
+});
+
+describe('Sessions: Unbind', () => {
+  it(
+    'its approve card says what stops; Cancel runs nothing; Unbind runs exactly `lane unbind <lane>`, once',
+    SLOW,
+    async () => {
+      const bridge = bridgeAt();
+      await openSessions(bridge);
+      let page = await openSession(BOUND);
+      fireEvent.click(within(page).getByRole('button', { name: SESSIONS_COPY.unbind }));
+      let dialog = await screen.findByRole('dialog', { name: SESSIONS_COPY.unbindTitle('david') });
+      let card = await cardIn(dialog);
+      expect(within(card).getByRole('heading').textContent).toBe(
+        APPROVE_CARD_COPY.heading(SESSIONS_COPY.stopsWaking('david', 'acme-site')),
+      );
+      expect(card.textContent).toContain(SESSIONS_COPY.noLongerWoken('david'));
+      expect(card.textContent).toContain(SESSIONS_COPY.itemsStay(1));
+      fireEvent.click(within(card).getByRole('button', { name: COPY.cancel }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       expect(laneCalls(bridge).filter((call) => call.kind === 'laneUnbind')).toEqual([]);
-      fireEvent.click(within(await laneRow(view, 'david')).getByRole('button', { name: LANES_COPY.unbind }));
-      const again = await screen.findByRole('alertdialog', { name: unbindTitle('david') });
-      fireEvent.click(within(again).getByRole('button', { name: LANES_COPY.unbind }));
-      expect(await within(view).findByText('Unbound david.')).toBeTruthy();
+      page = await openSession(BOUND);
+      fireEvent.click(within(page).getByRole('button', { name: SESSIONS_COPY.unbind }));
+      dialog = await screen.findByRole('dialog', { name: SESSIONS_COPY.unbindTitle('david') });
+      card = await cardIn(dialog);
+      fireEvent.click(within(card).getByRole('button', { name: SESSIONS_COPY.unbindAction }));
+      expect(await screen.findByText(SESSIONS_COPY.unbound('david'))).toBeTruthy();
       expect(laneCalls(bridge).filter((call) => call.kind === 'laneUnbind')).toEqual([
         { kind: 'laneUnbind', lane: 'david' },
       ]);
-      // The lane is read again, and now has no window.
+      // Read again: the session has no lane now, and david has no session.
       await waitFor(async () =>
-        expect((await laneRow(view, 'david')).querySelector('[data-slot="lane-binding"]')?.textContent).toBe(
-          LANES_COPY.notBound,
+        expect((await sessionRow(BOUND)).querySelector('[data-slot="status-mark"]')?.textContent).toBe(
+          SESSIONS_COPY.noLane,
         ),
       );
       // A tightening, applied by the app: no terminal, no approval.
@@ -466,212 +452,366 @@ describe('Lanes: Unbind', () => {
   );
 
   it('a lane that is no longer there says so, and the lanes are read again', SLOW, async () => {
-    const bridge = bridgeAt('0.31.0', {}, {});
+    const bridge = bridgeAt();
     const cli = bridge.cli;
     bridge.cli = async (call) =>
       call.kind === 'laneUnbind' ? failed('NOT_FOUND', 'no lane david', null, 66) : cli(call);
-    const view = await openLanes(bridge);
+    await openSessions(bridge);
+    const page = await openSession(BOUND);
     const reads = laneCalls(bridge).filter((call) => call.kind === 'laneList').length;
-    fireEvent.click(within(await laneRow(view, 'david')).getByRole('button', { name: LANES_COPY.unbind }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: LANES_COPY.unbind }));
-    expect(await within(view).findByText(LANES_COPY.gone)).toBeTruthy();
+    fireEvent.click(within(page).getByRole('button', { name: SESSIONS_COPY.unbind }));
+    const card = await cardIn(await screen.findByRole('dialog'));
+    fireEvent.click(within(card).getByRole('button', { name: SESSIONS_COPY.unbindAction }));
+    expect(await screen.findByText(SESSIONS_COPY.gone)).toBeTruthy();
     await waitFor(() =>
       expect(laneCalls(bridge).filter((call) => call.kind === 'laneList').length).toBeGreaterThan(reads),
     );
   });
 
-  it('a refusal says what the event service said', SLOW, async () => {
+  it('a refusal says what the event service said, in the card', SLOW, async () => {
     const bridge = bridgeAt();
     const cli = bridge.cli;
     bridge.cli = async (call) =>
       call.kind === 'laneUnbind' ? failed('INTERNAL', 'the event service could not unbind it', null, 1) : cli(call);
-    const view = await openLanes(bridge);
-    fireEvent.click(within(await laneRow(view, 'david')).getByRole('button', { name: LANES_COPY.unbind }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: LANES_COPY.unbind }));
-    expect(await within(view).findByText('the event service could not unbind it')).toBeTruthy();
+    await openSessions(bridge);
+    const page = await openSession(BOUND);
+    fireEvent.click(within(page).getByRole('button', { name: SESSIONS_COPY.unbind }));
+    const card = await cardIn(await screen.findByRole('dialog'));
+    fireEvent.click(within(card).getByRole('button', { name: SESSIONS_COPY.unbindAction }));
+    expect((await within(card).findByRole('alert')).textContent).toBe('the event service could not unbind it');
   });
 });
 
-describe('Lanes: Bind a window…', () => {
+describe('Sessions: binding a lane, as a journey', () => {
   it(
-    'opens a picker of the grouped windows of the last 24 hours, says why others are missing, and Bind in Terminal opens the bind command',
+    'from the lane: which session (one with a lane already is not offered), the card, Bind in Terminal opens the bind command; done once it is bound',
     SLOW,
     async () => {
-      const bridge = bridgeAt();
-      const view = await openLanes(bridge);
-      fireEvent.click(within(await laneRow(view, 'billing')).getByRole('button', { name: LANES_COPY.bind }));
-      const dialog = await screen.findByRole('dialog', { name: 'Bind a window to billing' });
-      // Core's recent sessions, over the last 24 hours, read when the picker opens.
-      await waitFor(() => expect(cliCalls(bridge)).toContainEqual({ kind: 'activitySessions', since: '24h' }));
-      await waitFor(() => expect(dialog.querySelectorAll('[data-window]')).toHaveLength(2));
-      const windows = Array.from(dialog.querySelectorAll<HTMLElement>('[data-window]'));
-      expect(windows.map((each) => each.dataset.window)).toEqual(['7c1e5b9a0d2f4e68', '3f9a1c2e7b4d5a60']);
-      // The event service's session and a command's are not offered: grouped ones only, and the rest counted.
-      expect(dialog.querySelector('[data-window="a1b2c3d4e5f60718"]')).toBeNull();
-      expect(dialog.querySelector('[data-window="0c0ffee000000001"]')).toBeNull();
-      expect(dialog.querySelector('[data-slot="picker-hidden"]')?.textContent).toContain('2 more not listed');
-      const why = within(dialog).getByRole('button', { name: 'Why some are not listed' });
-      await act(async () => {
-        why.focus();
-      });
-      await waitFor(async () => expect((await screen.findByRole('tooltip')).textContent).toBe(LANES_COPY.hiddenHint));
-      // Each window: its folder in mono, its client as it says; the one bound to david already has no Bind.
-      const free = windows[0] as HTMLElement;
-      expect(within(free).getByText('~/work/billing-tool').closest('.font-mono')).not.toBeNull();
-      expect(free.textContent).toContain(`cursor 1.9.2, ${LANES_COPY.asTheClientSays}`);
-      // Each window's id, short and in mono — the one the bind command names — with the whole of it in a hint.
-      const id = free.querySelector<HTMLElement>('[data-slot="window-id"]');
-      expect(id?.textContent).toBe('7c1e5b9a');
-      expect(id?.className).toContain('font-mono');
-      expect((windows[1] as HTMLElement).querySelector('[data-slot="window-id"]')?.textContent).toBe('3f9a1c2e');
-      const whole = within(free).getByRole('button', { name: LANES_COPY.windowIdLabel });
-      await act(async () => {
-        whole.focus();
-      });
-      await waitFor(async () =>
-        expect((await screen.findAllByRole('tooltip')).map((tip) => tip.textContent)).toContain(
-          'Activity key 7c1e5b9a0d2f4e68.',
-        ),
+      let bound = false;
+      const lanesNow = () => {
+        const list = structuredClone(LANE_LIST);
+        const billing = list.lanes.find((lane) => lane.name === 'billing') as { binding: unknown };
+        if (bound) {
+          billing.binding = {
+            window: {
+              sessionId: null,
+              activityKey: FREE,
+              folder: '/example/home/work/billing-tool',
+              folderShown: '~/work/billing-tool',
+              client: { name: 'cursor', version: '1.9.2' },
+            },
+            since: '2026-10-25T11:05:00.000Z',
+          };
+        }
+        return list;
+      };
+      const bridge = bridgeAt('0.31.0', { laneList: () => lanesNow() });
+      await openSessions(bridge);
+      fireEvent.click(
+        within(document.querySelector('[data-slot="sessions-unbound"]') as HTMLElement).getByRole('button', {
+          name: SESSIONS_COPY.bind,
+        }),
       );
-      await act(async () => {
-        whole.blur();
-      });
-      const taken = windows[1] as HTMLElement;
-      expect(within(taken).queryByRole('button', { name: LANES_COPY.bindInTerminal })).toBeNull();
-      expect(within(taken).getByText('Bound to david')).toBeTruthy();
-      // Bind in Terminal opens the person's terminal with the bind command for that window's activity key.
-      fireEvent.click(within(free).getByRole('button', { name: LANES_COPY.bindInTerminal }));
-      expect(await within(dialog).findByText('Opened in Terminal.')).toBeTruthy();
-      // The command is the bind, and nothing else: the person types the lane's name there to confirm it.
-      expect(terminals(bridge)).toEqual([{ kind: 'laneBind', lane: 'billing', window: '7c1e5b9a0d2f4e68' }]);
-      expect(await within(dialog).findByText('Type billing in Terminal to confirm, then come back here.')).toBeTruthy();
-      expect(pickerAfterLine('billing')).toBe('Type billing in Terminal to confirm, then come back here.');
+      const journey = await screen.findByRole('dialog', { name: SESSIONS_COPY.bindTitle('billing') });
+      expect(within(journey).getByText(JOURNEY_COPY.step(1, 3))).toBeTruthy();
+      const choices = within(journey).getAllByRole('radio');
+      expect(choices.map((each) => each.dataset.choice)).toEqual([FREE, BOUND]);
+      // The session bound to david already: shown with its lane, not offered.
+      const taken = choices[1] as HTMLElement;
+      expect(taken.getAttribute('aria-disabled')).toBe('true');
+      expect(taken.textContent).toContain(SESSIONS_COPY.laneOf('david'));
+      fireEvent.click(taken);
+      const next = within(journey).getByRole('button', { name: SESSIONS_COPY.continue }) as HTMLButtonElement;
+      expect(next.disabled).toBe(true);
+      fireEvent.click(choices[0] as HTMLElement);
+      expect(next.disabled).toBe(false);
+      fireEvent.click(next);
+      const card = await cardIn(journey);
+      expect(within(journey).getByText(JOURNEY_COPY.step(2, 3))).toBeTruthy();
+      expect(within(card).getByRole('heading').textContent).toBe(
+        APPROVE_CARD_COPY.heading(SESSIONS_COPY.wakes('billing', 'billing-tool')),
+      );
+      expect(card.textContent).toContain(SESSIONS_COPY.woken('billing', 2));
+      // Bind in Terminal opens the bind command for that window's activity key, and nothing else.
+      fireEvent.click(within(card).getByRole('button', { name: SESSIONS_COPY.bindInTerminal }));
+      expect(await within(journey).findByText('Opened in Terminal.')).toBeTruthy();
+      expect(within(journey).getByText(SESSIONS_COPY.afterTerminal('billing'))).toBeTruthy();
+      expect(terminals(bridge)).toEqual([{ kind: 'laneBind', lane: 'billing', window: FREE }]);
       // The app never binds: no call does, and nothing is approved.
       expect(cliCalls(bridge).map((call) => call.kind)).not.toContain('laneBind');
       for (const call of laneCalls(bridge)) expect(JSON.stringify(call)).not.toMatch(/approv/i);
-      expect(laneCalls(bridge).map((call) => call.kind)).toEqual(laneCalls(bridge).map(() => 'laneList'));
+      // The person confirms it in Terminal and comes back: the lanes are read again, and the journey is done.
+      bound = true;
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      expect(await within(journey).findByText(/billing wakes billing-tool/)).toBeTruthy();
+      fireEvent.click(within(journey).getByRole('button', { name: SESSIONS_COPY.openSession }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(await screen.findByText(SESSIONS_COPY.bound('billing'))).toBeTruthy();
+      expect((await sessionRow(FREE)).querySelector('[data-slot="status-mark"]')?.textContent).toBe(
+        SESSIONS_COPY.laneOf('billing'),
+      );
     },
   );
 
-  it('with no terminal, the bind command is copied, and the picker says so', SLOW, async () => {
+  /** The lanes as `lane list` answers once `billing` is bound to the free session, or before. */
+  const lanesWith = (bound: boolean) => {
+    const list = structuredClone(LANE_LIST);
+    const billing = list.lanes.find((lane) => lane.name === 'billing') as { binding: unknown };
+    if (bound)
+      billing.binding = {
+        window: {
+          sessionId: null,
+          activityKey: FREE,
+          folder: '/example/home/work/billing-tool',
+          folderShown: '~/work/billing-tool',
+          client: { name: 'cursor', version: '1.9.2' },
+        },
+        since: '2026-10-25T11:05:00.000Z',
+      };
+    return list;
+  };
+
+  /** Every `laneBind` the window asked Rust for: the lane and the session, and nothing typed. */
+  const binds = (bridge: FakeBridge) =>
+    bridge.calls.filter((call) => call.command === 'laneBind').map((call) => call.args);
+
+  it(
+    'on a Mac, with the events service’s 0.37.0: Bind has macOS confirm it’s you, then binds in the app, nothing typed',
+    SLOW,
+    async () => {
+      platform.mac = true;
+      let bound = false;
+      let confirm: (() => void) | null = null;
+      const bridge = bridgeAt(
+        '0.37.0',
+        { laneList: () => lanesWith(bound) },
+        {
+          // Rust waits for macOS before it answers: the test holds the answer until it says yes.
+          laneBind: (lane: string) =>
+            new Promise((resolve) => {
+              confirm = () => {
+                bound = true;
+                resolve(ok({ lane, binding: lanesWith(true).lanes.find((each) => each.name === lane)?.binding }));
+              };
+            }),
+        },
+      );
+      await openSessions(bridge);
+      const page = await openSession(FREE);
+      fireEvent.click(within(page).getByRole('button', { name: SESSIONS_COPY.bindALane }));
+      const journey = await screen.findByRole('dialog');
+      const card = await cardIn(journey);
+      expect(within(card).queryByRole('button', { name: SESSIONS_COPY.bindInTerminal })).toBeNull();
+      // Nothing to type: the proof is macOS's, and Rust hands the CLI the lane's name.
+      expect(within(card).queryByRole('textbox')).toBeNull();
+      const bind = within(card).getByRole('button', { name: SESSIONS_COPY.bindHere }) as HTMLButtonElement;
+      expect(bind.disabled).toBe(false);
+      fireEvent.click(bind);
+      // While macOS asks, the card says so.
+      expect((await within(card).findByRole('status')).textContent).toBe(IN_APP_COPY.confirming);
+      expect(binds(bridge)).toEqual([['billing', FREE]]);
+      (confirm as unknown as () => void)();
+      expect(await within(journey).findByText(/billing wakes billing-tool/)).toBeTruthy();
+      // In the app, nothing opens a terminal, nothing goes through `cli`, and nothing is approved.
+      expect(terminals(bridge)).toEqual([]);
+      expect(laneCalls(bridge).map((call) => call.kind)).not.toContain('laneBind');
+      for (const call of bridge.calls.filter((each) => each.command === 'laneBind'))
+        expect(JSON.stringify(call)).not.toMatch(/approv|typed/i);
+    },
+  );
+
+  it('on a Mac, a cancelled macOS prompt binds nothing, and the card says so in one line', SLOW, async () => {
+    platform.mac = true;
+    const bridge = bridgeAt(
+      '0.37.0',
+      { laneList: () => lanesWith(false) },
+      {
+        laneBind: async () => failed('APP_NOT_CONFIRMED', 'Not done: macOS didn’t confirm it was you.', null, -1),
+      },
+    );
+    await openSessions(bridge);
+    const page = await openSession(FREE);
+    fireEvent.click(within(page).getByRole('button', { name: SESSIONS_COPY.bindALane }));
+    const journey = await screen.findByRole('dialog');
+    const card = await cardIn(journey);
+    fireEvent.click(within(card).getByRole('button', { name: SESSIONS_COPY.bindHere }));
+    expect((await within(card).findByRole('alert')).textContent).toBe('Not done: macOS didn’t confirm it was you.');
+    // Still the card, Bind there to try again; nothing bound, no terminal.
+    expect(within(card).getByRole('button', { name: SESSIONS_COPY.bindHere })).toBeTruthy();
+    expect(journey.querySelector('[data-slot="bind-done"]')).toBeNull();
+    expect(terminals(bridge)).toEqual([]);
+  });
+
+  it(
+    'on a Mac where the event service refuses the app as unattested, the card falls back to Bind in Terminal',
+    SLOW,
+    async () => {
+      platform.mac = true;
+      const bridge = bridgeAt(
+        '0.37.0',
+        {},
+        {
+          laneBind: async () =>
+            failed(
+              'APPROVAL_REQUIRED',
+              'nothing on this platform attests that the Agent Comms app started this',
+              null,
+              10,
+            ),
+        },
+      );
+      await openSessions(bridge);
+      const page = await openSession(FREE);
+      fireEvent.click(within(page).getByRole('button', { name: SESSIONS_COPY.bindALane }));
+      const card = await cardIn(await screen.findByRole('dialog'));
+      fireEvent.click(within(card).getByRole('button', { name: SESSIONS_COPY.bindHere }));
+      fireEvent.click(await within(card).findByRole('button', { name: SESSIONS_COPY.bindInTerminal }));
+      await waitFor(() => expect(terminals(bridge)).toEqual([{ kind: 'laneBind', lane: 'billing', window: FREE }]));
+    },
+  );
+
+  it('on a Mac with an events service before 0.37.0, binding stays at the terminal', SLOW, async () => {
+    platform.mac = true;
+    const bridge = bridgeAt('0.36.0');
+    await openSessions(bridge);
+    const page = await openSession(FREE);
+    fireEvent.click(within(page).getByRole('button', { name: SESSIONS_COPY.bindALane }));
+    const card = await cardIn(await screen.findByRole('dialog'));
+    expect(within(card).getByRole('button', { name: SESSIONS_COPY.bindInTerminal })).toBeTruthy();
+    expect(within(card).queryByRole('button', { name: SESSIONS_COPY.bindHere })).toBeNull();
+  });
+
+  it('from a session, with one lane free: the journey opens at its card, the lane said', SLOW, async () => {
+    const bridge = bridgeAt();
+    await openSessions(bridge);
+    const page = await openSession(FREE);
+    fireEvent.click(within(page).getByRole('button', { name: SESSIONS_COPY.bindALane }));
+    const journey = await screen.findByRole('dialog', { name: SESSIONS_COPY.bindForTitle('billing-tool') });
+    expect(within(journey).getByText(JOURNEY_COPY.step(2, 3))).toBeTruthy();
+    expect(journey.querySelector('[data-done="lane"]')?.textContent).toContain('billing');
+    expect(await cardIn(journey)).toBeTruthy();
+  });
+
+  it('with no terminal, the bind command is copied, and the card says so', SLOW, async () => {
     const bridge = bridgeAt(
       '0.31.0',
       {},
       { openInTerminal: async () => ({ outcome: 'copied', reason: 'noTerminal', revoked: null }) },
     );
-    const view = await openLanes(bridge);
-    fireEvent.click(within(await laneRow(view, 'billing')).getByRole('button', { name: LANES_COPY.bind }));
-    const dialog = await screen.findByRole('dialog', { name: 'Bind a window to billing' });
-    fireEvent.click(await within(dialog).findByRole('button', { name: LANES_COPY.bindInTerminal }));
-    expect(await within(dialog).findByText(COPY.noTerminal)).toBeTruthy();
+    await openSessions(bridge);
+    const page = await openSession(FREE);
+    fireEvent.click(within(page).getByRole('button', { name: SESSIONS_COPY.bindALane }));
+    const card = await cardIn(await screen.findByRole('dialog'));
+    fireEvent.click(within(card).getByRole('button', { name: SESSIONS_COPY.bindInTerminal }));
+    expect(await within(card).findByText(COPY.noTerminal)).toBeTruthy();
   });
 
-  it('with no grouped window in the last 24 hours, it says so and why', SLOW, async () => {
-    const lone = { ...RECENT_SESSIONS, sessions: RECENT_SESSIONS.sessions.filter((each) => !each.grouped) };
-    const view = await openLanes(bridgeAt('0.31.0', { activitySessions: lone }));
-    fireEvent.click(within(await laneRow(view, 'billing')).getByRole('button', { name: LANES_COPY.bind }));
-    const dialog = await screen.findByRole('dialog', { name: 'Bind a window to billing' });
-    expect(await within(dialog).findByText(LANES_COPY.noWindows)).toBeTruthy();
-    expect(dialog.querySelector('[data-slot="picker-hidden"]')?.textContent).toContain('2 more not listed');
+  it('every session has a lane already: it says so, with Unbind for the least recent one’s', SLOW, async () => {
+    const all = structuredClone(LANE_LIST);
+    all.lanes.push({
+      name: 'receipts',
+      rules: [{ id: 'receipts' }],
+      channels: ['gmail'],
+      open: 0,
+      binding: {
+        window: {
+          sessionId: '0f8b5c3e-2d41-4a7e-9c11-5b2e8d7f6a91',
+          activityKey: FREE,
+          folder: '/example/home/work/billing-tool',
+          folderShown: '~/work/billing-tool',
+          client: { name: 'cursor', version: '1.9.2' },
+        },
+        since: '2026-10-25T11:00:00.000Z',
+      },
+    } as never);
+    await openSessions(bridgeAt('0.31.0', { laneList: all }));
+    fireEvent.click(
+      within(await waitFor(() => document.querySelector('[data-slot="sessions-unbound"]') as HTMLElement)).getByRole(
+        'button',
+        { name: SESSIONS_COPY.bind },
+      ),
+    );
+    const journey = await screen.findByRole('dialog', { name: SESSIONS_COPY.bindTitle('billing') });
+    const stuck = journey.querySelector('[data-slot="sessions-all-bound"]') as HTMLElement;
+    expect(stuck.textContent).toContain(SESSIONS_COPY.allBound);
+    fireEvent.click(within(stuck).getByRole('button', { name: SESSIONS_COPY.unbindLane('david') }));
+    expect(await screen.findByRole('dialog', { name: SESSIONS_COPY.unbindTitle('david') })).toBeTruthy();
   });
 
-  it("before core's activity log, the picker asks for an update and reads nothing", SLOW, async () => {
-    const bridge = bridgeAt('0.31.0', {}, { installation: async () => ({ ...LANES_INSTALLATION, version: '0.28.0' }) });
-    const view = await openLanes(bridge);
-    fireEvent.click(within(await laneRow(view, 'billing')).getByRole('button', { name: LANES_COPY.bind }));
-    const dialog = await screen.findByRole('dialog', { name: 'Bind a window to billing' });
-    expect(await within(dialog).findByText('Needs 0.29.0 or later; this machine has 0.28.0.')).toBeTruthy();
-    expect(cliCalls(bridge).map((call) => call.kind)).not.toContain('activitySessions');
+  it('opens from Your agents’ switch too', SLOW, async () => {
+    renderApp(bridgeAt(), { screen: 'agent' });
+    const parts = await screen.findByRole('group', { name: YOUR_AGENTS_COPY.parts }, SLOW);
+    fireEvent.click(within(parts).getByRole('button', { name: /^Sessions/ }));
+    expect(await screen.findByRole('list', { name: SESSIONS_COPY.label }, SLOW)).toBeTruthy();
   });
 });
 
-describe('Lanes: the Queue screen', () => {
-  it("shows each item's lane as a quiet chip, and none on an item in no lane", SLOW, async () => {
-    const view = await openQueue(bridgeAt());
-    const chip = (rule: string) =>
-      view.querySelector<HTMLElement>(`li[data-item="${OPEN_BY_RULE[rule]}"] [data-slot="queue-lane"]`);
-    await waitFor(() => expect(chip('david-on-slack')).not.toBeNull());
-    expect(chip('david-on-slack')?.textContent).toBe(`${LANES_COPY.lane} david`);
-    expect(chip('invoices')?.textContent).toBe(`${LANES_COPY.lane} billing`);
-    expect(chip('receipts')?.textContent).toBe(`${LANES_COPY.lane} billing`);
-    expect(chip('mail-asks')).toBeNull();
-    expect(chip('family-chat')).toBeNull();
+/*
+ * The frame stays put (the owner, 2026-11-18: opening Sessions folded Settings' parts into a "Your agents ▾" menu and
+ * moved the switch under it, "the layout is not consistent"): main sidebar, Settings' rail, then the part, whose heading
+ * keeps its switch at its right whichever part is shown, and whose list and session split the content under it.
+ */
+describe('Your agents in Settings: one frame for both its parts', () => {
+  const settingsRail = () => screen.getByRole('navigation', { name: SETTINGS_COPY.rail });
+
+  it('keeps Settings’ rail a column of its own while Sessions shows its list beside the session', SLOW, async () => {
+    await openSessions(bridgeAt());
+    const page = await openSession(BOUND);
+    // The rail is where it always is, never a menu.
+    expect(settingsRail().closest('[data-slot="screen-rail"]')).not.toBeNull();
+    expect(document.querySelector('[data-section-menu]')).toBeNull();
+    expect(
+      within(settingsRail())
+        .getByRole('button', { name: /Your agents/ })
+        .getAttribute('aria-current'),
+    ).toBe('page');
+    // The list and the session split the content to the rail's right, under the part's heading.
+    const split = document.querySelector('[data-slot="list-detail-split"]') as HTMLElement;
+    expect(split.querySelector('[data-slot="list-detail-list"]')).not.toBeNull();
+    expect(split.contains(page)).toBe(true);
+    expect(document.querySelector('[data-slot="screen-rail"]')?.contains(split)).toBe(false);
+    expect(document.querySelector('[data-slot="screen-list"]')?.childElementCount).toBe(0);
+    const part = split.closest('[data-slot="screen-part"]') as HTMLElement;
+    const heading = part.querySelector('[data-slot="part-heading"]') as HTMLElement;
+    expect(heading.compareDocumentPosition(split) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it(
-    "a plain queue's item says it is in no lane though its rule sends to one too: no chip, and not under that lane's filter",
+    'keeps the switch at the right of the part’s heading on both tabs, and nothing before it moves',
     SLOW,
     async () => {
-      const plain = { ...DAVID_ITEM, id: PLAIN_DAVID, lane: null };
-      const view = await openQueue(bridgeAt('0.31.0', { queueList: { items: [DAVID_ITEM, plain], more: false } }));
-      const chip = (id: string) => view.querySelector(`li[data-item="${id}"] [data-slot="queue-lane"]`);
-      await waitFor(() => expect(chip(DAVID_ITEM.id)?.textContent).toBe(`${LANES_COPY.lane} david`));
-      expect(view.querySelector(`li[data-item="${PLAIN_DAVID}"]`)).not.toBeNull();
-      expect(chip(PLAIN_DAVID)).toBeNull();
-      await choose(LANES_COPY.lane, 'david');
-      await waitFor(() => expect(shown(view)).toEqual([DAVID_ITEM.id]));
+      renderApp(bridgeAt(), { screen: 'agent' });
+      const parts = await screen.findByRole('group', { name: YOUR_AGENTS_COPY.parts }, SLOW);
+      const placeOf = (switcher: HTMLElement) => {
+        const heading = switcher.closest('[data-slot="part-heading"]') as HTMLElement;
+        return {
+          heading,
+          title: heading.querySelector('h2'),
+          // The switch is the heading's last thing, at its far end.
+          last: heading.lastElementChild?.contains(switcher) === true,
+          rail: settingsRail().closest('[data-slot="screen-rail"]'),
+        };
+      };
+      const before = placeOf(parts);
+      expect(before.title?.textContent).toBe(YOUR_AGENTS_COPY.title);
+      expect(before.last).toBe(true);
+      fireEvent.click(within(parts).getByRole('button', { name: /^Sessions/ }));
+      expect(await screen.findByRole('list', { name: SESSIONS_COPY.label }, SLOW)).toBeTruthy();
+      const after = screen.getByRole('group', { name: YOUR_AGENTS_COPY.parts });
+      // The same switch, in the same heading, with the same title before it: none of it drawn again elsewhere.
+      expect(after).toBe(parts);
+      const now = placeOf(after);
+      expect(now.heading).toBe(before.heading);
+      expect(now.title).toBe(before.title);
+      expect(now.last).toBe(true);
+      expect(now.rail).toBe(before.rail);
+      // And back: How agents sign under the same heading.
+      fireEvent.click(within(after).getByRole('button', { name: YOUR_AGENTS_COPY.sign }));
+      await waitFor(() => expect(screen.queryByRole('list', { name: SESSIONS_COPY.label })).toBeNull());
+      expect(screen.getByRole('group', { name: YOUR_AGENTS_COPY.parts })).toBe(parts);
+      expect(placeOf(parts).heading).toBe(before.heading);
     },
   );
-
-  it("an older service's items, which say nothing of a lane, show the one lane their rule sends to", SLOW, async () => {
-    const view = await openQueue(bridgeAt('0.31.0', { queueList: { items: OLDER_OPEN, more: false } }));
-    const chip = (rule: string) =>
-      view.querySelector<HTMLElement>(`li[data-item="${OPEN_BY_RULE[rule]}"] [data-slot="queue-lane"]`);
-    await waitFor(() => expect(chip('david-on-slack')?.textContent).toBe(`${LANES_COPY.lane} david`));
-    expect(chip('invoices')?.textContent).toBe(`${LANES_COPY.lane} billing`);
-    expect(chip('mail-asks')).toBeNull();
-    await choose(LANES_COPY.lane, 'billing');
-    await waitFor(() => expect(shown(view)).toEqual([OPEN_BY_RULE.invoices, OPEN_BY_RULE.receipts]));
-  });
-
-  it(
-    'the lane filter: a lane of one rule narrows the read by it; a lane of two filters what was read; All lanes undoes it',
-    SLOW,
-    async () => {
-      const bridge = bridgeAt();
-      const view = await openQueue(bridge);
-      await choose(LANES_COPY.lane, 'david', (options) =>
-        expect(options).toEqual([LANES_COPY.allLanes, 'david', 'billing']),
-      );
-      await waitFor(() => expect(shown(view)).toEqual([OPEN_BY_RULE['david-on-slack']]));
-      expect(cliCalls(bridge).filter((call) => call.kind === 'queueList')).toContainEqual({
-        kind: 'queueList',
-        state: 'open',
-        rule: 'david-on-slack',
-        limit: QUEUE_LIMIT,
-      });
-      await choose(LANES_COPY.lane, 'billing');
-      await waitFor(() => expect(shown(view)).toEqual([OPEN_BY_RULE.invoices, OPEN_BY_RULE.receipts]));
-      // Billing has two rules: the read is the tab's own, filtered here.
-      expect(
-        cliCalls(bridge)
-          .filter((call) => call.kind === 'queueList')
-          .at(-1),
-      ).toEqual({
-        kind: 'queueList',
-        state: 'open',
-        limit: QUEUE_LIMIT,
-      });
-      await choose(LANES_COPY.lane, LANES_COPY.allLanes);
-      await waitFor(() => expect(shown(view)).toHaveLength(QUEUE_LISTS.open.items.length));
-    },
-  );
-
-  it('a lane with nothing in this tab says no items match', SLOW, async () => {
-    const view = await openQueue(
-      bridgeAt('0.31.0', { queueList: { items: [QUEUE_LISTS.open.items[0]], more: false } }),
-    );
-    await choose(LANES_COPY.lane, 'billing');
-    expect(await within(view).findByText('No items match these filters.')).toBeTruthy();
-  });
-
-  it('Lanes offers no filters and no Clear; the item tabs keep theirs', SLOW, async () => {
-    const bridge = bridgeAt();
-    await openLanes(bridge);
-    expect(within(main()).queryByRole('region', { name: 'Filters' })).toBeNull();
-    expect(within(main()).queryByRole('button', { name: 'Clear done and dismissed' })).toBeNull();
-    fireEvent.click(await within(main()).findByRole('tab', { name: /^Done\b/ }));
-    expect(await within(main()).findByRole('region', { name: 'Filters' })).toBeTruthy();
-    expect(await within(main()).findByRole('button', { name: 'Clear done and dismissed' })).toBeTruthy();
-  });
 });

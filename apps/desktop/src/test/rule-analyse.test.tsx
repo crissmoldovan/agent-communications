@@ -11,8 +11,6 @@ import { renderApp } from './render.tsx';
 import { ANALYSE, editorBridge } from './rule-editor-bridge.ts';
 
 async function editInvoices(): Promise<HTMLElement> {
-  const tab = await screen.findByRole('tab', { name: /^Workflows\b/ });
-  fireEvent.click(tab);
   const card = await waitFor(() => {
     const found = document.querySelector<HTMLElement>('[data-rule="invoices"]');
     if (found === null) throw new Error('no card');
@@ -29,7 +27,7 @@ const suggestion = (view: HTMLElement, where: string) => within(view).getByRole(
 describe('Analyse', () => {
   it('runs only when pressed, on the stored rule, and shows each suggestion, where it ran and what was sent', async () => {
     const service = editorBridge();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await editInvoices();
     expect(service.calls('eventsRuleAnalyse')).toEqual([]);
     fireEvent.click(within(editor).getByRole('button', { name: 'Analyse this workflow' }));
@@ -44,7 +42,7 @@ describe('Analyse', () => {
     expect(view.querySelector('[data-slot="sent"]')?.textContent).toBe(
       "The workflow's own text — its question, a session's text and a Linear title as you wrote them, and its condition with each address and domain replaced by <address> or <domain> — and content-free counts of its last 30 days. Never a message or anything from one: no sender, subject, body or address.",
     );
-    // Only OpenRouter has a key: there is no other provider to run it on.
+    // Only OpenRouter has a key, and this Mac has said of no local account that it is signed in here.
     expect(within(view).queryByRole('group', { name: 'Run on' })).toBeNull();
     // The sending domains are the senders' words: outside text, never markup.
     const domains = within(view).getByRole('list', { name: 'Sending domains the judge was asked about' });
@@ -77,7 +75,7 @@ describe('Analyse', () => {
 
   it('reads an unsaved draft from the editor, and applies only the suggestions kept, approving nothing', async () => {
     const service = editorBridge();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     let editor = await editInvoices();
     fireEvent.change(within(editor).getByRole('textbox', { name: 'Question' }), {
       target: { value: 'Is this asking me to pay or send something?' },
@@ -147,7 +145,7 @@ describe('Analyse', () => {
         }),
       },
     });
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     let editor = await editInvoices();
     fireEvent.click(within(editor).getByRole('button', { name: 'Analyse this workflow' }));
     let view = await screen.findByRole('region', { name: 'Analyse invoices' });
@@ -189,7 +187,7 @@ describe('Analyse', () => {
         },
       },
     });
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await editInvoices();
     fireEvent.click(within(editor).getByRole('button', { name: 'Analyse this workflow' }));
     const view = await screen.findByRole('region', { name: 'Analyse invoices' });

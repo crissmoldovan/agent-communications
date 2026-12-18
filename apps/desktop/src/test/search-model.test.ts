@@ -113,7 +113,24 @@ describe('Search’s answers, read', () => {
 
   it('a handle reads as its channel and what a person knows it by', () => {
     expect(handleParts('email:david@example.com')).toEqual({ channel: 'gmail', shown: 'david@example.com' });
-    expect(handleParts('slack:T0EXAMPLE/U0DAVID')).toEqual({ channel: 'slack', shown: 'U0DAVID in T0EXAMPLE' });
+    // Slack: the name they wrote under and the workspace's name (screen audit 2026-11-16: "U0DAVID in T0EXAMPLE");
+    // each id only where no name is known.
+    const workspaces = new Map([['T0EXAMPLE', 'Example']]);
+    expect(
+      handleParts('slack:T0EXAMPLE/U0DAVID', {
+        name: '<untrusted-content boundary="a1">\nDavid Example\n</untrusted-content boundary="a1">',
+        workspaces,
+      }),
+    ).toEqual({ channel: 'slack', shown: '@David Example · Example' });
+    expect(handleParts('slack:T0EXAMPLE/U0DAVID', { name: null, workspaces })).toEqual({
+      channel: 'slack',
+      shown: 'U0DAVID · Example',
+    });
+    expect(handleParts('slack:T0OTHER/U0DAVID', { name: 'David', workspaces })).toEqual({
+      channel: 'slack',
+      shown: '@David · T0OTHER',
+    });
+    expect(handleParts('slack:T0EXAMPLE/U0DAVID')).toEqual({ channel: 'slack', shown: 'U0DAVID · T0EXAMPLE' });
     expect(handleParts('<untrusted-content …>').channel).toBeNull();
   });
 });

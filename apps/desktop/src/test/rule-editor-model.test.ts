@@ -11,6 +11,7 @@ import { applySuggestions, readAnalyse } from '../rule-editor/analyse.ts';
 import {
   canonical,
   type JsonObject,
+  setConversation,
   setJudge,
   setTargets,
   setWhich,
@@ -66,6 +67,34 @@ describe('the rule editor model', () => {
     const one = setWhich(invoices, { match: 'all', lines: [{ path: '/subject', op: 'equals', value: 'Hi' }] });
     expect(one.condition).toEqual({ path: '/subject', op: 'equals', value: 'Hi', caseSensitive: false });
     expect(canonical({ ...one, condition: invoices.condition })).toBe(canonical(invoices));
+  });
+
+  it('a Slack source watching one conversation, or none yet, is picked by name; several are edited as text', () => {
+    const slack = (options?: JsonObject): JsonObject => ({
+      ...invoices,
+      event: { type: 'slack.message.posted', version: 1 },
+      source: { channel: 'slack', accountIds: ['acc_ACME'], ...(options === undefined ? {} : { options }) },
+    });
+    const one = slack({ channel: 'slack', conversations: ['C0CLIENTA1'] });
+    expect(whenView(one)).toMatchObject({ channel: 'slack', slack: { chosen: 'C0CLIENTA1' }, asText: false });
+    expect(whenView(slack({ channel: 'slack', conversations: [] }))).toMatchObject({
+      slack: { chosen: null },
+      asText: false,
+    });
+    expect(whenView(slack())).toMatchObject({ slack: { chosen: null }, asText: false });
+    for (const options of [
+      { channel: 'slack', conversations: ['C0CLIENTA1', 'C0LAUNCH01'] },
+      { channel: 'slack', conversations: ['C0CLIENTA1'], since: 'today' },
+      { channel: 'slack', conversations: [7] },
+    ] as JsonObject[])
+      expect(whenView(slack(options)), JSON.stringify(options)).toMatchObject({ slack: null, asText: true });
+    // A pick writes the one conversation, and nothing else of the document changes.
+    const picked = setConversation(one, 'C0LAUNCH01');
+    expect((picked.source as JsonObject).options).toEqual({ channel: 'slack', conversations: ['C0LAUNCH01'] });
+    expect(canonical({ ...picked, source: one.source })).toBe(canonical(one));
+    expect((one.source as JsonObject).options).toEqual({ channel: 'slack', conversations: ['C0CLIENTA1'] });
+    // Gmail's when is read as it was.
+    expect(whenView(invoices).slack).toBeNull();
   });
 
   it('a judge turned off takes its copy from judges too; a queue target brings its retention', () => {
@@ -153,9 +182,97 @@ describe('the rule editor model', () => {
     expect(canonical(stale.document)).toBe(canonical(invoices));
   });
 
+  it('applies a judge step’s question and bar into that step, and nothing else of a step', () => {
+    // A branched workflow: the top's judge, and a judge step with a question and a bar of its own.
+    const ask = { ...(invoices.agentic as JsonObject), question: 'Is it about a bill?', threshold: 0.6 };
+    const branched: JsonObject = {
+      ...invoices,
+      flow: {
+        flowVersion: 1,
+        start: 'judge-billing',
+        steps: {
+          'judge-billing': { kind: 'judge', ask, next: { yes: 'gate-check' } },
+          'gate-check': { kind: 'condition', when: { path: '/subject', op: 'exists' }, next: {} },
+        },
+        limits: {},
+      },
+    };
+    const read = readAnalyse({
+      suggestions: [
+        {
+          part: 'judge.question',
+          step: 'judge-billing',
+          before: 'Is it about a bill?',
+          after: 'Is it a bill to pay?',
+          why: 'w',
+          evidence: { by: 'model' },
+        },
+        {
+          part: 'judge.threshold',
+          step: 'judge-billing',
+          before: 'yes at 0.6, if unsure drop',
+          after: 'yes at 0.8, if unsure drop',
+          why: 'w',
+          evidence: { by: 'counts' },
+        },
+        {
+          part: 'general',
+          step: 'gate-check',
+          before: null,
+          after: null,
+          why: 'Always yes.',
+          evidence: { by: 'counts' },
+        },
+        // A step the app can't name is no step: never taken for the top's.
+        { part: 'judge.question', step: 'Not A Step', before: 'x', after: 'y', why: 'w', evidence: {} },
+        { part: 'judge.question', step: 7, before: 'x', after: 'y', why: 'w', evidence: {} },
+      ],
+      model: {},
+      counts: {},
+    });
+    const suggestions = read?.suggestions ?? [];
+    expect(suggestions.map((each) => [each.part, each.step])).toEqual([
+      ['judge.question', 'judge-billing'],
+      ['judge.threshold', 'judge-billing'],
+      ['general', 'gate-check'],
+    ]);
+    const { document, notApplied } = applySuggestions(branched, suggestions.slice(0, 2));
+    expect(notApplied).toEqual([]);
+    const steps = (document.flow as { steps: Record<string, { ask?: JsonObject }> }).steps;
+    expect(steps['judge-billing']?.ask?.question).toBe('Is it a bill to pay?');
+    expect(steps['judge-billing']?.ask?.threshold).toBe(0.8);
+    // The top's judge, and everything else, as it was; the document given is not touched.
+    expect(document.agentic).toEqual(invoices.agentic);
+    expect(canonical({ ...document, flow: branched.flow })).toBe(canonical(branched));
+    expect(
+      ((branched.flow as JsonObject).steps as Record<string, { ask: JsonObject }>)['judge-billing']?.ask.question,
+    ).toBe('Is it about a bill?');
+    // Not applied: a step gone, a step no longer a judge, a part changed since, a bar that changes more than the bar,
+    // and any other part of a step.
+    const step = (part: string, at: string, before: string, after: string) => ({
+      part,
+      step: at,
+      before,
+      after,
+      why: '',
+      evidence: {},
+    });
+    const refused = applySuggestions(branched, [
+      step('judge.question', 'no-such-step', 'Is it about a bill?', 'y'),
+      step('judge.question', 'gate-check', 'Is it about a bill?', 'y'),
+      step('judge.question', 'judge-billing', 'Something else?', 'y'),
+      step('judge.threshold', 'judge-billing', 'yes at 0.5, if unsure drop', 'yes at 0.8, if unsure drop'),
+      step('judge.threshold', 'judge-billing', 'yes at 0.6, if unsure drop', 'yes at 0.8, if unsure hold'),
+      step('condition', 'gate-check', 'if subject exists', 'if subject contains "bill"'),
+    ]);
+    expect(refused.notApplied).toHaveLength(6);
+    expect(canonical(refused.document)).toBe(canonical(branched));
+  });
+
   it('says what leaves this Mac for a hosted judge, Linear and a session, and nothing for the dry-run log', () => {
     expect(text(whatLeaves(invoices))).toEqual([
       'To judge them: the subject and the first 300 characters of matching mail go to OpenRouter (openrouter.ai), which passes it to TypeSafe.',
+      'What is kept there could not be read. That company’s own terms apply.',
     ]);
     const acting = {
       ...invoices,
@@ -191,10 +308,10 @@ describe('the rule editor model', () => {
       "It is assigned to the Linear key's own user.",
     ]);
     expect(lines.slice(5)).toEqual([
-      'the sender, the subject, the first 300 characters and a link to the message and the context below go to a Claude Code session in /example/home/work/acme, a coding agent there, which may act: it asks before it acts.',
-      "claude-stream keeps each prompt it is sent, the sender's words included, in its own journal, for as long as claude-stream keeps its journal; Agent Comms' retention does not reach it.",
-      'If there is no such session, one is started in that folder.',
-      'While the session is busy, the match waits for it, and goes when its run ends.',
+      'the sender, the subject, the first 300 characters and a link to the message and the context below go to a Claude Code session in a fresh worktree of the project /example/home/work/acme is in, on this Mac: it only reads: whatever it would ask you first is refused, and listed when its turn ends.',
+      "Claude Code keeps what the session is given, the sender's words included, in the session's own conversation on this Mac, until you delete it or Claude Code's own cleanup removes it; Agent Comms' retention does not reach it.",
+      'A session it started takes a later match of the same thread from the same verified sender; any other match starts a new one.',
+      'While the session is busy, the match waits for it, and goes when its turn ends.',
       'Context part 1: the file /example/home/work/acme/HOW.md, read when the match is passed on (at most 64 KB).',
     ]);
     const quiet = {

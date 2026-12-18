@@ -2,7 +2,8 @@
 //!
 //! The command is the located command: the launcher Rust found (on Windows, Node with the launcher as its first word),
 //! the words this module or the allow-list built from checked values, and the four folder pins. There is no `--json`:
-//! a person reads what it prints. It is never text taken from the CLI's output.
+//! a person reads what it prints. It is never text taken from the CLI's output. The one other program it starts is a
+//! subscription's own, for its sign-in (`sign_in_words`): found where its status check finds it, with fixed words.
 //!
 //! It is the one line a shell reads (plan, Global Constraints): each word is quoted for the shell that reads it, a word
 //! no quoting makes safe gives no line at all, and a line break or a format character never reaches one.
@@ -16,16 +17,20 @@
 //! - **Anything else** — no terminal, one that would not start, or no safe line — puts the command on the clipboard
 //!   instead, and the outcome says so: the line, or the words as JSON when there is no line.
 
-use crate::allowlist::{ApprovalId, Call, Shape, Words};
+use crate::allowlist::{
+    session_hand_over, session_hand_over_check, ApprovalId, Call, ClaudeSessionId, Shape, Words,
+};
 use crate::ipc::{AppError, CliResult, CopyReason, TerminalCommand, TerminalOutcome};
 use crate::launchers::{
     check_launcher, find_launcher, launcher_path, program_for, Product, Program,
 };
 use crate::paths::{Folders, Platform};
-use crate::runner::{argv, child_env, run, RunContext};
+use crate::runner::{argv, child_env, run, run_words, RunContext};
+use crate::tenants::Subscription;
 use regex::Regex;
 use std::collections::HashMap;
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -187,6 +192,11 @@ pub fn plan(platform: Platform, words: &[String], found: &dyn Fn(&str) -> Option
             reason: CopyReason::NoSafeLine,
         };
     };
+    plan_text(platform, text, found)
+}
+
+/// What opening a line already safe for `platform`'s shell comes to: `plan`'s, for a line `line` or `resume_line` built.
+fn plan_text(platform: Platform, text: String, found: &dyn Fn(&str) -> Option<String>) -> Plan {
     let owned = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
     match platform {
         Platform::MacOs => Plan::Spawn {
@@ -296,8 +306,21 @@ pub fn applescript_string(text: &str) -> String {
 ///   <n>`, `subscriber secret create|rotate <subscriber> --version <n>` and `subscriber url set <subscriber> --version
 ///   <n>`, each shown or asked for there, never in the app. The id is a checked word, the version whole, the action
 ///   closed.
+///
+/// A subscription's sign-in is no launcher's: `argv_for` builds it (`sign_in_words`), and this refuses it.
 pub fn command_words(command: &TerminalCommand) -> Result<(Product, Vec<String>), AppError> {
     Ok(match command {
+        TerminalCommand::AiSignIn { account } => {
+            return Err(AppError::refused(format!(
+                "{} signs in with its own program, which no launcher of Agent Comms runs",
+                account.name()
+            )))
+        }
+        TerminalCommand::ResumeSession { .. } => {
+            return Err(AppError::refused(
+                "a started session opens with Claude Code itself, from its hand-over's answer (`resume_line`)",
+            ))
+        }
         TerminalCommand::Approve {
             product,
             approval_id,
@@ -371,13 +394,28 @@ pub fn command_words(command: &TerminalCommand) -> Result<(Product, Vec<String>)
         TerminalCommand::AtTerminal { call } => match call {
             Call::JudgeSetup { .. }
             | Call::ProviderKeyRemove { .. }
-            | Call::IntegrationSetAgentSessions { .. } => {
+            | Call::IntegrationSetAgentSessions { .. }
+            | Call::EventsAiEnable { .. }
+            | Call::EventsAiDisable { .. }
+            | Call::EventsTenantAdopt { .. }
+            | Call::EventsLinearCheck { .. }
+            | Call::EventsLinearKey { .. }
+            | Call::EventsLinearTeams { .. }
+            | Call::EventsLinearRemove { .. }
+            | Call::EventsDeliveryResend { .. }
+            | Call::IntegrationSessionsOn {}
+            // Release on a held summary off a Mac (native sessions design 2026-11-21 §5.3): `session summary release
+            // <run> <step>`, both from their grammars. Drop needs no terminal: it takes away, and runs in the app.
+            | Call::EventsSessionSummary {
+                answer: crate::allowlist::SummaryAnswer::Release,
+                ..
+            } => {
                 let built = call.words()?;
                 (built.product, built.words)
             }
             _ => {
                 return Err(AppError::refused(
-                    "only judge setup, removing a provider's key, or where the relay is opens at the terminal this way",
+                    "only judge setup, removing a provider's key, where the relay is, an AI account's change, a Linear connection's, adoption's second half, sending a delivery again, turning Start sessions on or releasing a held summary opens at the terminal this way",
                 ))
             }
         },
@@ -461,8 +499,86 @@ pub fn located_line(
     argv(&words, program, folders, false)
 }
 
-/// The located command for `command` (`command_words`), through the launcher this installation has for it.
+/// Where Claude Code is looked for after `PATH`: the events service's `CLAUDE_CLI_CANDIDATES`
+/// (`packages/events-daemon/src/domain/claude-cli.ts`), in its order, `~/` the home.
+pub const CLAUDE_CANDIDATES: [&str; 4] = [
+    "~/.claude/local/claude",
+    "~/.local/bin/claude",
+    "/opt/homebrew/bin/claude",
+    "/usr/local/bin/claude",
+];
+
+/// A subscription's sign-in (board `AiAccounts`'s Sign in…), as words: its program, found as its status check finds it
+/// (`subscriptionSignedIn`, `packages/events-daemon/src/operations/ai-accounts.ts`), then the program's own fixed
+/// sign-in (`Subscription::sign_in`). The first file `runnable` says can be run, named for the program, in each
+/// absolute folder of `path` in order — a relative one is passed over, so the app's working folder never chooses —
+/// then, for Claude only, `CLAUDE_CANDIDATES`, the home's only when `home` is absolute. A path that is not UTF-8 is
+/// passed over, since it could only be shown changed. Not found is said, naming the program.
+///
+/// On a Mac and on Linux the words start `/usr/bin/env -u <variable>`, the variable that moves where the program keeps
+/// its sign-in (`Subscription::folder_variable`): the check runs without it (`child_env`), and Terminal's shell keeps
+/// the person's own, so cleared here the program signs in where the check then looks. Windows has no `env`, and keeps
+/// the program's words alone. Nothing else reaches the words.
+pub fn sign_in_words(
+    platform: Platform,
+    account: Subscription,
+    path: Option<&OsStr>,
+    home: Option<&Path>,
+    runnable: &dyn Fn(&Path) -> bool,
+) -> Result<Vec<String>, AppError> {
+    let home = home.filter(|home| home.is_absolute());
+    let on_path = path
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(account.program()));
+    let candidates: Vec<PathBuf> = match account {
+        Subscription::Claude => CLAUDE_CANDIDATES
+            .iter()
+            .filter_map(|candidate| match candidate.strip_prefix("~/") {
+                Some(rest) => home.map(|home| home.join(rest)),
+                None => Some(PathBuf::from(candidate)),
+            })
+            .collect(),
+        Subscription::Codex => Vec::new(),
+    };
+    let found = on_path
+        .chain(candidates)
+        .filter(|candidate| runnable(candidate))
+        .find_map(|candidate| candidate.to_str().map(str::to_string))
+        .ok_or_else(|| {
+            AppError::not_installed(format!(
+                "{} isn't on this computer where Agent Comms looks for it, so it can't be signed in to from \
+                 here: install it, or sign in with its own program, then check again",
+                account.name()
+            ))
+        })?;
+    let cleared: &[&str] = if platform == Platform::Windows {
+        &[]
+    } else {
+        &["/usr/bin/env", "-u", account.folder_variable()]
+    };
+    Ok(cleared
+        .iter()
+        .map(|word| word.to_string())
+        .chain(std::iter::once(found))
+        .chain(account.sign_in().iter().map(|word| word.to_string()))
+        .collect())
+}
+
+/// The located command for `command` (`command_words`), through the launcher this installation has for it; or, for a
+/// subscription's sign-in, its own program, found with this process's `PATH` and `HOME` (`sign_in_words`).
 pub fn argv_for(command: &TerminalCommand, ctx: &RunContext) -> Result<Vec<String>, AppError> {
+    if let TerminalCommand::AiSignIn { account } = command {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        return sign_in_words(
+            ctx.platform,
+            *account,
+            std::env::var_os("PATH").as_deref(),
+            home.as_deref(),
+            &runnable,
+        );
+    }
     let (product, words) = command_words(command)?;
     if ctx.platform == Platform::Windows && ctx.node.is_none() {
         return Err(AppError::no_node());
@@ -479,19 +595,78 @@ pub fn argv_for(command: &TerminalCommand, ctx: &RunContext) -> Result<Vec<Strin
     Ok(located_line(product, &words, &program, &ctx.folders))
 }
 
+/// One approval the app prepared: the call it answers, and — for a change that came back `APPROVAL_PENDING` — core's own
+/// one line about it, from the preview Rust received from the CLI (`pending_summary`), never from the window; for an
+/// event service activation, the line Rust builds from the call that prepared it (`rule_editor::activation_line`). That
+/// line is what macOS names when a set of changes is approved at once (`approval_set`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub call: Call,
+    pub summary: Option<String>,
+    /// For a batch of label changes, each part that waits, in core's words from its own answer (`PendingLabel`): what
+    /// macOS names for it, one by one. None for any other change.
+    pub label_waits: Option<Vec<String>>,
+}
+
+impl Held {
+    /// What macOS names for it in a set (`approval_set`): each part of a label batch that waits, in core's words; or core's
+    /// one line about any other change. Empty when core said neither.
+    pub fn lines(&self) -> Vec<String> {
+        match &self.label_waits {
+            Some(waits) if !waits.is_empty() => waits.clone(),
+            _ => self.summary.iter().cloned().collect(),
+        }
+    }
+}
+
+/// The longest core summary kept for a prepared change, in characters (core truncates its own to 200).
+const SUMMARY_LIMIT: usize = 200;
+
+/// Core's own line about a change that waits, from the preview its `APPROVAL_PENDING` carried: out of a whole-text
+/// untrusted-content envelope, the line after `CHANGE PREVIEW …` (core `renderChangePreview`: its summary), or, for a
+/// preview of another shape, its first line that says anything; each made one clean line. None when nothing is left.
+pub fn pending_summary(preview: &str) -> Option<String> {
+    let inner = crate::app_approvals::envelope_content(preview);
+    let mut lines = inner.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = lines.next()?;
+    let line = if first.starts_with("CHANGE PREVIEW") {
+        lines.next()?
+    } else {
+        first
+    };
+    let said = crate::app_approvals::clean(line, SUMMARY_LIMIT);
+    (!said.is_empty()).then_some(said)
+}
+
 /// The approvals the app's own previews wait on (DA10; DA16, after review): each id a change the app prepared came back
 /// with, `APPROVAL_PENDING`, and that change. Opening a change in the terminal names the id it revokes first; only an id
 /// recorded here for an equal call is taken, and only once, so the webview cannot have the app revoke an approval that
 /// is not that preview's. A preview left without Approve or Cancel is revoked through `revoke_preview`.
+///
+/// A batch of label changes (L10) keeps, beside its change, the words macOS will name it in: built here from core's own
+/// answer (`CliResult::ApprovalPending::label`), every part that waits, so the window cannot have the person approve the
+/// batch in other words (`label::batch_reason`).
 #[derive(Debug, Default)]
-pub struct Prepared(Mutex<HashMap<String, Call>>);
+pub struct Prepared(Mutex<HashMap<String, Held>>);
 
 impl Prepared {
-    fn map(&self) -> MutexGuard<'_, HashMap<String, Call>> {
+    fn map(&self) -> MutexGuard<'_, HashMap<String, Held>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Records what `call` came to, when it is a change the app prepares and it came back waiting for approval; or,
+    /// The words recorded for `id` from core's answer, for macOS: a batch of label changes only, every part that waits.
+    pub fn words(&self, id: &ApprovalId) -> Option<String> {
+        let map = self.map();
+        let held = map.get(id.as_str())?;
+        match (&held.call, &held.label_waits) {
+            (Call::LabelApply { .. }, Some(waits)) => Some(crate::label::batch_reason(waits)),
+            _ => None,
+        }
+    }
+
+    /// Records what `call` came to, when it is a change the app prepares and it came back waiting for approval — with
+    /// core's own line about it, from its preview, and for a batch of label changes each part that waits, from core's
+    /// answer; or,
     /// when it is a rule's activation the rule editor prepared (0.33.0), the approval that came back and its digest, as
     /// the `eventsRuleApprove` that alone may answer it in the app; or, when it is switching the event service on that
     /// Events → Service prepared (`eventsEnableAll`, 0.34.0), as the `eventsCollectionApprove` that alone may; or, when it
@@ -514,25 +689,65 @@ impl Prepared {
                 .ok()
                 .map(|approve| (id, approve))
             });
+            // With the line macOS names it by when the person approves it in the app: built from the call that prepared
+            // it, as the event service's answer has none (`rule_editor::activation_line`).
             if let Some((id, approve)) = approve {
-                self.map().insert(id, approve);
+                self.map().insert(
+                    id,
+                    Held {
+                        call: approve,
+                        summary: crate::rule_editor::activation_line(call),
+                        label_waits: None,
+                    },
+                );
             }
             return;
         }
         if !call.prepares_change() {
             return;
         }
-        if let CliResult::ApprovalPending { approval_id, .. } = result {
-            self.map().insert(approval_id.clone(), call.clone());
+        if let CliResult::ApprovalPending {
+            approval_id,
+            preview,
+            label,
+            ..
+        } = result
+        {
+            let label_waits = match (call, label) {
+                (Call::LabelApply { .. }, Some(label)) => Some(label.waits.clone()),
+                _ => None,
+            };
+            self.map().insert(
+                approval_id.clone(),
+                Held {
+                    call: call.clone(),
+                    summary: pending_summary(preview),
+                    label_waits,
+                },
+            );
         }
     }
 
-    /// Takes `id` for opening `call`: refused unless it was recorded for an equal call. Taken once.
-    pub fn take_for(&self, id: &ApprovalId, call: &Call) -> Result<(), AppError> {
+    /// Whether `id` is recorded for an equal call, without taking it: what is checked before macOS is asked for the
+    /// device's owner, so an approval the app did not prepare for that very change asks nothing.
+    pub fn holds(&self, id: &ApprovalId, call: &Call) -> bool {
+        self.map().get(id.as_str()).map(|held| &held.call) == Some(call)
+    }
+
+    /// What is recorded for `id`, without taking it: what a set of approvals is checked and named from before macOS asks.
+    pub fn held(&self, id: &ApprovalId) -> Option<Held> {
+        self.map().get(id.as_str()).cloned()
+    }
+
+    /// Takes `id` for opening `call`: refused unless it was recorded for an equal call. Taken once. Gives back what was
+    /// recorded with it — core's line and, for a label batch, its parts that wait — so a caller that puts it back keeps
+    /// them (`restore_held`), and a set can check it is what macOS named (`approval_set`).
+    pub fn take_for(&self, id: &ApprovalId, call: &Call) -> Result<Held, AppError> {
         let mut map = self.map();
-        if map.get(id.as_str()) == Some(call) {
-            map.remove(id.as_str());
-            return Ok(());
+        if map.get(id.as_str()).map(|held| &held.call) == Some(call) {
+            if let Some(held) = map.remove(id.as_str()) {
+                return Ok(held);
+            }
         }
         Err(AppError::refused(
             "that approval is not the one the app prepared for this change: prepare the change again",
@@ -543,7 +758,7 @@ impl Prepared {
     /// service on, for `eventsEnableAll` (0.34.0), or a subscription, for `eventsSubscriberEnable` (0.36.0). Only those
     /// open in the terminal for their approval, the events service's `approve <approval-id>`. The record is kept.
     pub fn rule_activation(&self, id: &ApprovalId) -> Result<(), AppError> {
-        match self.map().get(id.as_str()) {
+        match self.map().get(id.as_str()).map(|held| &held.call) {
             Some(
                 Call::EventsRuleApprove { approval_id, .. }
                 | Call::EventsCollectionApprove { approval_id, .. }
@@ -557,14 +772,32 @@ impl Prepared {
 
     /// Takes `id` whatever change it was for, giving the change back: refused unless it was recorded.
     pub fn take(&self, id: &ApprovalId) -> Result<Call, AppError> {
+        self.take_held(id).map(|held| held.call)
+    }
+
+    /// Takes `id` whatever change it was for, giving back what was recorded: refused unless it was.
+    pub fn take_held(&self, id: &ApprovalId) -> Result<Held, AppError> {
         self.map().remove(id.as_str()).ok_or_else(|| {
             AppError::refused("that approval is not one a preview of the app is waiting on")
         })
     }
 
-    /// Puts back what `take` took, when the revoke it was for did not happen.
+    /// Puts back what `take` took, when the revoke it was for did not happen. Core's line about it, if it had one, is
+    /// not kept: `restore_held` keeps it.
     pub fn restore(&self, id: &ApprovalId, call: Call) {
-        self.map().insert(id.as_str().to_string(), call);
+        self.restore_held(
+            id,
+            Held {
+                call,
+                summary: None,
+                label_waits: None,
+            },
+        );
+    }
+
+    /// Puts back what `take_held` or `take_for` took, as it was.
+    pub fn restore_held(&self, id: &ApprovalId, held: Held) {
+        self.map().insert(id.as_str().to_string(), held);
     }
 
     /// Forgets `id`: it was revoked some other way.
@@ -581,10 +814,10 @@ pub fn revoke_preview_with(
     id: &ApprovalId,
     revoke: impl FnOnce(&ApprovalId) -> CliResult,
 ) -> Result<CliResult, AppError> {
-    let call = prepared.take(id)?;
+    let held = prepared.take_held(id)?;
     let result = revoke(id);
     if !matches!(result, CliResult::Ok { exit: 0, .. }) {
-        prepared.restore(id, call);
+        prepared.restore_held(id, held);
     }
     Ok(result)
 }
@@ -600,6 +833,172 @@ pub trait Effects {
     fn spawn(&self, plan: &Plan) -> Result<(), String>;
     /// Puts `text` on the clipboard.
     fn copy(&self, text: &str) -> Result<(), AppError>;
+    /// Hands a started session over (native sessions design 2026-11-21 §6.3): the events service's `session hand-over
+    /// <id>`, whose answer names its worktree and the checked program.
+    fn hand_over(&self, session: &ClaudeSessionId, ctx: &RunContext) -> CliResult {
+        let _ = (session, ctx);
+        AppError::refused("nothing here hands a session over").into()
+    }
+    /// Checks a started session's hand-over (§6.1): `session hand-over <id> --check`, which names what it would open and
+    /// marks nothing.
+    fn hand_over_check(&self, session: &ClaudeSessionId, ctx: &RunContext) -> CliResult {
+        let _ = (session, ctx);
+        AppError::refused("nothing here checks a session's hand-over").into()
+    }
+}
+
+/// One path in single quotes, inside which a POSIX shell takes nothing as special but the quote itself, written `'\''`.
+fn single_quoted(path: &str) -> String {
+    format!("'{}'", path.replace('\'', "'\\''"))
+}
+
+/// Open session's command for a started session (native sessions design 2026-11-21 §6.1): `cd '<worktree>' &&
+/// '<claude>' --resume <id> --permission-mode plan`, each path single-quoted, so it starts in Plan mode in the session's
+/// worktree. The worktree and the program are the hand-over's answer, each a plain absolute path
+/// (`links::plain_absolute_path`); the id is checked. Refused when either path is not one.
+pub fn resume_line(
+    session: &ClaudeSessionId,
+    worktree: &str,
+    program: &str,
+) -> Result<String, AppError> {
+    if !crate::links::plain_absolute_path(worktree) {
+        return Err(AppError::refused(
+            "the session's worktree has characters Agent Comms doesn't put in a command, so it isn't opened from here",
+        ));
+    }
+    if !crate::links::plain_absolute_path(program) {
+        return Err(AppError::refused(
+            "Claude Code's path has characters Agent Comms doesn't put in a command, so the session isn't opened from here",
+        ));
+    }
+    Ok(format!(
+        "cd {} && {} --resume {} --permission-mode plan",
+        single_quoted(worktree),
+        single_quoted(program),
+        session.as_str()
+    ))
+}
+
+/// What a hand-over's check answered (§6.1): this very session, not handed over, its worktree and the checked program;
+/// a check the event service refused — a turn running, no program to trust, by its reason — is said as it said it.
+fn checked(session: &ClaudeSessionId, answer: CliResult) -> Result<(String, String), AppError> {
+    let data = match answer {
+        CliResult::Ok { exit: 0, data } => data,
+        CliResult::Failed { code, message, .. } => return Err(AppError { code, message }),
+        _ => {
+            return Err(AppError::refused(
+                "the session's check could not be read, so it isn't handed over",
+            ))
+        }
+    };
+    let named = data.get("session").and_then(|value| value.as_str()) == Some(session.as_str());
+    let unmarked = data.get("handedOver").and_then(|value| value.as_bool()) == Some(false);
+    let worktree = data.get("worktree").and_then(|value| value.as_str());
+    let program = data.get("program").and_then(|value| value.as_str());
+    let (true, true, Some(worktree), Some(program)) = (named, unmarked, worktree, program) else {
+        return Err(AppError::refused(
+            "the session's check could not be read, so it isn't handed over",
+        ));
+    };
+    Ok((worktree.to_string(), program.to_string()))
+}
+
+/// The line a started session opens with, once its hand-over answered (§6.3): the answer must be the hand-over of this
+/// very session, with its worktree and the checked program. A hand-over the event service refused is said as it said it;
+/// one with no program to trust is handed over all the same, and says so.
+fn resumed(session: &ClaudeSessionId, answer: CliResult) -> Result<String, AppError> {
+    let data = match answer {
+        CliResult::Ok { exit: 0, data } => data,
+        CliResult::Failed { code, message, .. } => return Err(AppError { code, message }),
+        _ => {
+            return Err(AppError::refused(
+                "the hand-over's answer could not be read",
+            ))
+        }
+    };
+    let named = data.get("session").and_then(|value| value.as_str()) == Some(session.as_str());
+    let handed = data.get("handedOver").and_then(|value| value.as_bool()) == Some(true);
+    let worktree = data.get("worktree").and_then(|value| value.as_str());
+    let (true, true, Some(worktree)) = (named, handed, worktree) else {
+        return Err(AppError::refused(
+            "the hand-over's answer could not be read",
+        ));
+    };
+    let Some(program) = data.get("program").and_then(|value| value.as_str()) else {
+        return Err(AppError::not_installed(
+            "it is handed to you, but Claude Code isn't on this Mac where Agent Comms may trust it, so there is no \
+             command to open it with",
+        ));
+    };
+    resume_line(session, worktree, program)
+}
+
+/// Open session for a started session (§6.1): on a Mac or Linux only, where sessions run. First its check — what the
+/// hand-over would open, with nothing marked — and the line built from it here: a check refused, or a worktree or
+/// program the line cannot name, hands nothing over. Only then is it handed over (§6.3: marked before anything opens),
+/// and its line, from the hand-over's own answer, opened in Terminal, or — `copy` — put on the clipboard. A terminal that
+/// does not start is one there is not, so the line is copied instead, and the outcome says so.
+fn open_resumed(
+    session: &ClaudeSessionId,
+    copy: bool,
+    ctx: &RunContext,
+    effects: &dyn Effects,
+) -> Result<TerminalOutcome, AppError> {
+    if ctx.platform == Platform::Windows {
+        return Err(AppError::refused(
+            "sessions Agent Comms starts run on a Mac or Linux, and open there",
+        ));
+    }
+    let (worktree, program) = checked(session, effects.hand_over_check(session, ctx))?;
+    let expected = resume_line(session, &worktree, &program)?;
+    let text = resumed(session, effects.hand_over(session, ctx))?;
+    if text != expected {
+        return Err(AppError::refused(
+            "it is handed to you, but its worktree or Claude Code changed since it was checked, so nothing opens: open it again",
+        ));
+    }
+    if copy {
+        effects.copy(&text)?;
+        return Ok(TerminalOutcome::Copied {
+            reason: CopyReason::Asked,
+            revoked: None,
+        });
+    }
+    let planned = plan_text(ctx.platform, text.clone(), &|name| effects.found(name));
+    let reason = match &planned {
+        Plan::Spawn { via, .. } => match effects.spawn(&planned) {
+            Ok(()) => {
+                return Ok(TerminalOutcome::Opened {
+                    via: via.to_string(),
+                    revoked: None,
+                })
+            }
+            Err(_) => CopyReason::NoTerminal,
+        },
+        Plan::Copy { reason, .. } => *reason,
+    };
+    effects.copy(&text)?;
+    Ok(TerminalOutcome::Copied {
+        reason,
+        revoked: None,
+    })
+}
+
+/// One of the person's acts behind macOS's prompt (`app_approvals::act_reason`: Start sessions on, Try again on a
+/// delivery, Release on a held summary, and any other there) is refused at the terminal on a Mac: Terminal's `do
+/// script` would run it at once, and at an interactive terminal it asks nothing, so it would skip the prompt. On a Mac
+/// the prompt is the way through; elsewhere, where nothing attests the app, the terminal stays the way.
+fn refuse_act_on_a_mac(command: &TerminalCommand, platform: Platform) -> Result<(), AppError> {
+    match command {
+        TerminalCommand::AtTerminal { call }
+            if platform == Platform::MacOs && crate::app_approvals::act_reason(call).is_some() =>
+        {
+            Err(AppError::refused(
+                "on a Mac this is done in the app, once macOS confirms it's you: it doesn't open in Terminal",
+            ))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Opens `command` through `effects`: the command is built (or refused) first; a change's approval must be the one
@@ -612,6 +1011,10 @@ pub fn open_with(
     effects: &dyn Effects,
     prepared: &Prepared,
 ) -> Result<TerminalOutcome, AppError> {
+    if let TerminalCommand::ResumeSession { session, copy } = &command {
+        return open_resumed(session, *copy, ctx, effects);
+    }
+    refuse_act_on_a_mac(&command, ctx.platform)?;
     let words = argv_for(&command, ctx)?;
     if let TerminalCommand::Change { call, revoke } = &command {
         prepared.take_for(revoke, call)?;
@@ -631,6 +1034,8 @@ pub fn open_with(
         | TerminalCommand::SubscriberToken { .. }
         | TerminalCommand::SubscriberSecret { .. }
         | TerminalCommand::SubscriberUrl { .. }
+        | TerminalCommand::AiSignIn { .. }
+        | TerminalCommand::ResumeSession { .. }
         | TerminalCommand::EventsJudgeKindEnable { .. } => None,
     };
     let planned = plan(ctx.platform, &words, &|name| effects.found(name));
@@ -681,6 +1086,14 @@ impl Effects for System<'_> {
 
     fn copy(&self, text: &str) -> Result<(), AppError> {
         copy(self.app, text)
+    }
+
+    fn hand_over(&self, session: &ClaudeSessionId, ctx: &RunContext) -> CliResult {
+        run_words(&session_hand_over(session), ctx)
+    }
+
+    fn hand_over_check(&self, session: &ClaudeSessionId, ctx: &RunContext) -> CliResult {
+        run_words(&session_hand_over_check(session), ctx)
     }
 }
 
@@ -1647,6 +2060,10 @@ mod tests {
         spawn_ok: bool,
         spawned: RefCell<Option<Plan>>,
         copied: RefCell<Option<String>>,
+        /// What the events service answers a session's hand-over with.
+        handed: Option<CliResult>,
+        /// What it answers the hand-over's check with: by default, what the hand-over names, not handed over.
+        checked: Option<CliResult>,
     }
 
     impl Fake {
@@ -1657,7 +2074,35 @@ mod tests {
                 spawn_ok,
                 spawned: RefCell::new(None),
                 copied: RefCell::new(None),
+                handed: None,
+                checked: None,
             }
+        }
+
+        /// The hand-over's answer, and its check's: the same worktree and program, nothing marked; or the same refusal.
+        fn handing_over(mut self, answer: CliResult) -> Self {
+            self.checked = Some(match &answer {
+                CliResult::Ok { exit, data } => {
+                    let mut check = data.clone();
+                    if let Some(object) = check.as_object_mut() {
+                        object.insert("handedOver".into(), serde_json::json!(false));
+                        object.remove("waitingForYou");
+                    }
+                    CliResult::Ok {
+                        exit: *exit,
+                        data: check,
+                    }
+                }
+                other => other.clone(),
+            });
+            self.handed = Some(answer);
+            self
+        }
+
+        /// The check answers this instead.
+        fn checking(mut self, answer: CliResult) -> Self {
+            self.checked = Some(answer);
+            self
         }
     }
 
@@ -1689,6 +2134,332 @@ mod tests {
             *self.copied.borrow_mut() = Some(text.to_string());
             Ok(())
         }
+
+        fn hand_over(&self, session: &ClaudeSessionId, _ctx: &RunContext) -> CliResult {
+            self.log
+                .borrow_mut()
+                .push(format!("hand-over {}", session.as_str()));
+            self.handed
+                .clone()
+                .unwrap_or_else(|| AppError::refused("no hand-over here").into())
+        }
+
+        fn hand_over_check(&self, session: &ClaudeSessionId, _ctx: &RunContext) -> CliResult {
+            self.log
+                .borrow_mut()
+                .push(format!("check {}", session.as_str()));
+            self.checked
+                .clone()
+                .unwrap_or_else(|| AppError::refused("no check here").into())
+        }
+    }
+
+    /// A session Agent Comms started, and what its hand-over answers (native sessions design 2026-11-21 §6.3): made up.
+    const STARTED: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    const WORKTREE: &str = "/example/jo/work/acme site-wt/ns-01234567";
+    const CLAUDE: &str = "/example/jo/.local/bin/claude";
+
+    fn started() -> ClaudeSessionId {
+        ClaudeSessionId::try_from(STARTED.to_string()).expect("an id")
+    }
+
+    fn handed(worktree: &str, program: serde_json::Value) -> CliResult {
+        CliResult::Ok {
+            exit: 0,
+            data: serde_json::json!({
+                "session": STARTED,
+                "handedOver": true,
+                "worktree": worktree,
+                "program": program,
+                "waitingForYou": 0,
+            }),
+        }
+    }
+
+    fn on(platform: Platform) -> RunContext {
+        RunContext {
+            folders: Folders {
+                config_dir: "/example/config".into(),
+                state_dir: "/example/state".into(),
+                data_dir: "/example/data".into(),
+                secrets_dir: "/example/secrets".into(),
+            },
+            platform,
+            node: None,
+        }
+    }
+
+    /// Open session (§6.1): handed over first, then Claude Code resumed in Plan mode in the session's worktree — the line
+    /// built here from the checked id and the hand-over's own answer, each path single-quoted — opened in Terminal, or
+    /// copied when the person asks; and copied when no terminal starts.
+    #[test]
+    fn a_started_session_is_handed_over_first_then_resumed_in_plan_mode() {
+        let line =
+            format!("cd '{WORKTREE}' && '{CLAUDE}' --resume {STARTED} --permission-mode plan");
+        assert_eq!(
+            resume_line(&started(), WORKTREE, CLAUDE).expect("a line"),
+            line
+        );
+
+        let opening = Fake::new(true).handing_over(handed(WORKTREE, serde_json::json!(CLAUDE)));
+        let command = TerminalCommand::ResumeSession {
+            session: started(),
+            copy: false,
+        };
+        let outcome = open_with(
+            command,
+            &on(Platform::MacOs),
+            &opening,
+            &Prepared::default(),
+        )
+        .expect("an outcome");
+        assert_eq!(
+            outcome,
+            TerminalOutcome::Opened {
+                via: "Terminal".into(),
+                revoked: None
+            }
+        );
+        assert_eq!(
+            *opening.log.borrow(),
+            [
+                format!("check {STARTED}"),
+                format!("hand-over {STARTED}"),
+                "spawn".to_string()
+            ],
+            "checked, then marked before anything opens"
+        );
+        let Some(Plan::Spawn { program, args, .. }) = opening.spawned.borrow().clone() else {
+            panic!("Terminal started");
+        };
+        assert_eq!(program, OSASCRIPT);
+        assert!(
+            args.contains(&format!("do script {}", applescript_string(&line))),
+            "{args:?}"
+        );
+
+        let copying = Fake::new(true).handing_over(handed(WORKTREE, serde_json::json!(CLAUDE)));
+        let outcome = open_with(
+            TerminalCommand::ResumeSession {
+                session: started(),
+                copy: true,
+            },
+            &on(Platform::MacOs),
+            &copying,
+            &Prepared::default(),
+        )
+        .expect("an outcome");
+        assert_eq!(
+            outcome,
+            TerminalOutcome::Copied {
+                reason: CopyReason::Asked,
+                revoked: None
+            }
+        );
+        assert_eq!(
+            *copying.log.borrow(),
+            [
+                format!("check {STARTED}"),
+                format!("hand-over {STARTED}"),
+                "copy".to_string()
+            ]
+        );
+        assert_eq!(copying.copied.borrow().as_deref(), Some(line.as_str()));
+
+        // No terminal: the same line is copied, and the outcome says why.
+        let none = Fake::new(false).handing_over(handed(WORKTREE, serde_json::json!(CLAUDE)));
+        let outcome = open_with(
+            TerminalCommand::ResumeSession {
+                session: started(),
+                copy: false,
+            },
+            &on(Platform::Linux),
+            &none,
+            &Prepared::default(),
+        )
+        .expect("an outcome");
+        assert_eq!(
+            outcome,
+            TerminalOutcome::Copied {
+                reason: CopyReason::NoTerminal,
+                revoked: None
+            }
+        );
+        assert_eq!(none.copied.borrow().as_deref(), Some(line.as_str()));
+    }
+
+    /// Nothing is handed over until its check answered as this session's with a worktree and a program the line can
+    /// name: a plain absolute path each — no quote, no `$(…)`, no `..`, nothing relative. A check the event service
+    /// refused — busy, or no program it may trust, by its reason — is said as it said it. Nothing opens on a hand-over
+    /// that did not answer as this session's. The window sends the id and nothing else.
+    #[test]
+    fn a_started_session_opens_only_from_its_own_hand_over() {
+        let run = |fake: Fake, platform: Platform| {
+            let result = open_with(
+                TerminalCommand::ResumeSession {
+                    session: started(),
+                    copy: false,
+                },
+                &on(platform),
+                &fake,
+                &Prepared::default(),
+            );
+            let log = fake.log.borrow().clone();
+            (result, log)
+        };
+        let open = |answer: CliResult, platform: Platform| {
+            run(Fake::new(true).handing_over(answer), platform)
+        };
+        let refusal = |code: &str, message: &str| CliResult::Failed {
+            exit: 64,
+            code: code.into(),
+            message: message.into(),
+            hint: None,
+        };
+        // Refused by the event service — busy, say — is said as it said it, and nothing is handed over.
+        let (busy, log) = open(
+            refusal(
+                "USAGE",
+                "a session is handed over only between turns, before it has ended",
+            ),
+            Platform::MacOs,
+        );
+        let busy = busy.expect_err("refused");
+        assert_eq!(busy.code, "USAGE");
+        assert!(busy.message.contains("only between turns"));
+        assert_eq!(log, [format!("check {STARTED}")]);
+        // Claude Code updated to a version not yet checked: the check says so, in its words, and nothing is handed over.
+        let (unchecked, log) = run(
+            Fake::new(true)
+                .handing_over(handed(WORKTREE, serde_json::json!(CLAUDE)))
+                .checking(refusal(
+                    "CONFIG",
+                    "This version of Claude Code isn't checked for sessions yet, so Agent Comms doesn't open the session with it: nothing was handed over",
+                )),
+            Platform::MacOs,
+        );
+        let unchecked = unchecked.expect_err("refused");
+        assert!(
+            unchecked.message.contains("isn't checked for sessions yet"),
+            "{}",
+            unchecked.message
+        );
+        assert!(
+            !unchecked.message.contains("isn't on this Mac"),
+            "{}",
+            unchecked.message
+        );
+        assert_eq!(log, [format!("check {STARTED}")]);
+        // A check that names no program is no check: nothing is handed over.
+        let (missing, log) = run(
+            Fake::new(true)
+                .handing_over(handed(WORKTREE, serde_json::json!(CLAUDE)))
+                .checking(CliResult::Ok {
+                    exit: 0,
+                    data: serde_json::json!({ "session": STARTED, "handedOver": false, "worktree": WORKTREE, "program": null }),
+                }),
+            Platform::MacOs,
+        );
+        assert_eq!(missing.expect_err("refused").code, "APP_REFUSED");
+        assert_eq!(log, [format!("check {STARTED}")]);
+        // A worktree or a program the line cannot name: refused before the hand-over, in words that say so.
+        for (worktree, program) in [
+            ("/example/jo/work/it's-wt/ns-1", CLAUDE),
+            ("/example/jo/work/$(touch x)/ns-1", CLAUDE),
+            ("/example/jo/work/../../etc", CLAUDE),
+            ("example/jo/work/acme-wt/ns-1", CLAUDE),
+            ("/example/jo/work/acme-wt/ns-1;rm -rf ~", CLAUDE),
+            ("/example/jo/work/acme-wt/ns-1\n", CLAUDE),
+            (WORKTREE, "claude"),
+            (WORKTREE, "/example/jo/bin/claude`id`"),
+            (
+                WORKTREE,
+                "/example/jo/bin/claude --dangerously-skip-permissions'",
+            ),
+        ] {
+            let (refused, log) = open(
+                handed(worktree, serde_json::json!(program)),
+                Platform::MacOs,
+            );
+            let refused = refused.expect_err(worktree);
+            assert_eq!(refused.code, "APP_REFUSED", "{worktree} {program}");
+            assert!(
+                refused.message.contains("isn't opened from here"),
+                "{worktree} {program}: {}",
+                refused.message
+            );
+            assert_eq!(log, [format!("check {STARTED}")], "{worktree} {program}");
+        }
+        // A hand-over with no program, after a check that had one (it changed between): handed over, and said; nothing
+        // opens.
+        let (gone, log) = run(
+            Fake::new(true)
+                .handing_over(handed(WORKTREE, serde_json::Value::Null))
+                .checking(CliResult::Ok {
+                    exit: 0,
+                    data: serde_json::json!({ "session": STARTED, "handedOver": false, "worktree": WORKTREE, "program": CLAUDE }),
+                }),
+            Platform::MacOs,
+        );
+        assert_eq!(gone.expect_err("refused").code, "APP_NOT_INSTALLED");
+        assert_eq!(
+            log,
+            [format!("check {STARTED}"), format!("hand-over {STARTED}")]
+        );
+        // Another session's check or hand-over, or a hand-over that did not hand it over, opens nothing.
+        let other = CliResult::Ok {
+            exit: 0,
+            data: serde_json::json!({ "session": "f9423d69-c1d7-45a2-a979-a4343c34477f", "handedOver": true, "worktree": WORKTREE, "program": CLAUDE, "waitingForYou": 0 }),
+        };
+        assert!(open(other, Platform::MacOs).0.is_err());
+        let not = CliResult::Ok {
+            exit: 0,
+            data: serde_json::json!({ "session": STARTED, "handedOver": false, "worktree": WORKTREE, "program": CLAUDE }),
+        };
+        let (refused, log) = run(
+            Fake::new(true).handing_over(not.clone()).checking(not),
+            Platform::MacOs,
+        );
+        assert!(refused.is_err());
+        assert_eq!(
+            log,
+            [format!("check {STARTED}"), format!("hand-over {STARTED}")]
+        );
+        // On Windows, where no session runs, nothing is even checked.
+        let (windows, log) = open(
+            handed(WORKTREE, serde_json::json!(CLAUDE)),
+            Platform::Windows,
+        );
+        assert_eq!(windows.expect_err("refused").code, "APP_REFUSED");
+        assert!(log.is_empty());
+        // The command builds no launcher's words, and the window's shape is the id and copy, nothing else.
+        assert!(command_words(&TerminalCommand::ResumeSession {
+            session: started(),
+            copy: true
+        })
+        .is_err());
+        for value in [
+            serde_json::json!({ "kind": "resumeSession", "session": STARTED, "copy": false, "worktree": "/example" }),
+            serde_json::json!({ "kind": "resumeSession", "session": "sess_0f8fad5b-d9cb-469f-a165-70867728950e", "copy": false }),
+            serde_json::json!({ "kind": "resumeSession", "session": STARTED }),
+            serde_json::json!({ "kind": "resumeSession", "session": STARTED, "copy": false, "program": "/bin/sh" }),
+        ] {
+            assert!(
+                serde_json::from_value::<TerminalCommand>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+        let read: TerminalCommand = serde_json::from_value(
+            serde_json::json!({ "kind": "resumeSession", "session": STARTED, "copy": true }),
+        )
+        .expect("the window's shape");
+        assert_eq!(
+            read,
+            TerminalCommand::ResumeSession {
+                session: started(),
+                copy: true
+            }
+        );
     }
 
     /// A fresh installation with these products' launchers, on this host.
@@ -1798,7 +2569,7 @@ mod tests {
             let effects = Fake::new(true);
             // Even with its approval recorded as if it had prepared one.
             let prepared = Prepared::default();
-            prepared.map().insert(ID.into(), call.clone());
+            prepared.restore(&id(), call.clone());
             let refused = open_with(
                 TerminalCommand::Change {
                     call: call.clone(),
@@ -1811,6 +2582,27 @@ mod tests {
             .expect_err("refused");
             assert_eq!(refused.code, "APP_REFUSED", "{call:?}");
             assert!(effects.log.borrow().is_empty(), "nothing ran for {call:?}");
+        }
+    }
+
+    #[test]
+    fn a_disconnect_opens_the_channels_own_remove() {
+        let (_dir, ctx) = installation(&[Product::Core, Product::Gmail, Product::Slack]);
+        for (product, name, verb) in [
+            (Product::Gmail, "acme/gmail", ["inbox", "remove"]),
+            (Product::Slack, "acme/slack", ["workspace", "remove"]),
+        ] {
+            let command = TerminalCommand::Change {
+                call: Call::AccountRemove {
+                    product,
+                    account: serde_json::from_value(serde_json::json!(name)).expect("a name"),
+                },
+                revoke: id(),
+            };
+            assert_eq!(
+                argv_for(&command, &ctx).expect("words"),
+                located(&ctx, product, &[verb[0], verb[1], name])
+            );
         }
     }
 
@@ -1926,6 +2718,8 @@ mod tests {
                 approval_id: revoke.as_str().into(),
                 preview: "p".into(),
                 expires_at: None,
+                profile: None,
+                label: None,
             },
         );
         prepared
@@ -1957,6 +2751,8 @@ mod tests {
             approval_id: ID.into(),
             preview: "p".into(),
             expires_at: None,
+            profile: None,
+            label: None,
         };
         prepared.record(
             &Call::UpdateLevel {
@@ -2007,6 +2803,8 @@ mod tests {
             approval_id: ID.into(),
             preview: "p".into(),
             expires_at: None,
+            profile: None,
+            label: None,
         };
         let ok = || CliResult::Ok {
             exit: 0,
@@ -2607,6 +3405,72 @@ mod tests {
         }
     }
 
+    /// The person's acts behind macOS's prompt (`app_approvals::act_reason`) never open at the terminal on a Mac, where
+    /// Terminal would run them at once with no prompt; off a Mac the terminal is their way through. Release takes the
+    /// terminal only as a release (a drop runs in the app), and only with its run and step from their grammars.
+    #[test]
+    fn the_persons_acts_open_at_the_terminal_only_off_a_mac() {
+        let at = |call: serde_json::Value| -> TerminalCommand {
+            serde_json::from_value(serde_json::json!({ "kind": "atTerminal", "call": call }))
+                .expect("the shape")
+        };
+        let acts = [
+            serde_json::json!({ "kind": "integrationSessionsOn" }),
+            serde_json::json!({ "kind": "eventsDeliveryResend", "deliveryId": "dlv_example_1" }),
+            serde_json::json!({ "kind": "eventsSessionSummary", "answer": "release", "runId": "wfr_0123456789abcdefghjkmnpqrs", "stepId": "close" }),
+        ];
+        for value in &acts {
+            let call: Call = serde_json::from_value(value.clone()).expect("a call");
+            assert!(
+                crate::app_approvals::act_reason(&call).is_some(),
+                "{value} is an act"
+            );
+            let mac = Fake::new(true);
+            let refused = open_with(
+                at(value.clone()),
+                &on(Platform::MacOs),
+                &mac,
+                &Prepared::default(),
+            )
+            .expect_err("refused on a Mac");
+            assert_eq!(refused.code, "APP_REFUSED", "{value}");
+            assert!(
+                refused.message.contains("macOS confirms"),
+                "{value}: {}",
+                refused.message
+            );
+            assert!(
+                mac.log.borrow().is_empty(),
+                "{value}: nothing opened or copied on a Mac"
+            );
+            // Off a Mac, its own words, through the same path as every person-only setup there.
+            for platform in [Platform::Linux, Platform::Windows] {
+                assert!(
+                    refuse_act_on_a_mac(&at(value.clone()), platform).is_ok(),
+                    "{value}"
+                );
+            }
+            assert!(command_words(&at(value.clone())).is_ok(), "{value}");
+        }
+        // A setup that is no act still opens there on a Mac, where the event service refused the app.
+        let setup = at(serde_json::json!({ "kind": "providerKeyRemove", "provider": "linear" }));
+        assert!(refuse_act_on_a_mac(&setup, Platform::MacOs).is_ok());
+        // A drop is no terminal's: it takes away, at once, in the app.
+        let drop = at(
+            serde_json::json!({ "kind": "eventsSessionSummary", "answer": "drop", "runId": "wfr_0123456789abcdefghjkmnpqrs", "stepId": "close" }),
+        );
+        assert_eq!(
+            command_words(&drop).expect_err("refused").code,
+            "APP_REFUSED"
+        );
+        // Its run and step only from their grammars.
+        assert!(serde_json::from_value::<TerminalCommand>(serde_json::json!({
+            "kind": "atTerminal",
+            "call": { "kind": "eventsSessionSummary", "answer": "release", "runId": "wfr_; rm -rf ~", "stepId": "close" }
+        }))
+        .is_err());
+    }
+
     /// The terminal lines of every person-only change the app sends to a terminal where it cannot attest the person
     /// (0.33.0): exactly the event service's own words its refusal names (`changeAtTerminal`, `ruleApprovalWords`) —
     /// `judge setup typesafe --provider …`, `judge setup local-endpoint --url … --model …`, `provider key set <p>`,
@@ -2619,7 +3483,39 @@ mod tests {
                 .expect("the shape")
         };
         assert_eq!(ID, "ap_0123456789ABCDEFGHJKMNPQRS");
-        let commands: [(TerminalCommand, &str); 7] = [
+        let commands: [(TerminalCommand, &str); 16] = [
+            (
+                at(serde_json::json!({ "kind": "eventsLinearCheck", "tenant": "acme" })),
+                "linear add --workspace acme --check",
+            ),
+            (
+                at(
+                    serde_json::json!({ "kind": "eventsLinearKey", "connection": "lnc_AAAAAAAAAAAAAAAA" }),
+                ),
+                "linear key lnc_AAAAAAAAAAAAAAAA",
+            ),
+            (
+                at(
+                    serde_json::json!({ "kind": "eventsLinearRemove", "connection": "lnc_AAAAAAAAAAAAAAAA" }),
+                ),
+                "linear remove lnc_AAAAAAAAAAAAAAAA",
+            ),
+            (
+                at(
+                    serde_json::json!({ "kind": "eventsAiEnable", "account": "openrouter", "tenants": ["acme"] }),
+                ),
+                "ai enable openrouter --workspace acme",
+            ),
+            (
+                at(
+                    serde_json::json!({ "kind": "eventsAiDisable", "account": "openrouter", "tenants": ["acme"] }),
+                ),
+                "ai disable openrouter --workspace acme",
+            ),
+            (
+                at(serde_json::json!({ "kind": "eventsTenantAdopt", "dryRun": false })),
+                "workspace adopt",
+            ),
             (
                 at(
                     serde_json::json!({ "kind": "judgeSetup", "judgeKind": "typesafe", "provider": "typesafe" }),
@@ -2661,6 +3557,22 @@ mod tests {
                 )
                 .expect("the shape"),
                 "approve ap_0123456789ABCDEFGHJKMNPQRS",
+            ),
+            (
+                at(
+                    serde_json::json!({ "kind": "eventsDeliveryResend", "deliveryId": "dlv_example_1" }),
+                ),
+                "delivery resend dlv_example_1",
+            ),
+            (
+                at(serde_json::json!({ "kind": "integrationSessionsOn" })),
+                "integration set agent-sessions --start-sessions on",
+            ),
+            (
+                at(
+                    serde_json::json!({ "kind": "eventsSessionSummary", "answer": "release", "runId": "wfr_0123456789abcdefghjkmnpqrs", "stepId": "close" }),
+                ),
+                "session summary release wfr_0123456789abcdefghjkmnpqrs close",
             ),
         ];
         let posix = Folders {
@@ -3100,5 +4012,304 @@ mod tests {
                 "{platform:?}: {text}"
             );
         }
+    }
+
+    /// A subscription's sign-in on a stand-in Mac: the folders `PATH` names, its home, and which files can be run.
+    fn sign_in_at(
+        account: Subscription,
+        path: &[std::path::PathBuf],
+        home: Option<&Path>,
+        can_run: &[std::path::PathBuf],
+    ) -> Result<Vec<String>, AppError> {
+        sign_in_on(Platform::MacOs, account, path, home, can_run)
+    }
+
+    /// The same on `platform`.
+    fn sign_in_on(
+        platform: Platform,
+        account: Subscription,
+        path: &[std::path::PathBuf],
+        home: Option<&Path>,
+        can_run: &[std::path::PathBuf],
+    ) -> Result<Vec<String>, AppError> {
+        let joined = std::env::join_paths(path).expect("a PATH");
+        sign_in_words(
+            platform,
+            account,
+            Some(joined.as_os_str()),
+            home,
+            &|candidate: &Path| can_run.iter().any(|each| each == candidate),
+        )
+    }
+
+    /// `words` as a Mac or Linux runs them: with the variable that moves the program's folder cleared first.
+    fn cleared(account: Subscription, words: Vec<String>) -> Vec<String> {
+        strings(&["/usr/bin/env", "-u", account.folder_variable()])
+            .into_iter()
+            .chain(words)
+            .collect()
+    }
+
+    fn text(path: &Path) -> String {
+        path.to_str().expect("UTF-8").to_string()
+    }
+
+    /// Board `AiAccounts`'s Sign in…: each subscription's own program, found where its status check finds it
+    /// (`subscriptionSignedIn`), then the program's own sign-in. `PATH`'s absolute folders in order, a relative one
+    /// passed over; for Claude then the events service's candidates, the home's only when there is an absolute home.
+    /// Codex is looked for on `PATH` alone, as its check does, so a Codex `PATH` doesn't name isn't there.
+    #[test]
+    fn a_subscription_signs_in_with_its_own_program_where_its_check_finds_it() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        let home = dir.path().join("home");
+        let relative = std::path::PathBuf::from("bin");
+        let codex = second.join("codex");
+        assert_eq!(
+            sign_in_at(
+                Subscription::Codex,
+                &[relative.clone(), first.clone(), second.clone()],
+                Some(&home),
+                &[relative.join("codex"), codex.clone()],
+            )
+            .expect("found"),
+            cleared(Subscription::Codex, vec![text(&codex), "login".to_string()]),
+            "the first absolute folder that has it; never a relative one"
+        );
+        let claude = second.join("claude");
+        let local = home.join(".claude/local/claude");
+        let bin = home.join(".local/bin/claude");
+        assert_eq!(
+            sign_in_at(
+                Subscription::Claude,
+                &[first.clone(), second.clone()],
+                Some(&home),
+                &[local.clone(), claude.clone()],
+            )
+            .expect("found"),
+            cleared(
+                Subscription::Claude,
+                strings(&[&text(&claude), "auth", "login"])
+            ),
+            "PATH before the candidates"
+        );
+        assert_eq!(
+            sign_in_at(
+                Subscription::Claude,
+                std::slice::from_ref(&first),
+                Some(&home),
+                &[bin.clone(), local.clone()],
+            )
+            .expect("found"),
+            cleared(
+                Subscription::Claude,
+                strings(&[&text(&local), "auth", "login"])
+            ),
+            "then the candidates, in the check's order"
+        );
+        assert_eq!(
+            sign_in_at(
+                Subscription::Claude,
+                std::slice::from_ref(&first),
+                Some(&home),
+                std::slice::from_ref(&bin)
+            )
+            .expect("found"),
+            cleared(
+                Subscription::Claude,
+                strings(&[&text(&bin), "auth", "login"])
+            )
+        );
+        let fixed = std::path::PathBuf::from("/usr/local/bin/claude");
+        for home in [None, Some(Path::new("relative-home"))] {
+            assert_eq!(
+                sign_in_at(
+                    Subscription::Claude,
+                    std::slice::from_ref(&first),
+                    home,
+                    &[
+                        Path::new("relative-home").join(".local/bin/claude"),
+                        fixed.clone()
+                    ],
+                )
+                .expect("found"),
+                cleared(
+                    Subscription::Claude,
+                    strings(&["/usr/local/bin/claude", "auth", "login"])
+                ),
+                "no home that is absolute: only the candidates that need none, {home:?}"
+            );
+        }
+        let elsewhere = sign_in_at(
+            Subscription::Codex,
+            std::slice::from_ref(&first),
+            Some(&home),
+            &[
+                std::path::PathBuf::from("/opt/homebrew/bin/codex"),
+                home.join(".local/bin/codex"),
+            ],
+        )
+        .expect_err("not where its check looks");
+        assert_eq!(elsewhere.code, "APP_NOT_INSTALLED");
+        assert!(elsewhere.message.contains("Codex"), "{}", elsewhere.message);
+        let nowhere =
+            sign_in_at(Subscription::Claude, &[first], Some(&home), &[]).expect_err("nowhere");
+        assert_eq!(nowhere.code, "APP_NOT_INSTALLED");
+        assert!(nowhere.message.contains("Claude"), "{}", nowhere.message);
+        let no_path = sign_in_words(
+            Platform::MacOs,
+            Subscription::Codex,
+            None,
+            Some(&home),
+            &|_: &Path| true,
+        )
+        .expect_err("no PATH");
+        assert_eq!(no_path.code, "APP_NOT_INSTALLED");
+        // The candidates are the events service's, in its order: the check and the sign-in look in the same places.
+        let check: &str =
+            include_str!("../../../../packages/events-daemon/src/domain/claude-cli.ts");
+        let listed = check
+            .split("CLAUDE_CLI_CANDIDATES: readonly string[] = Object.freeze([")
+            .nth(1)
+            .and_then(|rest| rest.split("]);").next())
+            .expect("CLAUDE_CLI_CANDIDATES");
+        let quoted: Vec<String> = listed
+            .split('\'')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_string)
+            .collect();
+        assert_eq!(quoted, strings(&CLAUDE_CANDIDATES));
+    }
+
+    /// Sign in… and the check agree on where a program keeps its sign-in. The check runs as a child of the app, whose
+    /// environment never carries `CODEX_HOME` or `CLAUDE_CONFIG_DIR` (`child_env`), so it asks the program about its
+    /// default folder; Terminal's shell keeps the person's own, so the sign-in clears it for itself, and the program
+    /// signs in where the check then looks. Windows has no `env`, and keeps the program's words alone.
+    #[test]
+    fn a_subscription_signs_in_where_its_check_looks_with_its_folder_variable_cleared() {
+        assert_eq!(Subscription::Codex.folder_variable(), "CODEX_HOME");
+        assert_eq!(Subscription::Claude.folder_variable(), "CLAUDE_CONFIG_DIR");
+        let dir = tempfile::tempdir().expect("a folder");
+        for account in Subscription::ALL {
+            let variable = account.folder_variable();
+            for terminal in [false, true] {
+                let passed = child_env(
+                    [(
+                        std::ffi::OsString::from(variable),
+                        std::ffi::OsString::from("/example/elsewhere"),
+                    )],
+                    false,
+                    terminal,
+                );
+                assert!(passed.is_empty(), "the check never has {variable}");
+            }
+            let found = dir.path().join(account.program());
+            for platform in [Platform::MacOs, Platform::Linux] {
+                let words = sign_in_on(
+                    platform,
+                    account,
+                    &[dir.path().to_path_buf()],
+                    None,
+                    std::slice::from_ref(&found),
+                )
+                .expect("found");
+                assert_eq!(
+                    words[..3],
+                    strings(&["/usr/bin/env", "-u", variable]),
+                    "{platform:?}"
+                );
+                assert_eq!(words[3], text(&found), "then the program, as it was found");
+            }
+            let windows = sign_in_on(
+                Platform::Windows,
+                account,
+                &[dir.path().to_path_buf()],
+                None,
+                std::slice::from_ref(&found),
+            )
+            .expect("found");
+            assert_eq!(
+                windows[0],
+                text(&found),
+                "Windows: the program's words alone"
+            );
+        }
+    }
+
+    /// The call names only which subscription: no word of the webview's, no flag, no program reaches the line. The
+    /// words are the program's path as it was found and its own fixed sign-in; a folder with a quote, a `$(…)` and
+    /// spaces in its name is one word, quoted, and nothing in it is read. No launcher opens it, so it has no pins, and
+    /// nothing is revoked.
+    #[test]
+    fn a_subscription_sign_in_is_fixed_words_with_nothing_interpolated() {
+        for account in Subscription::ALL {
+            let command: TerminalCommand = serde_json::from_value(
+                serde_json::json!({ "kind": "aiSignIn", "account": account.program() }),
+            )
+            .expect("the shape");
+            assert_eq!(command, TerminalCommand::AiSignIn { account });
+        }
+        for value in [
+            serde_json::json!({ "kind": "aiSignIn" }),
+            serde_json::json!({ "kind": "aiSignIn", "account": "typesafe" }),
+            serde_json::json!({ "kind": "aiSignIn", "account": "ollama" }),
+            serde_json::json!({ "kind": "aiSignIn", "account": "Claude" }),
+            serde_json::json!({ "kind": "aiSignIn", "account": "claude; rm -rf ~" }),
+            serde_json::json!({ "kind": "aiSignIn", "account": "claude", "args": ["--console"] }),
+            serde_json::json!({ "kind": "aiSignIn", "account": "claude", "program": "/bin/sh" }),
+            serde_json::json!({ "kind": "aiSignIn", "account": "codex", "email": "someone@example.com" }),
+        ] {
+            assert!(
+                serde_json::from_value::<TerminalCommand>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+        let dir = tempfile::tempdir().expect("a folder");
+        let odd = dir.path().join("it's $(id) `x` here");
+        for account in Subscription::ALL {
+            let found = odd.join(account.program());
+            let mut expected = vec![text(&found)];
+            expected.extend(strings(account.sign_in()));
+            for platform in [Platform::MacOs, Platform::Linux] {
+                let words = sign_in_on(
+                    platform,
+                    account,
+                    std::slice::from_ref(&odd),
+                    None,
+                    std::slice::from_ref(&found),
+                )
+                .expect("found");
+                assert_eq!(words, cleared(account, expected.clone()), "{account:?}");
+                let printed = line(&words, platform).expect("a line");
+                assert_eq!(
+                    printed,
+                    format!(
+                        "/usr/bin/env -u {} {} {}",
+                        account.folder_variable(),
+                        posix_word(&text(&found)),
+                        account.sign_in().join(" ")
+                    ),
+                    "{account:?} {platform:?}"
+                );
+                assert!(
+                    posix_word(&text(&found)).starts_with('\''),
+                    "the path is one quoted word: {printed}"
+                );
+                assert!(
+                    !words.iter().any(|word| word.starts_with("--")),
+                    "no flag: {words:?}"
+                );
+            }
+        }
+        assert_eq!(Subscription::Claude.sign_in(), ["auth", "login"]);
+        assert_eq!(Subscription::Codex.sign_in(), ["login"]);
+        // It is no launcher's command: `command_words` builds launcher lines only.
+        let refused = command_words(&TerminalCommand::AiSignIn {
+            account: Subscription::Claude,
+        })
+        .expect_err("no launcher's");
+        assert_eq!(refused.code, "APP_REFUSED");
     }
 }

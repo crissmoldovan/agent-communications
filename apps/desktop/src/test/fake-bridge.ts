@@ -12,6 +12,7 @@ import type {
   EventServiceState,
   Folders,
   Installation,
+  PersonAct,
   Product,
   WorkflowPositions,
 } from '../ipc.ts';
@@ -65,6 +66,26 @@ export const EXAMPLE_FOLDERS: Folders = {
 export const LAUNCHER = { launcher: `${EXAMPLE_FOLDERS.dataDir}/launch/core`, launcherProblem: null };
 
 /** An installation with every product, at 0.24.0. */
+/**
+ * The command Rust shows to copy where it cannot run the install (`installer.rs`'s `shown_command`), for the folders
+ * below: one word a line, so no line names a package after npx (`repo-rules.test.ts`).
+ */
+export const FIRST_RUN_COMMAND = [
+  'npx',
+  '-y',
+  '@agentcomms/core@0.37.0',
+  'install',
+  '--json',
+  '--config-dir',
+  '/example/home/.config/agent-communications',
+  '--state-dir',
+  '/example/home/.config/agent-communications/state',
+  '--data-dir',
+  '/example/home/.local/share/agent-communications',
+  '--secrets-dir',
+  '/example/home/.config/agent-communications/secrets',
+].join(' ');
+
 export const EXAMPLE_INSTALLATION: Installation = {
   installed: true,
   version: '0.24.0',
@@ -89,12 +110,14 @@ const SERVICE_RUNNING: EventServiceState = {
   logTail: [],
   firstStartQuestion: false,
   fullDiskAccess: 'not-needed',
+  didNotStop: false,
 };
 
 /** A release build, as every test sees the app unless it says otherwise (0.32.0, `app_build`). */
 export const RELEASE_BUILD: AppBuild = {
   identifier: 'com.cueplusplus.agentcomms',
   isTest: false,
+  isDev: false,
   commit: null,
   builtAt: null,
 };
@@ -117,7 +140,10 @@ export const EVENT_SERVICE = {
     wanted: false,
     stoppedFromOutsideAt: '2026-10-25T10:04:00.000Z',
   },
-  /** One started from a terminal, which went away: not the app's to restart (D4). */
+  /**
+   * Wanted, and stopped, with no start on its way. Until 2026-11-20 this was one started from a terminal that went away
+   * (D4); now the app restarts that one too, so this is, say, a Mac with no launcher yet.
+   */
   terminalGone: { ...SERVICE_RUNNING, ...NOT_RUNNING },
   /** Five failed starts in ten minutes, with the last lines of its log, one of them hostile. */
   gaveUp: {
@@ -138,6 +164,10 @@ export const EVENT_SERVICE = {
   firstStart: { ...SERVICE_RUNNING, ...NOT_RUNNING, firstStartQuestion: true },
   /** A WhatsApp account, and no Full Disk Access for the app (D6). */
   fullDiskAccessMissing: { ...SERVICE_RUNNING, fullDiskAccess: 'missing' },
+  /** Switched off, asked twice to stop, and still running: sent no signal (the owner, 2026-11-28). */
+  didNotStop: { ...SERVICE_RUNNING, wanted: false, didNotStop: true },
+  /** Still on: a newer version was installed, and the old one would not stop for it. */
+  didNotStopForVersion: { ...SERVICE_RUNNING, newerVersion: '0.28.0', didNotStop: true },
   /** Windows, where the service does not run (B1-G). */
   windows: { ...SERVICE_RUNNING, ...NOT_RUNNING, available: false, wanted: false, status: 'unavailable' },
 } satisfies Record<string, EventServiceState>;
@@ -172,10 +202,45 @@ export const SUBSCRIPTION_PREPARED = {
   status: 'pending',
 };
 
+/** What `approvalShow` gives the window for an approval, as Rust lets it through: a preview, or a question's places. */
+export function approvalShown(call: Extract<Call, { kind: 'approvalShow' }>): unknown {
+  const wrap = (text: string) =>
+    `<untrusted-content boundary="Sh0wn001" field="preview">\n${text}\n</untrusted-content boundary="Sh0wn001">`;
+  if (call.approvalId === 'ap_ZZZZZZZZZZZZZZZZZZZZZZZZZZ') {
+    return {
+      approvalId: call.approvalId,
+      kind: 'download',
+      preview: wrap(' 1 1.2 KB · plan.pdf\n\nWhere should 1 file from acme/slack be saved?'),
+      places: [
+        { choice: 'downloads', path: '/example/home/Downloads' },
+        { choice: 'current', path: '/example/home/work/acme-site' },
+        { choice: 'other' },
+      ],
+    };
+  }
+  return {
+    approvalId: call.approvalId,
+    kind: call.approver === 'core' ? 'change' : 'send',
+    preview: wrap(
+      call.approver === 'core'
+        ? 'CHANGE PREVIEW\nupdates: every-14-days → never'
+        : 'SEND PREVIEW · inbox acme/gmail\nFrom: ana@acme.example\nTo: jo@example.com\nSubject: The figures you asked for\n\nHi Jo, here are the October figures.',
+    ),
+    places: [],
+  };
+}
+
 /** What each call kind answers by default: the populated fixtures, a doctor and an account list per product. */
 export const FIXTURES: Partial<Record<Call['kind'], Fixture>> = {
   approvalsPending,
   approvalRevoke: { approvalId: 'revoked', state: 'revoked' },
+  // An approval read back and shown in the app (0.37.0, DA18), and the person's answer: made-up words, a made-up code.
+  approvalShow: (call: Call) => approvalShown(call as Extract<Call, { kind: 'approvalShow' }>),
+  approvalAnswer: (call: Call) => ({
+    approvalId: (call as Extract<Call, { kind: 'approvalAnswer' }>).approvalId,
+    kind: 'send',
+    state: 'approved',
+  }),
   updateStatus,
   updatePause: updateStatus,
   updateResume: updateStatus,
@@ -200,6 +265,8 @@ export const FIXTURES: Partial<Record<Call['kind'], Fixture>> = {
     ({ gmail: accountsGmail, slack: accountsSlack, resend: accountsResend })[
       (call as Extract<Call, { kind: 'accounts' }>).product
     ],
+  // Slack's `people --ids` (0.37.0): Slack knows nobody, unless a test says who.
+  slackPeople: { people: [], complete: true },
   // Approvals → Recent (0.29.0): each finished state's list, from one fixture of every state.
   approvalsFinished: (call: Call) =>
     approvalsFinished.filter(
@@ -431,22 +498,34 @@ export interface FakeBridge extends Bridge {
  * A bridge that answers from `fixtures` (over `FIXTURES`), with any command replaced by `handlers`. A call kind with
  * no fixture fails with `APP_NOT_BUILT`, so a test notices a call it did not expect.
  */
+/** The sets a bridge is asking its own `cli` about, so a bridge it hands them to answers them plainly. */
+const ASKED_SETS = new WeakSet<object>();
+
 export function createFakeBridge(
   handlers: Partial<Bridge> = {},
-  fixtures: Partial<Record<Call['kind'], Fixture>> = {},
+  fixtures: Partial<Record<Call['kind'] | PersonAct['kind'], Fixture>> = {},
 ): FakeBridge {
   const calls: FakeBridge['calls'] = [];
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
-  const answers = { ...FIXTURES, ...fixtures };
-  // Where the designer kept each workflow's boxes, as Rust's `positions.rs` would: in memory, for this bridge only.
+  const answers: Partial<Record<Call['kind'] | PersonAct['kind'], Fixture>> = { ...FIXTURES, ...fixtures };
+  // Where the designer kept each workflow's boxes, as Rust's `positions.rs` would: in memory, for this bridge only, by
+  // the way the graph reads and the workflow (`down:client-asks`).
   const kept = new Map<string, WorkflowPositions>();
   const record = (command: keyof Bridge, args: unknown) => calls.push({ command, args });
+  const act = (given: PersonAct): CliResult => {
+    const fixture = answers[given.kind];
+    if (fixture === undefined) return failed('APP_NOT_BUILT', `no fixture answers ${given.kind}`);
+    return ok(typeof fixture === 'function' ? (fixture as (act: PersonAct) => unknown)(given) : fixture);
+  };
 
   const defaults: Omit<Bridge, 'on'> = {
     async installation() {
       return EXAMPLE_INSTALLATION;
     },
     async cli(call) {
+      // Describe it runs only through `cliStream`, whose Stop ends the CLI's whole group: Rust refuses it here (L5).
+      if (call.kind === 'eventsWorkflowDescribe')
+        return failed('APP_REFUSED', 'Describe it runs only as a streaming call, so Stop ends the Claude it runs');
       if (call.kind === 'version') {
         const version = answers.version;
         const given = typeof version === 'function' ? (version as (call: Call) => unknown)(call) : version;
@@ -459,6 +538,16 @@ export function createFakeBridge(
       if (fixture === undefined) return failed('APP_NOT_BUILT', `no fixture answers ${call.kind}`);
       return ok(typeof fixture === 'function' ? (fixture as (call: Call) => unknown)(call) : fixture);
     },
+    // A streaming call answers as `cli` would, with no frames before it; a test that wants frames replaces it.
+    cliStream(call) {
+      const fixture = answers[call.kind];
+      const result: CliResult =
+        fixture === undefined
+          ? failed('APP_NOT_BUILT', `no fixture answers ${call.kind}`)
+          : ok(typeof fixture === 'function' ? (fixture as (call: Call) => unknown)(call) : fixture);
+      return { id: 'stream-1', result: Promise.resolve(result) };
+    },
+    async cliStreamCancel() {},
     async openInTerminal(command) {
       return { outcome: 'opened', via: 'Terminal', revoked: command.kind === 'change' ? true : null };
     },
@@ -467,6 +556,8 @@ export function createFakeBridge(
     },
     async copyText() {},
     async openLink() {},
+    async openWorkingFoldersLink() {},
+    async revealFolder() {},
     async openProfile({ account }) {
       return { path: `${EXAMPLE_FOLDERS.configDir}/compose/${account ?? 'user'}.md`, created: true };
     },
@@ -519,15 +610,79 @@ export function createFakeBridge(
     async providerKeySet(provider) {
       return ok({ provider, hasKey: true, judges: 0 });
     },
+    // Answered as `cli` would, by the call's kind; the key is recorded with its call, and never reaches `cli`.
+    async linearKeyCall(call) {
+      const fixture = answers[call.kind];
+      if (fixture === undefined) return failed('APP_NOT_BUILT', `no fixture answers ${call.kind}`);
+      return ok(typeof fixture === 'function' ? (fixture as (call: Call) => unknown)(call) : fixture);
+    },
+    // A secret's call (DA18 part 1): answered from the fixture for its call's kind; the secret is recorded with the call
+    // and goes nowhere else.
+    async channelSecretCall(call) {
+      const fixture = (answers as Record<string, Fixture | undefined>)[call.kind];
+      if (fixture === undefined) return failed('APP_NOT_BUILT', `no fixture answers ${call.kind}`);
+      return ok(typeof fixture === 'function' ? (fixture as (call: unknown) => unknown)(call) : fixture);
+    },
+    // The person's acts (DA18 part 2): answered from a fixture named for the act, as `cli` answers a call by its kind.
+    async laneBind(lane, window) {
+      return act({ kind: 'laneBind', lane, window });
+    },
+    async layaSetup() {
+      return act({ kind: 'layaSetup' });
+    },
+    async deliveryResend(deliveryId) {
+      return act({ kind: 'eventsDeliveryResend', deliveryId });
+    },
+    async sessionsOn() {
+      return act({ kind: 'integrationSessionsOn' });
+    },
+    async summaryRelease(runId, stepId) {
+      return act({ kind: 'eventsSessionSummary', answer: 'release', runId, stepId });
+    },
+    // What Rust answers the window: an address's host and fingerprint, or a generated value's receipt and that it was
+    // copied. A test that checks where a value goes gives its own sentinel.
+    async eventSecret(secret) {
+      if (secret.kind === 'subscriberUrl' || secret.kind === 'targetUrl')
+        return ok({ scheme: 'https', host: 'hooks.example', port: 443, sha256: '0'.repeat(64) });
+      // A generated value never reaches the window: Rust copies it to the pasteboard and says so (H1).
+      return ok({ receipt: { kind: secret.kind, generation: 1 }, copied: true });
+    },
     async appBuild() {
       return RELEASE_BUILD;
     },
-    async workflowPositions(ruleId) {
-      return JSON.parse(JSON.stringify(kept.get(ruleId) ?? {}));
+    async workflowPositions(ruleId, direction) {
+      return JSON.parse(JSON.stringify(kept.get(`${direction}:${ruleId}`) ?? {}));
     },
-    async setWorkflowPositions(ruleId, positions) {
-      if (Object.keys(positions).length === 0) kept.delete(ruleId);
-      else kept.set(ruleId, JSON.parse(JSON.stringify(positions)));
+    async pickProfileFile() {
+      record('pickProfileFile', undefined);
+      return null;
+    },
+    async openProfileDrop() {
+      record('openProfileDrop', undefined);
+    },
+    async pickFolder() {
+      return null;
+    },
+    async projectHomeFolder(projectId) {
+      return `${EXAMPLE_INSTALLATION.home}/Agent Comms/Projects/${projectId}`;
+    },
+    // No program runs: a sign-in in the background is said to have ended well, and a test that wants another outcome
+    // replaces it.
+    aiSignIn() {
+      return { id: 'sign-in-1', outcome: Promise.resolve({ outcome: 'signedIn' as const }) };
+    },
+    async aiSignInStop() {},
+    // First run's install: nothing found to run it with, as on a Mac without Node. Never a real install.
+    installTools() {
+      return {
+        id: '8f0e3c1a-1b2c-4d3e-9f40-123456789abc',
+        outcome: Promise.resolve({ outcome: 'notFound' as const, command: FIRST_RUN_COMMAND }),
+      };
+    },
+    async installToolsStop() {},
+    async setWorkflowPositions(ruleId, direction, positions) {
+      if (Object.keys(positions).length === 0) kept.delete(`${direction}:${ruleId}`);
+      else kept.set(`${direction}:${ruleId}`, JSON.parse(JSON.stringify(positions)));
     },
   };
 
@@ -537,8 +692,39 @@ export function createFakeBridge(
     // A command of one argument is recorded with that argument; one of more, with the list of them.
     (bridge as unknown as Record<string, unknown>)[command] = (...args: unknown[]) => {
       record(command, args.length > 1 ? args : args[0]);
+      const given = args[0] as Call | undefined;
+      // A set the outer bridge asked its own `cli` about is answered plainly here: the outer one answers it.
+      if (command === 'cli' && given?.kind === 'approvalSetAnswer' && !ASKED_SETS.has(given))
+        return answerSet(given, implementation);
       return implementation(...args);
     };
+  }
+  /*
+   * A page's one approval for its set (`approval_set.rs`): what a test's own `cli` answers for the set, if it answers
+   * it; else as Rust does once macOS said yes — each answer through this bridge's `cli`, in order, stopping at the first
+   * that does not apply.
+   */
+  async function answerSet(
+    set: Extract<Call, { kind: 'approvalSetAnswer' }>,
+    implementation: (...args: unknown[]) => Promise<unknown>,
+  ): Promise<CliResult> {
+    ASKED_SETS.add(set);
+    const own = (await implementation(set)) as CliResult;
+    ASKED_SETS.delete(set);
+    if (own.status !== 'failed' || own.code !== 'APP_NOT_BUILT') return own;
+    const results: unknown[] = [];
+    for (const [index, answer] of set.answers.entries()) {
+      const result = await bridge.cli(answer);
+      if (result.status !== 'ok') {
+        const failure =
+          result.status === 'failed'
+            ? { code: result.code, message: result.message, hint: result.hint }
+            : { code: 'APP_UNEXPECTED', message: 'it did not apply', hint: null };
+        return ok({ answered: results.length, results, failed: { index, ...failure } });
+      }
+      results.push(result.data);
+    }
+    return ok({ answered: results.length, results, failed: null });
   }
   bridge.on = async (event, handler) => {
     const set = listeners.get(event) ?? new Set();

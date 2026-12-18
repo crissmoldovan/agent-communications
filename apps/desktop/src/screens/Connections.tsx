@@ -1,11 +1,12 @@
-import { Button, Checkbox, CheckboxGroup, Chip, Table } from '@cueplusplus/ui';
-import { useId, useMemo, useState } from 'react';
+import { Button, Checkbox, CheckboxGroup, Table } from '@cueplusplus/ui';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { readSessions, type SessionView } from '../activity.ts';
 import { useAppBuild } from '../app-build.ts';
 import { useBridge } from '../bridge-context.tsx';
 import { ChangePreview } from '../components/ChangePreview.tsx';
 import { setupsAtTerminal } from '../components/DoInTerminal.tsx';
 import { NeedsNewerCli } from '../components/NeedsNewerCli.tsx';
+import type { PageHelpContent } from '../components/PageHelp.tsx';
 import { ScreenState } from '../components/ScreenState.tsx';
 import { SectionPanel } from '../components/SectionPanel.tsx';
 import { UntrustedText } from '../components/UntrustedText.tsx';
@@ -32,8 +33,10 @@ import { useCall } from '../hooks/use-call.ts';
 import { type ChangeOutcome, useChange } from '../hooks/use-change.ts';
 import { useReloadOnReturn } from '../hooks/use-reload-on-return.ts';
 import { MCP_SERVERS, type McpClient, type McpServer } from '../ipc.ts';
+import { BRING_UP_TO_DATE_HELP } from './connections/copy.ts';
 import { McpConnections } from './connections/McpConnections.tsx';
 import { ScreenFrame } from './Screen.tsx';
+import { BackupFailed, type UpdateSteps } from './updates/Backups.tsx';
 
 /** The first core with `mcp uninstall` (`connections.rs`, `MCP_UNINSTALL_VERSION`). */
 export const MCP_UNINSTALL_VERSION = '0.32.0';
@@ -46,7 +49,7 @@ export const MCP_APP_APPROVAL_VERSION = '0.32.0';
 
 /** The screen's words (the prototype's, row 5, screen 1). */
 export const CONNECTIONS_COPY = {
-  title: 'MCP connections',
+  title: 'Tools for agents',
   intro:
     'The apps on this Mac that can use Agent Comms, and which parts each one has. An app sees a change after you restart it.',
   apps: 'Apps',
@@ -54,8 +57,9 @@ export const CONNECTIONS_COPY = {
   everyFolder: 'Every folder',
   someFolders: 'Some folders',
   notConnected: 'Not connected',
+  lastUsedTitle: 'Used',
   lastUsedNote:
-    '“Used” is the last time a window of that app used an account here, going by the name the window reported for itself.',
+    '“Used” beside an app is the last time in the past 30 days a session of that app used an account here, going by the name the session reported for itself.',
   change: 'Change…',
   add: 'Add…',
   editHint: 'Removing a part applies at once. Adding one shows you what it lets agents do, first.',
@@ -67,27 +71,41 @@ export const CONNECTIONS_COPY = {
   unreadable: 'Settings that could not be read, so what they hold is not known',
   reach: 'Who can reach them',
   yesLine:
-    'Agent windows on this Mac, in the apps above. That includes a Claude Code window on this Mac that you drive from your phone with Remote Control.',
+    'Yes: agent sessions on this Mac, in the apps on this page. That includes a Claude Code session on this Mac that you drive from your phone with Remote Control.',
   noLine:
-    'Cloud sessions, such as Claude on the web or Claude Code in the cloud. They run on other computers, and these servers run only on this Mac.',
+    'No: cloud sessions, such as Claude on the web or Claude Code in the cloud. They run on other computers, and these servers run only on this Mac.',
   recent: 'Used recently',
   seeActivity: 'See Activity ›',
-  noRecent: 'No agent window has used an account here in the last 30 days.',
+  noRecent: 'No agent session has used an account here in the last 30 days.',
   notRead: "Core's answer about its servers could not be read.",
   /** Bring everything up to date (0.34.0): `update`, approved in the app, for every app at once. */
   bringUpToDate: 'Bring everything up to date',
-  bringLead:
-    'Updates Agent Comms for every app on this Mac at once. What agents may do in each account stays as it is.',
   updateTitle: 'Bring Agent Comms up to date for every app? Approve it',
   approveAndUpdate: 'Approve and update',
   updated: 'Everything was brought up to date. Restart your apps to use it.',
   alreadyUpToDate: 'Everything is up to date already.',
   updateCancelled: 'Cancelled: nothing was changed.',
   updateConfirm: 'Confirm it in Terminal, then restart your apps to use it.',
-  /** The test build changes nothing, and `update` is refused there: the button is shown, and cannot be pressed. */
-  updateNotHere: 'The test build brings nothing up to date: use your own Agent Comms for that.',
   prepareAgain: 'That approval could no longer be used, so it was prepared again: approve this one.',
 } as const;
+
+/**
+ * The page's help before core 0.35.0 (0.37 design §1): the line that stood under the title, how to change an app's
+ * parts, and what the page said under its table until the screen text design (2026-11-13).
+ */
+export const CONNECTIONS_HELP: PageHelpContent = {
+  what: [CONNECTIONS_COPY.intro],
+  steps: [
+    'Change… or Add… beside an app ticks the parts it has.',
+    CONNECTIONS_COPY.editHint,
+    'Restart the app afterwards, so it sees the change.',
+  ],
+  sections: [
+    { heading: CONNECTIONS_COPY.lastUsedTitle, lines: [CONNECTIONS_COPY.lastUsedNote] },
+    { heading: CONNECTIONS_COPY.reach, lines: [CONNECTIONS_COPY.yesLine, CONNECTIONS_COPY.noLine] },
+    BRING_UP_TO_DATE_HELP,
+  ],
+};
 
 /**
  * The test build's banner (0.34.0): its core is the test profile's, but the apps start the person's real Agent Comms,
@@ -150,13 +168,9 @@ interface Adding {
 export function Connections({ onScreen }: { onScreen: (screen: Screen) => void }) {
   const { installation } = useAppData();
   const version = installation.state === 'ready' ? installation.value.version : null;
-  // From core 0.35.0, MCP connections (single-server design §11): each place an app uses Agent Comms. Before it, the
+  // From core 0.35.0, Tools for agents (single-server design §11): each place an app uses Agent Comms. Before it, the
   // table of apps by server, as 0.34.0 showed it.
-  return supports(version, 'connections') ? (
-    <McpConnections onScreen={onScreen} />
-  ) : (
-    <AppsByServer onScreen={onScreen} />
-  );
+  return supports(version, 'connections') ? <McpConnections /> : <AppsByServer onScreen={onScreen} />;
 }
 
 /**
@@ -197,7 +211,7 @@ function AppsByServer({ onScreen }: { onScreen: (screen: Screen) => void }) {
     if (sessions.result.state !== 'ready') return sessions.result;
     const read = readSessions(sessions.result.value);
     return read === null
-      ? { state: 'error', message: 'The agent windows could not be read.' }
+      ? { state: 'error', message: 'The agent sessions could not be read.' }
       : { state: 'ready', value: read.sessions };
   }, [sessions.result]);
   const lastUsed = activity && windows.state === 'ready' ? lastUsedByApp(windows.value) : {};
@@ -206,8 +220,7 @@ function AppsByServer({ onScreen }: { onScreen: (screen: Screen) => void }) {
   const readOnly = useAppBuild()?.isTest === true;
 
   return (
-    <ScreenFrame title={CONNECTIONS_COPY.title}>
-      <p className="text-fg-muted">{CONNECTIONS_COPY.intro}</p>
+    <ScreenFrame title={CONNECTIONS_COPY.title} help={CONNECTIONS_HELP} width="full">
       <SectionPanel title={CONNECTIONS_COPY.apps}>
         <ScreenState value={view}>
           {(value) => (
@@ -227,22 +240,6 @@ function AppsByServer({ onScreen }: { onScreen: (screen: Screen) => void }) {
             />
           )}
         </ScreenState>
-      </SectionPanel>
-      <SectionPanel title={CONNECTIONS_COPY.reach}>
-        <div className="flex flex-col gap-(--cue-space-2)">
-          <div className="flex items-start gap-(--cue-space-2)">
-            <Chip tone="ok" variant="tinted">
-              Yes
-            </Chip>
-            <p className="text-fg">{CONNECTIONS_COPY.yesLine}</p>
-          </div>
-          <div className="flex items-start gap-(--cue-space-2)">
-            <Chip tone="neutral" variant="tinted">
-              No
-            </Chip>
-            <p className="text-fg">{CONNECTIONS_COPY.noLine}</p>
-          </div>
-        </div>
       </SectionPanel>
       <SectionPanel
         title={CONNECTIONS_COPY.recent}
@@ -475,7 +472,6 @@ function Apps({
           ))}
         </Table.Body>
       </Table.Root>
-      <p className="text-(length:--cue-text-ui) text-fg-subtle">{CONNECTIONS_COPY.lastUsedNote}</p>
       {check === null ? null : (
         <UpToDate
           check={check}
@@ -637,7 +633,6 @@ function Editor({
       </CheckboxGroup>
       {canRemove ? null : <p className="text-fg-muted">{removeNeedsLine(installed)}</p>}
       <div className="flex flex-wrap items-center gap-(--cue-space-2)">
-        <p className="text-(length:--cue-text-ui) text-fg-subtle">{CONNECTIONS_COPY.editHint}</p>
         <span className="ms-auto flex gap-(--cue-space-2)">
           <Button variant="ghost" disabled={busy} onClick={onCancel}>
             {CONNECTIONS_COPY.cancel}
@@ -710,25 +705,42 @@ export function UpToDate({
   readOnly,
   here,
   onChanged,
+  backupFailure,
+  steps,
 }: {
   check: Loadable<UpdateCheckView>;
   readOnly: boolean;
   /** Whether the app approves it here (macOS); elsewhere, Approve in Terminal. */
   here: boolean;
   onChanged: () => Promise<void>;
+  /**
+   * Updates' Backups (0.37.0, design 2026-11-20-backups-before-updates §3): the backup that failed before an update, as
+   * `update --status` notes it until one is made. In place of the update's button: what failed, Try again, and Update
+   * without a backup (`update --no-backup`).
+   */
+  backupFailure?: { at: string; reason: string } | null | undefined;
+  /** Updates' Backups (0.37.0): the update followed as it works, Backing up then Installing, beside its button. */
+  steps?: UpdateSteps | undefined;
 }) {
   const change = useChange();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'update' | 'retry' | 'without' | null>(null);
   const [waiting, setWaiting] = useState<Waiting | null>(null);
+  // Whether the update prepared, and so the one answered, goes without its backup.
+  const [noBackup, setNoBackup] = useState(false);
   const [opened, setOpened] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
+  // When the last answer in the app began, once it was refused: a backup failure noted since then is why.
+  const began = useRef(0);
+  const [refusedAt, setRefusedAt] = useState<number | null>(null);
 
-  const prepare = async (again = false) => {
-    setBusy(true);
+  const prepare = async (again = false, without = noBackup, pressed: 'update' | 'retry' | 'without' = 'update') => {
+    setBusy(pressed);
     setSaid(null);
     setOpened(false);
+    setRefusedAt(null);
+    setNoBackup(without);
     try {
-      const outcome = await change.run({ kind: 'update' });
+      const outcome = await change.run(without ? { kind: 'update', noBackup: true } : { kind: 'update' });
       if (outcome.state === 'needsTerminal') {
         setWaiting(outcome);
         if (again) setSaid({ tone: 'ok', text: CONNECTIONS_COPY.prepareAgain });
@@ -742,11 +754,12 @@ export function UpToDate({
       );
       if (outcome.state === 'applied') await onChanged();
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
   const approved = (result: { exit: number; data: unknown }) => {
+    steps?.end();
     setWaiting(null);
     const data = result.data as { ok?: unknown; status?: unknown } | null;
     const done = result.exit === 0 && data?.ok !== false;
@@ -762,6 +775,16 @@ export function UpToDate({
     void onChanged();
   };
 
+  // The update stopped at its backup: once the note of it is read, it says so in place of the preview, whose approval
+  // core voided as it refused, with the two ways on.
+  const failedNow =
+    backupFailure != null && refusedAt !== null && Date.parse(backupFailure.at) >= refusedAt - BACKUP_NOTE_SLACK_MS;
+  useEffect(() => {
+    if (!failedNow) return;
+    setWaiting(null);
+    setRefusedAt(null);
+  }, [failedNow]);
+
   if (check.state === 'loading') return null;
   if (check.state === 'error') {
     return (
@@ -770,17 +793,29 @@ export function UpToDate({
       </p>
     );
   }
-  if (!check.value.anyBehind && waiting === null && said === null) return null;
+  const failure = backupFailure ?? null;
+  if (!check.value.anyBehind && waiting === null && said === null && failure === null) return null;
   return (
     <section aria-label={CONNECTIONS_COPY.bringUpToDate} className="flex flex-col gap-(--cue-space-2)">
-      {check.value.anyBehind && waiting === null ? (
+      {waiting !== null ? null : failure !== null ? (
+        <BackupFailed
+          failure={failure}
+          pending
+          busy={busy === 'retry' || busy === 'without' ? busy : null}
+          onRetry={readOnly ? undefined : () => void prepare(false, false, 'retry')}
+          onWithout={readOnly ? undefined : () => void prepare(false, true, 'without')}
+        />
+      ) : check.value.anyBehind ? (
         <div className="flex flex-wrap items-center gap-(--cue-space-2) rounded-control bg-warn/10 px-(--cue-space-3) py-(--cue-space-2)">
-          <Button size="sm" variant="primary" loading={busy} disabled={readOnly} onClick={() => void prepare()}>
+          <Button
+            size="sm"
+            variant="primary"
+            loading={busy !== null}
+            disabled={readOnly}
+            onClick={() => void prepare(false, false)}
+          >
             {CONNECTIONS_COPY.bringUpToDate}
           </Button>
-          <span className="text-fg-muted">
-            {readOnly ? CONNECTIONS_COPY.updateNotHere : CONNECTIONS_COPY.bringLead}
-          </span>
         </div>
       ) : null}
       {waiting === null || readOnly ? null : (
@@ -800,11 +835,25 @@ export function UpToDate({
               ? {
                   title: CONNECTIONS_COPY.updateTitle,
                   approve: CONNECTIONS_COPY.approveAndUpdate,
-                  call: { kind: 'updateApproved', approvalId: waiting.approvalId },
+                  call: noBackup
+                    ? { kind: 'updateApproved', approvalId: waiting.approvalId, noBackup: true }
+                    : { kind: 'updateApproved', approvalId: waiting.approvalId },
                   failed: notUpdatedLine,
                   onApproved: approved,
-                  onVoid: () => void prepare(true),
-                  onRefused: () => void onChanged(),
+                  onVoid: () => {
+                    steps?.end();
+                    void prepare(true, noBackup);
+                  },
+                  onRefused: () => {
+                    steps?.end();
+                    setRefusedAt(began.current);
+                    void onChanged();
+                  },
+                  onStart: () => {
+                    began.current = Date.now();
+                    steps?.begin(noBackup);
+                  },
+                  working: steps?.word ?? undefined,
                 }
               : undefined
           }
@@ -830,6 +879,9 @@ export function UpToDate({
     </section>
   );
 }
+
+/** How far a backup failure's note may be timed before the answer it stopped began: this Mac's clock, and core's. */
+const BACKUP_NOTE_SLACK_MS = 5_000;
 
 /** The client configs core found and could not read. */
 function Unreadable({ view }: { view: ConnectionsView }) {

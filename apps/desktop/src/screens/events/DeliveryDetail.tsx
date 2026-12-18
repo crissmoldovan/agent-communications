@@ -1,22 +1,36 @@
 /**
- * One delivery's page (owner feedback 0.32.0, §3.5), from `delivery show`: the message — where and when, and its sender
- * and subject where a dry run kept them, as outside text — with Open in Gmail or Slack and a link to its story; why it
- * was passed on; for a dry run, the record it would have delivered, every field a sender wrote as outside text; for a
- * webhook, its host; and its tries, with Try now while it will try again, and Stop trying… while it waits or will try
- * again (from the events service's 0.32.0) or once it has failed. A match waiting for a busy agent session (0.33.0)
- * says since when, from `session-queue list`, and is dropped with Drop…, confirmed first, by `session-queue drop`.
+ * One delivery's page (owner feedback 0.32.0, §3.5; the screens rework, design 2026-11-16, board `deliveries.html`),
+ * from `delivery show`. Its header (L3): "workflow → where it went", with the action that fits where it stands on the
+ * title's row — Cancel… while it waits to be tried, Try now while it will try again — and ⋯ for the rest (Stop trying…,
+ * Remove… once it has failed, Drop… while it waits for a busy session, and its id to copy); under it one quiet line, its
+ * state as a dot and a word, its tries and its time. Then plain sections, never boxed (L5): the message, where and when,
+ * with Open in Gmail or Slack and its story; why it was passed on; where it went; its tries. A dry run's page says what
+ * it would have delivered, every field a sender wrote marked as theirs.
+ *
+ * A webhook delivery that failed has Try again from the events service's 0.37.0 (screens rework §8): `delivery resend`,
+ * once, now, as the person's act. On a Mac, Rust asks macOS for the device's owner first (desktop design DA18 part 2) and
+ * only on its yes runs it, from the app the CLI checks started it; while macOS asks, the page says so, and a cancelled
+ * prompt sends nothing, in one line. Off a Mac, or when the event service refuses the app, Do it in Terminal opens the
+ * same words there.
  *
  * `delivery show` and `dryrun show` answer the app from the events service's 0.32.0: before it, the page says so and
  * reads neither, and shows what the list knows. Earlier tries are not kept one by one, only their count and the last
- * answer, and the page says so.
+ * answer, and the page's help says so (screen text design 2026-11-13).
  */
-import { AlertDialog, Button, Chip, Link, Panel, Spinner } from '@cueplusplus/ui';
+import { AlertDialog, Button, Link } from '@cueplusplus/ui';
 import { ExternalLink } from 'lucide-react';
 import { type ReactNode, useId, useState } from 'react';
-import { aliasOf } from '../../account-aliases.ts';
 import { useBridge } from '../../bridge-context.tsx';
 import { productLabel } from '../../components/ApprovalCard.tsx';
+import { DoInTerminal, setupsAtTerminal } from '../../components/DoInTerminal.tsx';
+import { DetailHeader, StatusMark } from '../../components/ListItems.tsx';
+import { LoadingRows } from '../../components/Loading.tsx';
+import { SenderWords } from '../../components/OutsideText.tsx';
+import { OwnerConfirming } from '../../components/OwnerConfirming.tsx';
+import { DetailSkeleton } from '../../components/PageStates.tsx';
+import { RowMenu, type RowMenuItem, SEPARATOR } from '../../components/RowMenu.tsx';
 import { UntrustedText } from '../../components/UntrustedText.tsx';
+import { usePageAtTop } from '../../components/Workspace.tsx';
 import { COPY, needsLine } from '../../copy.ts';
 import { type Loadable, useAppData } from '../../data.tsx';
 import {
@@ -31,7 +45,6 @@ import {
   readDryrunShow,
   readSessionQueue,
   type SessionQueueItem,
-  stateWords,
   waitingForSession,
 } from '../../events-deliveries.ts';
 import { channelOf, describeCondition, judgeName, type TargetView } from '../../events-rules.ts';
@@ -41,36 +54,41 @@ import { useCall } from '../../hooks/use-call.ts';
 import { type Call, errorMessage } from '../../ipc.ts';
 import { isEventId } from '../../messages/read.ts';
 import { type Destination, useNavigate } from '../../navigation.tsx';
+import { accountWords, markOf, triesWords } from './DeliveriesTab.tsx';
 import { type EventsLists, type EventsNav, UNREADABLE_LIST } from './lists.ts';
-import { BackTo, FromOutsideMark, Problem, SenderText, Sentence, Short } from './parts.tsx';
+import { Problem, Sentence, Short } from './parts.tsx';
 import { documentOf, madeAtOf, targetOf, whereItWent } from './targets.ts';
 
 /** The first events service whose `delivery show` exists and whose `dryrun show` answers the app (`allowlist.rs`). */
 export const DELIVERY_DETAIL_VERSION = '0.32.0';
 
-/** The page's words, in sentence case. */
+/** The first events service that sends again a webhook delivery that gave up (`allowlist.rs`, `DELIVERY_RESEND_VERSION`). */
+export const DELIVERY_RESEND_VERSION = '0.37.0';
+
+/** The page's words (board `deliveries.html`), in sentence case. */
 export const DELIVERY_COPY = {
   allDeliveries: 'All deliveries',
-  message: 'The message',
+  message: 'Message',
+  why: 'Why',
   where: 'Where',
-  from: 'From',
-  subject: 'Subject',
-  story: 'See everything that happened to this message',
-  why: 'Why it was passed on',
-  noJudge: 'No judge on this workflow.',
+  story: 'Its story ›',
+  noJudge: 'No judge',
   would: 'What it would have delivered',
-  wouldNote:
-    'Only the parts the workflow keeps. Text the sender wrote is shown as plain text, never as links or formatting.',
-  wouldGone: 'The dry-run log no longer has this entry: each is deleted after 24 hours.',
-  sends: 'Where it sends',
+  wouldGone: 'The dry-run log no longer has this entry.',
+  every: 'Every field',
   linearAdded: (identifier: string) => `Added ${identifier} in Linear.`,
   openInLinear: 'Open in Linear',
-  signed: 'Signed with the target’s key',
+  signed: (host: string) => `${host}, signed`,
   tries: 'Tries',
-  counted: 'Earlier tries are counted, not kept one by one.',
-  recorded: 'Recorded · nothing sent',
+  notTried: 'Not tried yet',
+  firstTry: 'Delivered on the first try',
   written: 'Written to the dry-run log on this Mac',
+  keptUntil: 'kept until',
   tryNow: 'Try now',
+  tryAgain: 'Try again',
+  alreadyResent: 'Already sent again',
+  more: 'More for this delivery',
+  copyId: 'Copy its id',
   stopTrying: 'Stop trying…',
   stopTitle: 'Stop trying this delivery?',
   stopTryingBody:
@@ -78,6 +96,15 @@ export const DELIVERY_COPY = {
   stopFailedBody: 'It failed, and the message it kept for it is deleted now. Nothing is sent for it.',
   inFlight: 'It is being sent right now, so it cannot be stopped yet. If this try fails, you can stop it then.',
   stopAction: 'Stop trying',
+  // One waiting to be tried is cancelled, and one that failed has what it kept removed (screen audit 2026-11-16).
+  cancel: 'Cancel…',
+  cancelTitle: 'Cancel this delivery?',
+  cancelBody: 'It is never tried. The message it kept is deleted now, and nothing is sent for it.',
+  cancelAction: 'Cancel delivery',
+  keep: 'Keep it',
+  remove: 'Remove…',
+  removeTitle: 'Remove the message it kept?',
+  removeAction: 'Remove',
   drop: 'Drop…',
   dropTitle: 'Drop this waiting match?',
   dropBody:
@@ -92,24 +119,22 @@ export const DELIVERY_COPY = {
   gone: 'This delivery is no longer listed.',
 } as const;
 
-/** A titled part of the page, in a panel, with its action at the far end. */
-function Part({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+/** A plain section of the page (L5): its name, quiet, over its lines; never a box. */
+function Section({ title, children }: { title: string; children: ReactNode }) {
   const id = useId();
   return (
-    <section aria-labelledby={id}>
-      <Panel className="flex flex-col gap-(--cue-space-2) p-(--cue-space-4)">
-        <div className="flex flex-wrap items-center gap-(--cue-space-2)">
-          <h3 id={id} className="font-medium text-(length:--cue-text-label) text-fg-muted">
-            {title}
-          </h3>
-          {action === undefined ? null : (
-            <span className="ml-auto flex items-center gap-(--cue-space-2)">{action}</span>
-          )}
-        </div>
-        {children}
-      </Panel>
+    <section aria-labelledby={id} className="flex min-w-0 flex-col gap-(--cue-space-2)">
+      <h3 id={id} className="m-0 font-medium text-(length:--cue-text-ui) text-fg-subtle">
+        {title}
+      </h3>
+      {children}
     </section>
   );
+}
+
+/** A quiet line under a section's first. */
+function Quiet({ children }: { children: ReactNode }) {
+  return <p className="m-0 text-(length:--cue-text-ui) text-fg-muted">{children}</p>;
 }
 
 /** A name and what it says, in a two-column list; a record's field says which it is and who wrote it. */
@@ -140,14 +165,14 @@ function Pair({
 
 const PAIRS = 'grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-(--cue-space-4) gap-y-(--cue-space-2)';
 
-/** What the judge said, in a few words: "Jev said yes, 0.86 sure", or that its answer is no longer kept. */
+/** What the judge said, in a few words: "Jev said yes, 86% sure", or that its answer is no longer kept. */
 function judgeSaid(judge: DeliveryJudge): string {
   const name = judgeName(judge.kind);
   if (judge.answer === null) return `${name}'s answer is no longer kept.`;
   if (judge.confidence === null) return `${name} said ${judge.answer}.`;
   return judge.calibrated === false
     ? `${name} said ${judge.answer}, with a score of ${judge.confidence.toFixed(2)}.`
-    : `${name} said ${judge.answer}, ${judge.confidence.toFixed(2)} sure.`;
+    : `${name} said ${judge.answer}, ${Math.round(judge.confidence * 100)}% sure.`;
 }
 
 /** Reads `call` when it is given, and reads its answer again with `read`; nothing while it is not. */
@@ -164,8 +189,55 @@ function useRead<T>(
   };
 }
 
-/** The states Stop trying stops while a delivery will still be tried (from the events service's 0.32.0). */
-const STOPPABLE_WHILE_TRYING: ReadonlySet<string> = new Set(['queued', 'retryable']);
+/**
+ * How a delivery is stopped, in the words of where it stands — each `delivery drop`: one waiting to be tried is
+ * cancelled and one that will try again stops trying (from the events service's 0.32.0), and one that failed has what
+ * it kept removed. Null where nothing stops it: delivered, cancelled, being sent, or waiting for a busy session. A match
+ * waiting for a busy session is dropped from the busy queue instead (`drop`).
+ */
+type Stop = 'cancel' | 'stop' | 'remove' | 'drop';
+
+function stopOf(row: DeliveryRow, stopsWhileTrying: boolean): Exclude<Stop, 'drop'> | null {
+  if (waitingForSession(row)) return null;
+  if (row.state === 'dead-lettered') return 'remove';
+  if (!stopsWhileTrying) return null;
+  if (row.state === 'queued') return 'cancel';
+  return row.state === 'retryable' ? 'stop' : null;
+}
+
+/** Each way of stopping one: its button, its question, what it does, and the two answers. */
+const STOP_WORDS: Readonly<
+  Record<Stop, { button: string; title: string; body: string; action: string; keep: string }>
+> = {
+  cancel: {
+    button: DELIVERY_COPY.cancel,
+    title: DELIVERY_COPY.cancelTitle,
+    body: DELIVERY_COPY.cancelBody,
+    action: DELIVERY_COPY.cancelAction,
+    keep: DELIVERY_COPY.keep,
+  },
+  stop: {
+    button: DELIVERY_COPY.stopTrying,
+    title: DELIVERY_COPY.stopTitle,
+    body: DELIVERY_COPY.stopTryingBody,
+    action: DELIVERY_COPY.stopAction,
+    keep: COPY.cancel,
+  },
+  remove: {
+    button: DELIVERY_COPY.remove,
+    title: DELIVERY_COPY.removeTitle,
+    body: DELIVERY_COPY.stopFailedBody,
+    action: DELIVERY_COPY.removeAction,
+    keep: COPY.cancel,
+  },
+  drop: {
+    button: DELIVERY_COPY.drop,
+    title: DELIVERY_COPY.dropTitle,
+    body: DELIVERY_COPY.dropBody,
+    action: DELIVERY_COPY.dropAction,
+    keep: COPY.cancel,
+  },
+};
 
 /**
  * Whether a refusal is the event service's for a delivery being sent right now (`deliveryInFlight`, in
@@ -176,34 +248,61 @@ export function refusedInFlight(result: { code: string; message: string }): bool
 }
 
 /**
- * Try now, while it will try again; Stop trying…, while it will be tried (from the events service's 0.32.0, which
- * stops one at once) or once it has failed (its kept message deleted); and what either came to when it went wrong.
+ * Whether the event service refused Try again because the person already sent this delivery again once (its closed
+ * reason `DELIVERY_ALREADY_RESENT`, security review of phase 7b, M4): the page says Already sent again.
+ */
+export function refusedAlreadyResent(result: { code: string; message: string }): boolean {
+  return result.code === 'APPROVAL_VOID' && /already sent again once/u.test(result.message);
+}
+
+/**
+ * The actions that fit where a delivery stands (screen audit 2026-11-16; board `deliveries.html`), on its header's row:
+ * Cancel… while it waits to be tried; Try now while it will try again; Try again once a webhook's has failed (0.37.0,
+ * screens rework §8); none once delivered. ⋯ holds the rest:
+ * Stop trying… while it will try again, Remove… once it failed, Drop… while it waits for a busy session (0.33.0), and
+ * its id to copy (W1). Each that deletes something asks first. And what any came to when it went wrong.
  */
 function Actions({
   row,
+  kind,
   stopsWhileTrying,
   dropsWaiting,
+  resends,
   onChanged,
   onProblem,
+  onAtTerminal,
+  onAsking,
+  onAlreadyResent,
 }: {
   row: DeliveryRow;
+  /** Where it goes: only a webhook's delivery that failed is sent again. */
+  kind: string | null;
   /** Whether the events service stops a delivery that will be tried, not only a failed one (0.32.0). */
   stopsWhileTrying: boolean;
   /** Whether the events service drops a match from its busy queue (0.33.0). */
   dropsWaiting: boolean;
+  /** Whether the events service sends again a webhook delivery that gave up (0.37.0). */
+  resends: boolean;
   onChanged: () => Promise<void>;
   onProblem: (problem: string | null) => void;
+  /** Try again where the app cannot attest the person: the page offers Do it in Terminal. */
+  onAtTerminal: () => void;
+  /** While macOS asks for the device's owner before Try again runs. */
+  onAsking: (asking: boolean) => void;
+  /** The event service said it was sent again once already: the page says so, and offers it no more. */
+  onAlreadyResent: () => void;
 }) {
   const bridge = useBridge();
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState<Stop | null>(null);
   // A match waiting for a busy session is not tried again by hand: the relay would say busy again. It is dropped from
   // the busy queue instead, which cancels its delivery.
   const waiting = waitingForSession(row);
-  const tryNow = row.state === 'retryable' && !waiting;
-  const stop =
-    !waiting && (row.state === 'dead-lettered' || (stopsWhileTrying && STOPPABLE_WHILE_TRYING.has(row.state)));
-  const drop = waiting && dropsWaiting;
-  if (!row.openable || (!tryNow && !stop && !drop)) return null;
+  const tryNow = row.openable && row.state === 'retryable' && !waiting;
+  // Try again: a webhook's delivery that gave up, sent again once, now, as the person's act (screens rework §8).
+  const tryAgain = row.openable && resends && row.state === 'dead-lettered' && kind === 'webhook';
+  const stop = row.openable ? stopOf(row, stopsWhileTrying) : null;
+  const drop = row.openable && waiting && dropsWaiting;
   const apply = async (call: Call) => {
     setBusy(true);
     onProblem(null);
@@ -220,11 +319,55 @@ function Actions({
       setBusy(false);
     }
   };
+  // On a Mac, Rust asks macOS for the device's owner and the CLI checks the app started it: that prompt is the way
+  // through there, and a refusal is said as it is, never sent to a terminal that would skip the prompt. Elsewhere, the
+  // terminal.
+  const resend = async () => {
+    if (setupsAtTerminal()) {
+      onAtTerminal();
+      return;
+    }
+    setBusy(true);
+    onAsking(true);
+    onProblem(null);
+    try {
+      const result = await bridge.deliveryResend(row.id);
+      onAsking(false);
+      if (result.status === 'ok') await onChanged();
+      else if (result.status === 'failed' && refusedAlreadyResent(result)) onAlreadyResent();
+      else onProblem(result.status === 'failed' ? result.message : DELIVERY_COPY.unreadable);
+    } catch (error) {
+      onProblem(errorMessage(error));
+    } finally {
+      onAsking(false);
+      setBusy(false);
+    }
+  };
+  const confirm = (which: Stop) =>
+    void apply(
+      which === 'drop'
+        ? { kind: 'sessionQueueDrop', deliveryId: row.id }
+        : { kind: 'eventsDeliveryDrop', deliveryId: row.id },
+    );
+  // Cancel… stands on the row for one waiting to be tried; the others that delete are in ⋯.
+  const inMenu: Stop[] = [...(stop !== null && stop !== 'cancel' ? [stop] : []), ...(drop ? ['drop' as const] : [])];
+  const items: (RowMenuItem | typeof SEPARATOR)[] = [
+    ...inMenu.map((which) => ({
+      label: STOP_WORDS[which].button,
+      danger: true,
+      disabled: busy,
+      onSelect: () => setAsking(which),
+    })),
+    SEPARATOR,
+    { label: DELIVERY_COPY.copyId, onSelect: () => void bridge.copyText(row.id).catch(() => undefined) },
+  ];
+  const words = asking === null ? null : STOP_WORDS[asking];
   return (
-    <span className="flex flex-wrap items-center gap-(--cue-space-2)">
+    <span className="flex items-center gap-(--cue-space-2)">
       {tryNow ? (
         <Button
           size="sm"
+          variant="primary"
           disabled={busy}
           loading={busy}
           onClick={() => void apply({ kind: 'eventsDeliveryRetry', deliveryId: row.id })}
@@ -232,66 +375,45 @@ function Actions({
           {DELIVERY_COPY.tryNow}
         </Button>
       ) : null}
-      {stop ? (
-        <AlertDialog.Root>
-          <AlertDialog.Trigger
-            render={
-              <Button size="sm" variant="danger-outline" disabled={busy}>
-                {DELIVERY_COPY.stopTrying}
-              </Button>
-            }
-          />
-          <AlertDialog.Content>
-            <AlertDialog.Title>{DELIVERY_COPY.stopTitle}</AlertDialog.Title>
-            <AlertDialog.Description>
-              {row.state === 'dead-lettered' ? DELIVERY_COPY.stopFailedBody : DELIVERY_COPY.stopTryingBody}
-            </AlertDialog.Description>
-            <AlertDialog.Footer>
-              <AlertDialog.Cancel>{COPY.cancel}</AlertDialog.Cancel>
-              <AlertDialog.Action
-                tone="danger"
-                onClick={() => void apply({ kind: 'eventsDeliveryDrop', deliveryId: row.id })}
-              >
-                {DELIVERY_COPY.stopAction}
-              </AlertDialog.Action>
-            </AlertDialog.Footer>
-          </AlertDialog.Content>
-        </AlertDialog.Root>
+      {tryAgain ? (
+        <Button size="sm" variant="primary" disabled={busy} loading={busy} onClick={() => void resend()}>
+          {DELIVERY_COPY.tryAgain}
+        </Button>
       ) : null}
-      {drop ? (
-        <AlertDialog.Root>
-          <AlertDialog.Trigger
-            render={
-              <Button size="sm" variant="danger-outline" disabled={busy}>
-                {DELIVERY_COPY.drop}
-              </Button>
-            }
-          />
-          <AlertDialog.Content>
-            <AlertDialog.Title>{DELIVERY_COPY.dropTitle}</AlertDialog.Title>
-            <AlertDialog.Description>{DELIVERY_COPY.dropBody}</AlertDialog.Description>
-            <AlertDialog.Footer>
-              <AlertDialog.Cancel>{COPY.cancel}</AlertDialog.Cancel>
-              <AlertDialog.Action
-                tone="danger"
-                onClick={() => void apply({ kind: 'sessionQueueDrop', deliveryId: row.id })}
-              >
-                {DELIVERY_COPY.dropAction}
-              </AlertDialog.Action>
-            </AlertDialog.Footer>
-          </AlertDialog.Content>
-        </AlertDialog.Root>
+      {stop === 'cancel' ? (
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => setAsking('cancel')}>
+          {STOP_WORDS.cancel.button}
+        </Button>
       ) : null}
+      <RowMenu always label={DELIVERY_COPY.more} items={items} />
+      <AlertDialog.Root open={asking !== null} onOpenChange={(open: boolean) => (open ? undefined : setAsking(null))}>
+        <AlertDialog.Content>
+          <AlertDialog.Title>{words?.title}</AlertDialog.Title>
+          <AlertDialog.Description>{words?.body}</AlertDialog.Description>
+          <AlertDialog.Footer>
+            <AlertDialog.Cancel>{words?.keep}</AlertDialog.Cancel>
+            <AlertDialog.Action
+              tone="danger"
+              onClick={() => {
+                if (asking !== null) confirm(asking);
+                setAsking(null);
+              }}
+            >
+              {words?.action}
+            </AlertDialog.Action>
+          </AlertDialog.Footer>
+        </AlertDialog.Content>
+      </AlertDialog.Root>
     </span>
   );
 }
 
 /** Since when a match waits for a busy session, and until when at most; or that the session's run has ended. */
 function Waiting({ item }: { item: SessionQueueItem | null }) {
-  if (item?.released === true) return <p className="text-fg">{DELIVERY_COPY.released}</p>;
+  if (item?.released === true) return <p className="m-0 text-fg">{DELIVERY_COPY.released}</p>;
   return (
     <>
-      <p className="text-fg" data-slot="waiting">
+      <p className="m-0 text-fg" data-slot="waiting">
         {item === null ? (
           DELIVERY_COPY.waitingNoSince
         ) : (
@@ -303,30 +425,12 @@ function Waiting({ item }: { item: SessionQueueItem | null }) {
         )}
       </p>
       {item?.expiresAt == null ? null : (
-        <p className="text-(length:--cue-text-label) text-fg-muted">
+        <Quiet>
           {DELIVERY_COPY.waitsUntil}
           <Short at={item.expiresAt} />.
-        </p>
+        </Quiet>
       )}
     </>
-  );
-}
-
-/** The page's state chip: "Will try again at 12:10", "Recorded · nothing sent", or the state in plain words. */
-function StateChip({ row, kind }: { row: DeliveryRow; kind: string | null }) {
-  const { words, tone } = stateWords({ state: row.state, targetKind: kind, lastErrorCode: row.lastErrorCode });
-  const next = nextTry(row);
-  if (row.state === 'delivered' && kind === 'dry-run') return <Chip tone={tone}>{DELIVERY_COPY.recorded}</Chip>;
-  return (
-    <Chip tone={tone}>
-      {words}
-      {row.state === 'retryable' && next !== null ? (
-        <>
-          {' at '}
-          <Short at={next} />
-        </>
-      ) : null}
-    </Chip>
   );
 }
 
@@ -346,26 +450,68 @@ export function messageStoryOpener(
   return () => navigate({ screen: 'messages', eventId });
 }
 
-/** The link to the message's story, when `messageStoryOpener` gives one; otherwise its words alone. */
-function Story({ eventId }: { eventId: string | null }) {
-  const open = messageStoryOpener(eventId, useNavigate());
-  if (open === null) {
-    return (
-      <p data-slot="message-story" aria-disabled="true" className="text-(length:--cue-text-label) text-fg-muted">
-        {DELIVERY_COPY.story}
-      </p>
-    );
-  }
+/** The message's links: Open in Gmail or Slack where its account's address or team is known, and its story. */
+function MessageLinks({
+  link,
+  eventId,
+  onProblem,
+}: {
+  link: { label: string; url: string } | null;
+  eventId: string | null;
+  onProblem: (problem: string | null) => void;
+}) {
+  const bridge = useBridge();
+  const story = messageStoryOpener(eventId, useNavigate());
   return (
-    <p className="text-(length:--cue-text-label)">
-      <Link variant="underline" render={<button type="button" />} onClick={open}>
-        {DELIVERY_COPY.story}
-      </Link>
-    </p>
+    <div className="flex flex-wrap items-center gap-x-(--cue-space-5) gap-y-(--cue-space-1) text-(length:--cue-text-body)">
+      {link === null ? null : (
+        <Link
+          render={<button type="button" />}
+          onClick={() => {
+            onProblem(null);
+            bridge.openLink(link.url).catch((error: unknown) => onProblem(errorMessage(error)));
+          }}
+          className="inline-flex items-center gap-(--cue-space-1)"
+        >
+          {link.label}
+          <ExternalLink aria-hidden="true" className="size-icon-sm" />
+        </Link>
+      )}
+      {story === null ? (
+        <span data-slot="message-story" aria-disabled="true" className="text-fg-muted">
+          {DELIVERY_COPY.story}
+        </span>
+      ) : (
+        <Link render={<button type="button" />} onClick={story}>
+          {DELIVERY_COPY.story}
+        </Link>
+      )}
+    </div>
   );
 }
 
-/** The message: where and when it arrived, and its sender and subject where a dry run kept them. */
+/** Where and when it arrived, as one quiet line: its channel, its account by name, and its time. */
+function arrivedLine(lists: EventsLists, row: DeliveryRow, detail: Detail | null): ReactNode {
+  const channel = channelOf(documentOf(lists, row)) ?? detail?.event?.type?.split('.')[0] ?? null;
+  const account = accountWords(lists, detail?.event?.accountId ?? row.accountId);
+  const when = detail?.event?.occurredAt ?? detail?.event?.observedAt ?? null;
+  const words = [channel === null ? null : productLabel(channel), account].filter(
+    (each): each is string => each !== null,
+  );
+  return (
+    <>
+      <UntrustedText text={words.join(' · ')} />
+      {when === null ? null : (
+        <>
+          {words.length === 0 ? null : ' · '}
+          <Short at={when} />
+        </>
+      )}
+    </>
+  );
+}
+
+/** The message: who sent it and what it is about where the delivery kept them, where and when, and its links. */
 function Message({
   row,
   detail,
@@ -379,59 +525,39 @@ function Message({
   lists: EventsLists;
   onProblem: (problem: string | null) => void;
 }) {
-  const bridge = useBridge();
-  const channel = channelOf(documentOf(lists, row)) ?? detail?.event?.type?.split('.')[0] ?? null;
   const accountId = detail?.event?.accountId ?? row.accountId;
   const link = messageLink(detail?.event?.source ?? null, lists.names.get(accountId));
   const kept = keptMessage(record);
-  const when = detail?.event?.occurredAt ?? detail?.event?.observedAt ?? null;
-  const open = () => {
-    if (link === null) return;
-    onProblem(null);
-    bridge.openLink(link.url).catch((error: unknown) => onProblem(errorMessage(error)));
-  };
   return (
-    <Part
-      title={DELIVERY_COPY.message}
-      action={
-        <>
-          {kept.from === null && kept.subject === null ? null : <FromOutsideMark />}
-          {link === null ? null : (
-            <Button size="sm" variant="ghost" icon={ExternalLink} onClick={open}>
-              {link.label}
-            </Button>
-          )}
-        </>
-      }
-    >
-      <dl className={PAIRS}>
-        <Pair name={DELIVERY_COPY.where}>
-          {channel === null ? null : `${productLabel(channel)} · `}
-          <UntrustedText text={aliasOf(lists.names, accountId)} />
-          {when === null ? null : (
-            <>
-              {' · '}
-              <Short at={when} />
-            </>
-          )}
-        </Pair>
-        {kept.from === null ? null : (
-          <Pair name={DELIVERY_COPY.from}>
-            <SenderText text={kept.from} />
-          </Pair>
-        )}
-        {kept.subject === null ? null : (
-          <Pair name={DELIVERY_COPY.subject}>
-            <SenderText text={kept.subject} />
-          </Pair>
-        )}
-      </dl>
-      <Story eventId={detail?.event?.eventId ?? row.eventId} />
-    </Part>
+    <Section title={DELIVERY_COPY.message}>
+      <Kept from={kept.from} subject={kept.subject} />
+      <Quiet>{arrivedLine(lists, row, detail)}</Quiet>
+      <MessageLinks link={link} eventId={detail?.event?.eventId ?? row.eventId} onProblem={onProblem} />
+    </Section>
   );
 }
 
-/** Why it was passed on: the rule and its version, what it matches, and what its judge said. */
+/** Who sent it and what it is about, where a delivery kept them: each the sender's own words, marked as theirs (T5). */
+function Kept({ from, subject }: { from: string | null; subject: string | null }) {
+  if (from === null && subject === null) return null;
+  return (
+    <p data-slot="kept-message" className="m-0 text-(length:--cue-text-body) text-fg">
+      {from === null ? null : (
+        <strong className="font-semibold">
+          <SenderWords text={from} />
+        </strong>
+      )}
+      {from === null || subject === null ? null : ' · '}
+      {subject === null ? null : (
+        <>
+          “<SenderWords text={subject} />”
+        </>
+      )}
+    </p>
+  );
+}
+
+/** Why it was passed on: the workflow and its version, what it matches, and what its judge said. */
 function Why({
   row,
   detail,
@@ -446,11 +572,10 @@ function Why({
   const document = documentOf(lists, row);
   const judge = detail?.decision?.judge ?? null;
   return (
-    <Part title={DELIVERY_COPY.why}>
-      <p className="text-fg">
-        {'Workflow '}
+    <Section title={DELIVERY_COPY.why}>
+      <p className="m-0 text-(length:--cue-text-body) text-fg">
         {isRuleId(row.ruleId) ? (
-          <Link variant="underline" render={<button type="button" />} onClick={() => nav.openRule(row.ruleId)}>
+          <Link render={<button type="button" />} onClick={() => nav.openRule(row.ruleId)}>
             <UntrustedText text={row.ruleId} />
           </Link>
         ) : (
@@ -464,163 +589,96 @@ function Why({
           </>
         )}
       </p>
-      {detail === null ? null : (
-        <p className="text-(length:--cue-text-label) text-fg-muted">
-          {judge === null ? DELIVERY_COPY.noJudge : judgeSaid(judge)}
-        </p>
-      )}
-    </Part>
+      {detail === null ? null : <Quiet>{judge === null ? DELIVERY_COPY.noJudge : judgeSaid(judge)}</Quiet>}
+    </Section>
   );
 }
 
-/** A dry run's would-be record: every field, a sender's as outside text; or that the log has deleted it. */
+/** A dry run's would-be record: who and what, then every field folded, a sender's marked; or that the log deleted it. */
 function WouldHave({
-  dryRun,
+  row,
+  detail,
+  lists,
   read,
+  onProblem,
 }: {
-  dryRun: Detail['dryRun'];
+  row: DeliveryRow;
+  detail: Detail;
+  lists: EventsLists;
   read: Loadable<ReturnType<typeof readDryrunShow>> | null;
+  onProblem: (problem: string | null) => void;
 }) {
+  const record = read?.state === 'ready' ? read.value?.record : null;
+  const kept = keptMessage(record);
+  const accountId = detail.event?.accountId ?? row.accountId;
+  const link = messageLink(detail.event?.source ?? null, lists.names.get(accountId));
   return (
-    <Part title={DELIVERY_COPY.would} action={dryRun?.expiresAt == null ? undefined : <FromOutsideMark />}>
-      {dryRun?.expiresAt == null ? (
-        <p className="text-fg-muted">{DELIVERY_COPY.wouldGone}</p>
+    <Section title={DELIVERY_COPY.would}>
+      {detail.dryRun?.expiresAt == null ? (
+        <p className="m-0 text-fg-muted">{DELIVERY_COPY.wouldGone}</p>
       ) : read === null || read.state === 'loading' ? (
-        <Spinner label={COPY.loading} />
+        <LoadingRows rows={2} />
       ) : read.state === 'error' ? (
         <Problem message={read.message} />
       ) : (
         <>
-          <dl className={PAIRS}>
-            {(read.value?.fields ?? []).map((field) => (
-              <Pair key={field.name} name={field.name} field={field.name} source={field.source}>
-                {field.source === 'attribute' ? (
-                  <span className="font-mono text-(length:--cue-text-label)">
-                    <UntrustedText text={field.value} />
-                  </span>
-                ) : (
-                  <SenderText text={field.value} />
-                )}
-              </Pair>
-            ))}
-          </dl>
-          <p className="text-(length:--cue-text-label) text-fg-muted">{DELIVERY_COPY.wouldNote}</p>
+          <Kept from={kept.from} subject={kept.subject} />
+          <Quiet>{arrivedLine(lists, row, detail)}</Quiet>
+          <details data-slot="every-field" className="text-(length:--cue-text-ui) text-fg-muted">
+            <summary className="w-max cursor-pointer">{DELIVERY_COPY.every}</summary>
+            <dl className={`${PAIRS} mt-(--cue-space-2) text-(length:--cue-text-body)`}>
+              {(read.value?.fields ?? []).map((field) => (
+                <Pair key={field.name} name={field.name} field={field.name} source={field.source}>
+                  {field.source === 'attribute' ? (
+                    <span className="font-mono text-(length:--cue-text-label)">
+                      <UntrustedText text={field.value} />
+                    </span>
+                  ) : (
+                    <SenderWords text={field.value} />
+                  )}
+                </Pair>
+              ))}
+            </dl>
+          </details>
         </>
       )}
-    </Part>
+      <MessageLinks link={link} eventId={detail.event?.eventId ?? row.eventId} onProblem={onProblem} />
+    </Section>
   );
 }
 
-/** Its tries: how many, and of how many; the last answer; the next try while it waits; and that only these are kept. */
-function Tries({
-  row,
+/**
+ * Where it went: the lane, the webhook's host (signed with the target's key), or the Linear issue it added, with its page
+ * opened in the person's browser.
+ */
+function Where({
+  where,
   kind,
-  retryLimit,
-  expiresAt,
-  waiting,
-  action,
-}: {
-  row: DeliveryRow;
-  kind: string | null;
-  retryLimit: number | null;
-  expiresAt: number | null;
-  /** For a match waiting for a busy session: its item in the busy queue, or null while it is not known. */
-  waiting: SessionQueueItem | null;
-  action: ReactNode;
-}) {
-  const next = nextTry(row);
-  const answer = lastAnswer({ ...row, targetKind: kind });
-  if (kind === 'dry-run') {
-    return (
-      <Part title={DELIVERY_COPY.tries} action={action}>
-        <p className="text-fg">
-          {DELIVERY_COPY.written}
-          {row.deliveredAt === null ? (
-            '.'
-          ) : (
-            <>
-              {' at '}
-              <Short at={row.deliveredAt} />.
-            </>
-          )}
-        </p>
-        {expiresAt === null ? null : (
-          <p className="text-(length:--cue-text-label) text-fg-muted">
-            {'The dry-run log keeps this entry until '}
-            <Short at={expiresAt} />
-            {', then deletes it.'}
-          </p>
-        )}
-      </Part>
-    );
-  }
-  const times = (count: number) => `${count} ${count === 1 ? 'time' : 'times'}`;
-  const count =
-    row.attempts === 0
-      ? 'Not tried yet.'
-      : retryLimit === null
-        ? `Tried ${times(row.attempts)}.`
-        : `Tried ${row.attempts} of ${times(retryLimit)}.`;
-  const left = retryLimit === null ? null : retryLimit - row.attempts;
-  return (
-    <Part title={DELIVERY_COPY.tries} action={action}>
-      <p className="text-fg">
-        {count}
-        {row.state === 'dead-lettered' ? (
-          <>
-            {` It gave up after ${row.attempts} ${row.attempts === 1 ? 'try' : 'tries'}`}
-            {row.deadLetteredAt === null ? (
-              '.'
-            ) : (
-              <>
-                {', at '}
-                <Short at={row.deadLetteredAt} />.
-              </>
-            )}
-          </>
-        ) : null}
-        {row.state === 'delivered' && row.deliveredAt !== null ? (
-          <>
-            {' Delivered at '}
-            <Short at={row.deliveredAt} />.
-          </>
-        ) : null}
-      </p>
-      {answer === null ? null : <p className="text-fg">{`Its last try: ${answer}.`}</p>}
-      {waitingForSession(row) ? <Waiting item={waiting} /> : null}
-      {next === null ? null : (
-        <p className="text-fg" data-slot="next-try">
-          {'Next try at '}
-          <Short at={next} />
-          {row.state === 'retryable' && left !== null && left > 0
-            ? `. After ${left} more failed ${left === 1 ? 'try' : 'tries'} it stops, and the delivery shows as failed.`
-            : '.'}
-        </p>
-      )}
-      {row.attempts > 0 ? (
-        <p className="text-(length:--cue-text-label) text-fg-muted">{DELIVERY_COPY.counted}</p>
-      ) : null}
-    </Part>
-  );
-}
-
-/** The Linear issue a delivery added (0.33.0): its identifier, and its page, opened in the person's browser. */
-function LinearIssue({
+  host,
   issue,
   onProblem,
 }: {
-  issue: NonNullable<DeliveryRow['linear']>;
+  where: string;
+  kind: string | null;
+  host: string | null;
+  issue: DeliveryRow['linear'];
   onProblem: (problem: string | null) => void;
 }) {
   const bridge = useBridge();
-  const { url } = issue;
+  const url = issue?.url ?? null;
   return (
-    <Part title={DELIVERY_COPY.sends}>
-      <p className="text-fg">
-        <UntrustedText text={DELIVERY_COPY.linearAdded(issue.identifier)} />
+    <Section title={DELIVERY_COPY.where}>
+      <p className="m-0 text-(length:--cue-text-body) text-fg">
+        {issue !== null ? (
+          <UntrustedText text={DELIVERY_COPY.linearAdded(issue.identifier)} />
+        ) : kind === 'webhook' && host !== null ? (
+          <UntrustedText text={DELIVERY_COPY.signed(host)} />
+        ) : (
+          <UntrustedText text={where} />
+        )}
       </p>
       {url === null ? null : (
-        <p>
+        <p className="m-0">
           <Link
             href={url}
             external
@@ -634,11 +692,148 @@ function LinearIssue({
           </Link>
         </p>
       )}
-    </Part>
+    </Section>
   );
 }
 
+/** Joins a line's parts with a dot between each. */
+function Dotted({ parts }: { parts: readonly ReactNode[] }) {
+  const shown = parts.filter((part) => part !== null && part !== false && part !== undefined);
+  return (
+    <>
+      {shown.map((part, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the parts come in a fixed order and never move.
+        <span key={index}>
+          {index === 0 ? null : ' · '}
+          {part}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/**
+ * Its tries, in one line: how many of how many, the last answer, and the next try while it waits or when it gave up. That
+ * only these are kept, and how long the dry-run log keeps an entry, are the page's help's (screen text design, T3).
+ */
+function Tries({
+  row,
+  kind,
+  retryLimit,
+  waiting,
+}: {
+  row: DeliveryRow;
+  kind: string | null;
+  retryLimit: number | null;
+  /** For a match waiting for a busy session: its item in the busy queue, or null while it is not known. */
+  waiting: SessionQueueItem | null;
+}) {
+  const next = nextTry(row);
+  const answer = lastAnswer({ ...row, targetKind: kind });
+  if (kind === 'dry-run') {
+    return (
+      <Section title={DELIVERY_COPY.tries}>
+        <p className="m-0 text-(length:--cue-text-body) text-fg">
+          {DELIVERY_COPY.written}
+          {row.deliveredAt === null ? null : (
+            <>
+              {' at '}
+              <Short at={row.deliveredAt} />
+            </>
+          )}
+        </p>
+      </Section>
+    );
+  }
+  const count =
+    row.attempts === 0
+      ? DELIVERY_COPY.notTried
+      : row.state === 'delivered' && row.attempts <= 1
+        ? DELIVERY_COPY.firstTry
+        : retryLimit === null || row.attempts > retryLimit
+          ? `Tried ${row.attempts} ${row.attempts === 1 ? 'time' : 'times'}`
+          : `${row.attempts} of ${retryLimit}`;
+  return (
+    <Section title={DELIVERY_COPY.tries}>
+      <p className="m-0 text-(length:--cue-text-body) text-fg">
+        <Dotted
+          parts={[
+            count,
+            answer === null ? null : `the last answer: ${answer}`,
+            next === null ? null : (
+              <span key="next" data-slot="next-try">
+                {'next at '}
+                <Short at={next} />
+              </span>
+            ),
+            row.state === 'dead-lettered' && row.deadLetteredAt !== null ? (
+              <span key="gave-up" data-slot="gave-up">
+                {'gave up at '}
+                <Short at={row.deadLetteredAt} />
+              </span>
+            ) : null,
+            row.state === 'delivered' && row.deliveredAt !== null && row.attempts > 1 ? (
+              <span key="delivered">
+                {'delivered at '}
+                <Short at={row.deliveredAt} />
+              </span>
+            ) : null,
+          ]}
+        />
+      </p>
+      {waitingForSession(row) ? <Waiting item={waiting} /> : null}
+    </Section>
+  );
+}
+
+/** The header's quiet line (L3): its state as a dot and a word, its tries, and its time. */
+function headerLine(
+  lists: EventsLists,
+  row: DeliveryRow,
+  kind: string | null,
+  detail: Detail | null,
+): { state: ReactNode; facts: ReactNode[] } {
+  const removed = kind === 'dry-run' && detail?.dryRun != null && detail.dryRun.expiresAt === null;
+  const { words, tone } = markOf(lists, row, removed);
+  const next = nextTry(row);
+  const state = (
+    <StatusMark tone={tone}>
+      <span data-slot="delivery-state">
+        {words}
+        {row.state === 'retryable' && next !== null ? (
+          <>
+            {' at '}
+            <Short at={next} />
+          </>
+        ) : null}
+      </span>
+    </StatusMark>
+  );
+  const made = madeAtOf(lists, row);
+  const facts: ReactNode[] = [];
+  if (kind === 'dry-run') {
+    if (row.deliveredAt !== null) facts.push(<Short at={row.deliveredAt} />);
+    const until = detail?.dryRun?.expiresAt ?? null;
+    if (until !== null)
+      facts.push(
+        <span>
+          {`${DELIVERY_COPY.keptUntil} `}
+          <Short at={until} />
+        </span>,
+      );
+    return { state, facts };
+  }
+  if (row.state === 'queued') facts.push(row.attempts === 0 ? DELIVERY_COPY.notTried.toLowerCase() : null);
+  else if (row.state === 'dead-lettered')
+    facts.push(`gave up after ${row.attempts} ${row.attempts === 1 ? 'try' : 'tries'}`);
+  else if (!waitingForSession(row)) facts.push(triesWords(lists, row));
+  const at = row.state === 'dead-lettered' ? row.deadLetteredAt : row.state === 'delivered' ? row.deliveredAt : made;
+  if (at !== null) facts.push(<Short at={at} />);
+  return { state, facts: facts.filter((fact) => fact !== null) };
+}
+
 export function DeliveryDetail({ id, lists, nav }: { id: string; lists: EventsLists; nav: EventsNav }) {
+  usePageAtTop(`delivery:${id}`);
   const { eventsVersion } = useAppData();
   const [problem, setProblem] = useState<string | null>(null);
   const installed = eventsVersion !== 'absent' && eventsVersion.state === 'ready' ? eventsVersion.value : null;
@@ -651,19 +846,21 @@ export function DeliveryDetail({ id, lists, nav }: { id: string; lists: EventsLi
   const dry = useRead(dryRunKept ? { kind: 'eventsDryrunShow', deliveryId: id } : null, readDryrunShow);
   const row = detail?.delivery ?? listed ?? null;
   const dropsWaiting = installed !== null && atLeast(installed, GATES.ruleEditor);
+  const resends = installed !== null && atLeast(installed, DELIVERY_RESEND_VERSION);
+  const [atTerminal, setAtTerminal] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [alreadyResent, setAlreadyResent] = useState(false);
   const waiting = row !== null && dropsWaiting && waitingForSession(row);
   const queue = useRead(waiting ? { kind: 'sessionQueueList' } : null, readSessionQueue);
   const queued =
     queue.read.state === 'ready' ? (queue.read.value.find((each) => each.deliveryId === id) ?? null) : null;
-  const back = <BackTo label={DELIVERY_COPY.allDeliveries} onBack={() => nav.openDelivery(null)} />;
   if (row === null) {
     return (
       <section aria-label="Delivery" className="flex flex-col gap-(--cue-space-4)">
-        {back}
         {show.read.state === 'error' ? (
           <Problem message={show.read.message} />
-        ) : lists.deliveries.state === 'loading' || (supported && show.read.state === 'loading') ? (
-          <Spinner label={COPY.loading} />
+        ) : lists.deliveries.state === 'loading' || !versionKnown || (supported && show.read.state === 'loading') ? (
+          <DetailSkeleton />
         ) : (
           <Problem message={lists.deliveries.state === 'error' ? UNREADABLE_LIST : DELIVERY_COPY.gone} />
         )}
@@ -678,75 +875,67 @@ export function DeliveryDetail({ id, lists, nav }: { id: string; lists: EventsLi
     ...(detail?.target.lane == null ? {} : { lane: detail.target.lane }),
     ...(host === null ? {} : { host }),
   });
-  const made = madeAtOf(lists, row);
   const reload = async () => {
     await Promise.all([show.reload(), lists.reloadDeliveries(), ...(waiting ? [queue.reload()] : [])]);
   };
-  const action = (
-    <Actions
-      row={row}
-      stopsWhileTrying={supported}
-      dropsWaiting={dropsWaiting}
-      onChanged={reload}
-      onProblem={setProblem}
-    />
-  );
+  const line = headerLine(lists, row, kind, detail);
   return (
-    <section aria-label="Delivery" className="flex flex-col gap-(--cue-space-4)">
-      {back}
-      <div className="flex flex-wrap items-center gap-(--cue-space-3)">
-        <h2 className="font-semibold text-(length:--cue-text-title) text-fg">
-          <UntrustedText text={`${row.ruleId} → ${where}`} />
-        </h2>
-        <StateChip row={row} kind={kind} />
-        {made === null ? null : (
-          <span className="text-(length:--cue-text-label) text-fg-muted">
-            <Short at={made} />
-          </span>
-        )}
-        <span className="ml-auto">{action}</span>
-      </div>
+    <section aria-label="Delivery" className="flex flex-col gap-(--cue-space-5)">
+      <DetailHeader
+        title={<UntrustedText text={`${row.ruleId} → ${where}`} />}
+        meta={line.state}
+        facts={line.facts}
+        actions={
+          <Actions
+            row={row}
+            kind={kind}
+            stopsWhileTrying={supported}
+            dropsWaiting={dropsWaiting}
+            resends={resends && !alreadyResent}
+            onChanged={reload}
+            onProblem={setProblem}
+            onAtTerminal={() => setAtTerminal(true)}
+            onAsking={setAsking}
+            onAlreadyResent={() => setAlreadyResent(true)}
+          />
+        }
+      />
+      {asking ? <OwnerConfirming /> : null}
+      {alreadyResent ? (
+        <p role="status" data-slot="already-resent" className="m-0 text-fg-muted">
+          {DELIVERY_COPY.alreadyResent}
+        </p>
+      ) : null}
       {problem === null ? null : <Problem message={problem} />}
-      {!versionKnown ? <Spinner label={COPY.loading} /> : null}
+      {atTerminal && row.state === 'dead-lettered' ? (
+        <DoInTerminal
+          command={{ kind: 'atTerminal', call: { kind: 'eventsDeliveryResend', deliveryId: row.id } }}
+          onDone={() => {
+            setAtTerminal(false);
+            void reload();
+          }}
+          onCancel={() => setAtTerminal(false)}
+        />
+      ) : null}
+      {!versionKnown ? <LoadingRows rows={2} /> : null}
       {versionKnown && !supported ? (
-        <Panel className="flex flex-col gap-(--cue-space-2) p-(--cue-space-4)">
-          <p className="text-fg">{COPY.updateToUse}</p>
-          <p className="text-fg-muted">{needsLine(DELIVERY_DETAIL_VERSION, installed)}</p>
-        </Panel>
+        <div className="flex flex-col gap-(--cue-space-1)">
+          <p className="m-0 text-fg">{COPY.updateToUse}</p>
+          <Quiet>{needsLine(DELIVERY_DETAIL_VERSION, installed)}</Quiet>
+        </div>
       ) : null}
       {show.read.state === 'error' ? <Problem message={show.read.message} /> : null}
-      {supported && show.read.state === 'loading' ? <Spinner label={COPY.loading} /> : null}
-      <Message
-        row={row}
-        detail={detail}
-        record={dry.read.state === 'ready' ? dry.read.value?.record : null}
-        lists={lists}
-        onProblem={setProblem}
-      />
-      <Why row={row} detail={detail} lists={lists} nav={nav} />
+      {supported && show.read.state === 'loading' ? <LoadingRows rows={3} /> : null}
       {detail !== null && kind === 'dry-run' ? (
-        <WouldHave dryRun={detail.dryRun} read={dryRunKept ? dry.read : null} />
-      ) : null}
-      {row.linear === null ? null : <LinearIssue issue={row.linear} onProblem={setProblem} />}
-      {kind === 'webhook' && host !== null ? (
-        <Part title={DELIVERY_COPY.sends}>
-          <p className="text-fg">
-            {'To '}
-            <span className="font-mono">
-              <UntrustedText text={host} />
-            </span>
-          </p>
-          <p className="text-(length:--cue-text-label) text-fg-muted">{DELIVERY_COPY.signed}</p>
-        </Part>
-      ) : null}
-      <Tries
-        row={row}
-        kind={kind}
-        retryLimit={target?.retryLimit ?? null}
-        expiresAt={detail?.dryRun?.expiresAt ?? null}
-        waiting={queued}
-        action={null}
-      />
+        <WouldHave row={row} detail={detail} lists={lists} read={dryRunKept ? dry.read : null} onProblem={setProblem} />
+      ) : (
+        <Message row={row} detail={detail} record={null} lists={lists} onProblem={setProblem} />
+      )}
+      <Why row={row} detail={detail} lists={lists} nav={nav} />
+      {kind === 'dry-run' ? null : (
+        <Where where={where} kind={kind} host={host} issue={row.linear} onProblem={setProblem} />
+      )}
+      <Tries row={row} kind={kind} retryLimit={target?.retryLimit ?? null} waiting={queued} />
     </section>
   );
 }

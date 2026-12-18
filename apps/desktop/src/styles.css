@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "@cueplusplus/ui/styles.css";
+/* The elements family's motion and shimmer (0.37 round 4: Describe it's conversation draws with its pieces). */
+@import "@cueplusplus/ui/elements.css";
 @import "@cueplusplus/theme-cue/theme.css";
 @import "@cueplusplus/theme-terminal/theme.css";
 @import "@cueplusplus/theme-soft/theme.css";
@@ -7,15 +9,76 @@
 @import "./fonts.css";
 
 /*
- * macOS draws its traffic lights over the header (TitleBarStyle::Overlay with a hidden title): the header is at least
- * the 28px of a macOS title bar, so the lights sit inside it, and the brand cell's leading edge leaves them their room.
+ * The window never bounces (the owner, 2026-11-13: the whole frame bounced where there was nothing to scroll). The
+ * shell is the window's height and each of its panes scrolls on its own, so the document's own rubber band is off; a
+ * pane that scrolls still scrolls.
  */
-.app-macos .app-titlebar {
-  min-height: 28px;
+html,
+body {
+  overscroll-behavior: none;
 }
 
-.app-macos .app-titlebar-brand {
-  padding-inline-start: 80px;
+/*
+ * The app's text size in every overlay. cue-ui draws each sheet, dialog, menu and popover in a portal of its own, a
+ * `[data-cue-portal]` container on <body> stamped with the theme, density and font scale, outside the shell that sets
+ * the size (`Shell.tsx`, `text-(length:--cue-text-body)`). Its text fell back to the browser's 16px: a page's help, the
+ * sheets of what stops, previews. The container carries the same density, so the size resolves there as in the shell; a
+ * part that sets its own size (a tooltip, a menu item) keeps it.
+ */
+[data-cue-portal] {
+  font-size: var(--cue-text-body);
+}
+
+/*
+ * A main button is accent words with no box (the owner, 2026-11-23, board `quiet-buttons.html`: "5 words only or ghost
+ * buttons"; "the filled primary things are really annoying"): the filled accent cue-ui paints `variant="primary"` with
+ * is clear, its ink the accent, its hover the accent's wash. Only that button reads these three (and a theme's
+ * gradient on it, `--cue-style-primary-fill`). Every look and mode, the portals too, which carry the theme: the tripled
+ * attribute outranks the themes' own `[data-theme="soft"][data-mode="light"]`.
+ */
+[data-theme][data-theme][data-theme] {
+  --cue-accent-fill: transparent;
+  --cue-accent-fill-fg: var(--cue-accent);
+  --cue-accent-fill-hover: var(--cue-accent-soft);
+  --cue-style-primary-fill: none;
+  /*
+   * The other buttons have no ground either (the owner, 2026-12-04, on Describe it's Start beside Start from scratch:
+   * "the order of magnitude of those buttons is not correct"): a filled grey box outweighed the main button's bare
+   * words. A secondary button is muted words with no edge either (the owner's next look, same day: "Start from scratch
+   * should not have an outline"), its hover the raised surface, so it never reads heavier than the main one; nothing is
+   * cut from a shape that has no fill.
+   */
+  --cue-style-secondary-edge: transparent;
+  --cue-style-secondary-hover-edge: transparent;
+  --cue-style-secondary-ground: transparent;
+  --cue-style-secondary-hover-ground: var(--cue-surface-2);
+  --cue-style-secondary-cut: none;
+}
+
+/*
+ * The main button keeps a thin accent edge (the owner, 2026-12-04, same look), so beside a secondary button's faint edge
+ * it is the one that reads first; still no fill. Only cue-ui's button carries these three classes together.
+ */
+.cue-press.bg-accent-fill.text-accent-fill-fg {
+  border-color: color-mix(in oklab, var(--cue-accent) 55%, transparent);
+}
+
+/*
+ * A danger button is red words with no box, as a main button is accent words (the owner, 2026-11-23: "not having these
+ * solid buttons throughout the app"): the ending and removing presses in a confirm (`AlertDialog.Action tone="danger"`,
+ * `Button variant="danger"`). cue-ui paints that tone with the danger colour as its ground, a token other parts read as
+ * ink, so it is cleared on the button itself, by the two classes only that tone carries together; its hover is the
+ * danger colour's wash, its glow none.
+ */
+.bg-danger.text-danger-fg {
+  background-color: transparent;
+  color: var(--cue-danger);
+  box-shadow: none;
+}
+
+.bg-danger.text-danger-fg:hover:not(:disabled) {
+  background-color: color-mix(in oklab, var(--cue-danger) 12%, transparent);
+  opacity: 1;
 }
 
 /*
@@ -28,4 +91,206 @@
 
 .base-ui-disable-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/*
+ * A toggle at rest is drawn as a button, with an edge (0.37 round 3, the owner's second look): cue-ui leaves its resting
+ * edge transparent unless a style set says otherwise, so beside a pressed one an unpressed toggle read as plain text
+ * ("Keep: Sender, Subject … Link to the message"). The edge is the strong border, in every theme and both modes; the
+ * pressed one keeps its accent ground, and the pointer's hover its own edge. Set where the theme is, as the soft look's
+ * overrides are, so it wins over the library's reset of the style names under `[data-style]`.
+ */
+[data-theme] {
+  --cue-style-toggle-edge: var(--cue-border-strong);
+}
+
+/*
+ * The seams that resize a pane (cue-ui's `PaneSeam`; the workflow editor's two), thin (0.37 round 3, the owner's third
+ * look: "very thick, so we need them very thin", with "a faint highlight on them and the little gizmo that shows that
+ * they are resizable" on hover). cue-ui draws a quarter-rem bar that turns the full accent on hover; here, wherever the
+ * app has one:
+ * - at rest, a one-pixel line in the border's colour, so the seam takes no more room than a pane's edge;
+ * - the pointer's reach stays wider than the line: an invisible band either side of it (`::before`), over the panes'
+ *   edges, so a seam is as easy to take hold of as before;
+ * - hovered or dragged, the line takes a faint accent, and a grip, a short pill, shows at its middle (`::after`);
+ * - focused from the keyboard, the line is the focus colour and the grip shows with the focus ring around it, as the
+ *   library's ring cannot be drawn around a one-pixel line.
+ * Every colour and size is a token, so each theme, mode and density paints it; reduced motion shows the grip at once.
+ */
+[data-slot="pane-seam"] {
+  z-index: 1;
+  background-color: var(--cue-border);
+}
+
+[data-slot="pane-seam"][data-orientation="vertical"] {
+  width: var(--cue-border-width);
+}
+
+[data-slot="pane-seam"][data-orientation="horizontal"] {
+  height: var(--cue-border-width);
+}
+
+[data-slot="pane-seam"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+[data-slot="pane-seam"][data-orientation="vertical"]::before {
+  inset-inline: calc(-1 * var(--cue-space-1));
+}
+
+[data-slot="pane-seam"][data-orientation="horizontal"]::before {
+  inset-block: calc(-1 * var(--cue-space-1));
+}
+
+[data-slot="pane-seam"]::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  translate: -50% -50%;
+  border-radius: var(--cue-radius-full);
+  background-color: var(--cue-fg-subtle);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--cue-duration-fast) var(--cue-ease-out);
+}
+
+[data-slot="pane-seam"][data-orientation="vertical"]::after {
+  width: var(--cue-space-1);
+  height: var(--cue-space-6);
+}
+
+[data-slot="pane-seam"][data-orientation="horizontal"]::after {
+  width: var(--cue-space-6);
+  height: var(--cue-space-1);
+}
+
+[data-slot="pane-seam"]:hover,
+[data-slot="pane-seam"][data-dragging] {
+  background-color: color-mix(in oklab, var(--cue-accent) 50%, var(--cue-border));
+}
+
+[data-slot="pane-seam"]:is(:hover, :focus-visible, [data-dragging])::after {
+  opacity: 1;
+}
+
+[data-slot="pane-seam"][data-dragging]::after {
+  background-color: var(--cue-accent);
+}
+
+[data-slot="pane-seam"]:focus-visible {
+  outline: none;
+  background-color: var(--cue-focus);
+}
+
+[data-slot="pane-seam"]:focus-visible::after {
+  outline: var(--cue-style-focus-width, var(--cue-focus-ring)) solid var(--cue-focus);
+  outline-offset: var(--cue-focus-ring-offset);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="pane-seam"],
+  [data-slot="pane-seam"]::after {
+    transition: none;
+  }
+}
+
+/*
+ * The app's sidebar folded to its icon rail (the workflow editor's; 0.37 round 3, the owner's third look: "still too
+ * wide ... some kind of padding margin, something that forces it to have a bad shape"). cue-ui's rail keeps each item
+ * as wide as the column with its icon where a named row puts it, so the icons sat six pixels left of the rail's middle
+ * and the selected item's ground was a wide bar. In the rail here:
+ * - each item is a square of the row's own height, its icon in the middle, so its hover and selected ground (and the
+ *   gliding one, which measures the item) is that square;
+ * - the sections centre the squares, and the rail (`RAIL_WIDTH` in `Shell.tsx`) is a square with the same space either
+ *   side;
+ * - a badge (the Queue's count, a New) is laid over the square's corner, in the compact form the badge draws in the
+ *   rail, so it is still seen and widens nothing.
+ * Where the sidebar shows its names, and in the narrow window's drawer, none of this applies.
+ */
+[data-slot="app-shell-sidebar"][data-collapsed] [data-slot="sidebar-section"] {
+  align-items: center;
+  padding-inline: 0;
+}
+
+[data-slot="app-shell-sidebar"][data-collapsed] [data-slot="sidebar-item"] {
+  width: var(--cue-control-md);
+  justify-content: center;
+  padding-inline: 0;
+}
+
+[data-slot="app-shell-sidebar"][data-collapsed] [data-slot="sidebar-item-badge"] {
+  display: flex;
+  position: absolute;
+  top: 0;
+  right: 0;
+  translate: 25% -25%;
+  pointer-events: none;
+}
+
+/*
+ * The Test panel's pages (owner feedback 2026-11-03, the prototype's "Test a workflow" boards): a page opened deeper
+ * slides in from the right and one gone back to from the left, as a phone's navigation stack does; each step of a run
+ * fades in as it is played out. Reduced motion shows each at once.
+ */
+@keyframes test-page-deeper {
+  from {
+    transform: translateX(var(--cue-space-6));
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes test-page-back {
+  from {
+    transform: translateX(calc(-1 * var(--cue-space-6)));
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes run-step-in {
+  from {
+    transform: translateY(var(--cue-space-1));
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+[data-slot="test-page"][data-enter="deeper"] {
+  animation: test-page-deeper var(--cue-duration-base) var(--cue-ease-move) both;
+}
+
+[data-slot="test-page"][data-enter="back"] {
+  animation: test-page-back var(--cue-duration-base) var(--cue-ease-move) both;
+}
+
+[data-slot="run-step"] {
+  animation: run-step-in var(--cue-duration-base) var(--cue-ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="test-page"],
+  [data-slot="run-step"] {
+    animation: none;
+  }
+}
+
+/*
+ * A sender's words in a one-line place that cuts what is too long (a row's title or its who-wrote line) keep to that
+ * line: their own wrapping is for a message's text, and here it put a name on a second line the row hides.
+ */
+.truncate [data-slot="sender-words"] .whitespace-pre-wrap {
+  white-space: inherit;
 }

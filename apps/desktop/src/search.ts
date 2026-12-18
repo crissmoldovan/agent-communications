@@ -10,7 +10,7 @@
  * it came, a string the screen shows only through `OutsideText` or `UntrustedText`.
  */
 import { splitEnvelopes } from './envelope.ts';
-import { isSearchQuery, refusedInSearchText, SEARCH_QUERY_LIMIT } from './grammar.ts';
+import { isSearchHandle, isSearchQuery, refusedInSearchText, SEARCH_QUERY_LIMIT } from './grammar.ts';
 import type { Bridge, Call } from './ipc.ts';
 import { type JoinedMessage, join } from './messages/join.ts';
 import {
@@ -276,12 +276,27 @@ export interface PersonView {
   handles: { handle: string; name: string | null }[];
   count: number;
   lastAt: Millis | null;
+  /** The accounts their kept messages are in, by id: a workspace shows the people who wrote to it. */
+  accounts: string[];
+  /**
+   * Their newest kept messages, by source id, newest first: People joins them with what became of each, to say who has
+   * a message waiting for you. Null from a core that does not name them, when nobody can be said to wait.
+   */
+  sourceIds: string[] | null;
+  /**
+   * Where they were seen (core 0.37.0, discover people design §8): their messages' accounts and every place an identity
+   * was seen, an account or a Linear connection. Their messages' accounts from an older core.
+   */
+  places: string[];
+  /** The names they are also known as, hidden ones left out: a provider's enveloped, the person's own plain (§7). */
+  aka: string[];
 }
 
 function personOf(value: unknown): PersonView | null {
   if (!isRecord(value)) return null;
   const id = text(value.id);
   if (id === null) return null;
+  const accounts = strings(value.accounts);
   return {
     id,
     linked: value.linked === true,
@@ -296,7 +311,176 @@ function personOf(value: unknown): PersonView | null {
       : [],
     count: count(value.count),
     lastAt: moment(value.lastAt),
+    accounts,
+    sourceIds: Array.isArray(value.sourceIds) ? strings(value.sourceIds) : null,
+    places: Array.isArray(value.places) ? strings(value.places) : accounts,
+    aka: strings(value.aka),
   };
+}
+
+// ── A profile (core 0.37.0, discover people design §7) ────────────────────────────────────────────────────────────
+
+/** Who an identity is with, by its handle's prefix: `email:` mail, `slack:` Slack, `linear:` Linear. */
+export const SEARCH_PROVIDERS = ['mail', 'slack', 'linear'] as const;
+export type SearchProvider = (typeof SEARCH_PROVIDERS)[number];
+
+/** A handle's provider, by its prefix; null for anything else. */
+export function providerOf(handle: string): SearchProvider | null {
+  if (handle.startsWith('email:')) return 'mail';
+  if (handle.startsWith('slack:')) return 'slack';
+  if (handle.startsWith('linear:')) return 'linear';
+  return null;
+}
+
+/** One identity of a profile: its handle (plain when plain, else enveloped), provider, workspace, name, where seen. */
+export interface IdentityView {
+  handle: string;
+  /**
+   * The handle as core stores it (core 0.37.0's `key`), for matching a pair kept apart and for Separate: never shown.
+   * From an older core, the handle itself where it is a plain one; null otherwise.
+   */
+  key: string | null;
+  provider: SearchProvider;
+  /** A Slack team's id or a Linear organisation's; null for mail. Never shown: the app names it from its accounts. */
+  workspace: string | null;
+  /** The latest name it gave, enveloped. */
+  name: string | null;
+  /** Each account or Linear connection it was seen in, by id, and how much. */
+  seenIn: { place: string; count: number; lastAt: Millis | null }[];
+}
+
+/** A name someone is also known as: a provider's, enveloped; the person's own, plain. */
+export interface AkaNameView {
+  name: string;
+  from: SearchProvider | 'you';
+  hidden: boolean;
+}
+
+/** Two handles the person keeps apart: Not them, or one separated from the other. */
+export interface ApartPairView {
+  /** As an answer shows them: plain when plain, else enveloped. */
+  a: string | null;
+  b: string | null;
+  /** As core stores them (`aKey`, `bKey`), for matching and Forget: never shown. Null where neither is known. */
+  aKey: string | null;
+  bKey: string | null;
+  why: 'not-them' | 'separated';
+  at: Millis;
+}
+
+/** What `search person` adds to a person from core 0.37.0: identities by provider, Also known as, pairs kept apart. */
+export interface ProfileView {
+  identities: IdentityView[];
+  aka: AkaNameView[];
+  apart: ApartPairView[];
+  /** Whether core said it: an older core gives handles alone, and the identities are read from them. */
+  profiled: boolean;
+}
+
+/** The workspace a handle names: a Slack team's id or a Linear organisation's; none for an address. */
+export function handleWorkspace(handle: string): string | null {
+  const provider = providerOf(handle);
+  if (provider !== 'slack' && provider !== 'linear') return null;
+  const rest = handle.slice(provider === 'slack' ? 'slack:'.length : 'linear:'.length);
+  const slash = rest.indexOf('/');
+  return slash <= 0 ? null : rest.slice(0, slash);
+}
+
+function seenOf(value: unknown): IdentityView['seenIn'] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((each) => {
+    if (!isRecord(each)) return [];
+    const place = text(each.place);
+    return place === null ? [] : [{ place, count: count(each.count), lastAt: moment(each.lastAt) }];
+  });
+}
+
+/** A stored handle as an answer gives it, or the shown one where it is plain: what a pair or Separate is matched by. */
+function keyOf(given: unknown, shown: string | null): string | null {
+  const key = text(given);
+  if (key !== null && isSearchHandle(key)) return key;
+  return shown !== null && isSearchHandle(shown) ? shown : null;
+}
+
+function identityOf(value: unknown): IdentityView | null {
+  if (!isRecord(value)) return null;
+  const handle = text(value.handle);
+  if (handle === null) return null;
+  const provider = SEARCH_PROVIDERS.find((each) => each === value.provider) ?? providerOf(handle);
+  if (provider === null) return null;
+  return {
+    handle,
+    key: keyOf(value.key, handle),
+    provider,
+    workspace: text(value.workspace) ?? handleWorkspace(handle),
+    name: text(value.name),
+    seenIn: seenOf(value.seenIn),
+  };
+}
+
+function akaOf(value: unknown): AkaNameView | null {
+  if (!isRecord(value)) return null;
+  const name = text(value.name);
+  const from = value.from === 'you' ? 'you' : (SEARCH_PROVIDERS.find((each) => each === value.from) ?? null);
+  return name === null || from === null ? null : { name, from, hidden: value.hidden === true };
+}
+
+function apartOf(value: unknown): ApartPairView | null {
+  if (!isRecord(value)) return null;
+  const why = value.why === 'separated' ? 'separated' : value.why === 'not-them' ? 'not-them' : null;
+  if (why === null) return null;
+  const a = text(value.a);
+  const b = text(value.b);
+  return { a, b, aKey: keyOf(value.aKey, a), bKey: keyOf(value.bKey, b), why, at: moment(value.at) ?? 0 };
+}
+
+/** A person's profile, as `search person` gives it; from an older core, their handles as identities, and nothing else. */
+export function readProfile(value: unknown, person: PersonView): ProfileView {
+  const given = isRecord(value) && Array.isArray(value.identities);
+  if (!given) {
+    return {
+      identities: person.handles.flatMap(({ handle, name }) => {
+        const provider = providerOf(handle);
+        return provider === null
+          ? []
+          : [{ handle, key: keyOf(null, handle), provider, workspace: handleWorkspace(handle), name, seenIn: [] }];
+      }),
+      aka: [],
+      apart: [],
+      profiled: false,
+    };
+  }
+  const record = value as Record<string, unknown>;
+  return {
+    identities: (record.identities as unknown[]).flatMap((each) => identityOf(each) ?? []),
+    aka: Array.isArray(record.aka) ? record.aka.flatMap((each) => akaOf(each) ?? []) : [],
+    apart: Array.isArray(record.apart) ? record.apart.flatMap((each) => apartOf(each) ?? []) : [],
+    profiled: true,
+  };
+}
+
+/** `search aka <person> --json`, read: the names, each marked; null when it is not that answer. */
+export function readAkaResult(value: unknown): AkaNameView[] | null {
+  if (!isRecord(value) || !Array.isArray(value.aka)) return null;
+  return value.aka.flatMap((each) => akaOf(each) ?? []);
+}
+
+/** `search apart … --json`, read: the pairs the answer names; null when it is not that answer. */
+export function readApartResult(value: unknown): ApartPairView[] | null {
+  if (!isRecord(value) || !Array.isArray(value.pairs)) return null;
+  return value.pairs.flatMap((each) => apartOf(each) ?? []);
+}
+
+/** `search add - --json`, read: the person kept, whether it was made, and how many identities were new to them. */
+export function readAddResult(
+  value: unknown,
+): { person: string; created: boolean; added: number; already: number } | null {
+  if (!isRecord(value)) return null;
+  const person = text(value.person);
+  // How many identities were new to them, as core counts them, and how many they had: what the screen says was added.
+  const added = Array.isArray(value.added) ? value.added.length : 0;
+  const already = Array.isArray(value.already) ? value.already.length : 0;
+  return person === null ? null : { person, created: value.created === true, added, already };
 }
 
 /** `search people --json`, read: `{ people }`; null when it is not that answer. */
@@ -328,12 +512,13 @@ function personMessageOf(value: unknown): PersonMessageView | null {
 /** `search person <id> --json`, read; null when it is not that answer. */
 export function readPerson(
   value: unknown,
-): { person: PersonView; messages: PersonMessageView[]; more: boolean } | null {
+): { person: PersonView; profile: ProfileView; messages: PersonMessageView[]; more: boolean } | null {
   if (!isRecord(value) || !Array.isArray(value.messages)) return null;
   const person = personOf(value.person);
   if (person === null) return null;
   return {
     person,
+    profile: readProfile(value.person, person),
     messages: value.messages.flatMap((each) => personMessageOf(each) ?? []),
     more: value.more === true,
   };
@@ -435,15 +620,32 @@ export function envelopedText(value: string): string {
     .join('');
 }
 
-/** A handle in a person's words: Gmail and its address, or Slack and its user in its workspace. */
-export function handleParts(handle: string): { channel: SearchChannelWord | null; shown: string } {
+/**
+ * A handle in a person's words: Gmail and its address; Slack as `@<their name> · <its workspace>` (the owner, 2026-11-16:
+ * names from Slack, not ids) — the name they wrote under (`name`, a sender's words) and the workspace's name Slack gave
+ * (`workspaces`, by its id), each said by its id only where no name is known.
+ */
+export function handleParts(
+  handle: string,
+  known: { name?: string | null; workspaces?: ReadonlyMap<string, string> } = {},
+): { channel: SearchChannelWord | null; shown: string } {
   if (handle.startsWith('email:')) return { channel: 'gmail', shown: handle.slice('email:'.length) };
   if (handle.startsWith('slack:')) {
     const [team = '', user = ''] = handle.slice('slack:'.length).split('/');
-    return { channel: 'slack', shown: `${user} in ${team}` };
+    const name = known.name == null ? '' : envelopedText(known.name).trim();
+    const workspace = known.workspaces?.get(team)?.trim() ?? '';
+    return { channel: 'slack', shown: `${name === '' ? user : `@${name}`} · ${workspace === '' ? team : workspace}` };
+  }
+  // A Linear user (discover people design §8) is said by the name they gave, never by the ids in their handle (W1).
+  if (handle.startsWith('linear:')) {
+    const name = known.name == null ? '' : envelopedText(known.name).trim();
+    return { channel: null, shown: name === '' ? SOMEONE_ON_LINEAR : name };
   }
   return { channel: null, shown: handle };
 }
+
+/** A Linear user no one named: their handle's ids stay off the screen (W1). */
+export const SOMEONE_ON_LINEAR = 'Someone on Linear';
 
 /** A string case-folded as core folds a query: lower case, no accents. */
 export function folded(value: string): string {

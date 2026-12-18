@@ -135,13 +135,13 @@ test('Lanes lists each lane with its binding; Unbind asks first and runs exactly
   await expect(david.locator('[data-slot="lane-since"] time')).toHaveAttribute('datetime', '2026-10-25T09:12:03.000Z');
   // Its session id, short and in mono, with the whole of it and the activity key in the hint beside it.
   await expect(david.locator('[data-slot="lane-window-id"]')).toHaveText('0f8b5c3e');
-  await david.getByRole('button', { name: "This window's whole id" }).hover();
+  await david.getByRole('button', { name: "This session's whole id" }).hover();
   await expect(page.getByRole('tooltip')).toHaveText(
     'Session id 0f8b5c3e-2d41-4a7e-9c11-5b2e8d7f6a90. Activity key 3f9a1c2e7b4d5a60.',
   );
   const billing = page.locator('[data-lane="billing"]');
   await expect(billing.locator('[data-slot="lane-binding"]')).toHaveText('Not bound');
-  await expect(billing.getByRole('button', { name: 'Bind a window…' })).toBeVisible();
+  await expect(billing.getByRole('button', { name: 'Bind a session…' })).toBeVisible();
   // Unbind: Cancel runs nothing; Unbind runs `lane unbind david`, once.
   await david.getByRole('button', { name: 'Unbind' }).click();
   const confirm = page.getByRole('alertdialog', { name: 'Unbind david?' });
@@ -160,13 +160,13 @@ test('Lanes lists each lane with its binding; Unbind asks first and runs exactly
   expect(dialogs).toEqual([]);
 });
 
-test('Bind a window… offers the grouped windows only, and Bind in Terminal opens the bind command', async ({
+test('Bind a session… offers the grouped windows only, and Bind in Terminal opens the bind command', async ({
   page,
 }) => {
   await installMockIpc(page, scenario('0.31.0'));
   await openLanes(page);
-  await page.locator('[data-lane="billing"]').getByRole('button', { name: 'Bind a window…' }).click();
-  const picker = page.getByRole('dialog', { name: 'Bind a window to billing' });
+  await page.locator('[data-lane="billing"]').getByRole('button', { name: 'Bind a session…' }).click();
+  const picker = page.getByRole('dialog', { name: 'Bind a session to billing' });
   await expect(picker).toBeVisible();
   await expect(picker.locator('[data-window]')).toHaveCount(2);
   await expect(picker.locator('[data-window="a1b2c3d4e5f60718"]')).toHaveCount(0);

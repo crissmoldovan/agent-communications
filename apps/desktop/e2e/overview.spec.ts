@@ -101,3 +101,33 @@ test('Overview shows the version, approvals waiting and each doctor', async ({ p
     );
   }
 });
+
+test("a page's help, in a sheet outside the shell, says it in the app's text size, not the browser's", async ({
+  page,
+}) => {
+  await installMockIpc(page, {
+    installation: {
+      installed: true,
+      version: '0.24.0',
+      present: ['core'],
+      folders: FOLDERS,
+      problem: null,
+    },
+    take_deep_link: null,
+    cli: { approvalsPending, updateStatus, standingList, doctor: { core: doctorCore } },
+  });
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+  const shell = await page.locator('[data-slot="app-shell"]').evaluate((element) => getComputedStyle(element).fontSize);
+  await page.getByRole('button', { name: 'About this page' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Overview' });
+  await expect(sheet).toBeVisible();
+  // Cue-ui puts every sheet, dialog and menu in a portal on <body>, outside the shell that sets the text size.
+  expect(await sheet.evaluate((element) => element.closest('[data-slot="app-shell"]') === null)).toBe(true);
+  const body = await sheet
+    .getByText('What this page is for')
+    .locator('xpath=following-sibling::p[1]')
+    .evaluate((element) => getComputedStyle(element).fontSize);
+  expect(shell).not.toBe('16px');
+  expect(body).toBe(shell);
+});

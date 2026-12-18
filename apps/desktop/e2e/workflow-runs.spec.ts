@@ -1,8 +1,9 @@
 import { expect, type Page, test } from '@playwright/test';
 import { installMockIpc } from './support/mock-ipc.ts';
+import { openSection } from './support/sections.ts';
 
 /*
- * A workflow's runs, Projects and Events → Subscribers (0.36.0, plan F1–F3, spec §11.2) against the built UI, with
+ * A workflow's runs, Projects and Subscribers, now on Deliveries (0.36.0, plan F1–F3, spec §11.2) against the built UI, with
  * Tauri's IPC mocked: a run opened from its workflow's Runs, drawn on its version's canvas with the path it took lit,
  * cancelled only after it asks; a project added from the checkouts a scan found, with only the folder ticked; and a
  * subscriber whose pattern names a namespace it was not given, refused as it is typed. Nothing runs, scans or listens.
@@ -224,17 +225,19 @@ test('a run opens from its workflow, lit along its path, and Cancel asks first',
   await page.setViewportSize({ width: 1600, height: 1000 });
   await installMockIpc(page, scenario());
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Events' }).click();
-  await page.getByRole('tab', { name: /^Workflows\b/ }).click();
+  await openSection(page, /^Workflows/);
   await page.locator('[data-rule="reminders"]').click();
   const workflow = page.getByRole('region', { name: 'Workflow reminders' });
+  // Runs is one of its page's tabs (L3, board `workflows.html`).
+  await workflow.getByRole('tablist', { name: 'Parts of this workflow' }).getByRole('tab', { name: /^Runs/ }).click();
   await workflow.getByRole('region', { name: 'Runs' }).locator(`[data-run="${RUN_ID}"]`).click();
   const run = page.getByRole('region', { name: 'A run of reminders' });
   await expect(run.locator('.react-flow [data-step="wait"]')).toHaveAttribute('data-run', 'now');
   await expect(run.locator('.react-flow [data-step="tell"]')).toHaveAttribute('data-run', 'not-yet');
-  await expect(run.locator('[data-slot="run-waiting"]')).toContainText('Waiting until');
+  // The step it waits at, selected: since when, on the right (L7).
+  await expect(run.getByRole('complementary', { name: 'The step' })).toContainText('Since ');
   expect(await calls(page, 'eventsRuleShowVersion')).not.toHaveLength(0);
-  await run.getByRole('button', { name: 'Cancel this run…' }).click();
+  await run.getByRole('button', { name: 'Cancel run…' }).click();
   const dialog = page.getByRole('alertdialog');
   await expect(dialog).toContainText('Nothing it already did is undone.');
   expect(await calls(page, 'eventsRunCancel')).toHaveLength(0);
@@ -243,21 +246,21 @@ test('a run opens from its workflow, lit along its path, and Cancel asks first',
   expect(await calls(page, 'eventsRunCancel')).toHaveLength(1);
 });
 
-test('a project is added from the checkouts a scan found, with only the folders ticked', async ({ page }) => {
-  await installMockIpc(page, scenario());
+test('a project is added as a journey: its folder chosen, read by git, and only its name asked', async ({ page }) => {
+  await installMockIpc(page, { ...scenario(), pick_folder: '/example/home/code/billing-tool' });
   await page.goto('/');
   await page
     .getByRole('navigation', { name: 'Sections' })
     .getByRole('button', { name: /^Projects/ })
     .click();
-  await expect(page.getByRole('region', { name: 'Project acme-site' })).toContainText('~/work/acme-site');
-  await page.getByRole('button', { name: 'Add a project…' }).click();
-  const add = page.getByRole('region', { name: 'Add a project' });
-  await add.getByRole('radio', { name: /github\.com\/example\/billing-tool/ }).click();
-  const folders = add.getByRole('region', { name: 'Its folders on this Mac' });
-  await folders.getByRole('checkbox').nth(1).click();
+  // Beside the list, the first project is open (board `projects.html`: Ready).
+  await expect(page.locator('[data-slot="project-page"][data-project="acme-site"]')).toContainText('~/work/acme-site');
+  await page.getByRole('button', { name: 'Add a project' }).click();
+  const add = page.getByRole('dialog', { name: 'Add a project' });
+  await add.getByRole('button', { name: /Choose its folder/ }).click();
+  await expect(add.locator('[data-done="own"]')).toContainText('GitHub example/billing-tool · main');
   await add.getByRole('button', { name: 'Add the project' }).click();
-  await expect(page.getByText(/^Added billing-tool\./)).toBeVisible();
+  await expect(add).toBeHidden();
   const added = await calls(page, 'eventsProjectAdd');
   expect(added).toHaveLength(1);
   expect(added[0]?.args.call?.document?.folders).toEqual([
@@ -268,8 +271,9 @@ test('a project is added from the checkouts a scan found, with only the folders 
 test('a subscriber’s pattern outside its namespaces is refused as it is typed', async ({ page }) => {
   await installMockIpc(page, scenario());
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Events' }).click();
-  await page.getByRole('tab', { name: /^Subscribers\b/ }).click();
+  // Subscribers are Deliveries' second tab, Who gets events (sub-navigation design).
+  await openSection(page, /^Deliveries/);
+  await page.getByRole('tab', { name: 'Who gets events' }).click();
   const tab = page.getByRole('region', { name: 'Subscribers' });
   await expect(tab.getByRole('region', { name: 'Subscriber events-dashboard' })).toContainText(
     'Listening at 127.0.0.1:4801',
@@ -301,27 +305,32 @@ test('Describe it drafts into the designer, says where each step came from, and 
     model: { provider: 'claude-cli', model: null },
   };
   const base = scenario();
-  await installMockIpc(page, {
-    ...base,
-    cli: { ...(base.cli as Record<string, unknown>), eventsWorkflowDescribe: drafted },
-  });
+  // Describe it is a conversation since 0.37 test round 3: its call streams, and only `cli_stream` runs it.
+  await installMockIpc(page, { ...base, cli_stream: { status: 'ok', exit: 0, data: drafted } });
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Events' }).click();
-  await page.getByRole('tab', { name: /^Workflows\b/ }).click();
+  await openSection(page, /^Workflows/);
   await page.locator('[data-rule="reminders"]').click();
   await page.getByRole('region', { name: 'Workflow reminders' }).getByRole('button', { name: 'Edit…' }).click();
   const editor = page.getByRole('region', { name: 'Edit reminders' });
   await editor.getByRole('button', { name: 'Describe it…' }).click();
   const box = editor.getByRole('region', { name: 'Describe it' });
-  await expect(box.getByRole('region', { name: 'What is sent' })).toContainText(
-    'Never a message, unless you paste one',
-  );
-  expect(await calls(page, 'eventsWorkflowDescribe')).toHaveLength(0);
-  await box.getByRole('textbox', { name: 'Your words' }).fill('When a reminder comes in, wait an hour and tell me.');
-  await box.getByRole('button', { name: 'Draft it' }).click();
+  const asked = async () =>
+    (await page.evaluate(() => (window as unknown as { __calls: Recorded[] }).__calls)).filter(
+      (call) => call.cmd === 'cli_stream',
+    );
+  // What is sent is a line that opens, and it is said before anything is sent.
+  await box.getByRole('button', { name: 'What is sent' }).click();
+  await expect(box.getByRole('region', { name: 'What is sent' })).toContainText('Never a message of yours');
+  expect(await asked()).toHaveLength(0);
+  await box.getByRole('textbox', { name: 'Your message' }).fill('When a reminder comes in, wait an hour and tell me.');
+  await box.getByRole('button', { name: 'Send', exact: true }).click();
+  // Where each step came from is a line that opens too.
+  await box.getByRole('button', { name: 'Where each step came from' }).click();
   await expect(box.locator('[data-describe-step="tell"]')).toContainText('Added by the model, not from your words.');
   await expect(box.locator('[data-describe-step="wait"] [data-slot="from-outside"]')).toContainText('wait an hour');
-  await expect(box.getByRole('region', { name: 'The draft does not read as a workflow yet' })).toContainText('Line 3:');
-  expect(await calls(page, 'eventsWorkflowDescribe')).toHaveLength(1);
+  // A draft that doesn't read says so in plain words, and keeps the canvas. It used to name the parser's line ("Line 3:");
+  // the reply stopped showing that on purpose (63e0f635), so that can't be asserted any more.
+  await expect(box.locator('[data-slot="unresolved"]')).toContainText('doesn’t read as a workflow yet');
+  expect(await asked()).toHaveLength(1);
   expect(await calls(page, 'eventsRuleUpdate')).toHaveLength(0);
 });

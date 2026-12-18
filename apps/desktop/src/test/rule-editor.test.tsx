@@ -5,9 +5,15 @@
  * person types the rule's name and presses Approve and switch on. Every answer is a fixture written to the spec, the
  * activation's from what a real owner printed.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AccountName } from '../account-aliases.ts';
+import { BridgeProvider } from '../bridge-context.tsx';
 import type { Call } from '../ipc.ts';
+import type { JsonObject } from '../rule-editor/model.ts';
+import { type VisualContext, When } from '../screens/events/RuleVisual.tsx';
+import { createFakeBridge, type FakeBridge } from './fake-bridge.ts';
 import { renderApp } from './render.tsx';
 import { APPROVAL, DIGEST, editorBridge, JUDGE_SHOWS } from './rule-editor-bridge.ts';
 
@@ -20,9 +26,8 @@ afterEach(() => {
 });
 
 async function openRulesTab(): Promise<void> {
-  const tab = await screen.findByRole('tab', { name: /^Workflows\b/ });
-  fireEvent.click(tab);
-  await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+  // Workflows is a screen of its own (0.37 test round 3, spec §5.2): it opens at its list, with no tab to press.
+  await screen.findByRole('heading', { level: 1, name: 'Workflows' });
 }
 
 async function card(id: string): Promise<HTMLElement> {
@@ -55,7 +60,7 @@ const fieldValue = (editor: HTMLElement, name: string) =>
 describe('the rule editor', () => {
   it('Edit… opens the next version in five sections, each read from the document, with the rule in plain words', async () => {
     const service = editorBridge();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await editInvoices();
     expect(within(editor).getByText('Version 3, not saved')).toBeTruthy();
     for (const section of ['When', 'Which messages', 'Ask a judge', 'Then do', "What's kept, and the limit"])
@@ -90,7 +95,7 @@ describe('the rule editor', () => {
 
   it('keeps the visual and text modes on one document, and shows its canonical JSON read-only', async () => {
     const service = editorBridge();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await editInvoices();
     fireEvent.change(within(editor).getByRole('textbox', { name: 'Value 2' }), { target: { value: 'receipt' } });
     mode(editor, 'Text');
@@ -112,7 +117,7 @@ describe('the rule editor', () => {
 
   it('checks the text as it is typed: a mistake by line and column holds Visual and the review', async () => {
     const service = editorBridge();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await editInvoices();
     mode(editor, 'Text');
     const text = await waitFor(() => textArea(editor));
@@ -138,7 +143,7 @@ describe('the rule editor', () => {
 
   it('checks an account this Mac lacks, a new lane, Linear not connected and a file a session may not read', async () => {
     const service = editorBridge({ linear: 'disconnected' });
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await editInvoices();
     const then = within(editor).getByRole('region', { name: 'Then do' });
     fireEvent.change(within(then).getByRole('textbox', { name: 'Lane' }), { target: { value: 'newlane' } });
@@ -187,7 +192,7 @@ describe('the rule editor', () => {
 
   it('a part with no control is edited as text and left as it was', async () => {
     const service = editorBridge();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await editInvoices();
     mode(editor, 'Text');
     const text = await waitFor(() => textArea(editor));
@@ -213,7 +218,7 @@ describe('the rule editor', () => {
 
   it('nothing is approved until the person types the name and presses Approve; Back revokes; Approve switches it on', async () => {
     const service = editorBridge();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     let editor = await editInvoices();
     fireEvent.change(within(editor).getByRole('textbox', { name: 'Value 2' }), { target: { value: 'receipt' } });
     fireEvent.click(within(editor).getByRole('button', { name: 'Review and approve…' }));
@@ -278,7 +283,7 @@ describe('the rule editor', () => {
   it('on Windows and Linux the review offers Approve in Terminal: the terminal takes the challenge, the app none', async () => {
     platform.mac = false;
     const service = editorBridge();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await editInvoices();
     fireEvent.change(within(editor).getByRole('textbox', { name: 'Value 2' }), { target: { value: 'receipt' } });
     fireEvent.click(within(editor).getByRole('button', { name: 'Review and approve…' }));
@@ -317,7 +322,7 @@ describe('the rule editor', () => {
             hint: null,
           }
         : cli(call);
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await editInvoices();
     fireEvent.change(within(editor).getByRole('textbox', { name: 'Value 2' }), { target: { value: 'receipt' } });
     fireEvent.click(within(editor).getByRole('button', { name: 'Review and approve…' }));
@@ -338,9 +343,57 @@ describe('the rule editor', () => {
     );
   });
 
+  it('on macOS, the review waits for the macOS prompt: declined, nothing is switched on and it can be approved again', async () => {
+    const service = editorBridge();
+    // Rust's answer to the set of one the bridge sends (`approval_set.rs`): macOS did not confirm it was the person,
+    // then, pressed again, its refusal as too long for one prompt (a name that does not fit).
+    const answers: ((value: unknown) => void)[] = [];
+    const cli = service.bridge.cli.bind(service.bridge);
+    service.bridge.cli = (call) =>
+      call.kind === 'eventsRuleApprove'
+        ? new Promise((resolve) => answers.push(resolve as (value: unknown) => void))
+        : cli(call);
+    renderApp(service.bridge, { screen: 'workflows' });
+    const editor = await editInvoices();
+    fireEvent.change(within(editor).getByRole('textbox', { name: 'Value 2' }), { target: { value: 'receipt' } });
+    fireEvent.click(within(editor).getByRole('button', { name: 'Review and approve…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Approve version 3 of invoices' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Type invoices to approve' }), {
+      target: { value: 'invoices' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve and switch on' }));
+    // While macOS asks, the review says so.
+    expect(await within(dialog).findByText('Confirm it’s you in the macOS prompt…')).toBeTruthy();
+    answers.shift()?.({
+      status: 'failed',
+      exit: -1,
+      code: 'APP_NOT_CONFIRMED',
+      message: "Not approved: macOS didn't confirm it was you.",
+      hint: null,
+    });
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      "Not approved: macOS didn't confirm it was you.",
+    );
+    expect(within(dialog).queryByText('Confirm it’s you in the macOS prompt…')).toBeNull();
+    // Nothing was revoked: Approve is there again.
+    expect(service.bridge.calls.filter((each) => each.command === 'revokePreview')).toEqual([]);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve and switch on' }));
+    await waitFor(() => expect(answers.length).toBe(1));
+    answers.shift()?.({
+      status: 'failed',
+      exit: -1,
+      code: 'APP_SET_TOO_LONG',
+      message: 'too much to name in one macOS prompt: approve fewer at a time',
+      hint: null,
+    });
+    // Too long to name in one prompt: the terminal's, where it is approved with its challenge.
+    expect(await within(dialog).findByRole('button', { name: 'Approve in Terminal' })).toBeTruthy();
+    expect(service.bridge.calls.filter((each) => each.command === 'revokePreview')).toEqual([]);
+  });
+
   it('a changed target becomes its next version, and the rule carries the copy the event service stored', async () => {
     const service = editorBridge();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await editInvoices();
     const then = within(editor).getByRole('region', { name: 'Then do' });
     fireEvent.change(within(then).getByRole('textbox', { name: 'Lane' }), { target: { value: 'accounts' } });
@@ -355,10 +408,16 @@ describe('the rule editor', () => {
 
   it('New rule… names the rule, then writes version 1 with a new target of its own', async () => {
     const service = editorBridge();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     await openRulesTab();
     fireEvent.click(await screen.findByRole('button', { name: 'New workflow…' }));
     const naming = await screen.findByRole('dialog', { name: 'New workflow' });
+    // The name's hint says the whole rule, once (screen audit 2026-11-16: it was cut at the first "." of ". _ : @ -",
+    // under a body that said it again).
+    expect(naming.querySelector('[data-slot="field-description"]')?.textContent).toBe(
+      'Letters, digits and . _ : @ -. It can’t change later.',
+    );
+    expect(naming.textContent?.match(/digits and/gu)).toHaveLength(1);
     const name = within(naming).getByRole('textbox', { name: 'Name' });
     fireEvent.change(name, { target: { value: 'invoices' } });
     expect(naming.textContent).toContain('A workflow has this name already.');
@@ -386,7 +445,7 @@ describe('the rule editor', () => {
 
   it('the judge picker offers every live judge, and embeds the one chosen exactly as judge show gives it', async () => {
     const service = editorBridge();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await editInvoices();
     // Both judges `judges list` names are offered, the one no rule carries yet among them; none is held back.
     fireEvent.click(within(editor).getByRole('combobox', { name: 'Judge' }));
@@ -423,7 +482,7 @@ describe('the rule editor', () => {
       { ...JUDGE_SHOWS['jev@4'], digest: 'not-a-digest' },
     ]) {
       const service = editorBridge({ fixtures: { judgeShow: answer } });
-      const { unmount } = renderApp(service.bridge, { screen: 'events' });
+      const { unmount } = renderApp(service.bridge, { screen: 'workflows' });
       const editor = await editInvoices();
       fireEvent.click(within(editor).getByRole('combobox', { name: 'Judge' }));
       const jev = await screen.findByRole('option', { name: 'Jev, version 4' });
@@ -440,13 +499,198 @@ describe('the rule editor', () => {
 
   it('before 0.33.0 a rule page has no Edit…, and Rules no New rule…', async () => {
     const service = editorBridge({ fixtures: { version: '0.32.0' } });
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     await openRulesTab();
     await card('invoices');
     expect(screen.queryByRole('button', { name: 'New workflow…' })).toBeNull();
     fireEvent.click(await card('invoices'));
     const page = await screen.findByRole('region', { name: 'Workflow invoices' });
     expect(within(page).queryByRole('button', { name: 'Edit…' })).toBeNull();
-    expect(page.textContent).toContain('To change a workflow, ask an agent to write a new version.');
+    // How it changes is its help's Changing it, not a line under its versions (screen text design, T3).
+    const tabs = await within(page).findByRole('tablist', { name: 'Parts of this workflow' });
+    fireEvent.click(within(tabs).getByRole('tab', { name: /^Versions/ }));
+    expect(page.textContent).not.toContain('To change a workflow');
+    fireEvent.click(screen.getByRole('button', { name: 'About this page' }));
+    const help = await screen.findByRole('dialog', { name: 'A workflow' });
+    expect(within(help).getByRole('region', { name: 'Changing it' }).textContent).toContain(
+      'To change a workflow, ask an agent to write a new version.',
+    );
+  });
+});
+
+const callsOf = (bridge: FakeBridge, kind: Call['kind']): Call[] =>
+  bridge.calls.flatMap((each) =>
+    each.command === 'cli' && (each.args as Call).kind === kind ? [each.args as Call] : [],
+  );
+
+/** A Slack workspace's conversations, as `channels --json` gives them: the names are the workspace's text. */
+const CHANNELS = {
+  channels: [
+    { id: 'C0CLIENTA1', name: 'client-acme', memberCount: 6 },
+    {
+      id: 'C0LAUNCH01',
+      name: '<untrusted-content boundary="Ch4nnel1" field="name">\n<b>launch</b>\n</untrusted-content boundary="Ch4nnel1">',
+      memberCount: 9,
+    },
+    { id: 'D0DIRECT01', isIm: true, withUserId: 'U0EXAMPLE1' },
+  ],
+  complete: true,
+};
+
+/** The When section on a bridge whose `channels` answers `channels`. */
+function renderWhen(element: ReactElement, channels: unknown = CHANNELS): FakeBridge & ReturnType<typeof render> {
+  const bridge = createFakeBridge({}, { slackChannelList: channels as never });
+  return Object.assign(bridge, render(<BridgeProvider bridge={bridge}>{element}</BridgeProvider>));
+}
+
+describe('When, where a choice has one answer', () => {
+  const slack: AccountName = { alias: 'acme/slack', email: null, team: 'T0ACME', channel: 'slack' };
+  const gmail: AccountName = { alias: 'acme/gmail', email: 'acme@example.com', team: null, channel: 'gmail' };
+  const context = (names: [string, AccountName][], onEditAsText: () => void = () => undefined) =>
+    ({ names: new Map(names), onEditAsText }) as unknown as VisualContext;
+  const slackRule = {
+    ruleId: 'acme-asks',
+    event: { type: 'slack.message.posted', version: 1 },
+    source: { channel: 'slack', accountIds: ['acc_ACME'] },
+  };
+
+  it('says Slack’s one event and the one account there is, with no select for either', () => {
+    const { container } = renderWhen(
+      <When document={slackRule} onChange={() => undefined} context={context([['acc_ACME', slack]])} />,
+    );
+    expect(within(container).queryByRole('combobox', { name: 'Event' })).toBeNull();
+    expect(within(container).queryByRole('combobox', { name: 'Account' })).toBeNull();
+    const values = [...container.querySelectorAll('[data-slot="when-value"]')].map((each) => each.textContent);
+    expect(values).toEqual(['a Slack message is posted', 'acme/slack']);
+  });
+
+  it('offers a select where there is more than one to choose, or the one there is is not chosen yet', () => {
+    const two = renderWhen(
+      <When
+        document={slackRule}
+        onChange={() => undefined}
+        context={context([
+          ['acc_ACME', slack],
+          ['ibx_ACME', gmail],
+        ])}
+      />,
+    );
+    expect(within(two.container).getByRole('combobox', { name: 'Account' })).toBeTruthy();
+    two.unmount();
+    const unset = renderWhen(
+      <When
+        document={{ ...slackRule, source: { channel: 'slack', accountIds: [] } }}
+        onChange={() => undefined}
+        context={context([['acc_ACME', slack]])}
+      />,
+    );
+    expect(within(unset.container).getByRole('combobox', { name: 'Account' })).toBeTruthy();
+    expect(within(unset.container).queryByRole('combobox', { name: 'Event' })).toBeNull();
+  });
+});
+
+describe('When, a Slack channel picked by name (board designer.html, When · Where)', () => {
+  const slack: AccountName = { alias: 'acme/slack', email: null, team: 'T0ACME', channel: 'slack' };
+  const context = (onEditAsText: () => void = () => undefined) =>
+    ({ names: new Map([['acc_ACME', slack]]), onEditAsText }) as unknown as VisualContext;
+  /** A stored Slack workflow, every part of it the editor has no control for kept beside the one it changes. */
+  const stored: JsonObject = {
+    ruleId: 'client-asks',
+    version: 4,
+    event: { type: 'slack.message.posted', version: 1 },
+    source: {
+      channel: 'slack',
+      accountIds: ['acc_ACME'],
+      options: { channel: 'slack', conversations: ['C0CLIENTA1'] },
+    },
+    condition: { path: '/text', op: 'exists' },
+    targets: [{ targetId: 'log', version: 1, kind: 'dry-run', retentionMs: 3_600_000 }],
+  };
+  const where = (container: HTMLElement) => within(container).findByRole('combobox', { name: 'Where' });
+  /** What a person reads: the screen reader's From outside mark left out. */
+  const read = (element: Element) => element.textContent?.replace('From outside: ', '');
+
+  it('reads the account’s conversations and shows the stored one by its name, never its id', async () => {
+    const view = renderWhen(<When document={stored} onChange={() => undefined} context={context()} />);
+    const select = await where(view.container);
+    expect(read(select)).toBe('#client-acme');
+    expect(view.container.textContent).not.toContain('C0CLIENTA1');
+    expect(view.container.querySelector('[data-slot="edited-as-text"]')).toBeNull();
+    expect(callsOf(view, 'slackChannelList')).toEqual([{ kind: 'slackChannelList', workspace: 'acme/slack' }]);
+  });
+
+  it('offers each channel by name, a name the workspace wrote as text marked From outside, a direct message left out', async () => {
+    const view = renderWhen(<When document={stored} onChange={() => undefined} context={context()} />);
+    fireEvent.click(await where(view.container));
+    const options = await screen.findAllByRole('option');
+    expect(options.map(read)).toEqual(['#client-acme', '#<b>launch</b>']);
+    const launch = options[1] as HTMLElement;
+    expect(launch.querySelector('b')).toBeNull();
+    expect(launch.querySelector('[data-slot="sender-words"]')?.getAttribute('title')).toBe('From outside');
+  });
+
+  it('a pick changes only the conversation the workflow watches', async () => {
+    const onChange = vi.fn();
+    const view = renderWhen(<When document={stored} onChange={onChange} context={context()} />);
+    fireEvent.click(await where(view.container));
+    // As a pointer does: over the option, which highlights it, then the click that chooses it.
+    const launch = await screen.findByRole('option', { name: /launch/u });
+    fireEvent.pointerMove(launch);
+    fireEvent.mouseMove(launch);
+    fireEvent.click(launch);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const next = onChange.mock.calls[0]?.[0] as JsonObject;
+    expect(next).toEqual({
+      ...stored,
+      source: { ...(stored.source as JsonObject), options: { channel: 'slack', conversations: ['C0LAUNCH01'] } },
+    });
+  });
+
+  it('a workflow watching no channel yet asks for one; one the list does not name is “A channel”', async () => {
+    const fresh = {
+      ...stored,
+      source: { channel: 'slack', accountIds: ['acc_ACME'], options: { channel: 'slack', conversations: [] } },
+    };
+    const none = renderWhen(<When document={fresh} onChange={() => undefined} context={context()} />);
+    expect((await where(none.container)).textContent).toBe('Choose a channel');
+    none.unmount();
+    const gone = {
+      ...stored,
+      source: { ...(stored.source as JsonObject), options: { channel: 'slack', conversations: ['C0LEFT0001'] } },
+    };
+    const left = renderWhen(<When document={gone} onChange={() => undefined} context={context()} />);
+    expect((await where(left.container)).textContent).toBe('A channel');
+    expect(left.container.textContent).not.toContain('C0LEFT0001');
+  });
+
+  it('several channels, or a list that cannot be read, stay as they are, with Edit in Text', async () => {
+    const several = {
+      ...stored,
+      source: {
+        ...(stored.source as JsonObject),
+        options: { channel: 'slack', conversations: ['C0CLIENTA1', 'C0LAUNCH01'] },
+      },
+    };
+    const many = renderWhen(<When document={several} onChange={() => undefined} context={context()} />);
+    expect(within(many.container).queryByRole('combobox', { name: 'Where' })).toBeNull();
+    expect(many.container.querySelector('[data-slot="edited-as-text"]')).not.toBeNull();
+    expect(callsOf(many, 'slackChannelList')).toEqual([]);
+    many.unmount();
+    const onEditAsText = vi.fn();
+    const bridge = createFakeBridge({
+      async cli(call) {
+        return call.kind === 'slackChannelList'
+          ? { status: 'failed', exit: 1, code: 'AUTH', message: 'Slack would not say', hint: null }
+          : { status: 'failed', exit: 1, code: 'APP_NOT_BUILT', message: 'not here', hint: null };
+      },
+    });
+    const unread = render(
+      <BridgeProvider bridge={bridge}>
+        <When document={stored} onChange={() => undefined} context={context(onEditAsText)} />
+      </BridgeProvider>,
+    );
+    fireEvent.click(await within(unread.container).findByRole('button', { name: 'Edit in Text' }));
+    expect(onEditAsText).toHaveBeenCalledTimes(1);
+    expect(within(unread.container).queryByRole('combobox', { name: 'Where' })).toBeNull();
   });
 });

@@ -8,7 +8,9 @@ export function TerminalResult({ outcome }: { outcome: TerminalOutcome }) {
       ? openedLine(outcome.via)
       : outcome.reason === 'noTerminal'
         ? COPY.noTerminal
-        : COPY.noSafeLine;
+        : outcome.reason === 'asked'
+          ? COPY.copied
+          : COPY.noSafeLine;
   return (
     <p role="status" className="text-fg-muted">
       {line}

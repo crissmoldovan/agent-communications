@@ -11,6 +11,7 @@
  */
 import { readRuleShow } from '../events-rules.ts';
 import type { Bridge, Call, CliResult } from '../ipc.ts';
+import { plainItemRefusal } from '../item-refusals.ts';
 import { isObject, type JsonObject, targetsIn } from '../rule-editor/model.ts';
 import {
   readActivation,
@@ -22,6 +23,8 @@ import {
 
 const UNREADABLE = 'That answer could not be read.';
 
+// A refusal is the event service's own message: for Claude Stream being off (design 2026-11-19-no-claude-stream-for-now
+// §4), already plain words that say what to do instead.
 const failure = (result: CliResult): string => (result.status === 'failed' ? result.message : UNREADABLE);
 
 /**
@@ -52,11 +55,20 @@ export type SaveOutcome = { ok: true; document: JsonObject; version: number } | 
 
 /**
  * Stores the workflow's changed targets, then its version: `eventsRuleCreate` for a new workflow, `eventsRuleUpdate`
- * for the next version of one. `known` is every target version the app holds a copy of (`knownTargets`).
+ * for the next version of one. `known` is every target version the app holds a copy of (`knownTargets`). A new target says
+ * the workflow's workspace, `tenant`, when the app knows it (workspaces design WS19): the event service refuses one with
+ * none when there are several, unless it only writes to the dry-run log. A target refused for having no workspace yet is
+ * said in plain words.
  */
 export async function saveWorkflow(
   bridge: Pick<Bridge, 'cli'>,
-  input: { isNew: boolean; ruleId: string; document: JsonObject; known: ReadonlyMap<string, string> },
+  input: {
+    isNew: boolean;
+    ruleId: string;
+    document: JsonObject;
+    known: ReadonlyMap<string, string>;
+    tenant?: string | null;
+  },
 ): Promise<SaveOutcome> {
   const listed = await bridge.cli({ kind: 'eventsTargetsList' });
   if (listed.status !== 'ok') return { ok: false, problem: failure(listed) };
@@ -71,8 +83,9 @@ export async function saveWorkflow(
   }
   const stored = new Map<number, JsonObject>();
   for (const step of targetSteps(next, input.known, versions)) {
-    const result = await bridge.cli({ kind: step.call, document: step.document } as Call);
-    if (result.status !== 'ok') return { ok: false, problem: failure(result) };
+    const named = step.call === 'eventsTargetAdd' && input.tenant != null ? { tenant: input.tenant } : {};
+    const result = await bridge.cli({ kind: step.call, document: step.document, ...named } as Call);
+    if (result.status !== 'ok') return { ok: false, problem: plainItemRefusal(failure(result)) };
     stored.set(
       step.index,
       isObject(result.data) && isObject(result.data.document) ? (result.data.document as JsonObject) : step.document,
@@ -85,8 +98,30 @@ export async function saveWorkflow(
 }
 
 export type ReviewOutcome =
-  | { ok: true; approvalId: string; digest: string; rule: JsonObject }
+  | { ok: true; approvalId: string; digest: string; rule: JsonObject; sessions: readonly SessionLines[] }
   | { ok: false; problem: string };
+
+/** One start step's lines in the approval view (native sessions design 2026-11-21 §8, §9.2): what the person reads. */
+export interface SessionLines {
+  readonly step: string;
+  readonly lines: readonly string[];
+}
+
+/** The sessions a version starts, as its approval view says them; none when it starts none or says them unreadably. */
+export function readApprovalSessionLines(data: unknown): readonly SessionLines[] {
+  if (typeof data !== 'object' || data === null) return [];
+  const sessions = (data as { nativeSessions?: unknown }).nativeSessions;
+  if (typeof sessions !== 'object' || sessions === null) return [];
+  const steps = (sessions as { steps?: unknown }).steps;
+  if (!Array.isArray(steps)) return [];
+  return steps.flatMap((entry: unknown) => {
+    if (typeof entry !== 'object' || entry === null) return [];
+    const { step, lines } = entry as { step?: unknown; lines?: unknown };
+    if (typeof step !== 'string' || !Array.isArray(lines) || !lines.every((line) => typeof line === 'string'))
+      return [];
+    return [{ step, lines: lines as string[] }];
+  });
+}
 
 /** Prepares version `version`'s activation and reads its preview; a preview that cannot be read revokes it. */
 export async function prepareReview(
@@ -107,5 +142,10 @@ export async function prepareReview(
     await bridge.revokePreview(activation.approvalId).catch(() => undefined);
     return { ok: false, problem: preview.problem };
   }
-  return { ok: true, ...activation, rule: preview.rule };
+  return {
+    ok: true,
+    ...activation,
+    rule: preview.rule,
+    sessions: viewed.status === 'ok' ? readApprovalSessionLines(viewed.data) : [],
+  };
 }

@@ -1,14 +1,15 @@
 /**
- * The event service's lanes, as the Queue screen reads them (design 2026-10-25-routing §2, and §6: B1, B4, B5 and the
- * CLI's JSON): `lane list --json` and `lane unbind --json`, read field by field into the few shapes the screen shows;
- * which recent agent windows the picker offers, from core's `activity sessions`; and which lane each queue item is in.
+ * The event service's lanes, as Settings → Your agents → Sessions reads them (design 2026-10-25-routing §2, and §6: B1,
+ * B4, B5 and the CLI's JSON): `lane list --json` and `lane unbind --json`, read field by field into the few shapes the
+ * screen shows; the agent sessions each lane can wake, from core's `activity sessions`; and which lane each queue item
+ * is in.
  *
  * Nothing here makes markup. `lane list` is content-free: a lane, its rules, its channels and its binding are the
  * person's and the app's words, never a sender's. A window's client is what the client said it is, never proof.
  */
 import type { SessionView } from './activity.ts';
 import { isLaneName, isRuleId, isSessionKey, isWindowId } from './grammar.ts';
-import type { QueueCounts, QueueItem } from './queue.ts';
+import type { QueueItem } from './queue.ts';
 
 /** The agent window a lane is bound to, as `lane list` names it. */
 export interface LaneWindow {
@@ -47,6 +48,26 @@ const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : [];
 const whole = (value: unknown): number | null =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+
+/** What the home folder is called where a folder is named (owner, 2026-11-17): `~` on its own reads as nothing. */
+export const HOME_FOLDER = 'Home';
+
+/**
+ * A folder shown with the home as `~`, as a name: the home itself is `Home`; any other folder as it is, a folder inside
+ * the home still `~/…`.
+ */
+export function folderWords(shown: string): string {
+  return shown === '~' || shown === '~/' ? HOME_FOLDER : shown;
+}
+
+/**
+ * A folder shown with the home as `~`, in words (board `activity-1117.html`; the owner, 2026-11-17: Home, not `~`): from
+ * Home, its parts after › (`Home › code › inventory`); any other folder as it is.
+ */
+export function folderPathWords(shown: string): string {
+  const parts = shown.split(/[/\\]+/u).filter((part) => part !== '' && part !== '.');
+  return parts[0] === '~' ? [HOME_FOLDER, ...parts.slice(1)].join(' › ') : shown;
+}
 
 /**
  * A folder with the person's home as `~`, as core shows one (`folderShown`): the home itself is `~`, a folder inside
@@ -128,11 +149,6 @@ export function clientWords(client: LaneWindow['client']): string | null {
   return client.version ? `${client.name} ${client.version}` : client.name;
 }
 
-/** A lane's rules by name, from the counts that name them, or by id. */
-export function ruleNames(lane: LaneView, counts: QueueCounts | null): string[] {
-  return lane.rules.map((id) => counts?.byRule.find((rule) => rule.ruleId === id)?.name ?? id);
-}
-
 // ── Which lane an item is in ───────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -145,11 +161,6 @@ export function itemLane(item: QueueItem, lanes: readonly LaneView[]): string | 
   if (item.lane !== undefined) return item.lane;
   const feeding = lanes.filter((lane) => lane.rules.includes(item.rule.id));
   return feeding.length === 1 ? (feeding[0] as LaneView).name : null;
-}
-
-/** A window's id in short, as the screen shows it: its first eight characters (a UUID's first group). */
-export function shortWindowId(id: string): string {
-  return id.slice(0, 8);
 }
 
 /** The lanes the screen offers as a filter: those with a name the allow-list takes. */
@@ -167,35 +178,94 @@ export function narrowingRule(lane: LaneView): string | null {
   return only !== null && isRuleId(only) ? only : null;
 }
 
-// ── The picker ─────────────────────────────────────────────────────────────────────────────────────────────────
+// ── Your agents → Sessions ─────────────────────────────────────────────────────────────────────────────────────
 
-/** One window the picker offers: its session, and the lane it is bound to already, if any (one lane per window). */
-export interface PickableWindow {
-  session: SessionView;
-  boundTo: string | null;
+/**
+ * One agent session as Settings → Your agents → Sessions lists it (screens rework design §6; board `agents.html`): a
+ * window core grouped as one, seen in the last 24 hours, with the lane bound to it; or a window a lane is bound to that
+ * was not seen in that time, from the binding alone.
+ */
+export interface SessionRow {
+  /** Its activity session key, which binding names it by; a bound window seen by its session id alone has none. */
+  readonly key: string;
+  /** Whether a lane can be bound to it from here: a grouped window with a key the allow-list takes, and no lane yet. */
+  readonly bindable: boolean;
+  readonly folder: string | null;
+  readonly client: LaneWindow['client'];
+  /** The MCP connection its calls came through, by name, when one is known. */
+  readonly connection: string | null;
+  readonly firstSeen: string | null;
+  readonly lastSeen: string | null;
+  /** The lane bound to it, if any (one lane per window). */
+  readonly lane: LaneView | null;
+  /** Its calls in the range read, when it was seen in it. */
+  readonly calls: { readonly read: number; readonly write: number; readonly approval: number } | null;
 }
 
-export interface PickerView {
-  windows: PickableWindow[];
-  /** How many sessions in the range are not offered: those not grouped under one agent window. */
-  hidden: number;
+/** A row's key for a window a lane is bound to that was not among the sessions read: its activity key, or the lane's. */
+function boundKey(lane: LaneView): string {
+  return lane.binding?.window.activityKey ?? `lane:${lane.name}`;
 }
 
 /**
- * The windows a lane can be bound to (B1, B6): the sessions core grouped under one agent window (`grouped: true`), with
- * a key the allow-list takes, newest first as core lists them. Every other session — a command, the event service, a
- * process on its own — is counted, not offered: the app cannot tell one window of it from another.
+ * The sessions the part lists, newest first: each grouped window seen in the range, with the lane bound to it; then each
+ * window a lane is bound to that was not seen in it, so no binding goes unseen. Every other session — a command, the
+ * event service — is not an agent session that can be woken, and is not listed.
  */
-export function pickerWindows(sessions: readonly SessionView[], lanes: readonly LaneView[]): PickerView {
-  const windows: PickableWindow[] = [];
-  let hidden = 0;
+export function sessionRows(sessions: readonly SessionView[], lanes: readonly LaneView[]): SessionRow[] {
+  const rows: SessionRow[] = [];
+  const seen = new Set<string>();
   for (const session of sessions) {
-    if (!session.grouped || !isSessionKey(session.key)) {
-      hidden += 1;
-      continue;
-    }
-    const bound = lanes.find((lane) => lane.binding?.window.activityKey === session.key);
-    windows.push({ session, boundTo: bound?.name ?? null });
+    if (!session.grouped || !isSessionKey(session.key) || seen.has(session.key)) continue;
+    seen.add(session.key);
+    const lane = lanes.find((each) => each.binding?.window.activityKey === session.key) ?? null;
+    rows.push({
+      key: session.key,
+      bindable: lane === null,
+      folder: session.folder,
+      client: session.client,
+      connection: session.connection?.name ?? null,
+      firstSeen: session.firstSeen,
+      lastSeen: session.lastSeen,
+      lane,
+      calls: { read: session.kinds.read, write: session.kinds.write, approval: session.kinds.approval },
+    });
   }
-  return { windows, hidden };
+  for (const lane of lanes) {
+    if (lane.binding === null || seen.has(boundKey(lane))) continue;
+    seen.add(boundKey(lane));
+    rows.push({
+      key: boundKey(lane),
+      bindable: false,
+      folder: lane.binding.window.folder,
+      client: lane.binding.window.client,
+      connection: null,
+      firstSeen: lane.binding.since,
+      lastSeen: null,
+      lane,
+      calls: null,
+    });
+  }
+  return rows;
+}
+
+/** The lanes a session can be bound to from here: those with a name the allow-list takes, and no session yet. */
+export function freeLanes(lanes: readonly LaneView[]): LaneView[] {
+  return lanes.filter((lane) => lane.actionable && lane.binding === null);
+}
+
+/**
+ * A session's name, from its folder (board `agents.html`): the folder's own name, and for a worktree in a `<project>-wt`
+ * folder, the project's name before it — `acme-site · ac-acme-123`; the home itself is `Home`. Null for a session whose
+ * folder is not known.
+ */
+export function sessionTitle(folder: string | null): string | null {
+  if (folder === null) return null;
+  if (folderWords(folder) === HOME_FOLDER) return HOME_FOLDER;
+  const parts = folder.split(/[/\\]/u).filter((part) => part !== '' && part !== '~');
+  const own = parts.at(-1);
+  if (own === undefined) return folder;
+  const parent = parts.at(-2);
+  const project = parent?.match(/^(.+)-(?:wt|worktrees?)$/u)?.[1];
+  return project === undefined ? own : `${project} · ${own}`;
 }

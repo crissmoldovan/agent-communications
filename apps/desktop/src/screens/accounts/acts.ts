@@ -25,27 +25,33 @@ export interface ActWords {
 /** Each channel's acts, in the order its switches show them. */
 export const ACTS: Readonly<Record<ActingChannel, readonly ActWords[]>> = {
   slack: [
-    { act: 'post', label: 'Post', hint: 'Start a new message in a channel', word: 'post', verb: 'post new messages' },
+    {
+      act: 'post',
+      label: 'Post',
+      hint: 'Start a new message in a channel or a direct message',
+      word: 'post',
+      verb: 'post new messages',
+    },
     { act: 'reply', label: 'Reply', hint: 'Answer in a thread', word: 'reply', verb: 'reply in threads' },
-    { act: 'reaction', label: 'React', hint: 'Add an emoji reaction', word: 'react', verb: 'react with an emoji' },
+    { act: 'reaction', label: 'React', hint: 'Add an emoji to a message', word: 'react', verb: 'react with an emoji' },
     {
       act: 'edit',
       label: 'Edit',
-      hint: 'Change a message sent from this account',
+      hint: 'Change a message it sent',
       word: 'edit',
       verb: 'edit messages',
     },
     {
       act: 'delete',
       label: 'Delete',
-      hint: 'Remove a message sent from this account',
+      hint: 'Remove a message it sent',
       word: 'delete',
       verb: 'delete messages',
     },
     {
       act: 'file',
       label: 'Share files',
-      hint: 'Post a file from this computer',
+      hint: 'Attach a file to a message',
       word: 'share files',
       verb: 'share files',
     },

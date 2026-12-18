@@ -6,7 +6,9 @@ import { App } from '../App.tsx';
 import { BridgeProvider } from '../bridge-context.tsx';
 import { COPY } from '../copy.ts';
 import { AppDataProvider } from '../data.tsx';
-import { allowedLink, GMAIL_NOT_CHECKED, linksIn } from '../screens/Doctor.tsx';
+import { askFor } from '../navigation.tsx';
+import { allowedLink, DOCTOR_COPY, GMAIL_NOT_CHECKED, linksIn } from '../screens/Doctor.tsx';
+import { SETTINGS_COPY } from '../screens/Settings.tsx';
 import { STORAGE_KEY, THEME_DEFAULTS, THEMES } from '../theme.ts';
 import { createFakeBridge, doctorsRun, EXAMPLE_INSTALLATION } from './fake-bridge.ts';
 import { renderApp } from './render.tsx';
@@ -35,11 +37,30 @@ async function issue(product: string): Promise<HTMLElement> {
 /** The page's line under its title. */
 const summary = (): string | null => document.querySelector('[data-slot="doctor-summary"]')?.textContent ?? null;
 
-/** Opens a section from the sidebar, as a person would. */
-async function open(name: string): Promise<void> {
+/**
+ * Opens Doctor as a person would: Settings from the sidebar, then its Health part (screens rework design §4: Doctor is
+ * Settings' Health).
+ */
+async function openHealth(): Promise<void> {
   const navigation = await screen.findByRole('navigation', { name: 'Sections' });
-  fireEvent.click(within(navigation).getByRole('button', { name }));
-  await screen.findByRole('heading', { level: 1, name });
+  fireEvent.click(within(navigation).getByRole('button', { name: 'Settings' }));
+  const parts = await screen.findByRole('navigation', { name: SETTINGS_COPY.rail });
+  fireEvent.click(within(parts).getByRole('button', { name: /^Health/ }));
+  await screen.findByRole('heading', { level: 2, name: DOCTOR_COPY.title });
+}
+
+/** A product's row in Each part: the button that opens it, named by the product and how it stands. */
+function partButton(name: string): HTMLElement {
+  const each = screen.getByRole('region', { name: DOCTOR_COPY.eachPart });
+  return within(each).getByRole('button', { name: new RegExp(`^${name}`) });
+}
+
+/** Opens a product's row in Each part (board `settings.html`, Health · one part opened), and gives back its checks. */
+async function openPart(name: string): Promise<HTMLElement> {
+  await screen.findByRole('region', { name: DOCTOR_COPY.eachPart });
+  const button = partButton(name);
+  if (button.getAttribute('aria-expanded') !== 'true') fireEvent.click(button);
+  return screen.findByRole('region', { name });
 }
 
 describe('Doctor', () => {
@@ -50,14 +71,21 @@ describe('Doctor', () => {
     await waitFor(() => expect([...doctorsRun(bridge)].sort()).toEqual(STARTUP));
 
     // Opening Doctor runs every present doctor again, Gmail's still not.
-    await open('Doctor');
+    await openHealth();
     await waitFor(() => expect(doctorsRun(bridge)).toHaveLength(10));
     expect([...doctorsRun(bridge).slice(5)].sort()).toEqual(STARTUP);
-    expect(await within(region('agent-communications')).findByText('the login keychain answers')).toBeTruthy();
-    // Gmail's is not run: its panel says so, offers to, and says why in a hint the keyboard reaches.
-    expect(within(region('Gmail')).getByText('Not checked')).toBeTruthy();
+    // One page, no tabs: To look at, then a row per part, each closed until it is opened.
+    expect(await screen.findByRole('region', { name: 'To look at' })).toBeTruthy();
+    expect(screen.queryByRole('tablist')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Agent Comms' })).toBeNull();
+    const core = await openPart('Agent Comms');
+    expect(await within(core).findByText('the login keychain answers')).toBeTruthy();
+    // Gmail's is not run: its part says so, offers to, and says why in a hint the keyboard reaches.
+    const gmailPart = await openPart('Gmail');
+    expect(within(gmailPart).getByText('Not checked')).toBeTruthy();
+    expect(partButton('Gmail').textContent).toMatch(/^Gmail\s*Not checked$/);
     expect(screen.queryByText(GMAIL_NOT_CHECKED)).toBeNull();
-    await act(async () => within(region('Gmail')).getByRole('button', { name: 'Why Gmail is not checked' }).focus());
+    await act(async () => within(gmailPart).getByRole('button', { name: 'Why Gmail is not checked' }).focus());
     expect((await screen.findByRole('tooltip')).textContent).toBe(GMAIL_NOT_CHECKED);
 
     // Refresh, once the doctors have answered: the same doctors once more, Gmail's still not.
@@ -68,19 +96,24 @@ describe('Doctor', () => {
     expect(doctorsRun(bridge)).not.toContain('gmail');
 
     // Only when asked: Gmail's, which calls Google.
-    fireEvent.click(within(region('Gmail')).getByRole('button', { name: 'Check Gmail (asks Google)' }));
+    fireEvent.click(screen.getByRole('button', { name: DOCTOR_COPY.checkGmail }));
     await waitFor(() => expect(doctorsRun(bridge)).toContain('gmail'));
     expect(doctorsRun(bridge).filter((product) => product === 'gmail')).toHaveLength(1);
-    // Its failure is at the top, named as Gmail's, before core's warning; its passing check stays in its own list.
+    // Its part lists every check it ran, its failure first; its row says how it came out, once.
+    await waitFor(() => expect(partButton('Gmail').textContent).toMatch(/^Gmail\s*1 to look at$/));
+    expect(partButton('Gmail').querySelector('[data-tone="danger"]')).not.toBeNull();
+    expect(within(region('Gmail')).queryByText('1 to look at')).toBeNull();
+    const rows = within(region('Gmail')).getAllByText(/^(Node|example\/gmail signs in)$/);
+    expect(rows.map((row) => row.textContent)).toEqual(['example/gmail signs in', 'Node']);
+
+    // To look at: its failure, named as Gmail's, before core's warning; the summary counts both.
     const gmail = await issue('gmail');
-    expect(within(gmail).getByText('Gmail')).toBeTruthy();
     expect(within(gmail).getByText('example/gmail signs in')).toBeTruthy();
-    expect(within(gmail).getByText('fail')).toBeTruthy();
+    expect(gmail.querySelector('[data-status="fail"]')).not.toBeNull();
+    expect(within(gmail).getByText(/^Gmail/)).toBeTruthy();
     expect(within(gmail).getByText('Google refused the refresh token')).toBeTruthy();
     expect(lookedAt()).toEqual(['gmail', 'core']);
-    expect(within(region('Gmail')).getByText('Node')).toBeTruthy();
-    expect(within(region('Gmail')).queryByText('example/gmail signs in')).toBeNull();
-    expect(within(region('Gmail')).getByText('problems')).toBeTruthy();
+    await waitFor(() => expect(summary()).toMatch(/ · 2 to look at · checked /));
 
     // Copy puts the fix, exactly, on the clipboard through the app.
     fireEvent.click(within(gmail).getByRole('button', { name: COPY.copy }));
@@ -97,11 +130,11 @@ describe('Doctor', () => {
       ]),
     );
     // A core warning with no link has Copy and no Open link.
-    const core = await issue('core');
-    expect(within(core).getByText('Gmail has accounts that no client starts')).toBeTruthy();
-    expect(within(core).getByText('warn')).toBeTruthy();
-    expect(within(core).getByRole('button', { name: COPY.copy })).toBeTruthy();
-    expect(within(core).queryByRole('button', { name: 'Open link' })).toBeNull();
+    const coreIssue = await issue('core');
+    expect(within(coreIssue).getByText('Gmail has accounts that no client starts')).toBeTruthy();
+    expect(coreIssue.querySelector('[data-status="warn"]')).not.toBeNull();
+    expect(within(coreIssue).getByRole('button', { name: COPY.copy })).toBeTruthy();
+    expect(within(coreIssue).queryByRole('button', { name: 'Open link' })).toBeNull();
   });
 
   it('opening Doctor runs each doctor once, even in strict mode, which runs effects twice', async () => {
@@ -118,8 +151,8 @@ describe('Doctor', () => {
       </StrictMode>,
     );
     await waitFor(() => expect([...doctorsRun(bridge)].sort()).toEqual(STARTUP));
-    await open('Doctor');
-    await within(region('agent-communications')).findByText('the login keychain answers');
+    await openHealth();
+    await within(await openPart('Agent Comms')).findByText('the login keychain answers');
     await waitFor(() => expect(doctorsRun(bridge)).toHaveLength(10));
     expect([...doctorsRun(bridge).slice(5)].sort()).toEqual(STARTUP);
   });
@@ -226,40 +259,58 @@ describe('Doctor', () => {
     // A doctor that did not run is something to look at, and its header says so.
     const slack = await issue('slack');
     expect(within(slack).getByRole('alert').textContent).toBe('the doctor took too long');
-    expect(within(region('Slack')).getByText('did not run')).toBeTruthy();
     const core = await issue('core');
     expect(await within(core).findByText('<img src=x onerror=alert(1)>')).toBeTruthy();
     expect(within(core).getByText('</untrusted-content>‮evil')).toBeTruthy();
     expect(within(core).getByText('[x](https://evil)')).toBeTruthy();
     expect(within(core).queryByRole('button', { name: 'Open link' })).toBeNull();
     expect(document.querySelector('main img, main a, main script, main iframe')).toBeNull();
+    // Slack's row says it did not run, in red, once; its part says what went wrong.
+    const slackPart = await openPart('Slack');
+    expect(partButton('Slack').textContent).toMatch(/^Slack\s*Did not run$/);
+    expect(within(slackPart).queryByText(DOCTOR_COPY.didNotRun)).toBeNull();
+    expect(within(slackPart).getByRole('alert').textContent).toBe('the doctor took too long');
+    expect(partButton('Slack').querySelector('[data-tone="danger"]')).not.toBeNull();
+    // The core part keeps hostile text as text too.
+    const corePart = await openPart('Agent Comms');
+    expect(within(corePart).getByText('<img src=x onerror=alert(1)>')).toBeTruthy();
+    expect(document.querySelector('main img, main a, main script, main iframe')).toBeNull();
   });
 
-  it('says how the checks came out in one line, and keeps passing and skipped checks quiet in their own lists', async () => {
+  it('says how the checks came out in one line, and lists each product’s checks, worst first, in its part', async () => {
     const bridge = createFakeBridge();
     renderApp(bridge, { screen: 'doctor' });
     await issue('core');
-    await waitFor(() => expect(summary()).toBe('10 checks pass · 1 to look at · 1 skipped'));
-    // Only core's warning is at the top; its passing checks stay in its list, each marked as passing.
+    // One line under the title (board `settings.html`, Health): what passes, what is to look at, when it was checked.
+    await waitFor(() => expect(summary()).toMatch(/^10 checks pass · 1 to look at · checked \S/));
+    // The line sits under the title, before what is to look at.
+    expect(document.querySelector('[data-slot="part-heading"] [data-slot="doctor-summary"]')).toBeNull();
+    expect(document.querySelector('[data-slot="doctor-summary"]')).not.toBeNull();
+    // Only core's warning is to look at.
     expect(lookedAt()).toEqual(['core']);
-    const core = region('agent-communications');
-    for (const title of ['node', 'folders', 'keychain']) expect(within(core).getByText(title)).toBeTruthy();
-    expect(within(core).queryByText('clients')).toBeNull();
-    expect(within(core).getAllByText('ok')).toHaveLength(3);
-    expect(within(core).getByText('warnings')).toBeTruthy();
+    expect(partButton('Agent Comms').textContent).toMatch(/^Agent Comms\s*1 to look at$/);
+    expect(partButton('Agent Comms').querySelector('[data-tone="warn"]')).not.toBeNull();
+    expect(partButton('Slack').textContent).toMatch(/^Slack\s*All good$/);
+    // Core's part: its warning first, then what passed, each marked.
+    const core = await openPart('Agent Comms');
+    for (const title of ['clients', 'node', 'folders', 'keychain']) expect(within(core).getByText(title)).toBeTruthy();
+    const marks = Array.from(core.querySelectorAll('[data-status]')).map((mark) => mark.getAttribute('data-status'));
+    expect(marks).toEqual(['warn', 'ok', 'ok', 'ok']);
+    // How it came out is its row's, said there once.
+    expect(within(core).queryByText('1 to look at')).toBeNull();
     // A skipped check says so in words, quietly, with its detail.
-    const slack = region('Slack');
+    const slack = await openPart('Slack');
     expect(within(slack).getByText('example/slack signs in')).toBeTruthy();
     expect(within(slack).getByText('skipped')).toBeTruthy();
     expect(within(slack).getByText('not checked: --offline')).toBeTruthy();
-    expect(within(slack).getByText('healthy')).toBeTruthy();
+    expect(within(slack).queryByText(DOCTOR_COPY.allGood)).toBeNull();
 
     // While the doctors run again, the line says so.
     const refresh = screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement;
     await waitFor(() => expect(refresh.disabled).toBe(false));
     fireEvent.click(refresh);
-    expect(summary()).toBe('Checking…');
-    await waitFor(() => expect(summary()).toBe('10 checks pass · 1 to look at · 1 skipped'));
+    expect(summary()).toBe(DOCTOR_COPY.checking);
+    await waitFor(() => expect(summary()).toMatch(/^10 checks pass · 1 to look at · checked /));
   });
 
   it('a report that says it is not healthy, with no failing check, is something to look at', async () => {
@@ -279,20 +330,37 @@ describe('Doctor', () => {
     const slack = await issue('slack');
     expect(within(slack).getByText('Not healthy')).toBeTruthy();
     expect(lookedAt()).toEqual(['slack']);
-    expect(within(region('Slack')).getByText('Configuration')).toBeTruthy();
-    expect(within(region('Slack')).getByText('problems')).toBeTruthy();
-    expect(summary()).toBe('2 checks pass · 1 to look at');
+    await waitFor(() => expect(summary()).toMatch(/^2 checks pass · 1 to look at · checked /));
+    const part = await openPart('Slack');
+    expect(within(part).getByText('Configuration')).toBeTruthy();
+    expect(partButton('Slack').textContent).toMatch(/^Slack\s*1 to look at$/);
+    expect(partButton('Slack').querySelector('[data-tone="danger"]')).not.toBeNull();
+    expect(within(part).queryByText('1 to look at')).toBeNull();
   });
 
-  it('with nothing to look at, there is no list of it, and a doctor that ran no checks says so', async () => {
+  it('with nothing to look at, To look at is not there, and a doctor that ran no checks says so', async () => {
     const bridge = createFakeBridge(
       { installation: async () => ({ ...EXAMPLE_INSTALLATION, present: ['core'] }) },
       { doctor: { ok: true, checks: [] } },
     );
     renderApp(bridge, { screen: 'doctor' });
-    const core = await screen.findByRole('region', { name: 'agent-communications' });
-    expect(await within(core).findByText('This doctor ran no checks.')).toBeTruthy();
+    await waitFor(() => expect(summary()).toMatch(/^0 checks pass · checked /));
     expect(screen.queryByRole('region', { name: 'To look at' })).toBeNull();
-    expect(summary()).toBe('0 checks pass');
+    expect(lookedAt()).toEqual([]);
+    const core = await openPart('Agent Comms');
+    expect(await within(core).findByText(DOCTOR_COPY.noChecks)).toBeTruthy();
+  });
+
+  it('a link opens one product’s part, while Doctor is open too', async () => {
+    askFor({ screen: 'doctor', part: 'slack' });
+    const first = renderApp(createFakeBridge(), { screen: 'doctor' });
+    expect(await screen.findByRole('region', { name: 'Slack' })).toBeTruthy();
+    first.unmount();
+    localStorage.clear();
+    renderApp(createFakeBridge(), { screen: 'doctor' });
+    await screen.findByRole('region', { name: DOCTOR_COPY.eachPart });
+    expect(screen.queryByRole('region', { name: 'Agent Comms' })).toBeNull();
+    act(() => askFor({ screen: 'doctor', part: 'core' }));
+    expect(await screen.findByRole('region', { name: 'Agent Comms' })).toBeTruthy();
   });
 });

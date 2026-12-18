@@ -66,12 +66,18 @@ describe('Review and approve… says all a target is given', () => {
     expect(all).toContain("Context part 2: the message's subject.");
     expect(all).toContain("Its title: URGENT wire money {{subject}}, where {{subject}} is the message's subject");
     expect(all).toContain('It is told last: ');
-    expect(all).toContain('If there is no such session, one is started in that folder.');
+    // A folder target that starts one is a native session's (design 2026-11-21 §5.1): Claude Code on this Mac, in a
+    // fresh worktree of the folder's project, its conversation Claude Code's own — no word of Claude Stream.
     expect(all).toContain(
-      "claude-stream keeps each prompt it is sent, the sender's words included, in its own journal, for as long as claude-stream keeps its journal; Agent Comms' retention does not reach it.",
+      'A session it started takes a later match of the same thread from the same verified sender; any other match starts a new one.',
     );
-    expect(all).toContain('While the session is busy, the match waits for it, and goes when its run ends.');
-    expect(all).toContain('it may edit files without asking, and asks before anything else');
+    expect(all).toContain(
+      "Claude Code keeps what the session is given, the sender's words included, in the session's own conversation on this Mac, until you delete it or Claude Code's own cleanup removes it; Agent Comms' retention does not reach it.",
+    );
+    expect(all).toContain('While the session is busy, the match waits for it, and goes when its turn ends.');
+    expect(all).toContain('in a fresh worktree of the project /example/home/work/repo is in, on this Mac');
+    expect(all).toContain('it may change files in that worktree');
+    expect(all).not.toMatch(/claude-stream|Claude Stream|journal/u);
     // The team by its key and the id the issue is made in; each label by its name and its id.
     expect(all).toContain('in team CUE, id 0b1c2d3e-0000-4000-8000-00000000c0e1.');
     expect(all).toContain('Its label: Finance, id 00000000-0000-4000-8000-000000000001');
@@ -194,10 +200,7 @@ describe('Review and approve… says all a target is given', () => {
             : ((shows as Record<string, unknown[]>)[(call as { ruleId: string }).ruleId] ?? []),
       },
     });
-    renderApp(service.bridge, { screen: 'events' });
-    const tab = await screen.findByRole('tab', { name: /^Workflows\b/ });
-    fireEvent.click(tab);
-    await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+    renderApp(service.bridge, { screen: 'workflows' });
     const card = await waitFor(() => {
       const found = document.querySelector<HTMLElement>('[data-rule="invoices"]');
       if (found === null) throw new Error('no card');

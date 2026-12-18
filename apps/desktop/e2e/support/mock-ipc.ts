@@ -16,7 +16,10 @@ import type { Page } from '@playwright/test';
 export async function installMockIpc(page: Page, scenario: Record<string, unknown>): Promise<void> {
   await page.route('**/*', (route) => {
     const url = new URL(route.request().url());
-    return url.hostname === 'localhost' && url.port === '4173' ? route.continue() : route.abort();
+    // The preview's own port (`playwright.config.ts`): 4173, or `E2E_PORT`.
+    return url.hostname === 'localhost' && url.port === (process.env.E2E_PORT ?? '4173')
+      ? route.continue()
+      : route.abort();
   });
   await page.addInitScript((given: Record<string, unknown>) => {
     type Handler = (message: { event: string; id: number; payload: unknown }) => void;

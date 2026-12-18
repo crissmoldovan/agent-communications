@@ -91,14 +91,17 @@ describe('a card', () => {
     expect(statusLabel(only('item:').status)).toEqual({ label: 'Read by an agent', tone: 'neutral' });
   });
 
-  it('Not seen: no rule matched, or a dry run, and no agent has read it', () => {
+  it('Not seen: no rule matched, and no agent has read it', () => {
     expect(cardSteps(only('event:e4'), CONTEXT).map(said)).toEqual(['No workflow matched', 'No agent has read it']);
-    expect(cardSteps(only('event:e6'), CONTEXT).map(said)).toEqual([
-      'Workflow ⟨newsletter-test⟩',
-      'Dry run',
-      'No agent has read it',
-    ]);
     expect(statusLabel(only('event:e4').status)).toEqual({ label: 'Not seen', tone: 'neutral' });
+  });
+
+  it('Dry run only: a dry run that kept nothing was never meant for an agent, so nothing says none read it', () => {
+    expect(cardSteps(only('event:e6'), CONTEXT).map(said)).toEqual(['Workflow ⟨newsletter-test⟩', 'Dry run']);
+    expect(statusLabel(only('event:e6').status)).toEqual({ label: 'Dry run only', tone: 'neutral' });
+    expect(storySummary(only('event:e6'), CONTEXT)).toBe(
+      'A workflow caught it in a dry run, which sent it nowhere and kept no sender or subject. It was never meant for an agent.',
+    );
   });
 
   it('Replied in a Slack thread, then marked done by you', () => {
@@ -127,17 +130,14 @@ describe('a card', () => {
     expect(whereWords(only('event:e1'))).toBe('Gmail · example/gmail');
     expect(whereWords(only('event:e2'))).toBe('Slack · example/slack · direct message');
     // With no name for the account, its id.
-    expect(whereWords(only('event:e3'))).toBe('WhatsApp · wa_01EXAMPLE0000000000000001');
+    // An account with no name read is said by its channel alone: never its id (W1).
+    expect(whereWords(only('event:e3'))).toBe('WhatsApp');
     expect(whereWords(only('item:'))).toBe('Gmail');
   });
 
-  it('with nothing that kept its sender, a card says so, and where to open it', () => {
-    expect(unknownSender('gmail')).toBe(
-      'A Gmail message. No workflow kept its sender or subject, so open it in Gmail to see it.',
-    );
-    expect(unknownSender('slack')).toBe(
-      'A Slack message. No workflow kept its sender or subject, so open it in Slack to see it.',
-    );
+  it('with nothing that kept its sender, a card says what it is, in two words (the help says why)', () => {
+    expect(unknownSender('gmail')).toBe('Gmail message');
+    expect(unknownSender('slack')).toBe('Slack message');
   });
 });
 
@@ -158,9 +158,9 @@ describe('a story', () => {
     ).toEqual([
       ['11:40', 'Arrived in example/gmail', 'idle'],
       ['', 'Matched the workflow ⟨invoices⟩', 'accent'],
-      ['', 'Jev said yes, 0.86 sure', 'accent'],
-      ['', 'Put in the Queue, lane billing', 'accent'],
-      ['11:40', 'Woke the agent window bound to billing', 'accent'],
+      ['', 'Jev said yes, 86% sure', 'accent'],
+      ['', 'Queued in lane billing', 'accent'],
+      ['11:40', 'Woke the agent session bound to billing', 'accent'],
       ['11:41', 'An agent read it from the Queue', 'accent'],
       ['11:41', 'An agent read it', 'accent'],
       ['11:43', 'An agent drafted a reply', 'accent'],
@@ -168,7 +168,7 @@ describe('a story', () => {
       ['11:44', 'An agent read it from the Queue', 'accent'],
       ['11:45', 'You approved the reply', 'ok'],
       ['11:45', 'The reply was sent', 'ok'],
-      ['11:45', 'The agent marked it done in the Queue', 'ok'],
+      ['11:45', 'The agent marked it done', 'ok'],
       ['11:46', 'An agent read its thread', 'accent'],
     ]);
     // Each says where: the event service, the judge's question as the rule's author wrote it, and the window.
@@ -255,10 +255,10 @@ describe('a story', () => {
       'Arrived in example/slack',
       'Matched the workflow ⟨deploys⟩',
       'Local model said yes, 0.71, uncalibrated',
-      'Put in the Queue',
+      'Put in your queue',
       'An agent read its thread',
       'An agent replied in the thread',
-      'You marked it done in the Queue',
+      'You marked it done',
     ]);
   });
 
@@ -279,18 +279,16 @@ describe('a story', () => {
 
   it('the summary, in one line, by how far it got', () => {
     expect(storySummary(invoice, CONTEXT)).toBe(
-      "An agent replied in the same thread at 11:45, after you approved the reply. It's done in the Queue.",
+      "An agent replied in the same thread at 11:45, after you approved the reply. It's marked done.",
     );
     expect(storySummary(only('event:e2'), CONTEXT)).toBe(
       'An agent acknowledged it with a reaction at 11:32. No reply was sent through Agent Comms.',
     );
-    expect(storySummary(only('event:e3'), CONTEXT)).toBe("It's waiting in the Queue. No agent has read it.");
+    expect(storySummary(only('event:e3'), CONTEXT)).toBe("It's waiting for you. No agent has read it.");
     expect(storySummary(only('item:'), CONTEXT)).toBe(
       'An agent read it at 10:55. No reply was sent through Agent Comms.',
     );
     expect(storySummary(only('event:e4'), CONTEXT)).toBe('No agent has read it through Agent Comms.');
-    expect(storySummary(only('event:e5'), CONTEXT)).toBe(
-      "An agent replied in the thread at 08:05. It's done in the Queue.",
-    );
+    expect(storySummary(only('event:e5'), CONTEXT)).toBe("An agent replied in the thread at 08:05. It's marked done.");
   });
 });

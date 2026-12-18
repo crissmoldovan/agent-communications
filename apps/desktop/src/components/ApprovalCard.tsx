@@ -1,10 +1,24 @@
-import { Button, DescriptionList, Panel, PanelHeader } from '@cueplusplus/ui';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useBridge } from '../bridge-context.tsx';
 import { COPY } from '../copy.ts';
 import { useAppData } from '../data.tsx';
 import { useChange } from '../hooks/use-change.ts';
-import { errorMessage, type Product, type TerminalOutcome } from '../ipc.ts';
+import { type Approver, errorMessage, type Product, type TerminalOutcome } from '../ipc.ts';
+import { type ApprovalNames, bare } from '../screens/approvals/names.ts';
+import { useTenantView } from '../screens/tenant/TenantProvider.tsx';
+import { APPROVE_CARD_COPY as APPROVE_CARD_WORDS, ApproveCard, type ApproveLine } from './ApproveCard.tsx';
+import {
+  answerOf,
+  approverInApp,
+  IN_APP_COPY,
+  PlacePicker,
+  readShown,
+  type ShownApproval,
+  type ShownPlace,
+  useApprovesInApp,
+} from './ApproveInApp.tsx';
+import type { DetailState } from './ListItems.tsx';
+import { OutsideText, SenderWords } from './OutsideText.tsx';
 import { TerminalResult } from './TerminalResult.tsx';
 import { UntrustedText } from './UntrustedText.tsx';
 
@@ -17,6 +31,8 @@ export interface ApprovalSummary {
   kind: string | null;
   /** The channel's word, or null for core's own. */
   channel: string | null;
+  /** The mailbox or account it belongs to, by its id; null for a change of the whole Mac's, which shows only in All. */
+  accountId: string | null;
   state: string;
   createdAt: string | null;
   expiresAt: string | null;
@@ -32,6 +48,22 @@ export interface ApprovalSummary {
   bcc: string[];
   subject: string | null;
   files: string[];
+  /**
+   * The preflight's line, on a send raised because the session is working on another workspace's message (workspaces design
+   * WS36): core's words and an account's name, with no sender's word in them. Null on any other approval.
+   */
+  otherWorkspaceLine: string | null;
+  /**
+   * The start of what that send says (WS36, board `SendPreflight`'s "What it says"), cut by core and inside its
+   * untrusted-content envelope: the message may quote a sender. Null on any other approval.
+   */
+  says: string | null;
+  /**
+   * The folder of the session that prepared that send (WS36, board `SendPreflight`'s "The session"), with the home as
+   * `~`, as core read it from the activity log for the app alone. Null when core says it can't be known, and when it says
+   * nothing at all: either way the card says it is not known. Read only beside `otherWorkspaceLine`.
+   */
+  sessionFolder: string | null;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -57,6 +89,7 @@ export function readApprovals(value: unknown): ApprovalSummary[] | null {
         approvalId: record.approvalId as string,
         kind: textOrNull(record.kind),
         channel: textOrNull(record.channel),
+        accountId: textOrNull(record.inboxId) || null,
         state: textOrNull(record.state) ?? 'pending',
         createdAt: textOrNull(record.createdAt),
         expiresAt: textOrNull(record.expiresAt),
@@ -68,6 +101,9 @@ export function readApprovals(value: unknown): ApprovalSummary[] | null {
         bcc: strings(expected.bcc),
         subject: textOrNull(expected.subject),
         files: strings(files.names),
+        otherWorkspaceLine: textOrNull(record.otherWorkspaceLine),
+        says: textOrNull(record.bodyExcerpt),
+        sessionFolder: textOrNull(record.sessionFolder) || null,
       };
     });
 }
@@ -93,7 +129,7 @@ export function productLabel(product: string | null): string {
   }
 }
 
-const KIND_WORDS: Readonly<Record<string, string>> = {
+export const KIND_WORDS: Readonly<Record<string, string>> = {
   send: 'Send',
   change: 'Change',
   download: 'Download',
@@ -127,69 +163,264 @@ export function When({ iso }: { iso: string }) {
   return <time dateTime={iso}>{formatWhen(iso)}</time>;
 }
 
-/** A term and what it names, left out when there is nothing to say. */
-function Pair({ term, children }: { term: string; children: ReactNode }) {
-  return (
-    <>
-      <DescriptionList.Term>{term}</DescriptionList.Term>
-      <DescriptionList.Detail>{children}</DescriptionList.Detail>
-    </>
-  );
-}
+export const PREFLIGHT_COPY = {
+  sendsFrom: 'Sends from',
+  /** The board's label for the folder of the session that prepared the send. */
+  session: 'The session',
+  /** What that row says when core can't say which session it was, or where. */
+  sessionUnknown: 'Not known',
+  /** The board's label for the start of what the send says. */
+  says: 'What it says',
+  /** The tick, as the board `SendPreflight` words it: the account it sends from, and the workspaces the session is on. */
+  agree: (account: string, workspaces: string) =>
+    `Yes, send this from ${account}, even though the session is working on ${workspaces}.`,
+  /** The tick for core's other lines (it can't tell, or couldn't read): they name no workspace, and no board words them. */
+  agreeAnyway: 'Yes, send this anyway.',
+} as const;
 
 /**
- * Strings a sender controls, one to a line, each as plain text. An address or a file name is a literal value the
- * person checks letter by letter before approving, so it is set in mono, where `rn` and `m`, or `l` and `I`, differ; a
- * subject or a summary is prose.
+ * What core's preflight line names, when it is the one that says a session is working elsewhere (`take-flow.ts`): the
+ * workspaces, as core lists them, and the account it sends from. Null for its other lines, which name neither. Core keeps
+ * the line to workspace words and an account's name, so nothing here is a sender's.
  */
-function SenderText({ texts, literal = false }: { texts: string[]; literal?: boolean }) {
+export function preflightNames(line: string): { workspaces: string; account: string } | null {
+  const found =
+    /^This session is working on (?:a message|messages) in (.+)\. This would send from (.+), in [^,]+\.$/u.exec(line);
+  return found === null ? null : { workspaces: found[1] as string, account: found[2] as string };
+}
+
+/** The preflight's tick: the board's sentence where core's line names the account and workspaces, else the plain one. */
+function agreeWords(line: string): string {
+  const named = preflightNames(line);
+  return named === null ? PREFLIGHT_COPY.agreeAnyway : PREFLIGHT_COPY.agree(named.account, named.workspaces);
+}
+
+/** Strings a sender controls, one to a line, each standing on its own: an address or a file name in mono (checked letter by letter). */
+function SenderLines({ texts, literal = false }: { texts: readonly string[]; literal?: boolean }) {
   return (
-    <div className={literal ? 'flex flex-col gap-(--cue-space-1) font-mono' : 'flex flex-col gap-(--cue-space-1)'}>
+    <span className={literal ? 'flex flex-col gap-(--cue-space-1) font-mono' : 'flex flex-col gap-(--cue-space-1)'}>
       {texts.map((text, index) => (
         // The same address may appear twice; its place in the list is what tells them apart.
         // biome-ignore lint/suspicious/noArrayIndexKey: the list is never reordered.
-        <div key={index}>
-          <UntrustedText text={text} />
-        </div>
+        <span key={index}>
+          <SenderWords text={text} />
+        </span>
       ))}
-    </div>
+    </span>
   );
 }
 
+export const APPROVAL_COPY = {
+  thisMac: 'This Mac',
+  otherWorkspace: 'Other workspace',
+  expired: 'Expired',
+  waiting: 'Waiting',
+  unreadable: 'Unreadable',
+  earlier: 'Earlier release',
+  minutesLeft: (minutes: number) => `${minutes} min left`,
+  hoursLeft: (hours: number) => `${hours} h left`,
+  daysLeft: (days: number) => `${days} days left`,
+  askedBy: (folder: string) => `asked by ${folder}`,
+  sendTo: 'Send to ',
+  postIn: 'Post in ',
+  reactIn: 'React in ',
+  editIn: 'Edit in ',
+  deleteIn: 'Delete in ',
+  aConversation: 'a conversation',
+  more: (count: number) => ` and ${count} more`,
+  aMessage: 'Send a message',
+  download: 'Download ',
+  aFile: 'Download a file',
+  aChange: 'A change',
+  turnDown: 'Turn down',
+  from: 'From',
+  to: 'To',
+  cc: 'Cc',
+  bcc: 'Bcc',
+  subject: 'Subject',
+  files: 'Files',
+  appliesTo: 'Applies to',
+  where: 'Where it stands',
+  why: 'Why',
+  what: {
+    send: 'send this message',
+    change: 'this change',
+    download: 'save this file on this Mac',
+    standing: 'this standing approval',
+    disclosure: 'this disclosure',
+    other: 'this',
+  },
+  notRevoked: 'This approval was not turned down.',
+} as const;
+
+/** Where an approval is, in words: its channel and its account's name — or This Mac for core's own — never an id. */
+export function approvalWhere(
+  approval: { readonly channel: string | null; readonly accountId: string | null },
+  accountName: (id: string) => string | null,
+): string {
+  const channel =
+    approval.channel === null || approval.channel === 'core' ? APPROVAL_COPY.thisMac : productLabel(approval.channel);
+  const account = approval.accountId === null ? null : accountName(approval.accountId);
+  return account === null ? channel : `${channel} · ${account}`;
+}
+
+/** How long it still waits, in a few words: Expired once its time is past. Null when no time is known. */
+export function timeLeft(expiresAt: string | null, now: number): string | null {
+  if (expiresAt === null) return null;
+  const at = Date.parse(expiresAt);
+  if (Number.isNaN(at)) return null;
+  const minutes = Math.ceil((at - now) / 60_000);
+  if (minutes <= 0) return APPROVAL_COPY.expired;
+  if (minutes < 60) return APPROVAL_COPY.minutesLeft(minutes);
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return APPROVAL_COPY.hoursLeft(hours);
+  return APPROVAL_COPY.daysLeft(Math.round(hours / 24));
+}
+
+/** How a waiting approval stands, as a dot and a word: from another workspace, how long it still has, or unreadable. */
+export function approvalState(approval: ApprovalSummary, now: number): DetailState {
+  if (approval.state === 'corrupt') return { tone: 'danger', words: APPROVAL_COPY.unreadable };
+  if (approval.legacy) return { tone: 'neutral', words: APPROVAL_COPY.earlier };
+  if (approval.otherWorkspaceLine !== null) return { tone: 'warn', words: APPROVAL_COPY.otherWorkspace };
+  const left = timeLeft(approval.expiresAt, now);
+  if (left === null) return { tone: 'accent', words: APPROVAL_COPY.waiting };
+  return left === APPROVAL_COPY.expired ? { tone: 'neutral', words: left } : { tone: 'accent', words: left };
+}
+
 /**
- * One approval that waits (DA5.3, DA11): its kind, channel, id and times, and every string a sender wrote as plain
- * text. `Revoke` applies at once and reads the list again. `Approve in Terminal` opens that channel's approve, through
- * its own launcher, where the person types the code: the app never approves. `selected` marks the one a link opened,
- * scrolls to it and gives it the focus. The buttons sit under what they act on, as the redesign's mockup has them.
+ * What an approval does, in words, as its row and its page name it (W1: never its id): "Send to jo@example.com", "Download
+ * plan.pdf", or a change's own summary. What a sender wrote is boxed as theirs in the app's line (screen text T5).
  */
-export function ApprovalCard({
+export function ApprovalTitle({
+  approval,
+  names,
+}: {
+  approval: {
+    readonly kind: string | null;
+    readonly to: readonly string[];
+    readonly files: readonly string[];
+    readonly subject: string | null;
+    readonly channel?: string | null;
+    readonly accountId?: string | null;
+  };
+  /** Who and where, by name (screens rework W1): the People list's for an address, Slack's for a conversation. */
+  names?: ApprovalNames | undefined;
+}) {
+  switch (approval.kind) {
+    case 'send': {
+      const first = approval.to[0];
+      if (first === undefined) {
+        // No recipient core names: the subject says which it is, else plain words.
+        if (approval.subject === null || approval.subject === '') return APPROVAL_COPY.aMessage;
+        return <SenderWords text={approval.subject} />;
+      }
+      // A Slack act says what it does where: Post, React, Edit or Delete in the conversation, by its name — never its
+      // id, which only ⋯ copies.
+      if (approval.channel === 'slack') {
+        // Slack's name for the conversation, boxed as from outside with its envelope kept: anyone there can rename it.
+        const place = names?.place(approval.accountId ?? null, first) ?? null;
+        return (
+          <>
+            {slackVerb(approval.subject)}
+            {place === null ? (
+              APPROVAL_COPY.aConversation
+            ) : (
+              <>
+                #<OutsideText text={place} />
+              </>
+            )}
+          </>
+        );
+      }
+      // The address always; beside it, only a name the person gave its owner in People (LOW-3).
+      const person = names?.person(first) ?? null;
+      return (
+        <>
+          {APPROVAL_COPY.sendTo}
+          {person === null ? null : <span data-slot="person-label">{`${person} `}</span>}
+          <OutsideText text={first} />
+          {approval.to.length > 1 ? APPROVAL_COPY.more(approval.to.length - 1) : null}
+        </>
+      );
+    }
+    case 'download': {
+      const first = approval.files[0];
+      if (first === undefined) return <>{APPROVAL_COPY.aFile}</>;
+      return (
+        <>
+          {APPROVAL_COPY.download}
+          <OutsideText text={first} />
+        </>
+      );
+    }
+    case 'change':
+      if (approval.subject === null || approval.subject === '') return APPROVAL_COPY.aChange;
+      return <SenderWords text={approval.subject} />;
+    default:
+      return <>{(approval.kind === null ? undefined : KIND_WORDS[approval.kind]) ?? approval.kind ?? 'Approval'}</>;
+  }
+}
+
+/** What a Slack act does, from what core's expectation says of it: `reaches N`, `edits …`, `deletes …`, `:x: on …`. */
+function slackVerb(subject: string | null): string {
+  const said = subject === null ? '' : bare(subject);
+  if (said.startsWith('edits ')) return APPROVAL_COPY.editIn;
+  if (said.startsWith('deletes ')) return APPROVAL_COPY.deleteIn;
+  if (/^:[^:\s]+: on /u.test(said)) return APPROVAL_COPY.reactIn;
+  return APPROVAL_COPY.postIn;
+}
+
+/** The account's name in the workspaces, by its id; null where no workspace names it. */
+export function useAccountName(): (id: string) => string | null {
+  const { tenants } = useTenantView();
+  return (id) => tenants.flatMap((tenant) => tenant.accounts).find((account) => account.id === id)?.name ?? null;
+}
+
+/** Core's codes for an approval that can no longer be approved: the list is read again, and it leaves Waiting. */
+const SPENT_CODES: readonly string[] = ['APPROVAL_VOID', 'APPROVAL_EXPIRED', 'NOT_FOUND', 'APPROVAL_INTEGRITY'];
+
+/**
+ * One waiting approval's approve card (screens rework design 2026-11-16, J2; board `approvals.html`): "Approve: what
+ * changes", what it would do in plain lines — From, To, Subject, Files, or what a change applies to — what it says, the
+ * exact change folded, and Turn down · Approve. Turn down (`approvalRevoke`) applies at once and reads the list again.
+ *
+ * On a Mac, with a CLI that can (DA18), Approve is the app's own: `approvalShow` reads the approval back — its preview,
+ * shown open in place of the summary; for a download's question the person picks where its files go — and Approve again
+ * sends `approvalAnswer`, the id alone (and the place), on which Rust asks macOS for the device's owner and, only on its
+ * yes, answers with the code it kept. The window never has the code (security review of phase 7a, MED-1); while macOS
+ * asks, the card waits and says so, and a cancelled prompt is one line. Elsewhere, and for a kind the app leaves at
+ * a terminal, Approve in Terminal opens that channel's approve, through its own launcher (DA5.3, DA8).
+ *
+ * A send raised by the preflight (workspaces design WS36) asks its question first: core's line and the tick, which
+ * Approve waits for. Every string a sender wrote stands as theirs, as text.
+ */
+export function ApprovalApprove({
   approval,
   approver,
-  selected = false,
 }: {
   approval: ApprovalSummary;
   /** The launcher that approves it, or null when it cannot be approved from here. */
   approver: Product | null;
-  selected?: boolean;
 }) {
   const bridge = useBridge();
-  const { refresh } = useAppData();
+  const { refresh, installation } = useAppData();
   const change = useChange();
-  const titleId = useId();
-  const card = useRef<HTMLElement>(null);
-  const [busy, setBusy] = useState<'revoke' | 'approve' | null>(null);
+  const accountName = useAccountName();
+  const [busy, setBusy] = useState<'cancel' | 'approve' | null>(null);
   const [opened, setOpened] = useState<TerminalOutcome | null>(null);
   const [problem, setProblem] = useState<{ message: string; hint: string | null } | null>(null);
-
-  useEffect(() => {
-    const element = card.current;
-    if (!selected || element === null) return;
-    element.focus({ preventScroll: true });
-    if (typeof element.scrollIntoView === 'function') element.scrollIntoView({ block: 'center' });
-  }, [selected]);
+  const present: readonly Product[] = installation.state === 'ready' ? installation.value.present : [];
+  const inApp: Approver | null = useApprovesInApp() ? approverInApp(approval, present) : null;
+  // What the CLI read back and showed, and what the person has given since.
+  const [shown, setShown] = useState<ShownApproval | null>(null);
+  const [place, setPlace] = useState<ShownPlace['choice'] | null>(null);
+  const [folder, setFolder] = useState('');
+  const [approved, setApproved] = useState(false);
+  // While macOS asks for the device's owner: the card says so, and waits.
+  const [confirming, setConfirming] = useState(false);
 
   const revoke = async () => {
-    setBusy('revoke');
+    setBusy('cancel');
     setProblem(null);
     try {
       const outcome = await change.run({ kind: 'approvalRevoke', approvalId: approval.approvalId });
@@ -200,7 +431,7 @@ export function ApprovalCard({
       setProblem(
         outcome.state === 'failed'
           ? { message: outcome.message, hint: outcome.hint }
-          : { message: 'This approval was not revoked.', hint: null },
+          : { message: APPROVAL_COPY.notRevoked, hint: null },
       );
     } finally {
       setBusy(null);
@@ -219,118 +450,153 @@ export function ApprovalCard({
     }
   };
 
-  const kind = (approval.kind === null ? undefined : KIND_WORDS[approval.kind]) ?? approval.kind ?? 'Approval';
-  const title = `${kind} · ${productLabel(approval.channel)}`;
-  const isChange = approval.kind === 'change';
-  const hasDetails =
-    approval.to.length > 0 ||
-    approval.cc.length > 0 ||
-    approval.bcc.length > 0 ||
-    (approval.subject !== null && approval.subject !== '') ||
-    approval.files.length > 0 ||
-    approval.said !== null ||
-    approval.reason !== null;
+  /** A failure core gave: said, and the list read again when the approval can no longer be approved. */
+  const failed = async (outcome: { code: string; message: string; hint: string | null }) => {
+    setProblem({ message: outcome.message, hint: outcome.hint });
+    if (SPENT_CODES.includes(outcome.code)) {
+      setShown(null);
+      await refresh('approvals');
+    }
+  };
 
+  /** The approval read back and shown: the first press of Approve in the app. Its code stays in Rust. */
+  const show = async (approver: Approver) => {
+    setBusy('approve');
+    setProblem(null);
+    try {
+      const result = await bridge.cli({ kind: 'approvalShow', approver, approvalId: approval.approvalId });
+      if (result.status === 'ok') {
+        const read = readShown(result.data, approval.approvalId);
+        if (read === null) setProblem({ message: errorMessage('the approval could not be read'), hint: null });
+        setShown(read);
+        setPlace(null);
+      } else if (result.status === 'failed') await failed(result);
+      else setProblem({ message: errorMessage('the approval could not be read'), hint: null });
+    } catch (error) {
+      setProblem({ message: errorMessage(error), hint: null });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /**
+   * The person's yes, for exactly what was shown: Rust asks macOS for the device's owner, then answers with the code it
+   * kept (or the place picked). A cancelled prompt answers nothing, and says so in one line.
+   */
+  const answer = async (read: ShownApproval) => {
+    const given = answerOf(read, place, folder);
+    if (given === null) return;
+    setBusy('approve');
+    setConfirming(true);
+    setProblem(null);
+    try {
+      const result = await bridge.cli({ kind: 'approvalAnswer', approvalId: approval.approvalId, ...given });
+      if (result.status === 'ok') {
+        setApproved(true);
+        setShown(null);
+        await refresh('approvals');
+      } else if (result.status === 'failed') await failed(result);
+      else setProblem({ message: errorMessage('the answer was not taken'), hint: null });
+    } catch (error) {
+      setProblem({ message: errorMessage(error), hint: null });
+    } finally {
+      setConfirming(false);
+      setBusy(null);
+    }
+  };
+
+  const isChange = approval.kind === 'change';
+  const preflight = approval.otherWorkspaceLine;
+  const from = approval.accountId === null ? null : accountName(approval.accountId);
+  const lines: ApproveLine[] = [
+    ...(from === null || isChange ? [] : [{ term: APPROVAL_COPY.from, value: from }]),
+    ...(approval.to.length === 0
+      ? []
+      : [{ term: APPROVAL_COPY.to, value: <SenderLines texts={approval.to} literal /> }]),
+    ...(approval.cc.length === 0
+      ? []
+      : [{ term: APPROVAL_COPY.cc, value: <SenderLines texts={approval.cc} literal /> }]),
+    ...(approval.bcc.length === 0
+      ? []
+      : [{ term: APPROVAL_COPY.bcc, value: <SenderLines texts={approval.bcc} literal /> }]),
+    ...(isChange || approval.subject === null || approval.subject === ''
+      ? []
+      : [{ term: APPROVAL_COPY.subject, value: <SenderLines texts={[approval.subject]} /> }]),
+    ...(approval.files.length === 0
+      ? []
+      : [{ term: APPROVAL_COPY.files, value: <SenderLines texts={approval.files} literal /> }]),
+    ...(isChange ? [{ term: APPROVAL_COPY.appliesTo, value: approvalWhere(approval, accountName) }] : []),
+    ...(approval.said === null ? [] : [{ term: APPROVAL_COPY.where, value: approval.said }]),
+    ...(approval.reason === null ? [] : [{ term: APPROVAL_COPY.why, value: <UntrustedText text={approval.reason} /> }]),
+  ];
+  const what =
+    approval.kind !== null && approval.kind in APPROVAL_COPY.what
+      ? APPROVAL_COPY.what[approval.kind as keyof typeof APPROVAL_COPY.what]
+      : APPROVAL_COPY.what.other;
+  const corrupt = approval.state === 'corrupt';
+  const given = shown === null ? null : answerOf(shown, place, folder);
+  const onApprove =
+    corrupt || approved
+      ? undefined
+      : inApp !== null
+        ? shown === null
+          ? () => void show(inApp)
+          : () => void answer(shown)
+        : approver === null
+          ? undefined
+          : () => void approve(approver);
   return (
-    <article
-      ref={card}
-      aria-labelledby={titleId}
-      aria-current={selected ? 'true' : undefined}
-      tabIndex={-1}
-      className="outline-none"
-    >
-      <Panel className={selected ? 'border-accent' : undefined}>
-        <PanelHeader title={<span id={titleId}>{title}</span>}>
-          <span className="min-w-0 font-mono break-all text-fg-muted">{approval.approvalId}</span>
-        </PanelHeader>
-        <div className="flex flex-col gap-(--cue-space-3) px-(--cue-pad-row-x) pb-(--cue-space-4)">
-          {approval.createdAt === null && approval.expiresAt === null ? null : (
-            <p className="flex flex-wrap gap-x-(--cue-space-4) gap-y-(--cue-space-1) text-(length:--cue-text-label) text-fg-muted">
-              {approval.createdAt === null ? null : (
-                <span className="flex gap-(--cue-space-1)">
-                  <span className="text-fg-subtle">Created</span>
-                  <When iso={approval.createdAt} />
-                </span>
-              )}
-              {approval.expiresAt === null ? null : (
-                <span className="flex gap-(--cue-space-1)">
-                  <span className="text-fg-subtle">Expires</span>
-                  <When iso={approval.expiresAt} />
-                </span>
-              )}
-            </p>
-          )}
-          {hasDetails ? (
-            <DescriptionList.Root>
-              {approval.to.length === 0 ? null : (
-                <Pair term="To">
-                  <SenderText texts={approval.to} literal />
-                </Pair>
-              )}
-              {approval.cc.length === 0 ? null : (
-                <Pair term="Cc">
-                  <SenderText texts={approval.cc} literal />
-                </Pair>
-              )}
-              {approval.bcc.length === 0 ? null : (
-                <Pair term="Bcc">
-                  <SenderText texts={approval.bcc} literal />
-                </Pair>
-              )}
-              {approval.subject === null || approval.subject === '' ? null : (
-                <Pair term={isChange ? 'Summary' : 'Subject'}>
-                  <SenderText texts={[approval.subject]} />
-                </Pair>
-              )}
-              {approval.files.length === 0 ? null : (
-                <Pair term="Files">
-                  <SenderText texts={approval.files} literal />
-                </Pair>
-              )}
-              {approval.said === null ? null : <Pair term="Where it stands">{approval.said}</Pair>}
-              {approval.reason === null ? null : <Pair term="Why">{approval.reason}</Pair>}
-            </DescriptionList.Root>
-          ) : null}
-          {opened === null && problem === null && approval.state === 'corrupt' ? null : (
-            <div className="flex flex-wrap items-center justify-end gap-(--cue-space-2)">
-              <div className="mr-auto flex min-w-0 flex-col gap-(--cue-space-1)">
-                {opened === null ? null : <TerminalResult outcome={opened} />}
-                {problem === null ? null : (
-                  <p role="alert" className="text-danger">
-                    <UntrustedText
-                      text={problem.hint === null ? problem.message : `${problem.message} ${problem.hint}`}
-                    />
-                  </p>
-                )}
-              </div>
-              {approval.state === 'corrupt' ? null : (
-                <>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={busy === 'revoke'}
-                    disabled={busy !== null}
-                    onClick={() => void revoke()}
-                  >
-                    {COPY.revoke}
-                  </Button>
-                  {approver === null ? null : (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      loading={busy === 'approve'}
-                      disabled={busy !== null}
-                      onClick={() => void approve(approver)}
-                    >
-                      {COPY.approveInTerminal}
-                    </Button>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      </Panel>
-    </article>
+    <ApproveCard
+      key={shown === null ? 'summary' : 'shown'}
+      what={what}
+      lines={lines}
+      body={approval.says === null || approval.says === '' ? undefined : <SenderWords text={approval.says} />}
+      exact={
+        shown !== null ? (
+          <UntrustedText text={shown.preview} />
+        ) : isChange && approval.subject !== null && approval.subject !== '' ? (
+          <SenderWords text={approval.subject} />
+        ) : undefined
+      }
+      exactOpen={shown !== null}
+      confirm={
+        shown === null || shown.kind !== 'download' ? undefined : (
+          <PlacePicker places={shown.places} value={place} folder={folder} onChange={setPlace} onFolder={setFolder} />
+        )
+      }
+      question={
+        preflight === null || (approver === null && inApp === null) || corrupt
+          ? undefined
+          : { line: <UntrustedText text={preflight} />, tick: agreeWords(preflight) }
+      }
+      cancelLabel={APPROVAL_COPY.turnDown}
+      approveLabel={inApp !== null ? APPROVE_CARD_WORDS.approve : COPY.approveInTerminal}
+      onCancel={corrupt || approved ? undefined : () => void revoke()}
+      onApprove={onApprove}
+      disabled={shown !== null && given === null}
+      busy={busy}
+      result={
+        opened === null && problem === null && !approved && !confirming ? undefined : (
+          <>
+            {confirming ? (
+              <p role="status" data-slot="approval-confirming" className="m-0 text-fg-muted">
+                {IN_APP_COPY.confirming}
+              </p>
+            ) : null}
+            {approved ? (
+              <p role="status" className="m-0 text-ok">
+                {IN_APP_COPY.approved}
+              </p>
+            ) : null}
+            {opened === null ? null : <TerminalResult outcome={opened} />}
+            {problem === null ? null : (
+              <p role="alert" className="m-0 text-danger">
+                <UntrustedText text={problem.hint === null ? problem.message : `${problem.message} ${problem.hint}`} />
+              </p>
+            )}
+          </>
+        )
+      }
+    />
   );
 }

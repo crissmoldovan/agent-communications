@@ -1,7 +1,8 @@
-import { createContext, type ReactNode, useContext } from 'react';
+import { type ReactNode, useContext } from 'react';
 import type { Bridge } from './ipc.ts';
+import { keptContext } from './kept-context.ts';
 
-const BridgeContext = createContext<Bridge | null>(null);
+const BridgeContext = keptContext<Bridge | null>('Bridge', null);
 
 /** Hands the screens the bridge they call: Tauri's in the app, a fake one in tests. */
 export function BridgeProvider({ bridge, children }: { bridge: Bridge; children: ReactNode }) {

@@ -61,7 +61,10 @@ function scenario(): Record<string, unknown> {
 
 async function openAccounts(page: Page): Promise<void> {
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Accounts' }).click();
+  await page
+    .getByRole('navigation', { name: 'Sections' })
+    .getByRole('button', { name: /^Accounts/ })
+    .click();
   await expect(page.getByRole('heading', { level: 1, name: 'Accounts' })).toBeVisible();
 }
 

@@ -5,9 +5,11 @@
  * None of them is the event service's word: it checks the document again when it is submitted.
  */
 import type { AccountNames } from '../account-aliases.ts';
+import { CLAUDE_STREAM_COPY } from '../claude-stream.ts';
 import type { RulePart } from '../events-rules.ts';
 import { insideAny, type LinearState, type SessionsState } from '../integrations.ts';
 import type { RuleTextError } from '../rule-text.ts';
+import { SESSION_CHECK_COPY } from '../workflows/checks.ts';
 import { isObject, type JsonObject, targetsIn, whichView } from './model.ts';
 import { linearView, sessionView } from './targets.ts';
 
@@ -15,7 +17,7 @@ export interface Check {
   tone: 'ok' | 'warn' | 'error';
   parts: RulePart[];
   /** Where the person fixes it, when that is elsewhere in the app. */
-  fix?: 'integrations';
+  fix?: 'integrations' | 'linear';
 }
 
 const plain = (text: string): RulePart => ({ text, kind: 'plain' });
@@ -81,7 +83,7 @@ export function draftChecks(document: JsonObject, context: CheckContext): Check[
           ? { tone: 'ok', parts: [authored(lane), plain(' is a lane that exists.')] }
           : {
               tone: 'warn',
-              parts: [authored(lane), plain(' is a new lane: an agent window reads it once you bind one to it.')],
+              parts: [authored(lane), plain(' is a new lane: an agent session reads it once you bind one to it.')],
             },
       );
     }
@@ -91,7 +93,7 @@ export function draftChecks(document: JsonObject, context: CheckContext): Check[
         checks.push({
           tone: 'warn',
           parts: [plain("Linear isn't connected. Connect it before you approve.")],
-          fix: 'integrations',
+          fix: 'linear',
         });
       if (linear.teamId === '') checks.push({ tone: 'error', parts: [plain('Choose the Linear team.')] });
       else if (context.linear?.connected === true && !context.linear.teams.some((team) => team.id === linear.teamId))
@@ -119,7 +121,18 @@ function sessionChecks(session: NonNullable<ReturnType<typeof sessionView>>, con
   }
   if (session.windowOnly) return checks;
   const sessions = context.sessions;
-  if (sessions !== null && !sessions.ready)
+  // Claude Stream off (design 2026-11-19-no-claude-stream-for-now §4): a session found by its folder is reached only
+  // through it, and the event service refuses to approve it, so it blocks as the designer's mark does; a lane's item
+  // stays with the lane, for the session bound to it. One that starts its own when none takes the match is a native
+  // session's (design 2026-11-21 §5.1): Agent Comms starts it in a fresh worktree, so it needs no Claude Stream, and
+  // it has no worktree a run makes, so Edit files is refused at approval, and blocks here.
+  const off = sessions?.streamOff === true;
+  const native = session.findBy === 'folder' && session.ifNone === 'start';
+  if (off && session.findBy === 'folder' && !native)
+    checks.push({ tone: 'error', parts: [plain(CLAUDE_STREAM_COPY.needs)] });
+  if (off && native && session.mode === 'acceptEdits')
+    checks.push({ tone: 'error', parts: [plain(SESSION_CHECK_COPY.editNeedsWorktree)] });
+  if (sessions !== null && !off && !sessions.ready)
     checks.push({
       tone: 'warn',
       parts: [plain("Agent sessions aren't ready: Agent Comms can't reach claude-stream here.")],
@@ -128,7 +141,7 @@ function sessionChecks(session: NonNullable<ReturnType<typeof sessionView>>, con
   const roots = sessions?.allowedRoots ?? [];
   // A file part may be read from the relay's folders, or a folder the person added for it.
   const fileRoots = [...roots, ...(sessions?.allowedFolders ?? [])];
-  if (session.findBy === 'folder' && sessions !== null && !insideAny(session.where, roots, context.home))
+  if (session.findBy === 'folder' && sessions !== null && !off && !insideAny(session.where, roots, context.home))
     checks.push({
       tone: 'warn',
       parts: [plain('The folder '), authored(session.where), plain(' is outside the folders claude-stream allows.')],

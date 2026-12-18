@@ -40,6 +40,7 @@ const EVENT: MessageEvent = {
   observedAt: T - MINUTE,
   source: { messageId: null, channelId: 'C0123ABCD', ts: '1792915200.000100' },
   sourceId: 'C0123ABCD/1792915200.000100',
+  thread: null,
   decisions: [{ ruleId: 'client-asks', ruleVersion: 5, outcome: 'matched', judge: null, at: T - MINUTE }],
   deliveries: [
     {
@@ -362,14 +363,14 @@ describe('the story on the Messages screen', () => {
     renderApp(bridge, { screen: 'messages' });
     const main = await screen.findByRole('main');
     const card = await waitFor(() => {
-      const found = main.querySelector<HTMLElement>(`li[data-message="event:${SLACK_EVENT}"]`);
+      const found = main.querySelector<HTMLElement>(`[data-message="event:${SLACK_EVENT}"]`);
       if (found === null) throw new Error('no card yet');
       return found;
     });
     expect(kinds(bridge).filter((kind) => kind === 'eventsRunsList')).toHaveLength(1);
     // The list reads no run in full: only the story does, for its own message.
     expect(kinds(bridge)).not.toContain('eventsRunShow');
-    fireEvent.click(within(card).getByRole('button'));
+    fireEvent.click(card.closest('button') as HTMLElement);
     const runs = await screen.findByRole('region', { name: 'Workflows that ran on it' });
     await waitFor(() => expect(kinds(bridge)).toContain('eventsRunShow'));
     expect(runs.querySelector('[data-story-run="wfr_0123456789abcdefghjkmnpqrs"]')?.textContent).toContain(
@@ -387,7 +388,7 @@ describe('the story on the Messages screen', () => {
     const bridge = bridgeAt('0.35.0');
     renderApp(bridge, { screen: 'messages' });
     const main = await screen.findByRole('main');
-    await waitFor(() => expect(main.querySelector(`li[data-message="event:${SLACK_EVENT}"]`)).not.toBeNull());
+    await waitFor(() => expect(main.querySelector(`[data-message="event:${SLACK_EVENT}"]`)).not.toBeNull());
     expect(kinds(bridge).filter((kind) => kind.startsWith('eventsRun'))).toEqual([]);
   });
 });

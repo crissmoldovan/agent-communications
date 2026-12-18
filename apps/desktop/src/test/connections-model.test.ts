@@ -244,10 +244,18 @@ describe('which entries start an older Agent Comms, by `update --check` (0.34.0)
   };
 
   it("reads the check's registrations that are behind, by app and server, and whether anything at all is", () => {
-    expect(check()).toEqual({ latest: '0.32.0', older: { 'claude-code': { gmail: '0.31.0' } }, anyBehind: true });
+    expect(check()).toEqual({
+      latest: '0.32.0',
+      older: { 'claude-code': { gmail: '0.31.0' } },
+      anyBehind: true,
+      // Each entry behind, by its app, its name and its file: what Tools for agents marks Older version.
+      behind: [
+        { client: 'claude-code', name: 'gmail', path: '/example/home/.claude.json', scope: 'user', version: '0.31.0' },
+      ],
+    });
     // Only a runtime behind: no entry is older, and there is still something to bring up to date.
     const runtime = { ...updateCheck, behind: updateCheck.behind.filter((item) => item.kind === 'runtime') };
-    expect(readUpdateCheck(runtime)).toEqual({ latest: '0.32.0', older: {}, anyBehind: true });
+    expect(readUpdateCheck(runtime)).toEqual({ latest: '0.32.0', older: {}, anyBehind: true, behind: [] });
     expect(readUpdateCheck({ ...updateCheck, behind: [] })?.anyBehind).toBe(false);
     // An app or server it does not know, or an entry without a version, is not read as one.
     const odd = {

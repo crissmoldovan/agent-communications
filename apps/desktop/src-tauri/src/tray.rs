@@ -2,9 +2,10 @@
 //! notices for a day, ends every standing approval, checks for an update to the app, and quits — asking first whether
 //! to keep the event service running, while one the app started runs (0.27.0 P3).
 //!
-//! The count is core's `approvals list --state pending`, run through the allow-list every 60 seconds (DA4), and again
-//! whenever the window runs it. It shows beside the icon on macOS and Linux, and in the tooltip everywhere: Windows
-//! shows no title beside a tray icon (DA15). The local test build says so in both (0.32.0, spec §3.7): its tooltip names
+//! The count is core's `approvals list --state pending`, run through the allow-list once a minute (DA4), and again
+//! whenever the window runs it — every 15 seconds while it can be seen, when the tray's own read waits, as it would only
+//! start core a second time for the same answer. It shows beside the icon on macOS and Linux, and in the tooltip
+//! everywhere: Windows shows no title beside a tray icon (DA15). The local test build says so in both (0.32.0, spec §3.7): its tooltip names
 //! Agent Comms Test, and its title starts with `T`.
 
 use crate::allowlist::{Call, PauseDays};
@@ -17,7 +18,8 @@ use crate::runner::run;
 use crate::version::at_least;
 use crate::{updater, window};
 use serde_json::Value;
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -32,8 +34,49 @@ pub const DATA_CHANGED: &str = "data-changed";
 /// A black `AC` on transparent, 44×44, which macOS draws as a template in the menu bar's own colour.
 const ICON: &[u8] = include_bytes!("../icons/tray.png");
 
-/// How often the count is read (DA4, DA14).
+/// How often the count is read (DA4, DA14): the tray reads it once the last count, the window's or its own, is this old.
 const COUNT_EVERY: Duration = Duration::from_secs(60);
+/// How often the tray looks whether its read is due.
+const LOOK_EVERY: Duration = Duration::from_secs(15);
+
+/// When the approvals waiting were last counted: by the window's read (`commands::cli`), or by the tray's own. While the
+/// window reads them every 15 seconds, a tray read once a minute started core a second time for the same answer — 0.37
+/// to 0.66 seconds of CPU each on the owner's busy Mac, at times at the very moment the window's ran (2026-11-16) — so
+/// the tray reads only once a minute has passed with no count.
+#[derive(Debug, Default)]
+pub struct LastCount(Mutex<Option<Instant>>);
+
+impl LastCount {
+    /// The approvals have just been counted.
+    pub fn counted(&self) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
+    }
+
+    /// Whether the tray's read is due at `now`: nothing counted them in the `COUNT_EVERY` before.
+    fn due(&self, now: Instant) -> bool {
+        let at = *self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        !counted_within(at, now, COUNT_EVERY)
+    }
+}
+
+/// Whether a count made `at` is less than `within` old at `now`.
+fn counted_within(at: Option<Instant>, now: Instant, within: Duration) -> bool {
+    at.is_some_and(|at| now.saturating_duration_since(at) < within)
+}
+
+/// Shows the count the window read, and notes it, so the tray's own read waits a minute from now.
+pub fn set_count_from_window(app: &AppHandle, n: usize) {
+    if let Some(last) = app.try_state::<LastCount>() {
+        last.counted();
+    }
+    set_count(app, n);
+}
 
 /// What the tray's menu can do: one item each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,7 +188,8 @@ struct TrayMenu {
 }
 
 /// Builds the tray: the template icon, the tooltip `Agent Comms` (`Agent Comms Test`, with the title `T`, in the test
-/// build), and the menu, opened by a left click. Then reads the count, at once and every 60 seconds.
+/// build), and the menu, opened by a left click. Then reads the count, at once and then whenever a minute has passed with
+/// no count, the window's or its own.
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
     let test = test_build(app);
     let item = |action: TrayAction, enabled: bool| {
@@ -184,23 +228,34 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| on_menu(app, event.id().as_ref()))
         .build(app)?;
     app.manage(TrayMenu { standing_off });
+    app.manage(LastCount::default());
     let handle = app.clone();
     std::thread::spawn(move || loop {
-        refresh(&handle);
-        std::thread::sleep(COUNT_EVERY);
+        let due = handle
+            .try_state::<LastCount>()
+            .is_none_or(|last| last.due(Instant::now()));
+        if due {
+            refresh(&handle);
+        }
+        std::thread::sleep(LOOK_EVERY);
     });
     Ok(())
 }
 
-/// Shows `n` approvals waiting: the title on macOS and Linux, the tooltip everywhere.
+/// Shows `n` approvals waiting: the title on macOS and Linux, the tooltip everywhere. On the main thread, from any
+/// thread: the tray's handle shares a count that is not safe across threads, and the last handle dropped elsewhere
+/// takes the icon out of the menu bar there, which AppKit stops the app for.
 pub fn set_count(app: &AppHandle, n: usize) {
-    let Some(tray) = app.tray_by_id(TRAY_ID) else {
-        return;
-    };
-    let test = test_build(app);
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    let _ = tray.set_title(title(n, test));
-    let _ = tray.set_tooltip(Some(tooltip(n, test)));
+    let app = app.clone();
+    let _ = app.clone().run_on_main_thread(move || {
+        let Some(tray) = app.tray_by_id(TRAY_ID) else {
+            return;
+        };
+        let test = test_build(&app);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let _ = tray.set_title(title(n, test));
+        let _ = tray.set_tooltip(Some(tooltip(n, test)));
+    });
 }
 
 /// Reads the count again, and whether core has `standing off`. Without `launch/core` nothing runs, and nothing waits.
@@ -211,6 +266,9 @@ pub fn refresh(app: &AppHandle) {
         let _ = menu
             .standing_off
             .set_enabled(standing_enabled(installation.version.as_deref()));
+    }
+    if let Some(last) = app.try_state::<LastCount>() {
+        last.counted();
     }
     if !installation.installed {
         set_count(app, 0);
@@ -266,6 +324,63 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// While the window reads the approvals every 15 seconds, the tray's look finds a count less than a minute old and
+    /// starts no core of its own; once the window stops (hidden, or gone to the tray), the tray reads them again within
+    /// a minute and a look.
+    #[test]
+    fn the_tray_leaves_its_read_out_while_the_window_counts() {
+        let now = Instant::now();
+        let ago = |seconds: u64| now.checked_sub(Duration::from_secs(seconds));
+        assert!(!counted_within(None, now, COUNT_EVERY), "never counted");
+        assert!(counted_within(ago(0), now, COUNT_EVERY));
+        assert!(counted_within(ago(15), now, COUNT_EVERY));
+        assert!(counted_within(ago(59), now, COUNT_EVERY));
+        assert!(!counted_within(ago(60), now, COUNT_EVERY));
+        assert!(!counted_within(ago(600), now, COUNT_EVERY));
+        let last = LastCount::default();
+        assert!(last.due(Instant::now()), "the first look reads them");
+        last.counted();
+        assert!(!last.due(Instant::now()));
+        assert!(!last.due(Instant::now() + LOOK_EVERY * 3));
+        assert!(last.due(Instant::now() + COUNT_EVERY));
+        // The tray looks often enough that a minute with no count is never much more than a minute.
+        assert_eq!(LOOK_EVERY * 4, COUNT_EVERY);
+    }
+
+    /// Each look runs the tray's read only when it is due, and the read notes its count as the window's does.
+    #[test]
+    fn the_tray_reads_only_when_its_count_is_due() {
+        let source = include_str!("tray.rs");
+        let code = &source[..source.find("#[cfg(test)]").expect("the tests")];
+        let looks = &code[code
+            .find("std::thread::spawn(move || loop {")
+            .expect("the loop")..];
+        let looks = &looks[..looks.find("});").expect("its end")];
+        assert!(looks.contains("last.due(Instant::now())"), "{looks}");
+        assert!(
+            looks.contains("if due {\n            refresh(&handle);"),
+            "{looks}"
+        );
+        assert!(looks.contains("std::thread::sleep(LOOK_EVERY)"), "{looks}");
+        let read = &code[code
+            .find("pub fn refresh(app: &AppHandle)")
+            .expect("refresh")..];
+        assert!(
+            read[..read.find("run(&Call::ApprovalsPending").expect("its read")]
+                .contains("last.counted()")
+        );
+    }
+
+    /// The window's read of the approvals is the one that notes it counted them: `commands::cli` counts through
+    /// `set_count_from_window`, and the tray's own read through `set_count`.
+    #[test]
+    fn the_window_notes_its_count() {
+        let source = include_str!("commands.rs");
+        let commands = &source[..source.find("#[cfg(test)]").expect("the tests")];
+        assert!(commands.contains("tray::set_count_from_window(&app, n)"));
+        assert!(!commands.contains("tray::set_count(&app"));
+    }
+
     /// Quit goes through the event service's question (P3): the tray never exits past it.
     #[test]
     fn quit_asks_the_event_service_first() {
@@ -278,6 +393,28 @@ mod tests {
             "{arm}"
         );
         assert!(!arm.contains("app.exit("), "{arm}");
+    }
+
+    /// The tray's handle is looked up, used and dropped on the main thread only. It shares a count that is not safe
+    /// across threads; the window's `cli` command and the 60-second read both set the count off it, and on 2026-11-10
+    /// the last handle dropped on a worker thread took the icon out of the menu bar there, which AppKit stops the app
+    /// for ("Must only be used from the main thread").
+    #[test]
+    fn the_count_is_set_on_the_main_thread() {
+        let source = include_str!("tray.rs");
+        let code = &source[..source.find("#[cfg(test)]").expect("the tests")];
+        let body = &code[code.find("pub fn set_count(").expect("set_count")..];
+        let body = &body[..body.find("\n}\n").expect("its end")];
+        let main = body
+            .find("run_on_main_thread")
+            .expect("set_count runs on the main thread");
+        let tray = body.find("tray_by_id").expect("set_count reads the tray");
+        assert!(main < tray, "{body}");
+        assert_eq!(
+            code.matches("tray_by_id").count(),
+            1,
+            "only set_count reads the tray"
+        );
     }
 
     #[test]

@@ -74,9 +74,9 @@ test('Queue lists the open items as cards, the judge as a chip and every sender-
   });
   await installMockIpc(page, scenario('0.30.0'));
   await openQueue(page);
-  // Second in the sidebar, with the open count as its badge.
+  // In the sidebar, with the open count as its badge.
   const navigation = page.getByRole('navigation', { name: 'Sections' });
-  await expect(navigation.getByRole('button').nth(1)).toContainText('Queue');
+  await expect(navigation.getByRole('button', { name: /^Queue/ })).toBeVisible();
   await expect(navigation.locator('[data-slot="queue-badge"]')).toContainText('5');
   // The three item tabs, Open first with its count, then Lanes (0.31.0's, which says this service needs an update).
   const tabs = page.getByRole('tablist', { name: 'Queue' });

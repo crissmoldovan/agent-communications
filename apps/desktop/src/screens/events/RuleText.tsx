@@ -65,7 +65,8 @@ export function RuleChecks({
 }: {
   checks: readonly Check[];
   names: AccountNames;
-  onIntegrations: (() => void) | null;
+  /** Where a check's fix is: Settings' Integrations, or the Linear page. */
+  onIntegrations: ((fix: 'integrations' | 'linear' | undefined) => void) | null;
 }) {
   return (
     <section aria-label={COPY.checks}>
@@ -80,14 +81,14 @@ export function RuleChecks({
                 <Icon aria-hidden="true" className={`mt-0.5 size-(--cue-icon-sm) shrink-0 ${TONES[check.tone]}`} />
                 <span className="text-fg">
                   <Sentence parts={check.parts} names={names} />
-                  {check.fix === 'integrations' && onIntegrations !== null ? (
+                  {check.fix !== undefined && onIntegrations !== null ? (
                     <>
                       {' '}
                       <Link
                         href="#integrations"
                         onClick={(event) => {
                           event.preventDefault();
-                          onIntegrations();
+                          onIntegrations(check.fix);
                         }}
                       >
                         {COPY.connectIt}

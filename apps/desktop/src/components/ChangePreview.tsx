@@ -1,63 +1,49 @@
 import { Button, Panel, PanelHeader } from '@cueplusplus/ui';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useBridge } from '../bridge-context.tsx';
 import { COPY } from '../copy.ts';
 import type { ChangeOutcome } from '../hooks/use-change.ts';
 import { type Call, type CliResult, errorMessage, type TerminalOutcome } from '../ipc.ts';
+import { ApproveCard, type ApproveLine } from './ApproveCard.tsx';
 import { refusedAsUnattested } from './DoInTerminal.tsx';
 import { TerminalResult } from './TerminalResult.tsx';
 import { UntrustedText } from './UntrustedText.tsx';
 
-type Waiting = Extract<ChangeOutcome, { state: 'needsTerminal' }>;
+export type Waiting = Extract<ChangeOutcome, { state: 'needsTerminal' }>;
+
+/** What the app does to answer a change it prepared in the app itself (`ChangePreview`'s `inApp`). */
+export interface InApp {
+  /** The header, the confirm's words, and the call that answers the approval in the app. */
+  title: string;
+  approve: string;
+  call: Call;
+  /** What a refusal says, from core's message. */
+  failed: (message: string) => string;
+  /** Applied: core's answer. */
+  onApproved: (result: Extract<CliResult, { status: 'ok' }>) => void;
+  /**
+   * Core voided the approval (`APPROVAL_VOID`, 0.34.0): it was handed one prepared for another change. Nothing was
+   * applied and the approval is spent, so the screen prepares the change again and shows its new preview. Without
+   * it, the refusal is said here.
+   */
+  onVoid?: () => void;
+  /** Refused for any other reason, once that is said: the screen reads again what it shows (0.34.0). */
+  onRefused?: () => void;
+  /** The confirm was pressed, and the answer is about to run: the screen can follow it as it works (0.37.0). */
+  onStart?: () => void;
+  /** What the work is doing, beside the confirm while it spins (0.37.0, Updates: Backing up, then Installing). */
+  working?: ReactNode;
+}
 
 /**
- * A change the app prepared that needs the person's approval (DA10): its preview under the app's own header, as text.
- * `Approve in Terminal` sends one command that names both halves — the app's own pending approval, revoked first so
- * the tray does not count it, then the change itself, opened in Terminal where the person confirms it. The app never
- * approves it. `Cancel` revokes the approval and opens nothing, and says it was cancelled only once it was revoked.
- *
- * A preview left behind — the screen changed, or another change replaced it — revokes its approval as it goes
- * (DA16, after review), unless Approve or Cancel already did: an approval nobody will look at again would only fill
- * the tray. The revoke waits a moment after the unmount, so React's StrictMode rehearsal, which mounts the preview
- * again at once, revokes nothing.
- *
- * `inApp` is the one change the person approves here, in the app (0.32.0, DA10's note of 2026-10-26: adding a server to
- * an app in Connections): the same preview under its own header, and its confirm runs `inApp.call`, which answers this
- * approval through core's app channel and applies the change. Nothing is approved until that button is pressed, and
- * Cancel and leaving revoke it as they do here otherwise. When core refuses the app's approval because nothing attests
- * that the app is the person's (`APPROVAL_REQUIRED`, reason `ORIGIN_UNATTESTED`: Windows and Linux, 0.33.0), the
- * preview offers Approve in Terminal instead, for the same change. When core says the approval is void
- * (`APPROVAL_VOID`, 0.34.0: it was used, or handed another change) and the screen gave `onVoid`, there is nothing left
- * to approve or revoke: the screen prepares the change again, with a preview of its own.
+ * What a prepared change's preview does, whichever way it is drawn (`ChangePreview`, `ChangeApproveCard`): Approve in
+ * Terminal, or here with `inApp`; Cancel, which revokes; and the revoke of an approval left behind as it unmounts.
  */
-export function ChangePreview({
-  change,
-  onDone,
-  inApp,
-}: {
-  change: Waiting;
-  onDone?: (result: TerminalOutcome | 'cancelled') => void;
-  inApp?:
-    | {
-        /** The header, the confirm's words, and the call that answers the approval in the app. */
-        title: string;
-        approve: string;
-        call: Call;
-        /** What a refusal says, from core's message. */
-        failed: (message: string) => string;
-        /** Applied: core's answer. */
-        onApproved: (result: Extract<CliResult, { status: 'ok' }>) => void;
-        /**
-         * Core voided the approval (`APPROVAL_VOID`, 0.34.0): it was handed one prepared for another change. Nothing was
-         * applied and the approval is spent, so the screen prepares the change again and shows its new preview. Without
-         * it, the refusal is said here.
-         */
-        onVoid?: () => void;
-        /** Refused for any other reason, once that is said: the screen reads again what it shows (0.34.0). */
-        onRefused?: () => void;
-      }
-    | undefined;
-}) {
+export function useChangeApproval(
+  change: Waiting,
+  onDone: ((result: TerminalOutcome | 'cancelled') => void) | undefined,
+  inApp: InApp | undefined,
+) {
   const bridge = useBridge();
   const [busy, setBusy] = useState(false);
   const [opened, setOpened] = useState<TerminalOutcome | null>(null);
@@ -113,6 +99,7 @@ export function ChangePreview({
     setProblem(null);
     handled.current = true;
     try {
+      here.onStart?.();
       const result = await bridge.cli(here.call);
       if (result.status === 'ok') {
         here.onApproved(result);
@@ -167,6 +154,47 @@ export function ChangePreview({
     }
   };
 
+  return {
+    here,
+    busy,
+    opened,
+    problem,
+    approve: () => void approve(),
+    approveHere: (inApp: InApp) => void approveHere(inApp),
+    cancel: () => void cancel(),
+  };
+}
+
+/**
+ * A change the app prepared that needs the person's approval (DA10): its preview under the app's own header, as text.
+ * `Approve in Terminal` sends one command that names both halves — the app's own pending approval, revoked first so
+ * the tray does not count it, then the change itself, opened in Terminal where the person confirms it. The app never
+ * approves it. `Cancel` revokes the approval and opens nothing, and says it was cancelled only once it was revoked.
+ *
+ * A preview left behind — the screen changed, or another change replaced it — revokes its approval as it goes
+ * (DA16, after review), unless Approve or Cancel already did: an approval nobody will look at again would only fill
+ * the tray. The revoke waits a moment after the unmount, so React's StrictMode rehearsal, which mounts the preview
+ * again at once, revokes nothing.
+ *
+ * `inApp` is the one change the person approves here, in the app (0.32.0, DA10's note of 2026-10-26: adding a server to
+ * an app in Connections): the same preview under its own header, and its confirm runs `inApp.call`, which answers this
+ * approval through core's app channel and applies the change. Nothing is approved until that button is pressed, and
+ * Cancel and leaving revoke it as they do here otherwise. When core refuses the app's approval because nothing attests
+ * that the app is the person's (`APPROVAL_REQUIRED`, reason `ORIGIN_UNATTESTED`: Windows and Linux, 0.33.0), the
+ * preview offers Approve in Terminal instead, for the same change. When core says the approval is void
+ * (`APPROVAL_VOID`, 0.34.0: it was used, or handed another change) and the screen gave `onVoid`, there is nothing left
+ * to approve or revoke: the screen prepares the change again, with a preview of its own.
+ */
+export function ChangePreview({
+  change,
+  onDone,
+  inApp,
+}: {
+  change: Waiting;
+  onDone?: (result: TerminalOutcome | 'cancelled') => void;
+  inApp?: InApp | undefined;
+}) {
+  const { here, busy, opened, problem, approve, approveHere, cancel } = useChangeApproval(change, onDone, inApp);
   return (
     <Panel>
       <PanelHeader title={here === undefined ? COPY.approveThisInTerminal : here.title} />
@@ -177,17 +205,26 @@ export function ChangePreview({
         {opened === null ? (
           <div className="flex gap-(--cue-space-2)">
             {here === undefined ? (
-              <Button variant="primary" loading={busy} onClick={() => void approve()}>
+              <Button variant="primary" loading={busy} onClick={approve}>
                 {COPY.approveInTerminal}
               </Button>
             ) : (
-              <Button variant="primary" loading={busy} onClick={() => void approveHere(here)}>
+              <Button variant="primary" loading={busy} onClick={() => approveHere(here)}>
                 {here.approve}
               </Button>
             )}
-            <Button variant="ghost" disabled={busy} onClick={() => void cancel()}>
+            <Button variant="ghost" disabled={busy} onClick={cancel}>
               {COPY.cancel}
             </Button>
+            {busy && here?.working != null ? (
+              <span
+                role="status"
+                data-slot="change-working"
+                className="self-center text-(length:--cue-text-ui) text-fg-muted"
+              >
+                {here.working}
+              </span>
+            ) : null}
           </div>
         ) : (
           <TerminalResult outcome={opened} />
@@ -199,5 +236,69 @@ export function ChangePreview({
         )}
       </div>
     </Panel>
+  );
+}
+
+/**
+ * The same prepared change, as the one approve card (screens rework design 2026-11-16, J2): "Approve: <what>", what
+ * changes in plain lines — Now → After, a line per account — and core's own preview, the exact text it acts on, folded
+ * under Exact change; then Cancel · Approve. Approve answers in the app (`inApp`, macOS) or opens Terminal (elsewhere, or
+ * once core refused the app as unattested), and leaving revokes the approval, as `ChangePreview` does.
+ */
+export function ChangeApproveCard({
+  change,
+  what,
+  lines,
+  now,
+  after,
+  note,
+  body,
+  onDone,
+  inApp,
+  approveLabel,
+}: {
+  change: Waiting;
+  /** What changes, after "Approve: ". */
+  what: string;
+  lines?: readonly ApproveLine[] | undefined;
+  now?: ReactNode;
+  after?: ReactNode;
+  /** One quiet line under the lines: where it applies. */
+  note?: ReactNode;
+  /** What changes, drawn as a whole where a term beside each line would not fit. */
+  body?: ReactNode;
+  onDone?: (result: TerminalOutcome | 'cancelled') => void;
+  inApp?: InApp | undefined;
+  /** The approve button's words in the app: Approve, Unbind. */
+  approveLabel?: string | undefined;
+}) {
+  const { here, busy, opened, problem, approve, approveHere, cancel } = useChangeApproval(change, onDone, inApp);
+  const pressing = busy ? 'approve' : null;
+  return (
+    <ApproveCard
+      what={what}
+      {...(lines === undefined ? {} : { lines })}
+      now={now}
+      after={after}
+      note={note}
+      body={body}
+      exact={<UntrustedText text={change.preview} />}
+      onCancel={opened === null ? cancel : undefined}
+      onApprove={opened !== null ? undefined : here === undefined ? approve : () => approveHere(here)}
+      approveLabel={here === undefined ? COPY.approveInTerminal : (approveLabel ?? here.approve)}
+      busy={pressing}
+      result={
+        opened === null && problem === null ? undefined : (
+          <>
+            {opened === null ? null : <TerminalResult outcome={opened} />}
+            {problem === null ? null : (
+              <p role="alert" className="m-0 text-danger">
+                <UntrustedText text={problem} />
+              </p>
+            )}
+          </>
+        )
+      }
+    />
   );
 }

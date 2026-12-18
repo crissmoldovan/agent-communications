@@ -6,32 +6,53 @@
  * and secret URL are made at a terminal, never here.
  *
  * Everything typed here is the person's own: an id, a port, origins, an address, names and patterns.
+ *
+ * Workspaces (design 2026-11-06-workspaces WS19, §12; N14 2): a subscriber belongs to one workspace, the one in view, which
+ * the title names, or the one the person chooses in All among two or more, and receives only that workspace's events. The
+ * add says it, as the event service refuses one with none when there are several.
  */
-import {
-  Button,
-  Checkbox,
-  Field,
-  FieldDescription,
-  FieldError,
-  FieldLabel,
-  Input,
-  Panel,
-  Radio,
-  RadioGroup,
-  Textarea,
-} from '@cueplusplus/ui';
-import { useState } from 'react';
+import { Button, Checkbox, Field, FieldDescription, FieldError, FieldLabel, Input, Textarea } from '@cueplusplus/ui';
+import { Globe, Monitor } from 'lucide-react';
+import { type ReactNode, useState } from 'react';
 import { useBridge } from '../../bridge-context.tsx';
+import { type JourneyDone, JourneyShell } from '../../components/Journey.tsx';
+import { JourneyChoices, JourneyQuestion, JourneyTicked } from '../../components/JourneyParts.tsx';
+import type { PageHelpContent } from '../../components/PageHelp.tsx';
+import { UntrustedText } from '../../components/UntrustedText.tsx';
 import { isSubscriberId } from '../../grammar.ts';
 import { errorMessage, type JsonDocument } from '../../ipc.ts';
+import { plainItemRefusal } from '../../item-refusals.ts';
 import { canonicalEventPattern, isEventSegment, RESERVED_NAMESPACES } from '../../workflows/patterns.ts';
-import { BackTo, Problem } from './parts.tsx';
+import { useTenantView } from '../tenant/TenantProvider.tsx';
+import { Problem } from './parts.tsx';
 
 export const ADD_SUBSCRIBER_COPY = {
-  title: 'Add a subscriber',
-  back: 'Subscribers',
-  intro:
-    'A program that receives the events your workflows raise: one on this Mac, live, or one elsewhere, by a signed webhook. It receives nothing until you approve what it asks for.',
+  title: 'Add an event subscriber',
+  /** The title where the workspace is known from where the person is, and not asked (N14 2). */
+  titleIn: (workspace: string) => `Add an event subscriber · ${workspace}`,
+  whereTitle: 'Where does it run?',
+  runsHere: 'On this Mac',
+  liveSub: 'An app here listens for events',
+  runsElsewhere: 'Elsewhere',
+  webhookSub: 'A web address gets them',
+  getsTitle: 'What does it get?',
+  nameTitle: 'What is it called?',
+  goesHere: 'Where does it listen?',
+  goesElsewhere: 'Where does it get them?',
+  portIs: (port: number) => `Port ${port}`,
+  doneLabels: {
+    workspace: 'Workspace',
+    where: 'Runs',
+    gets: 'Gets',
+    name: 'Name',
+    goes: 'Where it goes',
+  },
+  next: 'Next',
+  later: 'Later',
+  approve: 'Approve…',
+  addedWaits: (id: string) => `${id} is added. It gets nothing until you approve it.`,
+  back: 'Back',
+  workspace: 'Which workspace is it in?',
   id: 'Its name',
   idHint: 'Letters, digits, ., _, :, @ and -: it keeps this name for good.',
   idWrong: 'Letters, digits, ., _, :, @ and -, starting with a letter or digit.',
@@ -75,6 +96,21 @@ export const ADD_SUBSCRIBER_COPY = {
   unreadable: 'That answer could not be read.',
 } as const;
 
+/** The sub-page's help (0.37 design §1): the line that stood under its heading, and its steps. */
+export const ADD_SUBSCRIBER_HELP: PageHelpContent = {
+  what: [
+    'A subscriber is a program that receives the events your workflows raise: one on this Mac, live, or one elsewhere, by a signed webhook.',
+    'It receives nothing until you approve what it asks for.',
+    'It belongs to one workspace, and receives only the events of workflows in it: the one in view, or in All workspaces, the one you choose.',
+  ],
+  steps: [
+    'Give it a name. It keeps this name for good.',
+    'Say where it receives events: live on this Mac, at a port, or by a signed webhook, at its address.',
+    'Say what it receives: its namespaces, the first part of an event’s name, and the patterns of the events it wants.',
+    'Add it, then Approve… it on the list of subscribers.',
+  ],
+};
+
 /** The lines of a text box, each trimmed, the empty ones left out, with the line each was on. */
 function lines(text: string): { line: number; value: string }[] {
   return text
@@ -114,16 +150,35 @@ const whole = (value: string, least: number, most: number): number | null => {
 
 const HOUR_MS = 3_600_000;
 
+type Step = 'workspace' | 'where' | 'gets' | 'name' | 'goes';
+
+/**
+ * The journey (screens rework design 2026-11-16, J1; board `workspace-settings.html` Event subscribers · add): which
+ * workspace only in All among several; where it runs; what it gets; what it is called; where it goes, which adds it.
+ * Added, it gets nothing until it is approved: Approve… opens the review on the list, and its token or signing secret
+ * is made under its Secrets, at a terminal, as before.
+ */
 export function AddSubscriber({
   taken,
   onClose,
   onAdded,
+  onApprove,
 }: {
   taken: ReadonlySet<string>;
   onClose: () => void;
   onAdded: (subscriberId: string) => Promise<void>;
+  /** Approve… once it is added: the review of what it asks for. */
+  /** Approve…, the journey's next step: the subscriber it added, and its kind, for the secret that follows approval. */
+  onApprove: (subscriberId: string, kind: 'sse' | 'webhook') => void;
 }) {
   const bridge = useBridge();
+  const { view, tenants, supported } = useTenantView();
+  // Which workspace it goes in (N14 2): the one in view, or the only one; asked only in All, among two or more.
+  const fixed = view.kind === 'one' ? view.word : tenants.length === 1 ? (tenants[0]?.word ?? null) : null;
+  const asks = supported && fixed === null && tenants.length > 1;
+  const [picked, setInto] = useState<string | null>(null);
+  const into = fixed ?? picked;
+  const intoTenant = tenants.find((each) => each.word === into) ?? null;
   const [id, setId] = useState('');
   const [kind, setKind] = useState<'sse' | 'webhook'>('sse');
   const [port, setPort] = useState('4801');
@@ -137,6 +192,8 @@ export function AddSubscriber({
   const [content, setContent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [index, setIndex] = useState(0);
+  const [added, setAdded] = useState<string | null>(null);
 
   const name = id.trim();
   const idWrong = name !== '' && !isSubscriberId(name);
@@ -164,15 +221,16 @@ export function AddSubscriber({
   const givenPatterns = sortedUnique(patternLines.map((each) => each.value));
   const patternsCount = givenPatterns.length < 1 || givenPatterns.length > 32;
 
-  const where =
+  const goes =
     kind === 'sse'
       ? portValue !== null && badOrigin === undefined && replayHours !== null
       : url.trim() !== '' && !urlWrong && addressLines.length > 0 && !addressesWrong && retryLimit !== null;
   const ready =
+    (!supported || tenants.length === 0 || into !== null) &&
     name !== '' &&
     !idWrong &&
     !idTaken &&
-    where &&
+    goes &&
     badNamespace === undefined &&
     !namespacesCount &&
     badPattern === undefined &&
@@ -207,11 +265,16 @@ export function AddSubscriber({
     setBusy(true);
     setProblem(null);
     try {
-      const result = await bridge.cli({ kind: 'eventsSubscriberAdd', document: document() });
+      const result = await bridge.cli({
+        kind: 'eventsSubscriberAdd',
+        document: document(),
+        ...(supported && into !== null ? { tenant: into } : {}),
+      });
       if (result.status !== 'ok') {
-        setProblem(result.status === 'failed' ? result.message : ADD_SUBSCRIBER_COPY.unreadable);
+        setProblem(result.status === 'failed' ? plainItemRefusal(result.message) : ADD_SUBSCRIBER_COPY.unreadable);
         return;
       }
+      setAdded(name);
       await onAdded(name);
     } catch (error) {
       setProblem(errorMessage(error));
@@ -221,98 +284,102 @@ export function AddSubscriber({
   };
 
   const C = ADD_SUBSCRIBER_COPY;
-  return (
-    <section aria-label={C.title} className="flex flex-col gap-(--cue-space-4)">
-      <BackTo label={C.back} onBack={onClose} />
-      <h2 className="font-semibold text-(length:--cue-text-title) text-fg">{C.title}</h2>
-      <p className="text-fg-muted">{C.intro}</p>
-      <Panel className="flex flex-col gap-(--cue-space-4) p-(--cue-space-4)">
-        <Field name="subscriber-id" invalid={idWrong || idTaken}>
-          <FieldLabel>{C.id}</FieldLabel>
-          <Input value={id} spellCheck={false} autoComplete="off" onValueChange={(value: string) => setId(value)} />
-          <FieldDescription>{C.idHint}</FieldDescription>
-          <FieldError issues={idWrong ? [{ message: C.idWrong }] : idTaken ? [{ message: C.idTaken }] : []} />
-        </Field>
-        <RadioGroup aria-label={C.where} value={kind} onValueChange={(value) => setKind(value as 'sse' | 'webhook')}>
-          <Radio value="sse" label={C.live} />
-          <Radio value="webhook" label={C.webhook} />
-        </RadioGroup>
-        {kind === 'sse' ? (
-          <>
-            <Field name="subscriber-port" invalid={portValue === null}>
-              <FieldLabel>{C.port}</FieldLabel>
-              <Input
-                className="w-28"
-                inputMode="numeric"
-                value={port}
-                onValueChange={(value: string) => setPort(value)}
-              />
-              <FieldDescription>{C.portHint}</FieldDescription>
-              <FieldError issues={portValue === null ? [{ message: C.portWrong }] : []} />
-            </Field>
-            <Field name="subscriber-origins" invalid={badOrigin !== undefined}>
-              <FieldLabel>{C.origins}</FieldLabel>
-              <Textarea
-                aria-label={C.origins}
-                className="w-full font-mono"
-                rows={2}
-                spellCheck={false}
-                value={origins}
-                onChange={(event) => setOrigins(event.target.value)}
-              />
-              <FieldDescription>{C.originsHint}</FieldDescription>
-              <FieldError issues={badOrigin === undefined ? [] : [{ message: C.originWrong(badOrigin.line) }]} />
-            </Field>
-            <Field name="subscriber-replay" invalid={replayHours === null}>
-              <FieldLabel>{C.replay}</FieldLabel>
-              <Input
-                className="w-28"
-                inputMode="numeric"
-                value={replay}
-                onValueChange={(value: string) => setReplay(value)}
-              />
-              <FieldDescription>{C.replayHint}</FieldDescription>
-              <FieldError issues={replayHours === null ? [{ message: C.replayWrong }] : []} />
-            </Field>
-          </>
+  // The steps it asks, in the board's order: which workspace (only in All, among several), where it runs, what it gets,
+  // what it is called, then where it goes, which adds it; added, what is left is its approval.
+  const steps: Step[] = [...(asks ? (['workspace'] as const) : []), 'where', 'gets', 'name', 'goes'];
+  const at: Step | 'added' = added !== null ? 'added' : (steps[index] ?? 'goes');
+  const step = Math.min(index, steps.length - 1) + 1;
+  const where = intoTenant?.label ?? null;
+  const title = supported && !asks && where !== null ? C.titleIn(where) : C.title;
+  const answered: Partial<Record<Step, boolean>> = {
+    workspace: into !== null,
+    where: true,
+    gets: badNamespace === undefined && !namespacesCount && badPattern === undefined && !patternsCount,
+    name: name !== '' && !idWrong && !idTaken,
+    goes: goes,
+  };
+  const go = (to: number) => setIndex(Math.max(0, Math.min(to, steps.length - 1)));
+  const done: JourneyDone[] = steps.slice(0, at === 'added' ? steps.length : index).map((each, place) => ({
+    id: each,
+    label: C.doneLabels[each],
+    value:
+      each === 'workspace' ? (
+        <UntrustedText text={where ?? ''} />
+      ) : each === 'where' ? (
+        kind === 'sse' ? (
+          C.runsHere
         ) : (
-          <>
-            <Field name="subscriber-url" invalid={urlWrong}>
-              <FieldLabel>{C.url}</FieldLabel>
-              <Input
-                value={url}
-                spellCheck={false}
-                autoComplete="off"
-                onValueChange={(value: string) => setUrl(value)}
-              />
-              <FieldDescription>{C.urlHint}</FieldDescription>
-              <FieldError issues={urlWrong ? [{ message: C.urlWrong }] : []} />
-            </Field>
-            <Field name="subscriber-addresses" invalid={addressesWrong}>
-              <FieldLabel>{C.addresses}</FieldLabel>
-              <Textarea
-                aria-label={C.addresses}
-                className="w-full font-mono"
-                rows={2}
-                spellCheck={false}
-                value={addresses}
-                onChange={(event) => setAddresses(event.target.value)}
-              />
-              <FieldDescription>{C.addressesHint}</FieldDescription>
-              <FieldError issues={addressesWrong ? [{ message: C.addressesWrong }] : []} />
-            </Field>
-            <Field name="subscriber-retries" invalid={retryLimit === null}>
-              <FieldLabel>{C.retries}</FieldLabel>
-              <Input
-                className="w-28"
-                inputMode="numeric"
-                value={retries}
-                onValueChange={(value: string) => setRetries(value)}
-              />
-              <FieldError issues={retryLimit === null ? [{ message: C.retriesWrong }] : []} />
-            </Field>
-          </>
-        )}
+          C.runsElsewhere
+        )
+      ) : each === 'gets' ? (
+        <UntrustedText text={givenPatterns.join(', ')} />
+      ) : each === 'name' ? (
+        <UntrustedText text={name} />
+      ) : kind === 'sse' ? (
+        <UntrustedText text={[C.portIs(portValue ?? 0), ...originLines.map((line) => line.value)].join(' · ')} />
+      ) : (
+        <UntrustedText text={url.trim()} />
+      ),
+    ...(at === 'added' ? {} : { onChange: () => go(place) }),
+  }));
+
+  let question: ReactNode = null;
+  let actions: ReactNode = null;
+  const back =
+    index === 0 ? (
+      <Button variant="secondary" onClick={onClose}>
+        {C.cancel}
+      </Button>
+    ) : (
+      <Button variant="secondary" disabled={busy} onClick={() => go(index - 1)}>
+        {C.back}
+      </Button>
+    );
+  const next = (
+    <Button variant="primary" disabled={answered[at as Step] !== true} onClick={() => go(index + 1)}>
+      {C.next}
+    </Button>
+  );
+  if (at === 'workspace') {
+    question = (
+      <JourneyQuestion title={C.workspace}>
+        <JourneyChoices
+          label={C.workspace}
+          value={picked}
+          onPick={(value) => setInto(value)}
+          choices={tenants.map((tenant) => ({ value: tenant.word, label: tenant.label }))}
+        />
+      </JourneyQuestion>
+    );
+    actions = (
+      <>
+        {back}
+        {next}
+      </>
+    );
+  } else if (at === 'where') {
+    question = (
+      <JourneyQuestion title={C.whereTitle}>
+        <JourneyChoices
+          label={C.whereTitle}
+          value={kind}
+          onPick={(value) => setKind(value as 'sse' | 'webhook')}
+          choices={[
+            { value: 'sse', label: C.runsHere, sub: C.liveSub, tile: <KindTile icon={Monitor} /> },
+            { value: 'webhook', label: C.runsElsewhere, sub: C.webhookSub, tile: <KindTile icon={Globe} /> },
+          ]}
+        />
+      </JourneyQuestion>
+    );
+    actions = (
+      <>
+        {back}
+        {next}
+      </>
+    );
+  } else if (at === 'gets') {
+    question = (
+      <JourneyQuestion title={C.getsTitle}>
         <Field name="subscriber-namespaces" invalid={badNamespace !== undefined}>
           <FieldLabel>{C.namespaces}</FieldLabel>
           <Textarea
@@ -355,20 +422,166 @@ export function AddSubscriber({
             }
           />
         </Field>
-        <div className="flex flex-col gap-(--cue-space-1)">
-          <Checkbox label={C.content} checked={content} onCheckedChange={(checked: boolean) => setContent(checked)} />
-          <p className="text-(length:--cue-text-label) text-fg-muted">{C.contentHint}</p>
-        </div>
+        <Checkbox label={C.content} checked={content} onCheckedChange={(checked: boolean) => setContent(checked)} />
+      </JourneyQuestion>
+    );
+    actions = (
+      <>
+        {back}
+        {next}
+      </>
+    );
+  } else if (at === 'name') {
+    question = (
+      <JourneyQuestion title={C.nameTitle}>
+        <Field name="subscriber-id" invalid={idWrong || idTaken}>
+          <FieldLabel>{C.id}</FieldLabel>
+          <Input value={id} spellCheck={false} autoComplete="off" onValueChange={(value: string) => setId(value)} />
+          <FieldDescription>{C.idHint}</FieldDescription>
+          <FieldError issues={idWrong ? [{ message: C.idWrong }] : idTaken ? [{ message: C.idTaken }] : []} />
+        </Field>
+      </JourneyQuestion>
+    );
+    actions = (
+      <>
+        {back}
+        {next}
+      </>
+    );
+  } else if (at === 'goes') {
+    question = (
+      <JourneyQuestion title={kind === 'sse' ? C.goesHere : C.goesElsewhere}>
+        {kind === 'sse' ? (
+          <>
+            <Field name="subscriber-port" invalid={portValue === null}>
+              <FieldLabel>{C.port}</FieldLabel>
+              <Input
+                className="w-28"
+                inputMode="numeric"
+                value={port}
+                onValueChange={(value: string) => setPort(value)}
+              />
+              <FieldError issues={portValue === null ? [{ message: C.portWrong }] : []} />
+            </Field>
+            <Field name="subscriber-origins" invalid={badOrigin !== undefined}>
+              <FieldLabel>{C.origins}</FieldLabel>
+              <Textarea
+                aria-label={C.origins}
+                className="w-full font-mono"
+                rows={2}
+                spellCheck={false}
+                value={origins}
+                onChange={(event) => setOrigins(event.target.value)}
+              />
+              <FieldDescription>{C.originsHint}</FieldDescription>
+              <FieldError issues={badOrigin === undefined ? [] : [{ message: C.originWrong(badOrigin.line) }]} />
+            </Field>
+            <Field name="subscriber-replay" invalid={replayHours === null}>
+              <FieldLabel>{C.replay}</FieldLabel>
+              <Input
+                className="w-28"
+                inputMode="numeric"
+                value={replay}
+                onValueChange={(value: string) => setReplay(value)}
+              />
+              <FieldError issues={replayHours === null ? [{ message: C.replayWrong }] : []} />
+            </Field>
+          </>
+        ) : (
+          <>
+            <Field name="subscriber-url" invalid={urlWrong}>
+              <FieldLabel>{C.url}</FieldLabel>
+              <Input
+                value={url}
+                spellCheck={false}
+                autoComplete="off"
+                onValueChange={(value: string) => setUrl(value)}
+              />
+              <FieldDescription>{C.urlHint}</FieldDescription>
+              <FieldError issues={urlWrong ? [{ message: C.urlWrong }] : []} />
+            </Field>
+            <Field name="subscriber-addresses" invalid={addressesWrong}>
+              <FieldLabel>{C.addresses}</FieldLabel>
+              <Textarea
+                aria-label={C.addresses}
+                className="w-full font-mono"
+                rows={2}
+                spellCheck={false}
+                value={addresses}
+                onChange={(event) => setAddresses(event.target.value)}
+              />
+              <FieldDescription>{C.addressesHint}</FieldDescription>
+              <FieldError issues={addressesWrong ? [{ message: C.addressesWrong }] : []} />
+            </Field>
+            <Field name="subscriber-retries" invalid={retryLimit === null}>
+              <FieldLabel>{C.retries}</FieldLabel>
+              <Input
+                className="w-28"
+                inputMode="numeric"
+                value={retries}
+                onValueChange={(value: string) => setRetries(value)}
+              />
+              <FieldError issues={retryLimit === null ? [{ message: C.retriesWrong }] : []} />
+            </Field>
+          </>
+        )}
+      </JourneyQuestion>
+    );
+    actions = (
+      <>
+        {back}
+        <Button variant="primary" loading={busy} disabled={!ready} onClick={() => void add()}>
+          {C.add}
+        </Button>
+      </>
+    );
+  } else if (added !== null) {
+    actions = (
+      <>
+        <Button variant="secondary" onClick={onClose}>
+          {C.later}
+        </Button>
+        <Button variant="primary" onClick={() => onApprove(added, kind)}>
+          {C.approve}
+        </Button>
+      </>
+    );
+  }
+
+  return (
+    <JourneyShell
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={<UntrustedText text={title} />}
+      step={step}
+      of={steps.length}
+      done={done}
+      actions={actions}
+      end={
+        added === null ? undefined : (
+          <JourneyTicked>
+            <UntrustedText text={C.addedWaits(added)} />
+          </JourneyTicked>
+        )
+      }
+    >
+      <div className="flex flex-col gap-(--cue-space-4)">
+        {question}
         {problem === null ? null : <Problem message={problem} />}
-        <div className="flex gap-(--cue-space-2)">
-          <Button variant="primary" loading={busy} disabled={!ready} onClick={() => void add()}>
-            {C.add}
-          </Button>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
-            {C.cancel}
-          </Button>
-        </div>
-      </Panel>
-    </section>
+      </div>
+    </JourneyShell>
+  );
+}
+
+function KindTile({ icon: Icon }: { icon: typeof Monitor }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="flex size-8 items-center justify-center rounded-control bg-surface-3 text-fg-muted"
+    >
+      <Icon className="size-icon-md" />
+    </span>
   );
 }

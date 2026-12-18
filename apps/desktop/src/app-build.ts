@@ -23,12 +23,24 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
 
-/** `app_build`'s answer, read: null when it is not that answer at all. */
+/**
+ * The words the window marks a dev build with (0.37 round 4): the release's identifier, on the person's real accounts,
+ * but built from a commit, not released.
+ */
+export const DEV_BUILD_COPY = {
+  band: 'Dev build',
+  heading: 'DEV BUILD',
+  accountsLine: 'Your real accounts — not a release',
+  chip: 'D',
+} as const;
+
+/** `app_build`'s answer, read: null when it is not that answer at all. An app from before dev builds says none. */
 export function readAppBuild(value: unknown): AppBuild | null {
   if (!isRecord(value) || typeof value.identifier !== 'string' || typeof value.isTest !== 'boolean') return null;
   return {
     identifier: value.identifier,
     isTest: value.isTest,
+    isDev: value.isDev === true && !value.isTest,
     commit: text(value.commit),
     builtAt: text(value.builtAt),
   };

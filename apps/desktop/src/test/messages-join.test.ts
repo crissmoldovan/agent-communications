@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   accountChoices,
   filterMessages,
+  groupDryRuns,
   type JoinedMessage,
   join,
   STATUS_ORDER,
@@ -51,6 +52,7 @@ function event(over: Partial<MessageEvent> & { eventId: string }): MessageEvent 
     observedAt: at('2026-10-25T10:00:01Z'),
     source: { messageId: 'm1', channelId: null, ts: null },
     sourceId: 'm1',
+    thread: null,
     decisions: [],
     deliveries: [],
     queueItem: null,
@@ -262,7 +264,8 @@ describe('the join, over the fixtures', () => {
       ['item:18c2f0a1b2c3e000', 'read'],
       ['event:e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4', 'not-seen'],
       ['event:e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5', 'replied'],
-      ['event:e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6', 'not-seen'],
+      // Its workflow's dry run is all that happened to it, and it kept nothing: never meant for an agent.
+      ['event:e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6', 'dry-run'],
       ['event:e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3e3', 'waiting'],
     ]);
   });
@@ -326,16 +329,13 @@ describe('the join, over the fixtures', () => {
       'item:18c',
       'event:e5',
     ]);
-    expect(keys(filterMessages(joined, { show: 'unseen', account: null }))).toEqual([
-      'event:e4',
-      'event:e6',
-      'event:e3',
-    ]);
+    // The dry run that kept nothing (e6) is no message no agent has seen.
+    expect(keys(filterMessages(joined, { show: 'unseen', account: null }))).toEqual(['event:e4', 'event:e3']);
     expect(showCounts(joined, null)).toEqual({
       all: 7,
       waiting: 1,
       handled: 4,
-      unseen: 3,
+      unseen: 2,
       'not-taken': 0,
       'handed-back': 0,
     });
@@ -362,7 +362,7 @@ describe('the join, over the fixtures', () => {
 });
 
 describe('the status order', () => {
-  it('is Replied, Acknowledged, Done or Dismissed, Taken, Handed back, Read by an agent, Waiting for you, Nobody took it, Not seen', () => {
+  it('is Replied, Acknowledged, Done or Dismissed, Taken, Handed back, Read by an agent, Waiting for you, Nobody took it, Dry run only, Not seen', () => {
     expect(STATUS_ORDER).toEqual([
       'replied',
       'acknowledged',
@@ -373,6 +373,7 @@ describe('the status order', () => {
       'read',
       'waiting',
       'not-taken',
+      'dry-run',
       'not-seen',
     ]);
   });
@@ -611,6 +612,64 @@ describe('the status order', () => {
     expect(joined?.touches[0]?.window).toBeNull();
   });
 
+  it('this app’s own read, to show a message on the person’s screen, is never an agent’s: Not seen stays, no step, no message', () => {
+    // As `activity items` gives it (core 0.37.0): the command's ancestors, nearest first. The app's own, by its names.
+    const app = { key: 'a0a0a0a0a0a0a0a0', folder: '/', client: null };
+    const answer = (ancestors: string[] | undefined, id = 'm1') => ({
+      items: {
+        [id]: [
+          {
+            session: { ...app, ...(ancestors === undefined ? {} : { ancestors }) },
+            operation: 'gmail.message.read',
+            channel: 'gmail',
+            at: '2026-10-25T10:01:00.000Z',
+            outcome: 'ok',
+            kind: 'read',
+          },
+        ],
+      },
+    });
+    for (const nearest of [
+      'Agent Comms',
+      'Agent Comms Test',
+      'agentcomms-desktop',
+      '/Applications/Agent Comms.app/Contents/MacOS/Agent Comms',
+      'Agent Comms.exe',
+    ]) {
+      const read = readActivityItems(answer([nearest, 'launchd']));
+      expect(read?.get('m1')?.[0]?.byApp, nearest).toBe(true);
+      const [message] = join([event({ eventId: 'a' })], read ?? new Map());
+      expect(message?.status, nearest).toEqual({ kind: 'not-seen' });
+      expect(message?.agentSeen, nearest).toBe(false);
+      expect(message?.touches, nearest).toEqual([]);
+      // A message only the app read is no message an agent read.
+      expect(join([], readActivityItems(answer([nearest, 'launchd'], 'm9')) ?? new Map())).toEqual([]);
+    }
+    // An agent's command — in its shell, under its client, even one the app started further up — is an agent's read; so
+    // is a line that names no ancestors, as an MCP server's never does, and one from an older core.
+    for (const ancestors of [
+      ['zsh', 'claude', 'node'],
+      ['bash', 'codex', 'Agent Comms'],
+      ['Agent Commsx'],
+      undefined,
+    ]) {
+      const read = readActivityItems(answer(ancestors));
+      expect(read?.get('m1')?.[0]?.byApp, String(ancestors)).toBeUndefined();
+      expect(join([event({ eventId: 'a' })], read ?? new Map())[0]?.status, String(ancestors)).toEqual({
+        kind: 'read',
+        at: at('2026-10-25T10:01:00Z'),
+      });
+    }
+    // Beside an agent's read, the app's own changes nothing: the agent's still counts, and once.
+    const both = new Map([
+      ['m1', [line('m1', 'gmail.message.read', '2026-10-25T10:01:00Z', { byApp: true, session: app })]],
+    ]);
+    both.set('m1', [...(both.get('m1') ?? []), line('m1', 'gmail.message.read', '2026-10-25T10:02:00Z')]);
+    const [mixed] = join([event({ eventId: 'a' })], both);
+    expect(mixed?.status).toEqual({ kind: 'read', at: at('2026-10-25T10:02:00Z') });
+    expect(mixed?.touches.map((touch) => touch.windowKey)).toEqual([W1.key]);
+  });
+
   it('Waiting for you: an open item no agent has read — woken is not read', () => {
     const woken = event({
       eventId: 'a',
@@ -672,5 +731,137 @@ describe('the status order', () => {
     });
     expect(join([event({ eventId: 'a' })], items(read))[0]?.accountAlias).toBe('from/line');
     expect(join([event({ eventId: 'a' })], items())[0]?.accountAlias).toBeNull();
+  });
+});
+
+describe('dry runs that kept nothing (owner feedback 2026-11-08)', () => {
+  /** A Gmail message a workflow caught in a dry run that kept no sender or subject: nothing was ever meant for an agent. */
+  const dry = (eventId: string, day: string, over: Partial<MessageEvent> = {}): MessageEvent =>
+    event({
+      eventId,
+      occurredAt: at(`2026-10-${day}T09:00:00Z`),
+      observedAt: at(`2026-10-${day}T09:00:01Z`),
+      source: { messageId: `m-${eventId}`, channelId: null, ts: null },
+      sourceId: `m-${eventId}`,
+      decisions: [{ ruleId: 'mail-subjects', ruleVersion: 1, outcome: 'matched', judge: null, at: null }],
+      deliveries: [
+        {
+          deliveryId: `dl-${eventId}`,
+          targetKind: 'dry-run',
+          targetId: 'log',
+          lane: null,
+          state: day === '14' ? 'retention-expired' : 'delivered',
+          at: null,
+        },
+      ],
+      ...over,
+    });
+  const queued = {
+    deliveryId: 'dl-q',
+    targetKind: 'queue',
+    targetId: 'my-list',
+    lane: null,
+    state: 'delivered',
+    at: null,
+  };
+  const events = [
+    dry('d1', '30'),
+    dry('d2', '20'),
+    dry('d3', '14'),
+    // It kept who it is from: never grouped.
+    dry('k1', '25', { kept: { name: 'Mira Example', address: 'mira@example.com', subject: 'Hello' } }),
+    // It went somewhere real as well as the dry run: never grouped.
+    dry('q1', '24', { deliveries: [...dry('q1', '24').deliveries, queued] }),
+    // Another workflow's dry runs are a group of their own.
+    dry('o1', '22', {
+      decisions: [{ ruleId: 'other-flow', ruleVersion: 2, outcome: 'matched', judge: null, at: null }],
+    }),
+    // A message no workflow caught is never grouped.
+    event({
+      eventId: 'n1',
+      occurredAt: at('2026-10-21T09:00:00Z'),
+      source: { messageId: 'n1', channelId: null, ts: null },
+      sourceId: 'n1',
+    }),
+  ];
+
+  it('is Dry run only, not Not seen: none was ever meant for an agent', () => {
+    const joined = join(events, new Map());
+    const byKey = new Map(joined.map((message) => [message.key, message]));
+    expect(byKey.get('event:d1')?.status).toEqual({ kind: 'dry-run', ruleId: 'mail-subjects' });
+    expect(byKey.get('event:o1')?.status).toEqual({ kind: 'dry-run', ruleId: 'other-flow' });
+    expect(byKey.get('event:k1')?.status.kind).toBe('not-seen');
+    expect(byKey.get('event:q1')?.status.kind).toBe('not-seen');
+    expect(byKey.get('event:n1')?.status.kind).toBe('not-seen');
+  });
+
+  it('No agent has seen leaves them out; All keeps them; no other count changes', () => {
+    const joined = join(events, new Map());
+    const counts = showCounts(joined, null);
+    expect(counts.all).toBe(7);
+    expect(counts.unseen).toBe(3);
+    expect(counts.waiting).toBe(0);
+    expect(counts.handled).toBe(0);
+    expect(filterMessages(joined, { show: 'unseen', account: null }).map((message) => message.key)).toEqual([
+      'event:k1',
+      'event:q1',
+      'event:n1',
+    ]);
+  });
+
+  it('one group per workflow and channel, where its newest message would be; every other message is its own', () => {
+    const entries = groupDryRuns(join(events, new Map()));
+    expect(
+      entries.map((entry) =>
+        entry.kind === 'message'
+          ? entry.message.key
+          : `${entry.group.ruleId}/${entry.group.channel}: ${entry.group.messages.map((each) => each.key).join(' ')}`,
+      ),
+    ).toEqual([
+      'mail-subjects/gmail: event:d1 event:d2 event:d3',
+      'event:k1',
+      'event:q1',
+      'other-flow/gmail: event:o1',
+      'event:n1',
+    ]);
+    const group = entries[0];
+    if (group?.kind !== 'dry-run') throw new Error('no group first');
+    expect(group.group.from).toBe(at('2026-10-14T09:00:00Z'));
+    expect(group.group.to).toBe(at('2026-10-30T09:00:00Z'));
+    expect(group.group.accounts).toEqual(['in_01EXAMPLE0000000000000000']);
+    expect(group.group.key).toBe('dry-run:gmail:mail-subjects');
+  });
+
+  it('a dry run an agent read, or one a take names, is its own card', () => {
+    const lines: ActivityItems = new Map([
+      [
+        'm-d2',
+        [
+          {
+            itemId: 'm-d2',
+            session: W1,
+            operation: 'gmail.message.read',
+            channel: 'gmail',
+            at: at('2026-10-20T10:00:00Z'),
+            outcome: 'ok',
+            kind: 'read',
+            subject: null,
+            from: null,
+            replyTo: null,
+            thread: null,
+            draftId: null,
+            threadId: null,
+            account: null,
+            act: null,
+          } as unknown as ItemLine,
+        ],
+      ],
+    ]);
+    const joined = join(events.slice(0, 3), lines);
+    expect(joined.find((message) => message.key === 'event:d2')?.status.kind).toBe('read');
+    const entries = groupDryRuns(joined);
+    expect(
+      entries.map((entry) => (entry.kind === 'message' ? entry.message.key : entry.group.messages.length)),
+    ).toEqual([2, 'event:d2']);
   });
 });

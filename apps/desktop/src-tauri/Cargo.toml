@@ -34,11 +34,25 @@ tauri-plugin-updater = "2.14"
 tauri-plugin-deep-link = "2.6"
 ureq = "3"
 
+# Workspaces design WS37: Choose file… opens a native dialog from Rust; the capability file still grants the page no plugin.
+tauri-plugin-dialog = "2"
+
+# The app reads from the running event service (design 2026-11-15, R2): the control token's SHA-256 is checked against
+# the instance record before it is sent, and the token is wiped after. Both are already in Cargo.lock, at these versions.
+sha2 = "0.10.9"
+zeroize = "1.9.1"
+
 # Task 6: the login item is SMAppService's on macOS (13 and later), as Supbuddy's is.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+# Approving in the app (DA18, security review of phase 7a): LocalAuthentication's reply block. Already in Cargo.lock
+# through tao, at this version.
+block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSString"] }
 objc2-service-management = { version = "0.3", default-features = false, features = ["std", "objc2", "objc2-foundation", "SMAppService"] }
+# A program its group may write runs only when nobody but you and root can be in that group: `dscl -plist` says who is,
+# and this reads it. Already in Cargo.lock through tauri, at this version.
+plist = "1.10.1"
 
 # Task 6: and tauri-plugin-autostart's everywhere else.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
