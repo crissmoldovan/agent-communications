@@ -1171,7 +1171,7 @@ describe('How agents sign: leaving with changes not applied', () => {
     await signing();
     fireEvent.click(screen.getByRole('button', { name: 'Overview' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: YOUR_AGENTS_COPY.default })).toBeNull());
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 });
 

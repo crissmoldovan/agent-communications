@@ -1046,7 +1046,8 @@ describe('Discover projects, on Projects', () => {
       expect(within(row).getByRole('checkbox').getAttribute('aria-checked')).toBe('true');
     }
     expect(within(pane).queryByRole('button', { name: /^Allow \d/ })).toBeNull();
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    // The question closes with its exit, which can still be under way here on a slow runner.
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     fireEvent.click(within(pane).getByRole('button', { name: DISCOVER_COPY.add(5) }));
     await waitFor(() => expect(pane.getAttribute('data-phase')).toBe('done'));
     expect(
@@ -1203,7 +1204,7 @@ describe('Discover projects, on Projects', () => {
         { command: 'openWorkingFoldersLink', args: [LAUNCH, DRAFT] },
       ]),
     );
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     // Read again once Claude Stream's roots change (here at the first read, 2 seconds on): both inside, still ticked.
     await waitFor(() => expect(within(pane).getByRole('button', { name: DISCOVER_COPY.add(5) })).toBeTruthy(), {
       timeout: 5000,

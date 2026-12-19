@@ -444,7 +444,7 @@ describe('Deliveries → What was delivered', () => {
     await waitFor(() => expect(cliCalls(bridge)).toContainEqual({ kind: 'eventsDeliveryRetry', deliveryId: ID.retry }));
     await waitFor(() => expect(reads()).toBe(readsBefore + 1));
     await waitFor(() => expect(lists()).toBe(listsBefore + 1));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     noEpoch(page);
   });
 

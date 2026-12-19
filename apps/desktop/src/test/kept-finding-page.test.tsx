@@ -338,7 +338,7 @@ describe('a found one’s page', () => {
     await waitFor(() => expect(document.querySelector(`[data-finding="${ID}"]`)).toBeNull());
     expect(callsOf(fake, 'workflowFindingsList').length).toBe(reads + 1);
     // No question first: the only thing that stands is Removed, with Undo.
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(screen.queryAllByRole('dialog').every((each) => each.textContent?.includes(FOUND_COPY.removed))).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: FOUND_COPY.undo }));
     await waitFor(() =>

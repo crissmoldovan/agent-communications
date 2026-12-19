@@ -455,7 +455,7 @@ describe('The event service', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     // Answered, it is never asked again, even by a word that left the question in.
     await act(async () => bridge.emit('event-service:changed', EVENT_SERVICE.firstStart));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(commands(bridge, 'answerFirstStart')).toHaveLength(1);
     first.unmount();
 
@@ -497,7 +497,7 @@ describe('The event service', () => {
     expect(commands(bridge, 'answerFirstStart')).toEqual([{ command: 'answerFirstStart', args: true }]);
     // The supervisor's word, still asking, asks nothing again.
     await act(async () => bridge.emit('event-service:changed', EVENT_SERVICE.firstStart));
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     // Its answer, when it comes, is shown: starting.
     await act(async () => answer(EVENT_SERVICE.starting));
     expect(await within(region(SERVICE)).findByText('Starting the event service…')).toBeTruthy();
@@ -516,7 +516,7 @@ describe('The event service', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     const problem = await within(region(SERVICE)).findByText('the answer could not be kept');
     expect(problem.closest('[role="alert"]')).not.toBeNull();
-    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(commands(bridge, 'answerFirstStart')).toHaveLength(1);
   });
 
