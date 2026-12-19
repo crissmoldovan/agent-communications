@@ -65,10 +65,12 @@ async function listening(expiresInMs = 8_000) {
   await context.flows.save(flow);
   const ended = runSignInListener(context, flow.flowId).then(() => 'ended' as const);
   void ended.catch(() => undefined);
-  let ready = await context.flows.get(flow.flowId);
+  // `peek`, not `get`: on Windows a read that meets the listener replacing the record fails for a moment, and `get`
+  // reads that as no flow at all. The last good read stands until the next one.
+  let ready = flow;
   for (let waited = 0; ready.listenerPid === undefined && waited < 5_000; waited += 20) {
     await new Promise((settle) => setTimeout(settle, 20));
-    ready = await context.flows.get(flow.flowId);
+    ready = (await context.flows.peek(flow.flowId)) ?? ready;
   }
   assert.ok(ready.listenerPid !== undefined, 'the listener took a port');
   return { harness, context, flow: ready, ended };
