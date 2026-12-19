@@ -39,7 +39,9 @@
 use crate::ipc::AppError;
 use crate::paths::{Folders, Platform};
 use serde::Serialize;
-use std::ffi::{OsStr, OsString};
+#[cfg(unix)]
+use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -1327,7 +1329,17 @@ mod tests {
         );
         assert!(begun.elapsed() < Duration::from_secs(10));
         // Nothing of its group is left.
-        assert!(!group_alive(group), "its group outlived the stop");
+        assert!(gone_soon(group), "its group outlived the stop");
+    }
+
+    /// The group is gone within five seconds. A process SIGKILL ended still counts in its group until its parent reaps
+    /// it, and on Linux that parent (init, once the shell that started it has ended) does so a moment later.
+    fn gone_soon(group: u32) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while group_alive(group) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        !group_alive(group)
     }
 
     #[test]
@@ -1382,7 +1394,7 @@ mod tests {
             );
             // The sleeper ignored SIGTERM; SIGKILL ended it anyway.
             assert!(
-                !group_alive(group),
+                gone_soon(group),
                 "what it left behind outlived it (stop: {stop})"
             );
         }
@@ -1425,7 +1437,7 @@ mod tests {
             running.join().expect("the run").expect("it ran"),
             InstallOutcome::Stopped
         );
-        assert!(!group_alive(group), "its group outlived the quit");
+        assert!(gone_soon(group), "its group outlived the quit");
     }
 
     #[test]

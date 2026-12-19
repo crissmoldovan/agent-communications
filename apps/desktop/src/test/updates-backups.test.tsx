@@ -740,6 +740,10 @@ describe('Settings › Updates › Backups: during an update', () => {
       updatesStanding({ state: 'ready', value: { ...current, backups: { latest: null, lastFailure: failure } } }),
     ).toEqual({ count: 1, countTone: 'warn' });
   });
+
+  it('Settings’ rail says nothing of a status that answered with nothing', () => {
+    expect(updatesStanding({ state: 'ready', value: null as unknown as UpdateStatus })).toEqual({});
+  });
 });
 
 describe('backups.ts: the readers', () => {

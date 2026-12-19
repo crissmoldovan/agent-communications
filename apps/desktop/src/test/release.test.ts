@@ -370,9 +370,10 @@ describe('the desktop workflows', () => {
     ]) {
       outside.add(read);
     }
-    // The Laya Rust mutants step runs E2's cargo leg from the events daemon's tests: every file that entry imports,
+    // The Laya Rust mutants step runs E2's cargo leg from the events daemon's tests (on its own line, after core's build
+    // the strict runner imports): every file that entry imports,
     // through every relative import, decides what the step does (E2 review round 1, B10).
-    const cargoLeg = /^\s+run: node \S.* (packages\/events-daemon\/\S+\.ts) --leg cargo$/m.exec(workflow)?.[1];
+    const cargoLeg = /^\s+(?:run: )?node \S.* (packages\/events-daemon\/\S+\.ts) --leg cargo$/m.exec(workflow)?.[1];
     expect(cargoLeg, 'desktop.yml runs the cargo leg').toBeDefined();
     const pending = [cargoLeg ?? ''];
     const imported = new Set<string>();

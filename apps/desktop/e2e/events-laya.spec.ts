@@ -8,10 +8,11 @@ import { installMockIpc } from './support/mock-ipc.ts';
 import { openSection } from './support/sections.ts';
 
 /*
- * Laya (E2 Task 11, desktop design DA16), now the Laya row on the Judges screen (0.27.1), against the
- * built UI with Tauri's IPC mocked: its status is the events daemon's, Turn on in Terminal opens the terminal with the
- * terminal-only shape, Turn off runs at once once its dialog is answered, and the placeholder release says Laya is not
- * offered. Nothing approves.
+ * Laya (E2 Task 11, desktop design DA16), a row of This Mac's AI accounts since the screens rework (design 2026-11-16,
+ * §4, S2: the Judges screen went, and its Laya row came here), against the built UI with Tauri's IPC mocked: its status
+ * is the events daemon's, Turn on in Terminal opens the terminal with the terminal-only shape, Turn off runs at once once
+ * its dialog is answered, and the placeholder release says Laya is not offered. Nothing approves. The events service
+ * here is older than AI accounts' own list (0.37.0), so the page shows Laya's part under what AI accounts need first.
  */
 
 const FOLDERS = {
@@ -73,9 +74,11 @@ async function calls(page: Page): Promise<Recorded[]> {
   return page.evaluate(() => (window as unknown as { __calls: Recorded[] }).__calls);
 }
 
+/** AI accounts, from the sidebar, and Laya's part on it. */
 async function openLaya(page: Page) {
   await page.goto('/');
-  await openSection(page, /^Judges/);
+  await openSection(page, /^AI accounts/);
+  await expect(page.getByRole('heading', { level: 1, name: 'AI accounts' })).toBeVisible();
   return page.getByRole('region', { name: 'Laya', exact: true });
 }
 

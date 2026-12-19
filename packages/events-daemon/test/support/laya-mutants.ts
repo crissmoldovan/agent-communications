@@ -693,6 +693,16 @@ async function expectNodeMutationToFail(mutation: LayaMutation): Promise<LayaMut
 /** The desktop app's folders a copy never takes: what its tools install, build or write. */
 const DESKTOP_SKIPPED = new Set(['node_modules', 'dist', 'target', 'gen', 'test-results', 'playwright-report']);
 
+/** The files outside `apps/desktop` that the app's Rust tests read with `include_str!`. */
+const DESKTOP_RUST_READS = [
+  'packages/core/src/ai-accounts.ts',
+  'packages/core/src/cli.ts',
+  'packages/events-daemon/src/domain/claude-cli.ts',
+  'packages/events-daemon/src/domain/webhook-target.ts',
+  'packages/events-daemon/src/operations/ai-accounts.ts',
+  'packages/events-daemon/src/runtime/local-model-status.ts',
+] as const;
+
 /**
  * The desktop app, without what its tools install or write, and the events daemon's contracts it reads, below `root`.
  * `dist/` is the one exception the cargo leg asks for: Tauri's context embeds the built UI, so a crate without it does
@@ -712,6 +722,8 @@ async function copyDesktopTree(root: string, options: { readonly dist: boolean }
   await copyFile(root, 'packages/events-daemon/test/fixtures/judges/desktop-contract-v1.json');
   // The Judges section's contract (0.27.1): the app's Rust and Vitest tests read it beside Laya's.
   await copyFile(root, 'packages/events-daemon/test/fixtures/judges/desktop-contract-judges-v1.json');
+  // Sources the app's Rust tests read with `include_str!` (0.37.0): a copy without them does not build.
+  for (const file of DESKTOP_RUST_READS) await copyFile(root, file);
   // The rule editor (0.33.0) reads the rule text's printer and parser from the events package's own source, so a
   // copy of the app carries that source, and the package's installed modules beside it.
   const events = join(repositoryRoot, 'packages/events');

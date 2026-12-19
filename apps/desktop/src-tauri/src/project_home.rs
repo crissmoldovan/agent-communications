@@ -59,6 +59,7 @@ fn folder_at(path: &Path, private: bool) -> Result<(), AppError> {
     match fs::symlink_metadata(path) {
         Ok(found) => plain_folder(path, &found),
         Err(error) if error.kind() == ErrorKind::NotFound => {
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             if private {
@@ -133,6 +134,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "a folder's path is a Unix one: projects, and the event service that runs them, are not on Windows in this release"
+    )]
     fn makes_the_project_folder_under_agent_comms_projects() {
         let (_dir, home) = temp_home();
         let made = make(text(&home), "acme-notes").expect("made");
@@ -155,6 +160,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "a folder's path is a Unix one: projects, and the event service that runs them, are not on Windows in this release"
+    )]
     fn asked_again_it_gives_the_same_folder_back_as_it_is() {
         let (_dir, home) = temp_home();
         let first = make(text(&home), "notes").expect("made");

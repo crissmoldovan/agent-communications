@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { installMockIpc } from './support/mock-ipc.ts';
+import { openSettings } from './support/sections.ts';
 
 /*
  * Settings (0.28.0, desktop design D3; one part at a time since the sub-navigation design, 2026-11-11) against the built
@@ -48,7 +49,7 @@ test('Settings: General first, with the updater and Start at login; Folders, its
 }) => {
   await installMockIpc(page, scenario());
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Settings' }).click();
+  await openSettings(page);
   const app = page.getByRole('region', { name: 'General' });
   const updater = app.getByRole('region', { name: 'Updates for this app' });
   await expect(updater.getByText('Agent Comms 0.28.0 is available.')).toBeVisible();
@@ -56,15 +57,18 @@ test('Settings: General first, with the updater and Start at login; Folders, its
   await expect(updater.getByRole('button', { name: 'Check for Updates' })).toBeEnabled();
   await expect(app.getByRole('switch', { name: 'Start at login' })).toBeVisible();
 
-  // The rail lists the parts in the board's order; Folders is last, under Advanced.
+  // The rail lists the parts in the board's order (screens rework design 2026-11-16, §4): Your agents, Updates and Health
+  // joined it; Taking messages left it for each account; Folders is last, under Advanced.
   const rail = page.getByRole('navigation', { name: 'Settings sections' });
   await expect(rail.locator('[data-part]')).toHaveText([
     'General',
     /^Appearance/,
+    /^Your agents/,
+    /^Updates/,
+    /^Health/,
     /^Event service/,
-    /^Taking messages/,
-    /^Integrations/,
     /^Search on this Mac/,
+    /^Integrations/,
     'Folders',
   ]);
   await rail.getByRole('button', { name: 'Folders' }).click();
@@ -103,7 +107,7 @@ test('Settings: when macOS does not answer about the login item, the switch is o
     get_settings: { ...(base.get_settings as Record<string, unknown>), loginItem: null },
   });
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Settings' }).click();
+  await openSettings(page);
   const login = page.getByRole('switch', { name: 'Start at login' });
   await expect(login).toBeDisabled();
   await expect(login).toHaveAttribute('aria-checked', 'false');

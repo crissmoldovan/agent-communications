@@ -1087,6 +1087,10 @@ mod tests {
     /// Open its folder reveals only a folder a read gave: a session's (both reads), a project's (both reads), and
     /// nothing a read of anything else names, nor a path never read.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "a folder's path is a Unix one: projects, and the event service that runs them, are not on Windows in this release"
+    )]
     fn open_its_folder_reveals_only_a_folder_a_read_gave() {
         let dir = tempfile::tempdir().expect("a folder");
         let root = dir.path().canonicalize().expect("its real path");
@@ -1164,6 +1168,8 @@ mod tests {
         let file = root.join("notes.txt");
         std::fs::write(&file, "notes").expect("a file");
         let with_control = root.join("bad\u{7}name");
+        // Windows allows no control character in a name; there the folder is simply not there, and refused all the same.
+        #[cfg(unix)]
         std::fs::create_dir_all(&with_control).expect("made");
         let gone = root.join("gone");
         let dotted = format!("{}/./x", root.display());
@@ -2215,6 +2221,10 @@ mod tests {
     /// grouping only; security review of c35075b8e): a link to the home, a case variant of it, or a folder that can't be
     /// resolved is refused too; a folder beside the home whose name only starts the same is not the home.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "a folder's path is a Unix one: projects, and the event service that runs them, are not on Windows in this release"
+    )]
     fn a_working_folders_link_never_names_the_home_folder_or_a_folder_holding_it_by_real_path() {
         let dir = tempfile::tempdir().expect("a folder");
         let root = dir.path().canonicalize().expect("its real path");
