@@ -59,6 +59,7 @@ fn folder_at(path: &Path, private: bool) -> Result<(), AppError> {
     match fs::symlink_metadata(path) {
         Ok(found) => plain_folder(path, &found),
         Err(error) if error.kind() == ErrorKind::NotFound => {
+            #[cfg_attr(not(unix), allow(unused_mut))]
             let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             if private {

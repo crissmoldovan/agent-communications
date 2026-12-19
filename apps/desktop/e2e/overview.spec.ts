@@ -17,7 +17,10 @@ const FOLDERS = {
   secretsDir: '/example/home/.config/agent-communications/secrets',
 };
 
-test('Overview shows the version, approvals waiting and each doctor', async ({ page }) => {
+test('Overview shows approvals waiting and what needs a look, each opening where it is fixed', async ({ page }) => {
+  // Overview of the screens rework (design 2026-11-16, §6; board `overview.html`): tiles that open their lists, and
+  // "Needs a look" only when something is wrong. The version, the per-doctor rows, the update level, standing approvals
+  // and the event service left it: they are Settings' Updates, Health and Event service.
   await installMockIpc(page, {
     installation: {
       installed: true,
@@ -45,45 +48,51 @@ test('Overview shows the version, approvals waiting and each doctor', async ({ p
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
 
-  // The three readings a person looks for first are tiles: each its label, then its reading.
-  const reading = (name: string) => page.getByRole('region', { name }).locator('[data-slot="tile-reading"]');
-  await expect(reading('agent-communications')).toHaveText('0.24.0');
-  const waiting = page.getByRole('region', { name: 'Approvals waiting' });
-  await expect(reading('Approvals waiting')).toHaveText('3');
-
-  // A row per doctor, each with its state.
-  const doctor = page.getByRole('region', { name: 'Doctor' });
-  const tone = (product: string) =>
-    doctor.locator(`[data-product="${product}"] [role="status"][data-tone]`).getAttribute('data-tone');
-  await expect(doctor.locator('[data-product]')).toHaveCount(6);
-  await expect(doctor.locator('[data-product="slack"] [data-tone="danger"]')).toHaveCount(1);
-  expect(await tone('core')).toBe('warn');
-  expect(await tone('slack')).toBe('danger');
-  expect(await tone('resend')).toBe('ok');
-  expect(await tone('whatsapp')).toBe('ok');
-  expect(await tone('events-daemon')).toBe('ok');
-  expect(await tone('gmail')).toBe('idle');
-
-  await expect(page.getByRole('region', { name: 'Updates' })).toContainText('every-14-days');
-  await expect(page.getByRole('region', { name: 'Standing approvals' })).toContainText('example/slack');
-  await expect(page.getByRole('region', { name: 'Event service' })).toContainText('Running');
+  // The readings a person looks for first are tiles: each its label, then its reading.
+  const tile = (label: string) => page.locator(`[data-slot="overview-tile"][data-tile="${label}"]`);
+  await expect(tile('Approvals waiting').locator('[data-slot="tile-reading"]')).toHaveText('3');
+  await expect(tile('Approvals waiting')).toHaveAccessibleName('Approvals waiting: 3');
   // The queue's tile, beside Approvals waiting, says what an older events service needs.
-  await expect(page.getByRole('region', { name: 'Queue' })).toContainText(
+  await expect(tile('Waiting for you').getByRole('alert')).toHaveText(
     'Needs 0.30.0 or later; this machine has 0.24.0.',
   );
 
-  // Gmail's row says it waits to be asked; why is in a hint the pointer reaches.
-  const gmail = doctor.locator('[data-product="gmail"]');
-  await expect(gmail).toContainText('Only when you ask');
-  await expect(page.getByRole('tooltip')).toHaveCount(0);
-  await gmail.getByRole('button', { name: "Why Gmail's doctor waits" }).hover();
-  await expect(page.getByRole('tooltip')).toHaveText('Runs only when you ask, from Doctor, because it calls Google.');
+  // Needs a look: core's warning, Slack's failure and the release to install, each with where it is fixed; the parts
+  // whose checks pass say nothing, and Gmail's, never run, nothing.
+  const look = page.getByRole('region', { name: 'Needs a look' });
+  const rows = look.locator('li[data-look]');
+  await expect(rows).toHaveText([
+    /^agent-communications has 1 warning\s*Health$/,
+    /^Slack has 1 failing check\s*Health$/,
+    /^0\.24\.1 is ready to install\s*Updates$/,
+  ]);
+  const tone = (key: string) => look.locator(`li[data-look="${key}"] [data-slot="status-mark"]`);
+  await expect(tone('core')).toHaveAttribute('data-tone', 'warn');
+  await expect(tone('slack')).toHaveAttribute('data-tone', 'danger');
+  await expect(tone('update')).toHaveAttribute('data-tone', 'accent');
 
-  // The approvals waiting open Approvals.
-  await waiting.getByRole('button', { name: 'Open Approvals' }).click();
+  // Slack's row opens Settings → Health, at Slack's part.
+  await look.locator('li[data-look="slack"]').getByRole('button').click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 2, name: 'Health', exact: true })).toBeVisible();
+  await expect(
+    page
+      .getByRole('region', { name: 'Each part' })
+      .locator('li[data-product-part="slack"]')
+      .getByRole('button')
+      .first(),
+  ).toHaveAttribute('aria-expanded', 'true');
+
+  // Back on Overview, the approvals waiting open Approvals.
+  await page
+    .getByRole('navigation', { name: 'Sections' })
+    .getByRole('button', { name: /^Overview/ })
+    .click();
+  await tile('Approvals waiting').click();
   await expect(page.getByRole('heading', { level: 1, name: 'Approvals' })).toBeVisible();
 
-  // Only reads were asked for, and Gmail's doctor never.
+  // Only reads were asked for, and Gmail's doctor never: Settings' own reads among them (its folders and the app's
+  // updater), and a listener let go on the way.
   const calls = await page.evaluate(() =>
     (
       (window as unknown as { __calls: { cmd: string; args: { call?: { kind: string; product?: string } } }[] })
@@ -97,7 +106,7 @@ test('Overview shows the version, approvals waiting and each doctor', async ({ p
   expect(calls).not.toContain('cli:doctor:gmail');
   for (const call of calls) {
     expect(call).toMatch(
-      /^(installation|take_deep_link|event_service_state|app_build|plugin:event\|listen|cli:(approvalsPending|updateStatus|eventsStatus|standingList|doctor:[a-z-]+|version:events-daemon|taking|takesList|eventsMessagesList|accounts:[a-z]+|searchIndex))$/,
+      /^(installation|take_deep_link|event_service_state|app_build|get_settings|updater_state|plugin:event\|(un)?listen|cli:(approvalsPending|updateStatus|eventsStatus|standingList|doctor:[a-z-]+|version:events-daemon|taking|takesList|eventsMessagesList|accounts:[a-z]+|searchIndex))$/,
     );
   }
 });

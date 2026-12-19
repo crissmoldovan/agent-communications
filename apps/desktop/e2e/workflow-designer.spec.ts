@@ -154,10 +154,13 @@ test('the builder fills the window, and Goes to wires timed out to tell as a dra
   await page.locator('[data-rule="reminders"]').click();
   await page.getByRole('region', { name: 'Workflow reminders' }).getByRole('button', { name: 'Edit…' }).click();
   const editor = page.getByRole('region', { name: 'Edit reminders' });
-  // The window's own, below the app bar: the toolbar at its top and the status line at its foot, both on screen, with
-  // the steps, the canvas and the properties between them.
+  // The window's own, below the app bar: the toolbar at its top and the builder's foot both on screen, with the steps,
+  // the canvas and the properties between them. (Its status line went in the designer's redesign, 7195b6727: "back
+  // leaves, with no Cancel or status bar"; the whole builder on screen is what that line stood for.)
   await expect(editor.getByRole('toolbar', { name: 'The workflow’s tools' })).toBeInViewport();
-  await expect(editor.locator('[data-slot="editor-footer"]')).toBeInViewport();
+  await expect(editor).toBeInViewport({ ratio: 1 });
+  const builder = await editor.boundingBox();
+  expect(Math.round((builder?.y ?? 0) + (builder?.height ?? 0))).toBe(1000);
   await expect(editor.getByRole('complementary', { name: 'Steps' })).toBeInViewport();
   await expect(editor.getByRole('complementary', { name: 'Properties' })).toBeInViewport();
   // The canvas opens at a size its boxes can be read at, from the trigger (0.37 round 3): the whole flow is a press away.
@@ -166,13 +169,16 @@ test('the builder fills the window, and Goes to wires timed out to tell as a dra
   const wait = editor.locator('.react-flow__node[data-id="wait"]');
   await expect(wait).toBeInViewport();
   await wait.click();
-  const goesTo = editor.locator('[data-settings="wait"]').getByRole('group', { name: 'Goes to' });
+  const goesTo = editor.locator('[data-settings="wait"]').getByRole('group', { name: 'Goes on to' });
   const choice = goesTo.getByRole('combobox', { name: 'timed out goes to' });
   await choice.scrollIntoViewIfNeeded();
   await expect(choice).toBeInViewport();
   await choice.click();
-  // A choice is its step's id, then what it does in its own words (`otherSteps`).
-  await page.getByRole('option', { name: /^tell · / }).click();
+  // A choice is its step's title, never its id (`otherSteps`; screens rework W1).
+  const notify = page.getByRole('option', { name: 'Notify me', exact: true });
+  await expect(notify).toBeVisible();
+  await expect(page.getByRole('option', { name: /^tell\b/ })).toHaveCount(0);
+  await notify.click();
   await expect(editor.locator('[data-step="wait"] [data-outcome="timed-out"] [data-slot="stops"]')).toHaveCount(0);
   await editor.getByRole('button', { name: 'Save draft' }).click();
   await expect(editor.getByText('Saved as version 2. Nothing runs until you approve it.')).toBeVisible();

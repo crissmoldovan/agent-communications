@@ -6,7 +6,7 @@ import placeholder from '../src/test/fixtures/events-judge-model-status.unavaila
   type: 'json',
 };
 import { installMockIpc } from './support/mock-ipc.ts';
-import { openSection } from './support/sections.ts';
+import { openSection, openSettings, openWorkspaceSettings } from './support/sections.ts';
 
 /*
  * The Judges screen (0.27.1, a screen of its own since 0.37 test round 3), against the built UI with Tauri's IPC mocked: Jev,
@@ -22,8 +22,6 @@ const FOLDERS = {
   secretsDir: '/example/home/.config/agent-communications/secrets',
 };
 
-const README =
-  'https://github.com/crissmoldovan/agent-communications/blob/main/packages/events-daemon/README.md#judges';
 
 /** One of the daemon's vectors. */
 function at(name: string): { kinds: unknown[]; judges: unknown[] } {
@@ -70,148 +68,119 @@ async function calls(page: Page): Promise<Recorded[]> {
   return page.evaluate(() => (window as unknown as { __calls: Recorded[] }).__calls);
 }
 
-async function openJudges(page: Page) {
-  await page.goto('/');
-  await openSection(page, /^Judges/);
-  const judges = page.getByRole('region', { name: 'Judges' });
-  await judges.waitFor({ state: 'attached' });
-  return judges;
-}
-
-test('Judges: the owner’s Mac, where Jev and a local model server are off and Laya is not offered', async ({
-  page,
-}) => {
-  await installMockIpc(page, scenario('fresh'));
-  const judges = await openJudges(page);
-  const jev = judges.getByRole('region', { name: 'Jev, by TypeSafe' });
-  await expect(
-    jev.getByText('A hosted judge. The fields a workflow names are sent to TypeSafe, with your TypeSafe API key.'),
-  ).toBeVisible();
-  await expect(jev.getByText('Off', { exact: true })).toBeVisible();
-  await expect(jev.getByRole('button')).toHaveText(['Turn on in Terminal']);
-  const laya = judges.getByRole('region', { name: 'Laya', exact: true });
-  await expect(laya.getByText('A judge that runs on this Mac. Nothing leaves it.')).toBeVisible();
-  await expect(laya.getByText('Unavailable', { exact: true })).toBeVisible();
-  // Its details already say it is not offered, so the row does not say it again.
-  await expect(laya.getByText("Laya isn't offered in this release.")).toBeVisible();
-  await expect(laya.getByText('Not offered in this release yet.')).toHaveCount(0);
-  await expect(laya.getByText('E2_EXTERNAL_REFERENCE_BLOCKED')).toBeVisible();
-  await expect(laya.getByRole('button')).toHaveCount(0);
-  const local = judges.getByRole('region', { name: 'A local model server' });
-  await expect(
-    local.getByText('A model server you run on this machine, at 127.0.0.1 or ::1. Nothing leaves this machine.'),
-  ).toBeVisible();
-  await expect(local.getByText('Off', { exact: true })).toBeVisible();
-  await expect(local.getByRole('button')).toHaveText(['Turn on in Terminal']);
-});
-
-test('Judges: Turn on in Terminal opens the terminal with judge kind enable, and approves nothing', async ({
-  page,
-}) => {
-  await installMockIpc(
-    page,
-    scenario('fresh', { open_in_terminal: { outcome: 'opened', via: 'Terminal', revoked: null } }),
-  );
-  const judges = await openJudges(page);
-  const local = judges.getByRole('region', { name: 'A local model server' });
-  await local.getByRole('button', { name: 'Turn on in Terminal' }).click();
-  await expect(local.getByText('Opened in Terminal.')).toBeVisible();
-  const recorded = await calls(page);
-  expect(recorded.filter((call) => call.cmd === 'open_in_terminal')).toEqual([
-    { cmd: 'open_in_terminal', args: { command: { kind: 'judgeKindEnable', judgeKind: 'local-endpoint' } } },
-  ]);
-  const kinds = recorded.filter((call) => call.cmd === 'cli').map((call) => call.args.call?.kind);
-  expect(kinds).not.toContain('judgeKindDisable');
-  expect(kinds).not.toContain('approvalRevoke');
-  expect(recorded.map((call) => call.cmd)).not.toContain('revoke_preview');
-});
-
-test('Judges: Turn off asks first; Cancel runs nothing, and its Turn off runs that kind’s disable', async ({
-  page,
-}) => {
-  await installMockIpc(page, scenario('typesafe-on-with-jev'));
-  const judges = await openJudges(page);
-  const jev = judges.getByRole('region', { name: 'Jev, by TypeSafe' });
-  await expect(jev.getByText('On', { exact: true })).toBeVisible();
-  await expect(jev.getByRole('cell', { name: 'jev-1.13.0' })).toBeVisible();
-  const disables = async () =>
-    (await calls(page)).filter((call) => call.cmd === 'cli' && call.args.call?.kind === 'judgeKindDisable');
-  await jev.getByRole('button', { name: 'Turn off' }).click();
-  const dialog = page.getByRole('alertdialog', { name: 'Turn off Jev, by TypeSafe?' });
-  await expect(
-    dialog.getByText(
-      "Decisions waiting on its judges are cancelled, and its workflows can't call it until it is turned on again.",
-    ),
-  ).toBeVisible();
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(dialog).toBeHidden();
-  expect(await disables()).toEqual([]);
-  await jev.getByRole('button', { name: 'Turn off' }).click();
-  await dialog.getByRole('button', { name: 'Turn off' }).click();
-  await expect
-    .poll(disables)
-    .toEqual([{ cmd: 'cli', args: { call: { kind: 'judgeKindDisable', judgeKind: 'typesafe' } } }]);
-  expect((await calls(page)).map((call) => call.cmd)).not.toContain('open_in_terminal');
-});
-
-test('Judges: a kind on with no judge says what is next, and How to set it up opens the README', async ({ page }) => {
-  await installMockIpc(page, scenario('typesafe-on'));
-  const judges = await openJudges(page);
-  const jev = judges.getByRole('region', { name: 'Jev, by TypeSafe' });
-  await expect(jev.getByText('Next: add a judge and its key at the terminal.')).toBeVisible();
-  await jev.getByRole('link', { name: 'How to set it up' }).click();
-  await expect
-    .poll(async () => (await calls(page)).filter((call) => call.cmd === 'open_link'))
-    .toEqual([{ cmd: 'open_link', args: { url: README } }]);
-  // The window stays on the app: the link opens through open_link, never in the webview.
-  expect(new URL(page.url()).hostname).toBe('localhost');
-  await expect(judges.getByRole('region', { name: 'A local model server' }).getByText('Next:')).toHaveCount(0);
-});
 
 test('Judges: an events service older than judges asks for an update and reads nothing', async ({ page }) => {
+  // Judging is set up in the workspace's settings now (screens rework design 2026-11-16, §4: `judges` → the workspace's AI
+  // part), which an events service from before workspaces (0.37.0) cannot hold: they ask for the update, with no AI part.
+  // Core here is 0.27.0, so the workspace's settings, which are core's, ask for it; AI accounts ask for the events service.
   await installMockIpc(page, {
     ...scenario('fresh'),
     cliResults: { version: { status: 'version', version: '0.16.0' } },
   });
-  const judges = await openJudges(page);
-  await expect(judges.getByText('Update agent-communications to use this')).toBeVisible();
-  await expect(judges.getByText('Needs 0.17.0 or later; this machine has 0.16.0.')).toBeVisible();
-  await expect(judges.getByRole('button')).toHaveCount(0);
+  await page.goto('/');
+  await openWorkspaceSettings(page);
+  const workspace = page.getByRole('main');
+  await expect(workspace.getByText('Update agent-communications to use this')).toBeVisible();
+  await expect(workspace.getByText('Needs 0.37.0 or later; this machine has 0.27.0.')).toBeVisible();
+  await expect(workspace.getByRole('navigation', { name: 'Workspace settings' }).getByRole('button')).toHaveText([
+    'Accounts',
+    'Event subscribers',
+  ]);
+  await expect(page.getByRole('region', { name: 'AI', exact: true })).toHaveCount(0);
+  // This Mac's AI accounts, where Laya is, are as old: neither Laya nor any judge is offered there either.
+  await openSection(page, /^AI accounts/);
+  await expect(page.getByRole('main').getByText('Needs 0.37.0 or later; this machine has 0.16.0.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Laya', exact: true })).toHaveCount(0);
+  // Nothing of the judges is read.
   const kinds = (await calls(page)).filter((call) => call.cmd === 'cli').map((call) => call.args.call?.kind);
+  expect(kinds).toContain('version');
   expect(kinds).not.toContain('judgeKindsList');
   expect(kinds).not.toContain('judgesList');
+  expect(kinds).not.toContain('eventsJudgeModelStatus');
 });
 
-test('Events is gone: Service is in Settings, each tab has its screen, and Judges says what a kind with no judge needs', async ({
+/** A workspace of the events service's 0.37.0, with no account and no AI job chosen yet. */
+const ACME = { word: 'acme', label: 'Acme Studio', implied: false, hasProfile: false, accounts: [], jobs: {} };
+
+/**
+ * The vector `name` on core and an events service of 0.37.0, which have workspaces: one, Acme Studio, with nothing
+ * adopted or set up yet, and Settings' update status read as nothing newer to install.
+ */
+function withWorkspaces(name: string): Record<string, unknown> {
+  const base = scenario(name);
+  return {
+    ...base,
+    installation: { ...(base.installation as Record<string, unknown>), version: '0.37.0' },
+    cli: {
+      ...(base.cli as Record<string, unknown>),
+      updateStatus: {
+        level: 'auto',
+        set: 'auto',
+        by: 'default',
+        cap: null,
+        pausedUntil: null,
+        lastChecked: null,
+        latest: null,
+        running: '0.37.0',
+        security: null,
+        lastError: null,
+        job: { state: 'not-set-up', where: null, installedAt: null, lastRun: null, working: null },
+      },
+      tenantsList: [ACME],
+      tenantAdopt: { dryRun: true, records: [], stamps: [], disagreements: [], next: null },
+      eventsTenantAdopt: { dryRun: true, aiAccounts: [], offers: [], jobs: [], linear: null },
+      eventsAiList: { accounts: [] },
+      eventsLinearList: { connections: [] },
+      judgeRoutes: { routes: [] },
+      eventsSubscribersList: [],
+    },
+    cliResults: { version: { status: 'version', version: '0.37.0' } },
+  };
+}
+
+/** Chooses Acme Studio in the switcher, then opens its settings behind the cog, at `part`. */
+async function openAcmeSettings(page: Page, part: RegExp): Promise<void> {
+  await page.getByRole('button', { name: /^Workspace: .* Change workspace$/ }).click();
+  await page.getByRole('menuitemcheckbox', { name: /^Acme Studio/ }).click();
+  await page.getByRole('button', { name: /^Acme Studio settings/ }).click();
+  await page.getByRole('navigation', { name: 'Workspace settings' }).getByRole('button', { name: part }).click();
+}
+
+test('Events and Judges are gone: the service is in Settings, Who gets events and judging are the workspace’s', async ({
   page,
 }) => {
-  await installMockIpc(page, scenario('typesafe-on'));
+  await installMockIpc(page, withWorkspaces('typesafe-on'));
   await page.goto('/');
-  // Service, Judges, Workflows, Deliveries and Subscribers were Events' tabs until 0.37 test round 3 (spec §5.2).
+  // Service, Judges, Workflows, Deliveries and Subscribers were Events' tabs until 0.37 test round 3 (spec §5.2); Judges
+  // then left the sidebar too (screens rework design 2026-11-16, §2, §4).
   const sections = page.getByRole('navigation', { name: 'Sections' });
-  await sections.getByRole('button', { name: /^Judges/ }).waitFor({ state: 'attached' });
-  await expect(sections.getByRole('button', { name: 'Events' })).toHaveCount(0);
-  await expect(page.getByRole('tablist', { name: 'Events' })).toHaveCount(0);
   await expect(sections.getByRole('button', { name: /^Workflows/ })).toBeVisible();
-  // What Service held is Settings' Event service, the first part under Automations, and Judges isn't on the page until
-  // it is opened.
-  await openSection(page, /^Settings/);
-  await page
-    .getByRole('navigation', { name: 'Settings sections' })
-    .getByRole('button', { name: /^Event service/ })
-    .click();
+  await expect(sections.getByRole('button', { name: 'Events' })).toHaveCount(0);
+  await expect(sections.getByRole('button', { name: /^Judges/ })).toHaveCount(0);
+  await expect(page.getByRole('tablist', { name: 'Events' })).toHaveCount(0);
+  // What Service held is Settings' Event service, the first part under Automations.
+  await openSettings(page, /^Event service/);
   await expect(page.getByRole('region', { name: 'Run the event service' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Judges' })).toHaveCount(0);
-  // Deliveries has two tabs since the sub-navigation design: What was delivered, then Who gets events.
+  // Deliveries is What was delivered alone: Who gets events, its second tab, is the workspace's Event subscribers.
   await openSection(page, /^Deliveries/);
   await expect(page.getByRole('region', { name: 'What was delivered' })).toBeVisible();
-  await page.getByRole('tab', { name: 'Who gets events' }).click();
-  await expect(page.getByRole('region', { name: 'Who gets events' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Who gets events' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Judges' })).toHaveCount(0);
-  // Jev is on with no judge. A tab's count said so while another was open; it went with the tabs, and nothing outside this
-  // screen reads the kinds now, so this page is the one place that says it.
-  await openSection(page, /^Judges/);
+  await openAcmeSettings(page, /^Event subscribers/);
+  await expect(page.getByRole('region', { name: 'Event subscribers', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Subscribers', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Event subscribers', exact: true }).getByRole('alert')).toHaveCount(0);
+  // Jev is on with no judge, and Acme Studio has chosen nothing to judge with: its AI part says Judging is not set up,
+  // with Set up, and its rail marks AI.
+  await page.getByRole('navigation', { name: 'Workspace settings' }).getByRole('button', { name: /^AI/ }).click();
+  const ai = page.getByRole('region', { name: 'AI', exact: true });
+  const judging = ai.locator('[data-job="judging"]');
+  await expect(judging).toContainText('Judging');
+  await expect(judging).toContainText('Not set up');
+  await expect(judging.getByRole('button', { name: 'Set up', exact: true })).toBeVisible();
   await expect(
-    page.getByRole('region', { name: 'Judges' }).getByText('Next: add a judge and its key at the terminal.'),
-  ).toBeVisible();
+    page.getByRole('navigation', { name: 'Workspace settings' }).getByRole('button', { name: /^AI/ }),
+  ).toHaveText(/Not set up/);
+  await expect(page.getByRole('region', { name: 'Judges' })).toHaveCount(0);
 });

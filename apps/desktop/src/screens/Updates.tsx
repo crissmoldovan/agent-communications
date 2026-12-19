@@ -542,7 +542,8 @@ function Rollback() {
 export function updatesStanding(
   status: Loadable<UpdateStatus> | 'unsupported',
 ): Pick<ScreenPart, 'count' | 'countTone'> {
-  if (status === 'unsupported' || status.state !== 'ready') return {};
+  // A status that answered with nothing (`null`) says nothing here, as on Overview.
+  if (status === 'unsupported' || status.state !== 'ready' || status.value == null) return {};
   const { latest, running, backups } = status.value;
   // A backup that failed is one to look at too (board `updates-backups.html`): updates wait for one.
   const due = (latest !== null && latest !== running) || (backups?.lastFailure ?? null) !== null;
@@ -562,12 +563,15 @@ export function Updates() {
         {updateStatus === 'unsupported' ? null : (
           // Its sections, each a heading over its panel, while the status is read.
           <ScreenState value={updateStatus} loading={<LoadingSections sections={4} />}>
-            {(status) => (
-              // Level and the background job are the page's one draft (the owner's decision of 2026-11-18).
-              <DraftKit what={UPDATES_DRAFT_COPY.what}>
-                <UpdatesParts status={status} />
-              </DraftKit>
-            )}
+            {(status) =>
+              // A status that answered with nothing (`null`) shows no parts, as Overview says nothing of it.
+              status == null ? null : (
+                // Level and the background job are the page's one draft (the owner's decision of 2026-11-18).
+                <DraftKit what={UPDATES_DRAFT_COPY.what}>
+                  <UpdatesParts status={status} />
+                </DraftKit>
+              )
+            }
           </ScreenState>
         )}
       </Gated>

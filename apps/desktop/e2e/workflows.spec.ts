@@ -147,6 +147,20 @@ const RUN_SHOW = {
   ],
 };
 
+/** The event service's answer to approving tell-me's first version. */
+const APPROVED = {
+  approvalId: APPROVAL,
+  ruleId: 'tell-me',
+  version: 1,
+  approved: true,
+  approvedBy: 'desktop-app',
+  completion: {
+    intentId: 'act_abc238ade1f281e860491b9ebbc1385d',
+    status: 'completed',
+    usedAt: '2026-10-27T08:00:00.000Z',
+  },
+};
+
 function scenario(): Record<string, unknown> {
   return {
     installation: {
@@ -207,23 +221,15 @@ function scenario(): Record<string, unknown> {
         preview: { documentVersion: 1, kind: 'rule', rule: TELL_ME },
         pendingTargetSelectors: [],
       },
-      eventsRuleApprove: {
-        approvalId: APPROVAL,
-        ruleId: 'tell-me',
-        version: 1,
-        approved: true,
-        approvedBy: 'desktop-app',
-        completion: {
-          intentId: 'act_abc238ade1f281e860491b9ebbc1385d',
-          status: 'completed',
-          usedAt: '2026-10-27T08:00:00.000Z',
-        },
-      },
+      eventsRuleApprove: APPROVED,
+      // On a Mac an approval goes as a set of one (`ipc.ts`, `tauriBridge.cli`), behind macOS's own prompt: Rust answers
+      // it with the one call's answer.
+      approvalSetAnswer: { answered: 1, results: [APPROVED], failed: null },
       eventsRunsList: { runs: [RUN] },
       eventsRunShow: RUN_SHOW,
     },
     // Once approved, the list names it, as the event service's would.
-    cliAfter: { eventsRuleApprove: { eventsRules: [ROW] } },
+    cliAfter: { eventsRuleApprove: { eventsRules: [ROW] }, approvalSetAnswer: { eventsRules: [ROW] } },
     cliResults: { version: { status: 'version', version: '0.36.0' } },
   };
 }
@@ -233,6 +239,26 @@ type Recorded = { cmd: string; args: { call?: { kind: string; document?: typeof 
 async function calls(page: Page, kind: string): Promise<Recorded[]> {
   const all = await page.evaluate(() => (window as unknown as { __calls: Recorded[] }).__calls);
   return all.filter((call) => call.cmd === 'cli' && call.args.call?.kind === kind);
+}
+
+/**
+ * The approvals of `kind` the app answered: each made alone, or — on a Mac, where an approval goes behind macOS's own
+ * prompt (`ipc.ts`, `tauriBridge.cli`) — as a set of one; never more than one to a set.
+ */
+async function approved(page: Page, kind: string): Promise<Record<string, unknown>[]> {
+  const all = await page.evaluate(
+    () => (window as unknown as { __calls: { cmd: string; args: { call?: Record<string, unknown> } }[] }).__calls,
+  );
+  const answers: Record<string, unknown>[] = [];
+  for (const call of all) {
+    if (call.cmd !== 'cli' || call.args.call === undefined) continue;
+    if (call.args.call.kind === 'approvalSetAnswer') {
+      const set = call.args.call.answers as Record<string, unknown>[];
+      expect(set).toHaveLength(1);
+      answers.push(...set.filter((answer) => answer.kind === kind));
+    } else if (call.args.call.kind === kind) answers.push(call.args.call);
+  }
+  return answers;
 }
 
 /**
@@ -254,6 +280,17 @@ async function dragOn(editor: Locator, item: string, at: { x: number; y: number 
   return `a ${item} dropped at (${target.x}, ${target.y}) of a canvas ${Math.round(box.width)}×${Math.round(box.height)}`;
 }
 
+/**
+ * Opens a step's "Raises N events" fold in its properties, unless it is open already: the fold stays as it was left when
+ * another step is selected, so a press would close it.
+ */
+async function openRaises(editor: Locator, step: string): Promise<void> {
+  const fold = editor.locator(`[data-settings="${step}"] [data-slot="raises"] > button`);
+  await expect(fold).toBeVisible();
+  if ((await fold.getAttribute('aria-expanded')) !== 'true') await fold.click();
+  await expect(fold).toHaveAttribute('aria-expanded', 'true');
+}
+
 /** The middle of an element on the page. */
 async function middle(locator: Locator): Promise<{ x: number; y: number }> {
   const box = await locator.boundingBox();
@@ -269,9 +306,11 @@ test('a workflow made on an empty canvas by dragging, two events ticked, approve
   await page.goto('/');
   await openSection(page, /^Workflows/);
 
-  // A new workflow, from an empty canvas: the start page's other way in, and no name yet (0.37 round 4 §1.1).
-  await page.getByRole('button', { name: 'New workflow…' }).click();
-  await page.getByRole('button', { name: 'Start from scratch' }).click();
+  // A new workflow, from an empty canvas, and no name yet (0.37 round 4 §1.1). With none yet, the page's one empty state
+  // offers both ways in, Describe it… and Start from scratch, where New workflow… led to them.
+  const empty = page.getByRole('main').locator('[data-slot="page-empty"]');
+  await expect(empty.getByRole('heading', { name: 'No workflows yet' })).toBeVisible();
+  await empty.getByRole('button', { name: 'Start from scratch' }).click();
   const editor = page.getByRole('region', { name: 'New workflow', exact: true });
   await expect(editor.locator('.react-flow')).toBeVisible();
   await expect(editor.locator('[data-step]')).toHaveCount(0);
@@ -304,13 +343,16 @@ test('a workflow made on an empty canvas by dragging, two events ticked, approve
   await expect(editor.locator('[data-step="wait-1"] [data-outcome="elapsed"] [data-slot="stops"]')).toHaveCount(0);
 
   // Two events ticked: the wait's elapsed, and the notice's notified. Each step shows the mark.
+  // A step's events fold under "Raises N events" in its properties (the designer's redesign, 7195b6727): opened first.
   await editor.locator('.react-flow__node[data-id="wait-1"]').click();
+  await openRaises(editor, 'wait-1');
   await editor.locator('[data-settings="wait-1"] [data-event="elapsed"]').click();
   // With no name yet it says the stand-in; what is stored, below, is under the name given at the first save.
   await expect(editor.locator('[data-settings="wait-1"] [data-slot="event-name"]')).toContainText(
     'acme.new-workflow.wait-1.<event>',
   );
   await editor.locator('.react-flow__node[data-id="notify-1"]').click();
+  await openRaises(editor, 'notify-1');
   await editor.locator('[data-settings="notify-1"] [data-event="notified"]').click();
   await expect(editor.locator('[data-step="wait-1"] [data-slot="emit-mark"]')).toHaveText('1');
   await expect(editor.locator('[data-step="notify-1"] [data-slot="emit-mark"]')).toHaveText('1');
@@ -338,7 +380,9 @@ test('a workflow made on an empty canvas by dragging, two events ticked, approve
   expect(flow?.events).toEqual(FLOW.events);
   // Where the boxes are is the app's own: no position went to the event service.
   expect(JSON.stringify(created[0]?.args.call?.document)).not.toContain('position');
-  expect(await calls(page, 'eventsRuleApprove')).toHaveLength(1);
+  expect(await approved(page, 'eventsRuleApprove')).toEqual([
+    { kind: 'eventsRuleApprove', approvalId: APPROVAL, digest: DIGEST },
+  ]);
 
   // Its page, and one of its runs: drawn on its version's canvas, lit along the path it took.
   const workflow = page.getByRole('region', { name: 'Workflow tell-me' });

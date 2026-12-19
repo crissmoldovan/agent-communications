@@ -226,10 +226,11 @@ test('Recent lists what no longer waits, read-only, one allow-listed read per fi
   await expect(recent.locator('[data-slot="decision"]')).toHaveText([
     'Approved',
     'Sent',
-    'Revoked',
+    'Turned down',
     'Expired',
     'Failed',
-    'Outcome unknown',
+    // A send whose outcome is not known, in the words a send has (`RecentApprovals.tsx`, `decisionOf`).
+    'Not known if sent',
   ]);
   // Read-only: no approve card; no markup from the record, and nothing to Terminal.
   await expect(page.getByRole('region', { name: /^Approve:/ })).toHaveCount(0);

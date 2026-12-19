@@ -1,5 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { installMockIpc } from './support/mock-ipc.ts';
+import { openSettings } from './support/sections.ts';
 
 const ID = 'ap_0123456789ABCDEFGHJKMNPQRS';
 
@@ -32,7 +33,10 @@ const STATUS = {
 
 type Recorded = { cmd: string; args: { call?: { kind: string }; command?: unknown } };
 
-/** A 0.24.0 installation with core alone, on the Updates screen, with `more` over the scenario. */
+/**
+ * A 0.24.0 installation with core alone, on Settings → Updates (Updates left the sidebar for Settings' parts: screens
+ * rework design 2026-11-16, §4), with `more` over the scenario.
+ */
 async function openUpdates(page: Page, more: Record<string, unknown> = {}): Promise<void> {
   await installMockIpc(page, {
     installation: { installed: true, version: '0.24.0', present: ['core'], folders: FOLDERS, problem: null },
@@ -62,8 +66,8 @@ async function openUpdates(page: Page, more: Record<string, unknown> = {}): Prom
     };
   });
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Updates' }).click();
-  await expect(page.getByRole('heading', { level: 1, name: 'Updates' })).toBeVisible();
+  await openSettings(page, /^Updates/);
+  await expect(page.getByRole('heading', { level: 2, name: 'Updates', exact: true })).toBeVisible();
 }
 
 async function recorded(page: Page): Promise<Recorded[]> {
