@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Review and approve — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// Review and approve as a page in the editor's frame (L7, J2): what changed first, the canvas with it marked, what
+// leaves this Mac; the exact text folded; the typed name and Approve in the toolbar.
+const REVIEW = {
+  change: {
+    id: 'client-asks', title: 'Approve version 5 of client-asks', state: AU.dot('ok', 'Version 4 is on until then'), back: 'designer.html',
+    def: AU.CLIENT_ASKS, marks: { tell: 'chg' }, badges: { tell: 'changed' }, sel: 'tell', show: ['turn', 'tell'],
+    left: `<div class="au-h5">What changed since version 4</div>
+      <div class="au-rowsplain" style="margin:0 -4px"><button class="au-pr" aria-current="true"><span class="l1"><span class="n">Notify me</span></span><span class="l2"><span class="m">now says “Look at this client ask”</span></span></button></div>
+      <div class="au-hr"></div><div class="au-tline" style="color:var(--text)"><span class="ok">✓</span>3 of 3 test cases pass</div>`,
+    every: ['When a message is posted in #client-acme, in Acme’s Slack, and it has text', 'Jev answers “Is this a change request?” with the sender and the text', 'Chooses acme-site or billing', 'Creates an issue in Linear, team ACME, assigned to you', 'Looks for a Claude Code session in that project, or waits up to 2 hours for it', 'Else makes a worktree and starts a session there', 'Hands the session the message and the issue', 'Waits up to a day for its turn to end, then closes the issue', 'Tells you “Look at this client ask” when anything stops it'],
+    leaves: [['Linear', 'a new issue in ACME, assigned to you; closed when the session is done'], ['Claude Code', 'a session in acme-site, which may change files on a branch of its own'], ['OpenRouter', 'Jev reads the sender and the text of each match']],
+  },
+  first: {
+    id: 'deploy-alerts', title: 'Approve deploy-alerts', state: AU.dot('', 'Nothing runs yet'), back: 'workflows.html?state=notOn',
+    def: AU.DEPLOY, marks: {}, badges: {}, sel: null, show: ['when', 'hook'],
+    left: `<div class="au-h5">A new workflow</div>`,
+    every: ['When new mail arrives in acme/gmail’s inbox', 'Only mail from alerts@ops.example', 'Sends it to hooks.ops.example, signed with its key, trying up to 3 times'],
+    open: true,
+    after: `<div class="au-hr"></div><div class="au-tline"><span class="muted">No test cases</span><a class="au-link" href="workflow-tools.html?state=empty">Add one ›</a></div>`,
+    leaves: [['hooks.ops.example', 'the sender and the subject of each match, signed']],
+  },
+};
+let open = null;
+const list = (r) => `<ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;color:var(--text2)">${r.every.map((x) => `<li>${x}</li>`).join('')}</ol>`;
+function render(k) {
+  const r = REVIEW[k] || REVIEW.change;
+  const every = open === null ? Boolean(r.open) : open;
+  AU.main().innerHTML = `<div class="au-ed">
+    <div class="au-tb"><a class="au-ib au-plain" href="${r.back}" title="Back to editing">←</a><h1>${r.title}</h1><span class="q">${r.state}</span><span class="sp"></span>
+      <div class="au-in" style="width:210px;min-height:28px"><input id="typed" placeholder="Type ${r.id} to approve" aria-label="Type ${r.id} to approve"></div>
+      <button class="btn sm pri" id="approve" disabled>Approve and switch on</button>
+      <span class="au-rel"><button class="au-ib" id="more" title="More">⋯</button></span></div>
+    <div class="au-panes">
+      <aside class="au-left" style="width:280px;flex-basis:280px;padding:14px 14px 20px;gap:10px" aria-label="What changes">${r.left}
+        ${r.open ? list(r) : ''}${r.after || ''}
+        ${r.open ? '' : `<div class="au-hr"></div><button class="au-fold" id="every" aria-expanded="${every}">Everything it does</button>${every ? list(r) : ''}`}</aside>
+      <div class="au-center">${AU.canvas('cv')}</div>
+      <aside class="au-right" aria-label="What leaves this Mac"><div class="au-h5">What leaves this Mac</div>
+        <div class="au-rowsplain" style="margin:0 -6px">${r.leaves.map(([a, b]) => `<div class="au-pr"><span class="l1"><span class="n">${a}</span></span><span class="l2"><span class="m" style="white-space:normal">${b}</span></span></div>`).join('')}</div>
+        <div class="au-hr"></div><button class="au-fold" aria-expanded="false">Exact change</button></aside>
+    </div></div>`;
+  AU.flow('cv', r.def, { states: r.marks, badges: r.badges, sel: r.sel, show: r.show });
+  const typed = document.getElementById('typed');
+  typed.addEventListener('input', () => { document.getElementById('approve').disabled = typed.value.trim() !== r.id; });
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest('#every')) { open = !(open === null ? Boolean((REVIEW[AU.state] || REVIEW.change).open) : open); render(AU.state); return; }
+  const m = e.target.closest('#more');
+  if (m) { const had = m.parentElement.querySelector('.au-menu'); if (had) had.remove(); else m.insertAdjacentHTML('afterend', '<div class="au-menu r"><button>Copy the fingerprint</button><hr><div class="hd">Off macOS: approved in Terminal</div></div>'); return; }
+  document.querySelectorAll('.au-menu').forEach((x) => x.remove());
+});
+AU.boot({
+  board: 'workflow-review',
+  title: 'Review and approve',
+  active: 'workflows',
+  folded: true,
+  note: '<b>Review and approve</b> is a page in the editor’s frame (L7), not a modal: what changed first, the canvas with it marked, what leaves this Mac in words. The full text is folded (J2); the fingerprint is in ⋯ (W1). Approved in the app; Terminal only off macOS (J3).',
+  states: [['change', 'A one-line change'], ['first', 'A first version'], ['more', 'Its ⋯ menu']],
+  render: (k) => {
+    open = null;
+    render(k === 'more' ? 'change' : k);
+    if (k === 'more') document.getElementById('more').click();
+  },
+});
+</script>
+</body>
+</html>

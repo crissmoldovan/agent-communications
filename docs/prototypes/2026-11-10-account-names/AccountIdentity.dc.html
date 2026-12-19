@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Accounts named by who they are</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:inherit}a:hover{color:inherit}
+.t-light{--bg:#F7F7F8;--side:#EFEFF1;--s1:#FFFFFF;--s2:#F3F3F5;--s3:#E8E8EC;--text:#18181B;--text2:#52525B;--text3:#686871;--accent:#4C52D3;--accentSoft:rgba(76,82,211,.10);--accentText:#FFFFFF;--ok:#15803D;--okSoft:rgba(21,128,61,.09);--warn:#9A5806;--warnSoft:rgba(161,92,7,.10);--danger:#B93E0B;--dangerSoft:rgba(194,65,12,.09);--shadow:0 1px 2px rgba(0,0,0,.06);--ring:rgba(76,82,211,.45);--scrim:rgba(24,24,27,.32)}
+.t-dark{--bg:#0E0E10;--side:#121214;--s1:#18181B;--s2:#1F1F23;--s3:#28282D;--text:#EDEDF0;--text2:#A1A1AA;--text3:#8B8B94;--accent:#8A90F8;--accentSoft:rgba(138,144,248,.16);--accentText:#0E0E10;--ok:#4ADE80;--okSoft:rgba(74,222,128,.12);--warn:#F5B454;--warnSoft:rgba(245,180,84,.12);--danger:#F87171;--dangerSoft:rgba(248,113,113,.12);--shadow:0 1px 2px rgba(0,0,0,.4);--ring:rgba(138,144,248,.55);--scrim:rgba(0,0,0,.55)}
+.app{font-family:Inter,-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-size:13px;line-height:1.45;background:var(--bg);color:var(--text);display:flex;flex-wrap:wrap;min-height:2240px;position:relative}
+.app button,.app input{font:inherit;color:inherit}
+.nav{flex:1 1 220px;max-width:232px;min-width:200px;background:var(--side);padding:14px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;position:relative}
+.brand{display:flex;align-items:center;gap:10px;padding:6px 8px 0}
+.mark{width:24px;height:24px;border-radius:7px;background:var(--accent);color:var(--accentText);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12px}
+.swr{position:relative}
+.sw{width:100%;box-sizing:border-box;height:40px;display:flex;align-items:center;gap:9px;padding:0 10px;border-radius:10px;border:0;background:var(--s1);box-shadow:var(--shadow);cursor:pointer;text-decoration:none;font-weight:500;text-align:left}
+.sw:hover{background:var(--s2)}
+.swm{position:absolute;top:46px;left:0;right:0;z-index:20;background:var(--s1);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;gap:1px}
+.wt{width:22px;height:22px;border-radius:6px;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none}
+.w-cue{background:var(--accent);color:var(--accentText)}
+.w-rgc{background:var(--ok);color:var(--accentText)}
+.w-per,.w-all,.w-add{background:var(--s3);color:var(--text2)}
+.tile.w-cue{background:var(--accent);color:var(--accentText)}
+.tile.w-rgc{background:var(--ok);color:var(--accentText)}
+.ng{display:flex;flex-direction:column;gap:1px}
+.ncap{font-size:11px;font-weight:500;color:var(--text3);padding:6px 10px 2px}
+.ni{height:30px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:8px;text-decoration:none;color:var(--text2)}
+.ni:hover{color:var(--text)}
+.ni.on{background:var(--s3);color:var(--text)}
+.new{margin-left:auto;font-size:10.5px;font-weight:600;color:var(--accent);background:var(--accentSoft);border-radius:6px;padding:1px 6px}
+.cnt{min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:var(--warnSoft);color:var(--warn);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.main{flex:999 1 560px;min-width:0;box-sizing:border-box;padding:14px 32px 48px}
+.proto{display:flex;justify-content:flex-end;margin-bottom:10px}
+.ptag{font-size:11.5px;font-weight:600;color:var(--warn);background:var(--warnSoft);border-radius:7px;padding:3px 8px;white-space:nowrap}
+.pg{display:flex;flex-direction:column;gap:18px}
+.col{max-width:880px;display:flex;flex-direction:column;gap:18px}
+.hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-0.015em}
+.h2{margin:0;font-size:15px;font-weight:600}
+.h3{margin:0;font-size:13px;font-weight:600}
+.grow{flex:1;min-width:0}
+.info{width:26px;height:26px;border-radius:13px;border:0;background:var(--s2);color:var(--text2);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.info:hover{background:var(--s3);color:var(--text)}
+.gh{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:0 4px 6px}
+.gt{margin:0;font-size:13px;font-weight:600}
+.list{background:var(--s1);border-radius:14px;padding:6px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:2px}
+.rw{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:9px 10px;border-radius:10px;position:relative}
+.rw:hover{background:var(--s2)}
+.tile{width:30px;height:30px;border-radius:9px;background:var(--s3);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:var(--text2);flex:none}
+.who{flex:1 1 210px;min-width:0;display:flex;flex-direction:column}
+.nm{font-weight:500}
+.st{flex:0 0 176px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.say{flex:3 1 260px;min-width:0;color:var(--text2)}
+.act{flex:none;min-width:196px;display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-left:auto}
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:7px;font-size:12px;font-weight:500;white-space:nowrap;text-decoration:none}
+.c-ok{background:var(--okSoft);color:var(--ok)}
+.c-warn{background:var(--warnSoft);color:var(--warn)}
+.c-bad{background:var(--dangerSoft);color:var(--danger)}
+.c-n{background:var(--s2);color:var(--text2)}
+.c-acc{background:var(--accentSoft);color:var(--accent)}
+.rw:hover .c-n{background:var(--s3)}
+.btn{height:30px;padding:0 12px;border-radius:8px;border:0;background:var(--s2);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none;white-space:nowrap;box-sizing:border-box;transition:background-color 160ms ease}
+.btn:hover{background:var(--s3)}
+.rw:hover .btn{background:var(--s3)}
+.rw .btn.p,.btn.p{background:var(--accent);color:var(--accentText)}
+.btn.p:hover{filter:brightness(1.08)}
+.btn.q,.rw:hover .btn.q{background:transparent}
+.btn.q:hover{background:var(--s2)}
+.btn.d{background:transparent;color:var(--danger)}
+.btn.d:hover{background:var(--dangerSoft)}
+.btn[disabled]{opacity:.55;cursor:not-allowed}
+.more{width:30px;height:30px;border:0;border-radius:8px;background:transparent;cursor:pointer;opacity:0;font-weight:600;color:var(--text2);flex:none}
+.more:hover{background:var(--s3)}
+.rw:hover .more,.more:focus-visible,.more[aria-expanded="true"]{opacity:1}
+@media (hover:none){.more{opacity:1}}
+.menu{position:absolute;right:10px;top:44px;z-index:5;background:var(--s1);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;min-width:230px}
+.mi{min-height:32px;width:100%;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 10px;border:0;background:transparent;border-radius:8px;text-decoration:none;cursor:pointer;text-align:left}
+.mi:hover{background:var(--s2)}
+.mi.cur{background:var(--s2);font-weight:500}
+.mi.dg{color:var(--danger)}
+.sep{height:1px;background:var(--s2);margin:4px 6px}
+.muted{color:var(--text2)}
+.faint{color:var(--text3);font-size:12px}
+.m0{margin:0}
+.row{display:flex;align-items:center;gap:10px}
+.wrap{flex-wrap:wrap}
+.lnk{color:var(--accent);font-weight:500;text-decoration:none}
+.lnk:hover{color:var(--accent);text-decoration:underline}
+.said{margin:0;padding:8px 12px;border-radius:10px;background:var(--accentSoft)}
+.note{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;border-radius:12px;background:var(--accentSoft)}
+.card{background:var(--s1);border-radius:14px;padding:16px 18px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
+.kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px 14px;margin:0}
+.kv dt{color:var(--text3)}
+.kv dd{margin:0;min-width:0}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.field{height:34px;flex:1 1 220px;min-width:0;box-sizing:border-box;border-radius:8px;border:0;background:var(--s2);padding:0 10px}
+.hide{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.paste{flex:1 1 100%;display:flex;gap:8px;flex-wrap:wrap;padding:4px 0 6px 42px;box-sizing:border-box}
+.opt{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:12px;background:var(--s2);border:2px solid transparent;cursor:pointer;text-align:left;box-sizing:border-box}
+.opt.sel{border-color:var(--accent);background:var(--accentSoft)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:10px}
+.ck{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;background:var(--s2);cursor:pointer}
+.ck input{accent-color:var(--accent);margin:0}
+.ck.off{cursor:not-allowed;color:var(--text3)}
+.checks{display:flex;flex-direction:column;gap:6px}
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:30}
+.sheet{position:absolute;top:0;right:0;bottom:0;width:420px;max-width:100%;background:var(--s1);box-shadow:0 12px 40px rgba(0,0,0,.18);padding:20px 22px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;overflow-y:auto}
+.sheet ol{margin:0;padding-left:18px;color:var(--text2);display:flex;flex-direction:column;gap:6px}
+.sheet p{margin:0}
+.dlgw{position:absolute;inset:0;display:flex;justify-content:center;align-items:flex-start;padding:64px 16px;box-sizing:border-box}
+.dialog{width:100%;max-width:520px;background:var(--s1);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.18);padding:22px 24px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px}
+.dt{margin:0;font-size:17px;font-weight:600}
+.drop{border:1.5px dashed var(--text3);border-radius:14px;padding:26px 18px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;background:var(--s1)}
+.drop.over{border-color:var(--accent);background:var(--accentSoft)}
+.fld{display:flex;flex-direction:column;gap:6px}
+.avc{flex:0 0 160px;min-width:0}
+.av{width:100%;box-sizing:border-box;min-height:30px;padding:4px 8px;border:0;border-radius:8px;background:var(--s2);display:flex;align-items:center;gap:6px;cursor:pointer;text-align:left;font-weight:500}
+.av:hover,.rw:hover .av{background:var(--s3)}
+.av.none,.rw:hover .av.none{background:var(--warnSoft);color:var(--warn)}
+.avw{flex:1 1 100%;padding:4px 0 6px 42px;box-sizing:border-box}
+.avp{background:var(--s2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.rw:hover .avp{background:var(--s3)}
+.avr{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.avr input{accent-color:var(--accent);margin:2px 0 0}
+.avl{display:flex;flex-direction:column;min-width:0}
+.avt{display:flex;flex-wrap:wrap;gap:6px;padding-left:22px}
+.avt .ck{background:var(--s1);padding:5px 10px}
+.chg{display:flex;gap:10px;align-items:flex-start}
+.chg .chip{flex:0 0 66px;box-sizing:border-box;justify-content:center}
+.warnn{background:var(--warnSoft)}
+.pl{height:30px;padding:0 12px;border-radius:15px;border:0;background:var(--s2);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.pl:hover{background:var(--s3)}
+.pl.on,.pl.on:hover{background:var(--accentSoft);color:var(--accent);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.pl[disabled],.pl[disabled]:hover{background:transparent;color:var(--text3);box-shadow:inset 0 0 0 1px var(--s3);cursor:not-allowed}
+.wd{font-weight:400;font-size:11.5px;color:var(--text3)}
+.tabs{display:inline-flex;flex-wrap:wrap;background:var(--s2);border-radius:10px;padding:3px;gap:2px;align-self:flex-start}
+.tab{height:30px;padding:0 12px;border-radius:8px;border:0;background:transparent;cursor:pointer;display:flex;align-items:center;gap:6px;font-weight:500;color:var(--text2);text-decoration:none}
+.tab:hover{color:var(--text)}
+.tab.on,.tab.on:hover{background:var(--s1);color:var(--text);box-shadow:var(--shadow)}
+.tc{font-size:11.5px;font-weight:500;color:var(--text3)}
+.dd{height:30px;border:0;border-radius:8px;background:var(--s2);padding:0 8px;font:inherit;color:inherit;max-width:100%}
+.ni .cnt{margin-left:auto}
+.today{font-size:11.5px;color:var(--text3);align-self:center;margin-right:8px}
+.app :focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:8px}
+@media (max-width:560px){.kv{grid-template-columns:minmax(0,1fr)}.act{min-width:0}.paste{padding-left:0}.st{flex-basis:auto}}
+.st{flex:0 0 150px}
+.nmb{border:0;background:transparent;padding:0;margin:0;font-weight:500;cursor:pointer;text-align:left;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nmb:hover{text-decoration:underline;text-underline-offset:2px}
+.oq{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;padding:10px 14px;border-radius:12px;background:var(--warnSoft)}
+.oq .chip{background:var(--s1);color:var(--warn)}
+.oq p{flex:1 1 420px;min-width:0}
+.part{display:flex;align-items:center;gap:12px;color:var(--text3);font-size:12px;font-weight:500;margin-top:6px}
+.part::before,.part::after{content:"";flex:1;height:1px;background:var(--s3)}
+.fh{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:0 4px 8px}
+.ai .st{flex:0 0 160px}
+.ai .avc{flex:0 0 150px}
+.ai .who{flex:1 1 170px}
+.ai .say{flex:3 1 200px}
+.ai .act{min-width:158px}
+.fixedav{flex:0 0 150px;color:var(--text3);font-size:12px}
+.native{flex:1 1 100%;display:flex;gap:7px;align-items:flex-start;padding:0 0 2px 42px;box-sizing:border-box;color:var(--text2);font-size:12px}
+.native svg{flex:none;margin-top:2px;color:var(--text3)}
+.below{padding:8px 4px 0}
+.spin{width:11px;height:11px;box-sizing:border-box;border-radius:50%;border:2px solid var(--s3);border-top-color:var(--accent);animation:sp 800ms linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none}}
+.dgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr));gap:18px}
+.dcol{display:flex;flex-direction:column}
+.dpanel{flex:1;background:var(--s1);border-radius:14px;padding:18px 20px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:14px}
+.sheet .dpanel{flex:none;background:transparent;box-shadow:none;padding:4px 0 0}
+.dhd{display:flex;align-items:flex-start;gap:12px}
+.dwho{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.dnm{font-size:15px;font-weight:600;letter-spacing:-0.005em;overflow-wrap:anywhere;line-height:30px}
+.rn{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.rn .field{flex:1 1 170px;height:30px;box-shadow:inset 0 0 0 1.5px var(--ring)}
+.kv.dk{grid-template-columns:128px minmax(0,1fr);gap:9px 14px}
+.dk dd{display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere}
+.dfoot{display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--s2);padding-top:12px}
+.seq{display:flex;flex-direction:column;gap:14px}
+.sc{display:flex;align-items:center;gap:8px;padding:0 4px 6px;color:var(--text2)}
+.fl{min-width:20px;height:20px;padding:0 6px;box-sizing:border-box;border-radius:10px;background:var(--accentSoft);color:var(--accent);font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.frm .said{margin-bottom:8px}
+.scrim.fx{position:fixed}
+</style>
+</helmet>
+<div class="app {{themeClass}}">
+
+<nav aria-label="Sections" class="nav">
+  <div class="brand"><span aria-hidden="true" class="mark">A</span><span style="font-weight: 600; font-size: 14px; letter-spacing: -0.01em">Agent Comms</span></div>
+  <div class="swr">
+    <button type="button" class="sw" aria-haspopup="menu" aria-expanded="{{swOpen}}" aria-label="Workspace: {{curName}}. Change workspace" onClick="{{toggleSw}}"><span class="wt {{curTone}}" aria-hidden="true">{{curIni}}</span><span class="grow">{{curName}}</span><span aria-hidden="true" class="faint">▾</span></button>
+    <sc-if value="{{swOpen}}" hint-placeholder-val="{{ true }}">
+      <div class="swm" role="menu" aria-label="Workspaces">
+        <sc-for list="{{wsList}}" as="w" hint-placeholder-count="4">
+          <button type="button" role="menuitem" class="mi {{w.cls}}" onClick="{{w.pick}}"><span class="wt {{w.tone}}" aria-hidden="true">{{w.ini}}</span><span class="grow">{{w.name}}</span><sc-if value="{{w.warn}}" hint-placeholder-val="{{ false }}"><span class="cnt">{{w.warn}}</span></sc-if></button>
+        </sc-for>
+        <div class="sep"></div>
+        <a class="mi" role="menuitem" href="WorkspaceAdd.dc.html"><span class="wt w-add" aria-hidden="true">+</span><span class="grow">Add workspace</span></a>
+      </div>
+    </sc-if>
+  </div>
+
+  <div class="ng"><a class="ni" href="Workspace.dc.html">Workspace<span class="new">new</span></a><a class="ni on" href="Accounts.dc.html" aria-current="page">Accounts</a></div>
+  <div class="ng"><div class="ncap">Today</div><a class="ni" href="Overview.dc.html">Overview</a><a class="ni" href="Queue.dc.html">Queue<sc-if value="{{navQ}}" hint-placeholder-val="{{ false }}"><span class="cnt">{{navQ}}</span></sc-if></a><a class="ni" href="SendPreflight.dc.html">Approvals</a></div>
+  <div class="ng"><div class="ncap">Conversations</div><a class="ni" href="Messages.dc.html">Messages</a><a class="ni" href="People.dc.html">People</a></div>
+  <div class="ng"><div class="ncap">Automations</div><a class="ni" href="Workflows.dc.html">Workflows</a><a class="ni" href="Judges.dc.html">Judges</a><a class="ni" href="Deliveries.dc.html">Deliveries</a></div>
+  <div class="ng"><div class="ncap">Agents</div><a class="ni" href="YourAgents.dc.html">Your agents</a><a class="ni" href="Projects.dc.html">Projects</a><a class="ni" href="Connections.dc.html">Tools for agents</a><a class="ni" href="Activity.dc.html">Activity</a></div>
+  <div class="ng"><div class="ncap">This Mac</div><a class="ni" href="AiAccounts.dc.html">AI accounts<span class="new">new</span></a><a class="ni" href="Updates.dc.html">Updates</a><a class="ni" href="Doctor.dc.html">Doctor</a><a class="ni" href="Settings.dc.html">Settings</a></div>
+</nav>
+
+<main class="main">
+<div class="proto"><span class="ptag">Prototype only, not built</span></div>
+<div class="pg">
+  <div class="hd"><h1 class="h1">Accounts</h1><button type="button" class="info" aria-label="About this page" onClick="{{openInfo}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5"></path><path d="M12 7.6v.2"></path></svg></button><span class="grow"></span><button type="button" class="btn p" onClick="{{openAdd}}">Add an account…</button></div>
+  <sc-if value="{{said}}" hint-placeholder-val="{{ false }}"><p role="status" class="said">{{said}}</p></sc-if>
+  <div class="oq" role="note" aria-label="Open question"><span class="chip">Open question</span><p class="m0"><b>Slack email:</b> showing your Slack email needs a new Slack permission, so every Slack workspace would approve the app again. <b>Recommended:</b> show your Slack name instead.</p></div>
+  <sc-for list="{{groups}}" as="g" hint-placeholder-count="2">
+    <section aria-label="In {{g.name}}">
+      <div class="gh"><span class="wt {{g.tone}}" aria-hidden="true" style="align-self: center">{{g.ini}}</span><h2 class="gt">In {{g.name}}</h2></div>
+      <div class="list">
+        <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="4">
+          <div class="rw">
+            <span class="tile" aria-hidden="true">{{r.tile}}</span>
+            <div class="who"><sc-if value="{{r.ready}}" hint-placeholder-val="{{ true }}"><button type="button" class="nmb" aria-label="Details for {{r.name}}" onClick="{{r.details}}">{{r.name}}</button></sc-if><sc-if value="{{r.checking}}" hint-placeholder-val="{{ false }}"><span class="nm">{{r.name}}</span></sc-if><span class="faint">{{r.sub}}</span></div>
+            <div class="st"><span class="chip {{r.toneCls}}"><sc-if value="{{r.checking}}" hint-placeholder-val="{{ false }}"><span class="spin" role="img" aria-label="Checking"></span></sc-if>{{r.chip}}</span></div>
+            <div class="say">{{r.say}}</div>
+            <div class="act">
+              <sc-if value="{{r.href}}" hint-placeholder-val="{{ false }}"><a class="btn" href="{{r.href}}">{{r.act}}</a></sc-if>
+              <sc-if value="{{r.run}}" hint-placeholder-val="{{ true }}"><button type="button" class="btn" onClick="{{r.run}}">{{r.act}}</button></sc-if>
+              <sc-if value="{{r.ready}}" hint-placeholder-val="{{ true }}"><button type="button" class="more" aria-label="More for {{r.name}}" aria-haspopup="menu" aria-expanded="{{r.open}}" onClick="{{r.toggle}}">⋯</button></sc-if>
+            </div>
+            <sc-if value="{{r.open}}" hint-placeholder-val="{{ false }}">
+              <div class="menu" role="menu" aria-label="{{r.name}}">
+                <button type="button" class="mi" role="menuitem" onClick="{{r.details}}">Details</button>
+                <button type="button" class="mi" role="menuitem" onClick="{{r.renameIt}}">Rename…</button>
+                <div class="sep"></div>
+                <button type="button" class="mi dg" role="menuitem" onClick="{{r.removeSay}}">Disconnect…</button>
+              </div>
+            </sc-if>
+          </div>
+        </sc-for>
+      </div>
+    </section>
+  </sc-for>
+  <sc-if value="{{empty}}" hint-placeholder-val="{{ false }}"><div class="list"><div class="rw"><span class="muted">No accounts in {{curName}} yet. Add one, and it is named by who it is as soon as it connects.</span></div></div></sc-if>
+  <div class="note"><span class="grow">AI accounts live on this Mac, so they have their own page.</span><a class="btn" href="AiAccounts.dc.html">Open AI accounts ›</a></div>
+
+  <div class="part">More frames for this review</div>
+
+  <section aria-labelledby="f-ai">
+    <div class="fh"><h2 id="f-ai" class="gt">On AI accounts</h2><span class="faint">Claude and Codex use this Mac’s own sign-in, and their rows say so. A key is named after its provider until you rename it.</span></div>
+    <div class="list ai">
+      <sc-for list="{{ai}}" as="r" hint-placeholder-count="5">
+        <div class="rw">
+          <span class="tile" aria-hidden="true">{{r.tile}}</span>
+          <div class="who"><sc-if value="{{r.canOpen}}" hint-placeholder-val="{{ true }}"><button type="button" class="nmb" aria-label="Details for {{r.name}}" onClick="{{r.details}}">{{r.name}}</button></sc-if><sc-if value="{{r.fixedName}}" hint-placeholder-val="{{ false }}"><span class="nm">{{r.name}}</span></sc-if><span class="faint">{{r.sub}}</span></div>
+          <div class="st"><span class="chip {{r.toneCls}}"><sc-if value="{{r.checking}}" hint-placeholder-val="{{ false }}"><span class="spin" role="img" aria-label="Checking"></span></sc-if>{{r.chip}}</span></div>
+          <sc-if value="{{r.hasAv}}" hint-placeholder-val="{{ true }}"><div class="avc"><button type="button" class="av {{r.avCls}}" aria-label="Available in {{r.av}}. Change where {{r.name}} may be used" onClick="{{r.avSay}}"><span class="grow">{{r.av}}</span><span aria-hidden="true" class="faint">▾</span></button></div></sc-if><sc-if value="{{r.noAv}}" hint-placeholder-val="{{ false }}"><span class="fixedav">Set it up first</span></sc-if>
+          <div class="say">{{r.say}}</div>
+          <div class="act"><sc-if value="{{r.act}}" hint-placeholder-val="{{ true }}"><button type="button" class="btn {{r.btnCls}}" disabled="{{r.off}}" onClick="{{r.run}}">{{r.act}}</button></sc-if><button type="button" class="more" aria-label="More for {{r.name}}" aria-haspopup="menu" aria-expanded="{{r.open}}" onClick="{{r.toggle}}">⋯</button></div>
+          <sc-if value="{{r.open}}" hint-placeholder-val="{{ false }}"><div class="menu" role="menu" aria-label="{{r.name}}"><sc-if value="{{r.canOpen}}" hint-placeholder-val="{{ true }}"><button type="button" class="mi" role="menuitem" onClick="{{r.details}}">Details</button><button type="button" class="mi" role="menuitem" onClick="{{r.renameIt}}">Rename…</button></sc-if><button type="button" class="mi" role="menuitem" onClick="{{r.uses}}">See what uses it</button></div></sc-if>
+          <sc-if value="{{r.native}}" hint-placeholder-val="{{ false }}"><div class="native"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="2"></rect><path d="M2 19h20"></path></svg><span>{{r.native}}</span></div></sc-if>
+        </div>
+      </sc-for>
+    </div>
+    <p class="faint m0 below">Not drawn: OpenAI, Vercel AI Gateway and TypeSafe. Their keys are named like Anthropic’s. Ollama on this Mac stays as it is.</p>
+  </section>
+
+  <section aria-labelledby="f-det">
+    <div class="fh"><h2 id="f-det" class="gt">An account’s details</h2><span class="faint">A click on a name opens them in a side sheet. Drawn here side by side.</span></div>
+    <div class="dgrid">
+      <sc-for list="{{panels}}" as="d" hint-placeholder-count="2">
+        <div class="dcol">
+          <div class="sc"><span>{{d.cap}}</span></div>
+          <div class="dpanel">
+            <div class="dhd">
+              <span class="tile" aria-hidden="true">{{d.tile}}</span>
+              <div class="dwho">
+                <sc-if value="{{d.notEditing}}" hint-placeholder-val="{{ true }}"><span class="dnm">{{d.name}}</span></sc-if>
+                <sc-if value="{{d.editing}}" hint-placeholder-val="{{ false }}"><form class="rn" onSubmit="{{d.save}}"><label class="hide" for="{{d.fid}}">Name shown for this account</label><input id="{{d.fid}}" class="field" type="text" value="{{d.name}}" autocomplete="off"><button type="submit" class="btn p">Save</button><button type="button" class="btn q" onClick="{{d.cancel}}">Cancel</button></form></sc-if>
+                <span class="faint">{{d.sub}}</span>
+              </div>
+              <sc-if value="{{d.notEditing}}" hint-placeholder-val="{{ true }}"><button type="button" class="btn" onClick="{{d.rename}}">Rename…</button></sc-if>
+            </div>
+            <dl class="kv dk">
+              <sc-for list="{{d.rows}}" as="k" hint-placeholder-count="4"><dt>{{k.k}}</dt><dd><sc-if value="{{k.mono}}" hint-placeholder-val="{{ false }}"><span class="mono">{{k.v}}</span></sc-if><sc-if value="{{k.plain}}" hint-placeholder-val="{{ true }}"><span>{{k.v}}</span></sc-if><sc-if value="{{k.note}}" hint-placeholder-val="{{ false }}"><span class="faint">{{k.note}}</span></sc-if></dd></sc-for>
+            </dl>
+            <sc-if value="{{d.renamed}}" hint-placeholder-val="{{ false }}"><div class="dfoot"><button type="button" class="btn" onClick="{{d.reset}}">{{d.resetWord}}</button></div></sc-if>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+
+  <section aria-labelledby="f-con">
+    <div class="fh"><h2 id="f-con" class="gt">Right after connecting</h2><span class="faint">Who it is arrives by itself as soon as the sign-in is done. There is nothing to check again.</span></div>
+    <div class="seq">
+      <sc-for list="{{seq}}" as="q" hint-placeholder-count="3">
+        <div class="frm">
+          <div class="sc"><span class="fl">{{q.n}}</span><span>{{q.cap}}</span></div>
+          <div class="list ai">
+            <sc-for list="{{q.rows}}" as="r" hint-placeholder-count="1">
+              <div class="rw">
+                <span class="tile" aria-hidden="true">{{r.tile}}</span>
+                <div class="who"><span class="nm">{{r.name}}</span><span class="faint">{{r.sub}}</span></div>
+                <div class="st"><span class="chip {{r.toneCls}}"><sc-if value="{{r.checking}}" hint-placeholder-val="{{ false }}"><span class="spin" role="img" aria-label="Checking"></span></sc-if>{{r.chip}}</span></div>
+                <sc-if value="{{r.hasAv}}" hint-placeholder-val="{{ true }}"><div class="avc"><span class="av {{r.avCls}}"><span class="grow">{{r.av}}</span><span aria-hidden="true" class="faint">▾</span></span></div></sc-if><sc-if value="{{r.noAv}}" hint-placeholder-val="{{ false }}"><span class="fixedav">Set it up first</span></sc-if>
+                <div class="say">{{r.say}}</div>
+                <div class="act"><sc-if value="{{r.act}}" hint-placeholder-val="{{ true }}"><button type="button" class="btn {{r.btnCls}}" disabled="{{r.off}}">{{r.act}}</button></sc-if></div>
+                <sc-if value="{{r.native}}" hint-placeholder-val="{{ false }}"><div class="native"><svg aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="2"></rect><path d="M2 19h20"></path></svg><span>{{r.native}}</span></div></sc-if>
+              </div>
+            </sc-for>
+          </div>
+        </div>
+      </sc-for>
+      <div class="frm">
+        <div class="sc"><span class="fl">Gmail</span><span>Connect Gmail…, then Google’s sign-in in your browser. The row arrives named by its email.</span></div>
+        <p role="status" class="said">Gmail connected in Personal. It’s named mira.lane@example.com.</p>
+        <div class="list">
+          <div class="rw">
+            <span class="tile" aria-hidden="true">G</span>
+            <div class="who"><span class="nm">mira.lane@example.com</span><span class="faint">Gmail</span></div>
+            <div class="st"><span class="chip c-ok">Working</span></div>
+            <div class="say">Agents can read and draft. Every send waits for your yes.</div>
+            <div class="act"><button type="button" class="btn">Change…</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<sc-if value="{{adding}}" hint-placeholder-val="{{ false }}">
+  <div class="scrim"><div class="dlgw"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="add">
+    <h2 id="add" class="dt">Add an account</h2>
+    <div class="fld">
+      <span class="h3" id="wl">Which workspace does it belong to?</span>
+      <div class="row wrap" role="radiogroup" aria-labelledby="wl">
+        <sc-for list="{{wsPick}}" as="w" hint-placeholder-count="3"><button type="button" role="radio" aria-checked="{{w.on}}" class="pl {{w.cls}}" onClick="{{w.pick}}">{{w.name}}</button></sc-for>
+      </div>
+    </div>
+    <div class="fld">
+      <span class="h3" id="wh">What is it?</span>
+      <div class="row wrap" role="radiogroup" aria-labelledby="wh">
+        <sc-for list="{{sorts}}" as="w" hint-placeholder-count="5"><button type="button" role="radio" aria-checked="{{w.on}}" class="pl {{w.cls}}" onClick="{{w.pick}}">{{w.name}}</button></sc-for>
+      </div>
+    </div>
+    <div class="row wrap"><a class="lnk" href="AiAccounts.dc.html">Adding an AI account? ›</a><span class="grow"></span><button type="button" class="btn q" onClick="{{closeAdd}}">Cancel</button><button type="button" class="btn p" disabled="{{noneIn}}" onClick="{{saveAdd}}">Connect {{pickName}}…</button></div>
+  </section></div></div>
+</sc-if>
+
+</main>
+<sc-if value="{{sheetOpen}}" hint-placeholder-val="{{ false }}">
+<sc-for list="{{sheet}}" as="d" hint-placeholder-count="1">
+<div class="scrim fx"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="dsh">
+  <div class="row"><h2 id="dsh" class="h2 grow">Details</h2><button type="button" class="btn q" onClick="{{d.close}}">Close</button></div>
+  <div class="dpanel">
+    <div class="dhd">
+      <span class="tile" aria-hidden="true">{{d.tile}}</span>
+      <div class="dwho">
+        <sc-if value="{{d.notEditing}}" hint-placeholder-val="{{ true }}"><span class="dnm">{{d.name}}</span></sc-if>
+        <sc-if value="{{d.editing}}" hint-placeholder-val="{{ false }}"><form class="rn" onSubmit="{{d.save}}"><label class="hide" for="{{d.fid}}">Name shown for this account</label><input id="{{d.fid}}" class="field" type="text" value="{{d.name}}" autocomplete="off"><button type="submit" class="btn p">Save</button><button type="button" class="btn q" onClick="{{d.cancel}}">Cancel</button></form></sc-if>
+        <span class="faint">{{d.sub}}</span>
+      </div>
+      <sc-if value="{{d.notEditing}}" hint-placeholder-val="{{ true }}"><button type="button" class="btn" onClick="{{d.rename}}">Rename…</button></sc-if>
+    </div>
+    <dl class="kv dk">
+      <sc-for list="{{d.rows}}" as="k" hint-placeholder-count="4"><dt>{{k.k}}</dt><dd><sc-if value="{{k.mono}}" hint-placeholder-val="{{ false }}"><span class="mono">{{k.v}}</span></sc-if><sc-if value="{{k.plain}}" hint-placeholder-val="{{ true }}"><span>{{k.v}}</span></sc-if><sc-if value="{{k.note}}" hint-placeholder-val="{{ false }}"><span class="faint">{{k.note}}</span></sc-if></dd></sc-for>
+    </dl>
+    <sc-if value="{{d.renamed}}" hint-placeholder-val="{{ false }}"><div class="dfoot"><button type="button" class="btn" onClick="{{d.reset}}">{{d.resetWord}}</button></div></sc-if>
+  </div>
+</aside></div>
+</sc-for>
+</sc-if>
+<sc-if value="{{info}}" hint-placeholder-val="{{ false }}">
+<div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="inf">
+  <div class="row"><h2 id="inf" class="h2 grow">Accounts</h2><button type="button" class="btn q" onClick="{{closeInfo}}">Close</button></div>
+  <h3 class="h3">What this page is for</h3>
+  <p class="muted">Every account, under the workspace it belongs to, named by who it is: its email, or what the service says about it when it has no email to give. AI accounts live on this Mac, on their own page.</p>
+  <p class="muted">You can rename any account. Agents and the Terminal command keep using its name for agents, such as cue/gmail, which never changes.</p>
+  <h3 class="h3">How to use it</h3>
+  <ol><li>Click a name to see who the account is signed in as, and its name for agents.</li><li>Rename it there. To go back, use its email as the name again.</li><li>A new account is named as soon as it connects. There is nothing to check.</li><li>Hover a row and press ⋯ to disconnect it.</li></ol>
+</aside></div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"$preview":{"width":1280,"height":2240}}'>
+class Component extends DCLogic {
+constructor(props) { super(props); this.state = { curWs: this.startWs('all') }; this.state = Object.assign({ info: false, swOpen: false }, this.state, this.init(props || {})); }
+startWs(pin) { const want = (this.props && this.props.ws) || pin; if (want) { this.wsKeep(want); return want; } try { return window.localStorage.getItem('agentcomms-proto-ws') || 'cue'; } catch (e) { return 'cue'; } }
+wsKeep(id) { try { window.localStorage.setItem('agentcomms-proto-ws', id); } catch (e) { return; } }
+spaces() { return [{ id: 'cue', name: 'cue', ini: 'c', tone: 'w-cue' }, { id: 'rgc', name: 'rgc', ini: 'r', tone: 'w-rgc' }, { id: 'personal', name: 'Personal', ini: 'P', tone: 'w-per' }]; }
+wsMeta(id) { return this.spaces().find((w) => w.id === id) || { id: 'all', name: 'All workspaces', ini: '∗', tone: 'w-all' }; }
+isIn(ws) { return this.state.curWs === 'all' || this.state.curWs === ws; }
+goWs(id) { this.wsKeep(id); this.setState({ curWs: id, swOpen: false }); }
+shell() {
+const cur = this.wsMeta(this.state.curWs);
+const WARN = { all: 0, cue: 3, rgc: 1, personal: 1 };
+const OPEN = { all: 3, cue: 2, rgc: 1, personal: 0 };
+return { themeClass: (this.props.theme ?? 'light') === 'dark' ? 't-dark' : 't-light', info: this.state.info, openInfo: () => this.setState({ info: true }), closeInfo: () => this.setState({ info: false }),
+curName: cur.name, curIni: cur.ini, curTone: cur.tone, swOpen: !!this.state.swOpen, toggleSw: () => this.setState({ swOpen: !this.state.swOpen }), navQ: OPEN[this.state.curWs],
+wsList: [this.wsMeta('all')].concat(this.spaces()).map((w) => Object.assign({}, w, { warn: WARN[w.id], cls: w.id === cur.id ? 'cur' : '', pick: () => this.goWs(w.id) })) };
+}
+renderVals() { return Object.assign(this.shell(), this.vals()); }
+init() {
+return { names: { 'rgc-gmail': 'Larkspur billing', openrouter: 'OpenRouter — team key' }, edit: 'f2', sheet: '', menu: '', said: '', adding: false, into: '', pick: 'Gmail', added: [] };
+}
+native(app) { return 'Uses ' + app + '’s own sign-in on this Mac, the same one Terminal uses. Agent Comms keeps no copy: sign out or switch accounts there, and it changes here too.'; }
+data() {
+const W = 'Agents can read and draft. Every send waits for your yes.';
+const SL = 'Agents can read. Every post waits for your yes.';
+const RS = 'Agents can send from it. Every send waits for your yes.';
+const WS = this.spaces();
+const list = [
+{ id: 'cue-gmail', ws: 'cue', tile: 'G', kind: 'Gmail', ident: 'mira@northwind.example', email: true, agent: 'cue/gmail', chip: 'Working', tone: 'ok', say: W, act: 'Change…', checked: 'Today at 09:14', who: [['Signed in as', 'mira@northwind.example']] },
+{ id: 'cue-slack', ws: 'cue', tile: 'S', kind: 'Slack', ident: 'Northwind · as Mira Lane', agent: 'cue/slack', chip: 'Working', tone: 'ok', say: SL, act: 'Change…', checked: 'Today at 09:14', who: [['Signed in as', 'Mira Lane, in the Northwind Slack']] },
+{ id: 'cue-linear', ws: 'cue', tile: 'L', kind: 'Linear workspace Northwind', ident: 'mira@northwind.example', identSub: 'Linear workspace Northwind', email: true, agent: 'cue/linear', chip: 'Connected', tone: 'ok', say: 'Sees the teams Product and Support.', act: 'Change teams…', href: 'LinearConnections.dc.html', checked: 'Today at 09:15', who: [['Signed in as', 'mira@northwind.example'], ['Linear workspace', 'Northwind']] },
+{ id: 'cue-resend', ws: 'cue', tile: 'R', kind: 'Resend', ident: 'mail.northwind.example', agent: 'cue/resend', chip: 'Working', tone: 'ok', say: RS, act: 'Change…', checked: 'Today at 09:15', who: [['Signed in as', 'A key for the sending domain mail.northwind.example']] },
+{ id: 'cue-whatsapp', ws: 'cue', tile: 'W', kind: 'WhatsApp', ident: 'WhatsApp for Mac', agent: 'cue/whatsapp', chip: 'Working', tone: 'ok', say: W, act: 'Change…', checked: 'Today at 09:16', who: [['Signed in as', 'WhatsApp for Mac. Its own number isn’t known.']] },
+{ id: 'rgc-gmail', ws: 'rgc', tile: 'G', kind: 'Gmail', ident: 'billing@larkspur.example', email: true, agent: 'rgc/gmail', chip: 'Working', tone: 'ok', say: W, act: 'Change…', checked: 'Today at 09:14', who: [['Signed in as', 'billing@larkspur.example']] },
+{ id: 'rgc-resend', ws: 'rgc', tile: 'R', kind: 'Resend', ident: 'Resend · sending-only key', agent: 'rgc/resend', chip: 'Working', tone: 'ok', say: RS, act: 'Change…', checked: 'Today at 09:15', who: [['Signed in as', 'A sending-only key, so Resend can’t say its domain.']] },
+{ id: 'rgc-whatsapp', ws: 'rgc', tile: 'W', kind: 'WhatsApp', ident: 'WhatsApp Business', agent: 'rgc/whatsapp', chip: 'Working', tone: 'ok', say: W, act: 'Change…', checked: 'Today at 09:16', who: [['Signed in as', 'WhatsApp Business. Its own number isn’t known.']] }
+];
+const ai = [
+{ id: 'claude', tile: 'C', kind: 'Claude Code 2.1.310', ident: 'mira@northwind.example', email: true, agent: 'claude', chip: 'Signed in on this Mac', tone: 'ok', av: 'cue, Personal', say: 'Jobs in cue and Personal can run on your Claude subscription.', act: 'Details', native: this.native('Claude Code'), checked: 'Today at 09:02', who: [['Signed in as', 'mira@northwind.example'], ['Organisation', 'Northwind'], ['Plan', 'Max'], ['Sign-in', 'Claude Code’s own, on this Mac']] },
+{ id: 'codex', tile: 'X', kind: 'Codex 0.48', ident: 'Codex · ChatGPT account', agent: 'codex', chip: 'Signed in on this Mac', tone: 'ok', av: 'No workspace yet', avNone: true, say: 'Codex doesn’t say which account, so rename it if you like.', act: 'Rename…', native: this.native('Codex'), checked: 'Today at 09:03', who: [['Signed in as', 'A ChatGPT account. Codex doesn’t say which.'], ['Sign-in', 'Codex’s own, on this Mac']] },
+{ id: 'openrouter', tile: 'O', kind: 'One account for many models', ident: 'OpenRouter', agent: 'openrouter', chip: 'Key added', tone: 'ok', av: 'cue, rgc', say: 'Jobs in cue and rgc can run on it.', act: 'Replace…', checked: 'Yesterday at 18:40', who: [['Signed in as', 'An OpenRouter key. A key doesn’t say whose account it is.']] },
+{ id: 'anthropic', tile: 'C', kind: 'Bills your Anthropic account', ident: 'Anthropic', agent: 'anthropic', chip: 'Key added', tone: 'ok', av: 'rgc', say: 'Jobs in rgc can run on it.', act: 'Replace…', checked: 'Yesterday at 18:41', who: [['Signed in as', 'An Anthropic key. A key doesn’t say whose account it is.']] },
+{ id: 'ollama', tile: 'O', fixed: true, kind: 'Nimble, at 127.0.0.1', ident: 'Ollama on this Mac', chip: 'Ready', tone: 'ok', av: 'Personal', say: 'Jobs that use it stay on this Mac. Nothing leaves.', act: 'Change model…' }
+];
+return { WS, list, ai, added: this.state.added || [] };
+}
+find(id) { const D = this.data(); return D.list.concat(D.ai, D.added).find((a) => a.id === id); }
+nameOf(a) { return (this.state.names || {})[a.id] || a.ident; }
+isRenamed(a) { return !!(this.state.names || {})[a.id]; }
+subOf(a) { return this.isRenamed(a) ? a.ident + (a.identSub ? ' · ' + a.identSub : '') : a.kind; }
+focusName(fid) { setTimeout(() => { const el = document.getElementById(fid); if (el) { el.focus(); el.select(); } }, 40); }
+openSheet(id, edit) {
+const keep = this.state.edit === 'sheet' ? '' : this.state.edit;
+this.setState({ sheet: id, menu: '', edit: edit ? 'sheet' : keep });
+if (edit) this.focusName('nm-sheet');
+}
+setName(a, v) {
+const names = Object.assign({}, this.state.names);
+if (!v || v === a.ident) { delete names[a.id]; this.setState({ names, edit: '', said: 'Named ' + a.ident + ' again. Agents still call it ' + a.agent + '.' }); }
+else { names[a.id] = v; this.setState({ names, edit: '', said: 'Renamed to ' + v + '. Agents still call it ' + a.agent + '.' }); }
+}
+detail(a, where) {
+const s = this.state;
+const editing = s.edit === where;
+const fid = 'nm-' + where;
+const MEAN = 'What agents and the Terminal command call it. Renaming doesn’t change it.';
+return { tile: a.tile, name: this.nameOf(a), sub: this.subOf(a), editing, notEditing: !editing, renamed: this.isRenamed(a), fid, email: !!a.email,
+rows: a.who.map((w) => ({ k: w[0], v: w[1], plain: true, mono: false, note: '' })).concat([{ k: 'Name for agents', v: a.agent, plain: false, mono: true, note: MEAN }, { k: 'Checked', v: a.checked, plain: true, mono: false, note: '' }]),
+resetWord: a.email ? 'Use the email as the name again' : 'Use “' + a.ident + '” as the name again',
+rename: () => { this.setState({ edit: where }); this.focusName(fid); },
+cancel: () => this.setState({ edit: '' }),
+save: (e) => { if (e && e.preventDefault) e.preventDefault(); const f = e && e.target; const inp = f && f.querySelector ? f.querySelector('input') : null; this.setName(a, inp ? inp.value.trim() : ''); },
+reset: () => this.setName(a, ''),
+close: () => this.setState({ sheet: '', edit: this.state.edit === 'sheet' ? '' : this.state.edit }) };
+}
+accRow(a) {
+const s = this.state;
+const open = s.menu === a.id;
+const ready = !a.checking;
+return { tile: a.tile, name: ready ? this.nameOf(a) : a.kindName, sub: ready ? this.subOf(a) : 'Connected just now', ready, checking: !ready,
+chip: ready ? a.chip : 'Checking…', toneCls: ready ? 'c-' + a.tone : 'c-n', say: ready ? a.say : 'Finding out which account it is.', act: a.act,
+href: ready ? (a.href || '') : '', run: ready && !a.href ? () => this.setState({ said: 'Here the app would open ' + this.nameOf(a) + '.', menu: '' }) : null,
+open, toggle: () => this.setState({ menu: open ? '' : a.id }), details: () => this.openSheet(a.id, false), renameIt: () => this.openSheet(a.id, true),
+removeSay: () => this.setState({ menu: '', said: 'Disconnecting ' + this.nameOf(a) + ' would first show which workflows stop.' }) };
+}
+aiRow(a) {
+const s = this.state;
+const key = 'ai-' + a.id;
+const open = s.menu === key;
+const say = (t) => () => this.setState({ said: t, menu: '' });
+const run = a.act === 'Details' ? () => this.openSheet(a.id, false) : a.act === 'Rename…' ? () => this.openSheet(a.id, true)
+: a.act === 'Replace…' ? say('Here you would paste a new ' + a.ident + ' key. Its name stays ' + this.nameOf(a) + '.') : say('Here you would choose another model Ollama has.');
+return { tile: a.tile, name: a.fixed ? a.ident : this.nameOf(a), sub: a.fixed ? a.kind : this.subOf(a), canOpen: !a.fixed, fixedName: !!a.fixed,
+chip: a.chip, toneCls: 'c-' + a.tone, checking: false, hasAv: true, noAv: false, av: a.av, avCls: a.avNone ? 'none' : '',
+avSay: say('Here you would choose where ' + (a.fixed ? a.ident : this.nameOf(a)) + ' may be used, as on AI accounts.'),
+say: a.say, act: a.act, btnCls: '', off: false, run, open, toggle: () => this.setState({ menu: open ? '' : key }),
+details: () => this.openSheet(a.id, false), renameIt: () => this.openSheet(a.id, true),
+uses: say('Here you would see which jobs and workspaces use ' + (a.fixed ? a.ident : this.nameOf(a)) + '.'), native: a.native || '' };
+}
+seqVals() {
+const base = { tile: 'C', sub: 'Claude Code 2.1.310', checking: false, hasAv: false, noAv: true, av: '', avCls: '', act: '', btnCls: '', off: false, native: '' };
+return [
+{ n: 'a', cap: 'Not signed in. You press Sign in…, and Terminal opens.', rows: [Object.assign({}, base, { name: 'Claude on this Mac', chip: 'Not signed in', toneCls: 'c-warn', say: 'Sign in in Terminal. This updates by itself when you’re done.', act: 'Sign in…', btnCls: 'p', off: true })] },
+{ n: 'b', cap: 'You finish in Terminal. The row finds out who you are.', rows: [Object.assign({}, base, { name: 'Claude on this Mac', chip: 'Checking…', toneCls: 'c-n', checking: true, say: 'Signed in. Finding out which account it is.' })] },
+{ n: 'c', cap: 'Done. It is named by its email, with no Check again.', rows: [Object.assign({}, base, { name: 'mira@northwind.example', chip: 'Signed in on this Mac', toneCls: 'c-ok', hasAv: true, noAv: false, av: 'No workspace yet', avCls: 'none', say: 'Nothing can use it until you choose a workspace.', native: this.native('Claude Code') })] }
+];
+}
+vals() {
+const s = this.state;
+const D = this.data();
+const all = D.list.concat(D.added);
+const groups = D.WS.filter((w) => this.isIn(w.id)).map((w) => ({ name: w.name, ini: w.ini, tone: w.tone, rows: all.filter((a) => a.ws === w.id).map((a) => this.accRow(a)) })).filter((g) => g.rows.length);
+const capOf = (lead, d) => lead + ' · ' + (d.renamed ? 'Renamed' : 'As it came, named by ' + (d.email ? 'its email' : 'what it is')) + (d.editing ? ', with Rename… pressed' : '');
+const p1 = this.detail(this.find('claude'), 'f1');
+const p2 = this.detail(this.find('rgc-gmail'), 'f2');
+const panels = [Object.assign(p1, { cap: capOf('Claude subscription', p1) }), Object.assign(p2, { cap: capOf('Gmail in rgc', p2) })];
+const shown = s.sheet ? this.find(s.sheet) : null;
+const SORTS = [['Gmail', 'G', 'gmail'], ['Slack', 'S', 'slack'], ['Resend', 'R', 'resend'], ['WhatsApp', 'W', 'whatsapp'], ['Linear', 'L', 'linear']];
+const NEWID = {
+gmail: { cue: 'ops@northwind.example', rgc: 'studio@larkspur.example', personal: 'mira.lane@example.com' },
+slack: { cue: 'Northwind Labs · as Mira Lane', rgc: 'Larkspur · as Mira Lane', personal: 'Lane family · as Mira Lane' },
+resend: { cue: 'news.northwind.example', rgc: 'mail.larkspur.example', personal: 'Resend · sending-only key' },
+whatsapp: { cue: 'WhatsApp Business', rgc: 'WhatsApp for Mac', personal: 'WhatsApp for Mac' },
+linear: { cue: 'mira@northwind.example', rgc: 'mira@larkspur.example', personal: 'mira.lane@example.com' } };
+const LWS = { cue: 'Northwind Labs', rgc: 'Larkspur', personal: 'Lane' };
+const sort = SORTS.find((x) => x[0] === s.pick);
+const target = D.WS.find((w) => w.id === s.into);
+const saveAdd = () => {
+if (!target) return;
+const k = sort[2];
+const ident = NEWID[k][s.into];
+const lin = k === 'linear';
+const id = 'new-' + Date.now();
+const who = k === 'slack' ? [['Signed in as', 'Mira Lane, in the ' + ident.split(' · ')[0] + ' Slack']]
+: k === 'resend' ? [['Signed in as', ident.indexOf('.') > 0 && ident.indexOf(' ') < 0 ? 'A key for the sending domain ' + ident : 'A sending-only key, so Resend can’t say its domain.']]
+: k === 'whatsapp' ? [['Signed in as', ident + '. Its own number isn’t known.']]
+: lin ? [['Signed in as', ident], ['Linear workspace', LWS[s.into]]] : [['Signed in as', ident]];
+const say = k === 'slack' ? 'Agents can read. Every post waits for your yes.' : k === 'resend' ? 'Agents can send from it. Every send waits for your yes.' : lin ? 'Choose the teams it may see.' : 'Agents can read and draft. Every send waits for your yes.';
+const a = { id, ws: s.into, tile: sort[1], kindName: sort[0], kind: lin ? 'Linear workspace ' + LWS[s.into] : sort[0], ident, identSub: lin ? 'Linear workspace ' + LWS[s.into] : '', email: k === 'gmail' || lin,
+agent: s.into + '/' + k + '-2', chip: lin ? 'Connected' : 'Working', tone: 'ok', say, act: lin ? 'Change teams…' : 'Change…', href: lin ? 'LinearConnections.dc.html' : '', checked: 'Just now, as it connected', who, checking: true };
+this.setState({ adding: false, added: (this.state.added || []).concat([a]), said: '' });
+setTimeout(() => this.setState({ added: this.state.added.map((x) => (x.id === id ? Object.assign({}, x, { checking: false }) : x)), said: sort[0] + ' connected in ' + target.name + '. It’s named ' + ident + '.' }), 1500);
+};
+return { said: s.said, groups, empty: groups.length === 0,
+ai: D.ai.map((a) => this.aiRow(a)), panels, seq: this.seqVals(),
+sheetOpen: !!shown, sheet: shown ? [this.detail(shown, 'sheet')] : [],
+adding: s.adding, noneIn: !s.into, pickName: s.pick,
+wsPick: D.WS.map((w) => ({ name: w.name, on: s.into === w.id, cls: s.into === w.id ? 'on' : '', pick: () => this.setState({ into: w.id }) })),
+sorts: SORTS.map((x) => ({ name: x[0], on: s.pick === x[0], cls: s.pick === x[0] ? 'on' : '', pick: () => this.setState({ pick: x[0] }) })),
+openAdd: () => this.setState({ adding: true, into: s.curWs === 'all' ? '' : s.curWs, menu: '' }), closeAdd: () => this.setState({ adding: false }), saveAdd };
+}
+}
+</script>
+</body>
+</html>

@@ -34,6 +34,7 @@ import { addActiveRuleTargetReferences } from '../src/runtime/target-version-ref
 import { WriterQuiescer } from '../src/runtime/writer-quiescer.ts';
 import { MailboxLock } from '../src/sources/mailbox-lock.ts';
 import { type EventDatabase, openEventDatabase } from '../src/store/database.ts';
+import { placeItem } from '../src/store/tenant-items.ts';
 import { emptyConfigDir } from './support/config-dir.ts';
 import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
 import { noRealHome } from './support/temp-home.ts';
@@ -324,6 +325,7 @@ function seedOwnerFencedDelivery(store: EventDatabase): {
     store.database
       .prepare('INSERT INTO target_versions (id, target_id, version, document, digest) VALUES (?, ?, 1, ?, ?)')
       .run('target-owner-fence@1', target.targetId, targetDocument, sha256Hex(targetDocument));
+    placeItem(store.database, 'target', target.targetId, 'personal', 1);
     store.database
       .prepare(
         `INSERT INTO ingest (event_id, installation_id, type, version, account_id, dedupe_key, occurred_at, observed_at, staged_at)
@@ -1412,6 +1414,7 @@ test('B3 owner composes the reset record sealer from its cipher while the shared
       VALUES ('old-owner-resume', 4, 'target-owner-resume', 1, NULL, 20, 20, 86401000, 'dead-lettered', 9, 1000);
       INSERT INTO reset_barriers (reset_epoch, target_id, target_version, state, system_outbox_id, degraded_at)
       VALUES (4, 'target-owner-resume', 1, 'degraded', 'old-owner-resume', 2000);`);
+    placeItem(store.database, 'target', 'target-owner-resume', 'personal', 1);
     addActiveRuleTargetReferences(store.database, {
       ruleId: 'rule-owner-resume',
       ruleVersion: 1,

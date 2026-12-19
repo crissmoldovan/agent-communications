@@ -46,10 +46,25 @@ import {
   connectionRenameChange,
   connectionShow,
 } from '../operations/connections.ts';
-import { LABEL_CHANGE_KINDS, type LabelChangeRequest, labelChange, labelReport } from '../operations/label.ts';
+import {
+  LABEL_APPLY_LIMIT,
+  LABEL_CHANGE_KINDS,
+  type LabelChangeRequest,
+  labelApply,
+  labelApplyPreview,
+  labelChange,
+  labelReport,
+} from '../operations/label.ts';
 import { auditTail, corePaths, doctor, listApprovals, revokeApproval } from '../operations/maintenance.ts';
 import { namesDryRun, namesMigration } from '../operations/names-migrate.ts';
-import { orgAddChange, orgList, orgRemoveChange, orgShow, orgUpdateChange } from '../operations/organisations.ts';
+import {
+  orgAddChange,
+  orgCheck,
+  orgList,
+  orgRemoveChange,
+  orgShow,
+  orgUpdateChange,
+} from '../operations/organisations.ts';
 import { profileView } from '../operations/profile.ts';
 import { migrationLeftoversError, secretsMigration } from '../operations/secrets-migrate.ts';
 import {
@@ -69,6 +84,8 @@ import {
   standingReport,
 } from '../operations/standing.ts';
 import { TAKING_CHANGE_KINDS, type TakingChangeRequest, takingChange, takingReport } from '../operations/taking.ts';
+import { tenantAdd, tenantMoveChange, tenantRemove, tenantShow, tenantsList } from '../operations/tenants.ts';
+import { channelInstallChange, INSTALLABLE_CHANNELS } from '../operations/tools-install.ts';
 import { type UpdateDeps, updateChange, updateCheck } from '../operations/update.ts';
 import { updateJobChange } from '../operations/update-job.ts';
 import { updateRollbackChange } from '../operations/update-rollback.ts';
@@ -164,24 +181,23 @@ async function buildInstructions(core: Core): Promise<string> {
   return [
     `agent-communications core: install and manage the ${listed(CHANNEL_LABELS_LISTED, 'and')} servers, and look after this machine.`,
     '',
-    'Reading needs nobody: comms_paths, comms_doctor, comms_audit_tail, comms_approvals_list, comms_approval_wait,',
-    'comms_channels_available, comms_orgs_list, comms_org_show, comms_profile, comms_attach, comms_change_policy,',
-    'comms_label, comms_behaviour, comms_taking and comms_standing with no change, and comms_update with `check` or',
-    '`status`.',
+    'Reading asks nobody: comms_paths, comms_doctor, comms_audit_tail, comms_approvals_list, comms_approval_wait,',
+    'comms_channels_available, comms_orgs_list, comms_org_show, comms_tenants_list, comms_tenant_show, comms_profile,',
+    'comms_attach, comms_change_policy, comms_label, comms_behaviour, comms_taking and comms_standing with no change,',
+    'and comms_update with `check` or `status`.',
     '',
     'Every change — registering, updating or pruning a server, migrating names or secrets, loosening the change',
-    'policy, allowing another folder for attachments, adding, updating or removing an organisation profile',
-    '(comms_org_add, comms_org_update, comms_org_remove), loosening the agent label (comms_label), letting an agent',
-    'do more (comms_behaviour), letting sessions act without taking a message first (comms_taking) — is shown to the',
+    'policy, allowing another attachment folder, changing an organisation profile (comms_org_*), loosening the agent',
+    'label, letting an agent do more, letting sessions act without taking a message first — is shown to the',
     'person before it happens. The first call',
     'returns `approvalRequired` with a `preview` and an `approvalId`: show the preview in full and ask. Then call the',
-    'same tool again, with the same arguments and the `approvalId`. Under the `chat` change policy the person’s yes in',
-    'this conversation is the approval; under `confirm` they first run the approve command the result gives, in their',
-    'own terminal — you cannot approve it for them, so say so, and learn when they have with comms_approval_wait. If',
+    'same tool again with the same arguments and the `approvalId`. Under the `chat` change policy the person’s yes in',
+    'the chat is the approval; under `confirm` they first run the approve command the result gives, in their',
+    'own terminal: you cannot approve it for them, so say so, and learn when they have with comms_approval_wait. If',
     'they say no, call comms_approval_revoke.',
-    'Tightening applies at once — even beside a change that waits: comms_org_update with forOtherAddresses "off"',
-    'turns that off before its preview is returned, and the preview marks it done. comms_server_uninstall takes a',
-    'server out of a client at once.',
+    'Tightening applies at once, even beside a change that waits: comms_org_update with forOtherAddresses "off"',
+    'turns that off before its preview returns, and the preview marks it done. comms_server_uninstall takes a',
+    'server out of a client at once. comms_tenant_add and comms_tenant_remove also apply at once: workspaces, not Slack’s.',
     'comms_standing narrows or ends standing approvals at once. None is created or widened here: slack_standing_add',
     'only prepares one the person asked for, and they approve it at their own terminal with its code, never in chat.',
     '',
@@ -649,55 +665,184 @@ export async function createCoreMcpServer(options: CoreMcpOptions = {}): Promise
       .optional()
       .describe(what);
 
-  server.registerTool(
-    'comms_label',
-    {
-      title: 'The agent label',
-      description: `Report or change how what an agent sends is labelled: the person's name and a word in parentheses — "Jo Example (agent)" — so recipients can tell the agent sent it. With no change it only reports: the word, the name, every rule, and for each account and kind of message whether it goes out labelled or as the person. Otherwise exactly one of \`word\`, \`name\`, \`addRule\`, \`removeRule\`, \`icon\`, \`style\`. A new word, name or icon, a rule \`as: "me"\`, removing an \`agent\` rule, and a Slack workspace's \`style\` set to \`labelled\` are changes the person approves: the first call returns the preview — the phrase recipients will see, or what each kind of message will now be — and an approvalId; call again with it once they agree. A rule \`as: "agent"\`, removing a \`me\` rule, or a style back to \`app\`, applies at once. Add a \`me\` rule, or choose \`labelled\`, only when the person asked for that.`,
-      inputSchema: {
-        word: z
+  /** One part of the label, switched (L9): on, off, or — on an account — as the defaults. */
+  const labelPartArg = (part: string) =>
+    z
+      .boolean()
+      .nullable()
+      .optional()
+      .describe(
+        `whether ${part} shows: true or false; null on an account follows the defaults again, and in the defaults is on`,
+      );
+
+  /** Each change `comms_label` takes, as one alone and as one change of an `apply` batch (L10). */
+  const labelChangeFields = {
+    word: z
+      .string()
+      .optional()
+      .describe(`the word after the name: one of ${AGENT_LABEL_WORDS.join(', ')}, written exactly so`),
+    name: z
+      .string()
+      .nullable()
+      .optional()
+      .describe('the name, for where a channel has no name of its own for the person; null clears it'),
+    addRule: ruleArg('who a kind of message appears to come from, on one account'),
+    removeRule: ruleArg('a rule to take away, as it is listed'),
+    icon: z
+      .strictObject({
+        account: z.string().describe('a Slack workspace, by its name'),
+        emoji: z
+          .string()
+          .nullable()
+          .describe('the workspace emoji the app’s posts show, between colons — `:jo-agent:`; null for the photo'),
+      })
+      .optional()
+      .describe('the icon of the agent’s Slack posts in one workspace'),
+    labelIcon: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        'one emoji that leads the label on every channel — `🤖` makes it "🤖 Jo Example (agent)"; no letters, digits or spaces; null for none',
+      ),
+    repeatName: z
+      .strictObject({
+        account: z.string().describe('a Slack workspace, by its name'),
+        on: z
+          .boolean()
+          .describe(
+            '`true`, the default: what an agent posts there as the person carries the name in its label. `false`: the icon and the word only — "🤖 (agent)" — since Slack shows the name beside the post already; the app’s own posts and mail keep it',
+          ),
+      })
+      .optional()
+      .describe('whether the label of what an agent posts as the person in one Slack workspace repeats the name'),
+    show: z
+      .strictObject({
+        account: z
           .string()
           .optional()
-          .describe(`the word after the name: one of ${AGENT_LABEL_WORDS.join(', ')}, written exactly so`),
+          .describe('one account, by its name; leave out to set the defaults every account follows'),
+        name: labelPartArg('the name'),
+        word: labelPartArg('the word in parentheses'),
+        icon: labelPartArg('the icon — the account’s own Slack emoji where one is set, else the label’s icon'),
+      })
+      .optional()
+      .describe(
+        'which parts of the label show: by default, or on one account. A label keeps the word or an icon; an account with neither sends as the person, unlabelled',
+      ),
+    values: z
+      .strictObject({
+        account: z.string().describe('the account, by its name'),
         name: z
           .string()
           .nullable()
           .optional()
-          .describe('the name, for where a channel has no name of its own for the person; null clears it'),
-        addRule: ruleArg('who a kind of message appears to come from, on one account'),
-        removeRule: ruleArg('a rule to take away, as it is listed'),
+          .describe(
+            'its own name, used there in place of the channel’s name for the person; null follows the defaults',
+          ),
+        word: z
+          .string()
+          .nullable()
+          .optional()
+          .describe(`its own word: one of ${AGENT_LABEL_WORDS.join(', ')}; null follows the defaults`),
         icon: z
-          .strictObject({
-            account: z.string().describe('a Slack workspace, by its name'),
-            emoji: z
-              .string()
-              .nullable()
-              .describe('the workspace emoji the app’s posts show, between colons — `:jo-agent:`; null for the photo'),
-          })
+          .string()
+          .nullable()
           .optional()
-          .describe('the icon of the agent’s Slack posts in one workspace'),
+          .describe(
+            'its own icon: one emoji that shows as an emoji, or in a Slack workspace an emoji by its name, `:jo-agent:`; null follows the defaults',
+          ),
+      })
+      .optional()
+      .describe('one account’s own values, in place of the defaults’ — the name, the word, the icon'),
+    reset: z
+      .strictObject({ account: z.string().describe('the account, by its name') })
+      .optional()
+      .describe('one account back to the defaults: every switch and value of its own taken away'),
+    custom: z
+      .strictObject({ account: z.string().describe('the account, by its name') })
+      .optional()
+      .describe(
+        'one account given a label of its own, which follows the defaults until a switch or value of it is changed; `reset` takes it away',
+      ),
+    style: z
+      .strictObject({
+        account: z.string().describe('a Slack workspace, by its name'),
         style: z
-          .strictObject({
-            account: z.string().describe('a Slack workspace, by its name'),
-            style: z
-              .enum(SLACK_STYLES as unknown as [string, ...string[]])
-              .describe(
-                '`app`, the default: the app posts where it can, with Slack’s APP tag, and the person, labelled, elsewhere. `labelled`: every agent message goes out as the person, labelled in its words, even where the app could post; reactions as the person, unlabelled',
-              ),
-          })
+          .enum(SLACK_STYLES as unknown as [string, ...string[]])
+          .describe(
+            '`app`, the default: the app posts where it can, with Slack’s APP tag, and the person, labelled, elsewhere. `labelled`: every agent message goes out as the person, labelled in its words, even where the app could post; reactions as the person, unlabelled',
+          ),
+      })
+      .optional()
+      .describe('how an agent’s messages look in one Slack workspace'),
+  };
+  /** The changes a batch takes (`LABEL_APPLY_KINDS`): the defaults' and each account's, as How agents sign drafts them. */
+  const labelApplyChange = z.strictObject({
+    word: labelChangeFields.word,
+    name: labelChangeFields.name,
+    labelIcon: labelChangeFields.labelIcon,
+    show: labelChangeFields.show,
+    values: labelChangeFields.values,
+    reset: labelChangeFields.reset,
+    custom: labelChangeFields.custom,
+    style: labelChangeFields.style,
+  });
+
+  server.registerTool(
+    'comms_label',
+    {
+      title: 'The agent label',
+      description: `Report or change how what an agent sends is labelled: the person's name and a word in parentheses — "Jo Example (agent)" — so recipients can tell the agent sent it, led by one emoji when one is set — "🤖 Jo Example (agent)". With no change it only reports: the word, the name, the label's icon, which parts of the label show by default and on each account, every rule, and for each account and kind of message whether it goes out labelled or as the person. Otherwise exactly one of \`word\`, \`name\`, \`labelIcon\`, \`show\`, \`values\`, \`reset\`, \`custom\`, \`repeatName\`, \`addRule\`, \`removeRule\`, \`icon\`, \`style\`. Or \`apply\`: several of \`word\`, \`name\`, \`labelIcon\`, \`show\`, \`values\`, \`reset\`, \`custom\` and \`style\`, reviewed as one — one preview and one approval for all that waits; with \`dryRun\` it only says what each would do. A new word, name or Slack \`icon\`, the label's icon taken away or changed — by default, or as an account's own \`values\` — any change to an icon that is a Slack emoji by its name, the word or the icon switched off with \`show\`, the name switched off in a Slack workspace whose agent posts as the app, an account \`reset\` to defaults that show less, a rule \`as: "me"\`, removing an \`agent\` rule, and a Slack workspace's \`style\` set to \`labelled\` are changes the person approves: the first call returns the preview — the phrase recipients will see, each account's look now → after, or what each kind of message will now be — and an approvalId; call again with it once they agree. An account whose label shows neither the word nor an icon sends everything as the person, unlabelled. The label's icon added where there was none (an account's own too), the word or the icon switched on, the name switched on, or off anywhere else (\`show\` or \`repeatName\`), a rule \`as: "agent"\`, removing a \`me\` rule, a style back to \`app\`, or an account given a label of its own with \`custom\`, applies at once. Add a \`me\` rule, choose \`labelled\`, or switch the word or the icon off, only when the person asked for that.`,
+      inputSchema: {
+        ...labelChangeFields,
+        apply: z
+          .array(labelApplyChange)
+          .min(1)
+          .max(LABEL_APPLY_LIMIT)
           .optional()
-          .describe('how an agent’s messages look in one Slack workspace'),
+          .describe(
+            'several changes reviewed as one, each an object with exactly one of `word`, `name`, `labelIcon`, `show`, `values`, `reset`, `custom` or `style`, as it is taken alone; each thing changed once. What only adds applies at once; the rest is one preview and one approval, bound to the whole set',
+          ),
+        dryRun: z
+          .boolean()
+          .optional()
+          .describe('with `apply`: what each change would do, and whether it waits for the person, writing nothing'),
         ...approvalArg,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
     },
     async (args) => {
       const asked = LABEL_CHANGE_KINDS.filter((kind) => args[kind] !== undefined);
+      if (args.apply !== undefined || args.dryRun !== undefined) {
+        // L10: several changes, reviewed and approved as one — or, with dryRun, what they would do.
+        if (asked.length > 0 || args.apply === undefined) {
+          return read(() => {
+            throw new CommsError(
+              'USAGE',
+              args.apply === undefined
+                ? 'dryRun goes with apply'
+                : `apply holds every change of a batch: give ${asked.join(' and ')} inside it`,
+            );
+          });
+        }
+        const request = { changes: args.apply as LabelChangeRequest[] };
+        if (args.dryRun === true) {
+          return read(async () => {
+            refuseUnclaimedApproval(args.approvalId, {
+              message: 'a dry run only reads, so it takes no approvalId',
+              hint: 'Call again with the same `apply`, without `dryRun`, to apply it; its approvalId goes with that call.',
+            });
+            return labelApplyPreview(core, request);
+          });
+        }
+        return change(() => labelApply(core, request, 'mcp'), args.approvalId);
+      }
       if (asked.length === 0) {
         return read(async () => {
           refuseUnclaimedApproval(args.approvalId, {
             message: 'with no change this only reports, so it takes no approvalId',
-            hint: 'Pass the change the approval was prepared for — `word`, `name`, `addRule`, `removeRule`, `icon` or `style` — with it.',
+            hint: 'Pass the change the approval was prepared for — `word`, `name`, `labelIcon`, `show`, `values`, `reset`, `custom`, `repeatName`, `addRule`, `removeRule`, `icon` or `style` — with it.',
           });
           return labelReport(core);
         });
@@ -968,6 +1113,95 @@ export async function createCoreMcpServer(options: CoreMcpOptions = {}): Promise
   );
 
   server.registerTool(
+    'comms_org_check',
+    {
+      title: 'Check an organisation profile against its file',
+      description:
+        'Whether an organisation profile’s file still matches what was approved here: `up-to-date`, `file-changed` with what is approved and what the file says now, `file-gone`, or `cannot-read` when it, or a file beside it, is there and can’t be opened, and any drift beside each. It reads the file again and applies nothing. Never includes a client secret.',
+      inputSchema: {
+        organisation: z.string().describe('the organisation, as the first half of its account names: `rgc`'),
+      },
+      annotations: readsLocal,
+    },
+    async (args) => read(() => orgCheck(core, args.organisation, platform)),
+  );
+
+  // ── Workspaces ───────────────────────────────────────────────────────────────────────────────────────────────
+
+  const tenantWordArg = z
+    .string()
+    .describe('the workspace’s word, as the first half of its account names: `acme`. Not a Slack workspace');
+  const tenantOptions = { env, surface: 'mcp' as const };
+
+  server.registerTool(
+    'comms_tenants_list',
+    {
+      title: 'List workspaces',
+      description:
+        'The workspaces on this machine, `personal` last: each one’s word, its label, whether it has a profile, its accounts and its jobs. A workspace is one organisation made visible, and its id is its word, as the first half of its account names. `implied` means a word in use that the person has not adopted yet. Not Slack’s workspaces: for those, slack_workspaces_list.',
+      inputSchema: {},
+      annotations: readsLocal,
+    },
+    async () => read(async () => ({ tenants: await tenantsList(core) })),
+  );
+
+  server.registerTool(
+    'comms_tenant_show',
+    {
+      title: 'Show a workspace',
+      description:
+        'One workspace: its label, whether it has a profile, its accounts and its jobs. The same as `workspace show` in the core CLI.',
+      inputSchema: { word: tenantWordArg },
+      annotations: readsLocal,
+    },
+    async (args) => read(() => tenantShow(core, args.word)),
+  );
+
+  server.registerTool(
+    'comms_tenant_add',
+    {
+      title: 'Add a workspace',
+      description:
+        'Make an empty workspace, or give a word in use its record. It reaches nothing until the person connects an account to it, so it applies at once and takes no approval. Its label is its profile’s or its word: only the person names a workspace.',
+      inputSchema: { word: tenantWordArg },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    async (args) => read(() => tenantAdd(core, { word: args.word }, tenantOptions)),
+  );
+
+  server.registerTool(
+    'comms_tenant_remove',
+    {
+      title: 'Remove a workspace',
+      description:
+        'Take a workspace nothing belongs to. Refused for `personal`, which always exists, while an account or a profile belongs to it (the refusal counts them, and the person disconnects them first), and when the person has named it or given it a job, which only they can take. It applies at once and takes no approval.',
+      inputSchema: { word: tenantWordArg },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+    },
+    async (args) => read(() => tenantRemove(core, args.word, tenantOptions)),
+  );
+
+  server.registerTool(
+    'comms_tenant_move',
+    {
+      title: 'Move an account to a workspace',
+      description:
+        'Move an account to another workspace, or put one that is in no workspace into one. Its name for agents takes the new workspace’s word (acme/slack-2 becomes globex/slack); its old name then says the new one. Its sign-in and settings go with it. Every workflow that watches it stops, to be approved again there, and the preview names each. One signed in through an organisation’s app stays where it is. It is a change the person approves, as that workspace’s workflows, projects and agents may then use it: the first call returns the preview and an approvalId; call again with it once they agree. Move one only when the person asked.',
+      inputSchema: {
+        account: z.string().describe('the account, by its name as workspaces list gives it'),
+        word: tenantWordArg,
+        ...approvalArg,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    },
+    async (args) =>
+      change(
+        () => tenantMoveChange(core, { account: args.account, word: args.word }, { surface: 'mcp' }),
+        args.approvalId,
+      ),
+  );
+
+  server.registerTool(
     'comms_org_add',
     {
       title: 'Add an organisation profile',
@@ -1206,6 +1440,31 @@ export async function createCoreMcpServer(options: CoreMcpOptions = {}): Promise
   );
 
   server.registerTool(
+    'comms_channel_install',
+    {
+      title: 'Install a channel on this machine',
+      description:
+        'Put one channel — its verified runtime and its launcher — on this machine, at this core’s release, so its accounts can be added. It registers the channel with no MCP client: comms_server_install does that afterwards, approved on its own. A change the person approves, since it fetches code from npm and puts a program on their machine: the first call verifies the release, and returns the preview and an approvalId; call again with it once they agree. Refused where the channel is installed already: bringing it up to date is comms_update. Install one only when the person asked.',
+      inputSchema: {
+        channel: z.enum(INSTALLABLE_CHANNELS as [string, ...string[]]).describe('which channel to put on this machine'),
+        ...approvalArg,
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    async (args) =>
+      change(
+        () =>
+          channelInstallChange(
+            core,
+            env,
+            { channel: args.channel },
+            { ...installVerification(updateDeps, npmRegistry(env)), platform, surface: 'mcp' },
+          ),
+        args.approvalId,
+      ),
+  );
+
+  server.registerTool(
     'comms_server_prune',
     {
       title: 'Remove unused runtimes',
@@ -1305,7 +1564,7 @@ export async function createCoreMcpServer(options: CoreMcpOptions = {}): Promise
     {
       title: 'Show an MCP connection',
       description:
-        'One MCP connection, as comms_connections_list gives it, and the Agent Comms running for it now, part by part. With no `id`, inside a connection, it is the one this server is a part of: which connection this is. Reads only.',
+        'One MCP connection, as comms_connections_list gives it, the Agent Comms running for it now, part by part, and how many calls came through it today. With no `id`, inside a connection, it is the one this server is a part of: which connection this is. Reads only.',
       inputSchema: { id: connectionId.optional() },
       annotations: readsLocal,
     },

@@ -10,8 +10,8 @@ import {
   type RegisteredServer,
 } from '@agentcomms/core';
 import { BUNDLE_VERSION, type TokenBundle } from '../src/auth/bundle.ts';
-import { scopesForMode } from '../src/manifest.ts';
-import { doctor } from '../src/operations/doctor.ts';
+import { EMAIL_SCOPE, scopesForMode } from '../src/manifest.ts';
+import { doctor, type IdentityProbe } from '../src/operations/doctor.ts';
 import { VERSION } from '../src/version.ts';
 import { assertNoBareCommand, slackCommand, slackHandoffs, TEST_PATHS } from './support/handoffs.ts';
 
@@ -155,6 +155,8 @@ test('a refresh Slack refused by name says so, with the code, rather than "inter
   assert.equal(check?.status, 'fail');
   assert.match(check?.detail ?? '', /no longer valid \(invalid_refresh_token\)/);
   assert.match(check?.fix ?? '', /workspace reauth acme/);
+  // The same fix as the app's own call, a sign-in again it runs itself (screens rework §9).
+  assert.deepEqual(check?.actions, [{ kind: 'signInStart', channel: 'slack', account: 'acme', again: true }]);
 
   const lost = doctor({
     config: config({ acme: account() }),
@@ -184,6 +186,7 @@ test('a secret store that will not answer is its own finding, and its fix is not
   assert.equal(check?.status, 'fail');
   assert.match(check?.detail ?? '', /secret store could not be read.*did not answer/);
   assert.doesNotMatch(check?.fix ?? '', /reauth/, 're-authorising would discard a refresh token nothing says is bad');
+  assert.equal(check?.actions, undefined, 'and the app offers no sign-in again either');
   assert.doesNotMatch(check?.detail ?? '', /corrupt/);
 });
 
@@ -230,6 +233,9 @@ test('scope drift is a failure, in both directions', () => {
   const check = find(result, 'scopes');
   assert.equal(check?.status, 'fail');
   assert.match(check?.detail ?? '', /more than "read" allows: chat:write/);
+  assert.deepEqual(check?.actions, [
+    { kind: 'signInStart', channel: 'slack', account: 'acme', again: true, mode: 'read' },
+  ]);
 
   const narrowed = account({ grantedScopes: scopesForMode('read').filter((s) => s !== 'search:read') });
   const second = doctor({
@@ -239,6 +245,63 @@ test('scope drift is a failure, in both directions', () => {
     bundles: new Map([['acme', bundle()]]),
   });
   assert.match(find(second, 'scopes')?.detail ?? '', /missing search:read/);
+});
+
+test('a grant without the email scope passes `scopes` and warns in `emails`, with Sign in again; with it, both pass', () => {
+  /*
+   * Discover people (design 2026-11-20 §4): `users:read.email` is optional. A workspace signed in before the manifest
+   * asked for it reads and posts as before, so it is never the `scopes` failure — missing or extra — but its own warning,
+   * whose fix is signing in again, in its own mode.
+   */
+  const run = (over: Partial<AccountConfig>, identity?: IdentityProbe) =>
+    doctor({
+      config: config({ acme: account(over) }),
+      now: NOW,
+      handoffs: slackHandoffs(TEST_PATHS, 'darwin'),
+      bundles: new Map([['acme', bundle()]]),
+      ...(identity ? { identities: new Map([['acme', identity]]) } : {}),
+    });
+  const without = (mode: 'read' | 'send') => scopesForMode(mode).filter((scope) => scope !== EMAIL_SCOPE);
+
+  for (const mode of ['read', 'send'] as const) {
+    const off = run({ mode, tier: mode, grantedScopes: without(mode) });
+    assert.equal(find(off, 'scopes')?.status, 'ok', find(off, 'scopes')?.detail);
+    const emails = find(off, 'emails');
+    assert.deepEqual(
+      { id: emails?.id, title: emails?.title, status: emails?.status, detail: emails?.detail },
+      { id: 'emails', title: 'Emails for acme', status: 'warn', detail: 'off' },
+    );
+    assert.equal(emails?.fix, slackCommand(TEST_PATHS, ['workspace', 'reauth', 'acme', '--mode', mode], 'darwin'));
+    assert.deepEqual(emails?.actions, [{ kind: 'signInStart', channel: 'slack', account: 'acme', again: true, mode }]);
+    assert.equal(emails?.workspace, 'acme');
+    assert.equal(off.healthy, true, 'no emails is a warning, never a failure');
+
+    const on = run({ mode, tier: mode, grantedScopes: scopesForMode(mode) });
+    assert.equal(find(on, 'scopes')?.status, 'ok');
+    assert.deepEqual(
+      { status: find(on, 'emails')?.status, detail: find(on, 'emails')?.detail, fix: find(on, 'emails')?.fix },
+      { status: 'ok', detail: 'on', fix: null },
+    );
+    assert.equal(find(on, 'emails')?.actions, undefined);
+  }
+
+  // Measured from what Slack reports when it was asked, as `scopes` is: a recorded grant does not outvote Slack.
+  const reported = run(
+    {},
+    { kind: 'ok', workspaceId: 'T0001', userId: 'U0001', scopes: [...without('read'), 'identify'] },
+  );
+  assert.equal(find(reported, 'scopes')?.status, 'ok');
+  assert.equal(find(reported, 'emails')?.status, 'warn');
+
+  // An unknown extra scope is still drift, whether or not the email scope is there.
+  for (const grantedScopes of [
+    [...scopesForMode('read'), 'admin.users:read'],
+    [...without('read'), 'admin.users:read'],
+  ]) {
+    const extra = find(run({ grantedScopes }), 'scopes');
+    assert.equal(extra?.status, 'fail');
+    assert.match(extra?.detail ?? '', /more than "read" allows: admin\.users:read$/);
+  }
 });
 
 test('whether each workspace can send files: off by choice in read mode, and a send grant without files:write fails', () => {

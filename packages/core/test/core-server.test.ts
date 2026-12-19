@@ -245,6 +245,9 @@ const READING = [
   'comms_channels_available',
   'comms_orgs_list',
   'comms_org_show',
+  'comms_org_check',
+  'comms_tenants_list',
+  'comms_tenant_show',
   'comms_profile',
   'comms_activity',
   'comms_connections_list',
@@ -270,6 +273,10 @@ const CHANGING = [
   'comms_connection_migrate',
   // A tightening, at once — except where its entry shadows a wider one the agents there would use (0.35.0 review, H1).
   'comms_connection_remove',
+  // An account moved into a workspace, or to another: approved first, every time (screens rework §4a).
+  'comms_tenant_move',
+  // A channel put on this machine: it fetches code, so approved first, every time (board add-account.html).
+  'comms_channel_install',
 ];
 /**
  * Tools that change something only by taking it away, so ask nobody and take no approval: a revoke, narrowing or
@@ -279,9 +286,10 @@ const CHANGING = [
 const TAKING_AWAY = ['comms_approval_revoke', 'comms_standing', 'comms_server_uninstall'];
 /**
  * Tools whose change gives an agent nothing more, so it applies at once and is audited, taking no approval: renaming an
- * MCP connection, and replacing its key (single-server design §6.2).
+ * MCP connection, and replacing its key (single-server design §6.2); making an empty workspace, which reaches nothing,
+ * and taking one nothing belongs to (workspaces design §12).
  */
-const NEUTRAL = ['comms_connection_rename', 'comms_connection_key_replace'];
+const NEUTRAL = ['comms_connection_rename', 'comms_connection_key_replace', 'comms_tenant_add', 'comms_tenant_remove'];
 
 test('the server offers the core tools, and no tool that approves or claims a change it did not plan', async () => {
   /*

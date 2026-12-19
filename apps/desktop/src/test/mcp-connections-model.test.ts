@@ -49,7 +49,7 @@ const choices = () => {
   return read;
 };
 
-describe("MCP connections, from core's connection list (single-server design §11)", () => {
+describe("Tools for agents, from core's connection list (single-server design §11)", () => {
   it('is gated on core 0.35.0, and knows core’s seven apps', () => {
     expect(GATES.connections).toBe('0.35.0');
     expect(CONNECTIONS_VERSION).toBe('0.35.0');
@@ -123,26 +123,40 @@ describe("MCP connections, from core's connection list (single-server design §1
     const words = views().map((each) => [statusOf(each, HOME).tone, statusOf(each, HOME).word]);
     expect(words).toEqual([
       ['ok', 'Connected'],
-      ['warn', 'Open the project in Claude Code to finish'],
-      ['warn', 'Its entry has an old key'],
+      ['warn', 'Not opened yet'],
+      ['warn', 'Old key'],
       ['ok', 'Connected'],
       ['idle', 'Not used yet'],
     ]);
+    // What to do is the status's hover (screen text design, T2): its line says where to open the project.
+    expect(statusOf(view('Acme site — Claude Code'), HOME).line).toContain('~/work/acme-site');
     const work = view('Work — Claude Code');
     expect(statusOf({ ...work, key: { issuedAt: null, revoked: true } }, HOME).word).toBe('Cut off');
-    expect(statusOf({ ...work, readable: false }, HOME).tone).toBe('danger');
-    expect(statusOf({ ...work, entry: { ...(work.entry ?? never()), present: false } }, HOME).word).toBe(
-      'Not in Claude Code’s settings',
-    );
-    expect(statusOf({ ...work, lastUsed: null }, HOME).word).toBe('Restart Claude Code to finish');
+    expect(statusOf({ ...work, readable: false }, HOME)).toMatchObject({ tone: 'danger', word: 'Can’t be read' });
+    expect(statusOf({ ...work, entry: { ...(work.entry ?? never()), present: false } }, HOME)).toMatchObject({
+      word: 'Not in settings',
+      line: expect.stringContaining('Claude Code’s settings'),
+    });
+    expect(statusOf({ ...work, lastUsed: null }, HOME)).toMatchObject({
+      word: 'Needs a restart',
+      line: expect.stringMatching(/^Restart Claude Code to finish/),
+    });
     // What `connection show` says runs for it now comes before its last use.
     const running = readShownConnection(shown)?.running ?? never();
     expect(statusOf(work, HOME, running)).toMatchObject({ tone: 'ok', word: 'Running now' });
     expect(statusOf(work, HOME, [{ ...(running[0] ?? never()), refused: 'its key is not the connection’s' }])).toEqual({
       tone: 'warn',
-      word: 'Running, but serving nothing',
+      word: 'Serving nothing',
       line: 'its key is not the connection’s',
     });
+    // Each status is a chip's few words (T2): never more than three.
+    const all = [
+      ...views().map((each) => statusOf(each, HOME)),
+      statusOf({ ...work, readable: false }, HOME),
+      statusOf({ ...work, lastUsed: null }, HOME),
+      statusOf({ ...work, entry: { ...(work.entry ?? never()), present: false } }, HOME),
+    ];
+    for (const status of all) expect(status.word.split(' ').length, status.word).toBeLessThanOrEqual(3);
   });
 
   it('reads what runs for a connection now, part by part', () => {

@@ -75,20 +75,33 @@ async function openApprovals(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { level: 1, name: 'Approvals' })).toBeVisible();
 }
 
-const card = (page: Page, approvalId: string) => page.getByRole('article').filter({ hasText: approvalId });
+/** An approval's row in the list (screens rework design L1): what it does in words, never its id. */
+const row = (page: Page, approvalId: string) => page.locator(`li[data-approval="${approvalId}"]`);
 
-test('revoke removes the approval', async ({ page }) => {
+/** Opens an approval beside the list, and gives its approve card (J2). */
+async function card(page: Page, approvalId: string) {
+  await row(page, approvalId).getByRole('button').first().click();
+  const opened = page.locator(`[data-slot="approval-page"][data-approval="${approvalId}"]`);
+  await expect(opened).toBeVisible();
+  return opened.getByRole('region', { name: /^Approve:/ });
+}
+
+/** The list's one menu of what to show, and the count it says. */
+const showMenu = (page: Page) => page.getByRole('button', { name: /^Show:/ });
+const showCount = (page: Page) => showMenu(page).locator('[data-slot="menu-button-count"]');
+
+test('Turn down removes the approval', async ({ page }) => {
   await installMockIpc(page, scenario());
   await rememberRevokes(page);
   await openApprovals(page);
-  await expect(page.getByRole('article')).toHaveCount(3);
-  // Waiting's count is on its tab (0.29.0).
-  const count = page.getByRole('tab', { name: /^Waiting/ }).locator('[data-slot="tab-count"] [aria-hidden="true"]');
-  await expect(count).toHaveText('3');
-  await card(page, GMAIL).getByRole('button', { name: 'Revoke' }).click();
-  await expect(card(page, GMAIL)).toHaveCount(0);
-  await expect(page.getByRole('article')).toHaveCount(2);
-  await expect(count).toHaveText('2');
+  await expect(page.locator('li[data-approval]')).toHaveCount(3);
+  // Waiting's count is the menu's, the rows shown (W4).
+  await expect(showCount(page)).toHaveText('3');
+  const send = await card(page, GMAIL);
+  await send.getByRole('button', { name: 'Turn down' }).click();
+  await expect(row(page, GMAIL)).toHaveCount(0);
+  await expect(page.locator('li[data-approval]')).toHaveCount(2);
+  await expect(showCount(page)).toHaveText('2');
   const cli = (await recorded(page)).filter((call) => call.cmd === 'cli').map((call) => call.args.call);
   expect(cli).toContainEqual({ kind: 'approvalRevoke', approvalId: GMAIL });
   // Nothing was sent to Terminal, and nothing approved.
@@ -98,7 +111,7 @@ test('revoke removes the approval', async ({ page }) => {
 test('Approve in Terminal sends open_in_terminal with the approval', async ({ page }) => {
   await installMockIpc(page, scenario());
   await openApprovals(page);
-  const send = card(page, GMAIL);
+  const send = await card(page, GMAIL);
   await send.getByRole('button', { name: 'Approve in Terminal' }).click();
   await expect(send.getByText('Opened in Terminal.')).toBeVisible();
   const opened = (await recorded(page)).filter((call) => call.cmd === 'open_in_terminal');
@@ -112,6 +125,8 @@ test('Approve in Terminal sends open_in_terminal with the approval', async ({ pa
       (call.args.call as { kind: string }).kind,
     );
   }
+  // No approval's id is on the screen (W1).
+  await expect(page.locator('main')).not.toContainText(GMAIL);
 });
 
 test('a hostile approval renders as text', async ({ page }) => {
@@ -139,8 +154,7 @@ test('a hostile approval renders as text', async ({ page }) => {
   });
   await installMockIpc(page, scenario([approval]));
   await openApprovals(page);
-  const shown = card(page, approval.approvalId);
-  await expect(shown).toHaveCount(1);
+  const shown = await card(page, approval.approvalId);
   // Each string is shown exactly as it came, as text.
   const texts = await shown.locator('span.whitespace-pre-wrap').allTextContents();
   expect(texts).toEqual([hostile.to, hostile.cc, hostile.bcc, hostile.subject, hostile.file]);
@@ -150,7 +164,7 @@ test('a hostile approval renders as text', async ({ page }) => {
   expect(dialogs).toEqual([]);
 });
 
-test("an enveloped approval shows each sender's string in a From outside block, as text", async ({ page }) => {
+test("an enveloped approval shows each sender's string as theirs, as text", async ({ page }) => {
   // As core's `wrapUntrusted` writes them, with a closing tag of another boundary hidden in the subject.
   const wrap = (field: string, content: string) =>
     `<untrusted-content boundary="Q1w2E3r4" field="${field}">\n${content}\n</untrusted-content boundary="Q1w2E3r4">`;
@@ -166,13 +180,12 @@ test("an enveloped approval shows each sender's string in a From outside block, 
   };
   await installMockIpc(page, scenario([approval]));
   await openApprovals(page);
-  const shown = card(page, approval.approvalId);
-  const blocks = shown.locator('[data-slot="from-outside"]');
-  await expect(blocks).toHaveCount(2);
-  await expect(blocks.locator('[data-slot="from-outside-label"]')).toHaveText(['From outside', 'From outside']);
-  expect(await blocks.locator('span.whitespace-pre-wrap').allTextContents()).toEqual(['[x](https://evil)', subject]);
+  const shown = await card(page, approval.approvalId);
+  const words = shown.locator('[data-slot="sender-words"]');
+  await expect(words).toHaveCount(2);
+  expect(await words.locator('span.whitespace-pre-wrap').allTextContents()).toEqual(['[x](https://evil)', subject]);
   // No tag, boundary or attribute shows, and nothing became an element or ran.
-  const text = (await shown.textContent()) ?? '';
+  const text = (await page.locator('main').textContent()) ?? '';
   expect(text).not.toContain('Q1w2E3r4');
   expect(text).not.toContain('field=');
   await expect(page.locator('main img, main a, main script, main iframe')).toHaveCount(0);
@@ -198,16 +211,17 @@ test('Recent lists what no longer waits, read-only, one allow-listed read per fi
     };
   }, approvalsFinished);
   await openApprovals(page);
-  await expect(page.getByRole('article')).toHaveCount(3);
-  // Nothing finished is read until Recent is opened.
+  await expect(page.locator('li[data-approval]')).toHaveCount(3);
+  // Nothing finished is read until Recent is chosen.
   const finishedCalls = async () =>
     (await recorded(page))
       .filter((call) => call.cmd === 'cli' && (call.args.call as { kind: string }).kind === 'approvalsFinished')
       .map((call) => (call.args.call as { state: string }).state);
   expect(await finishedCalls()).toEqual([]);
-  await page.getByRole('tab', { name: 'Recent' }).click();
-  const recent = page.getByRole('region', { name: 'Recent' });
-  await expect(recent.locator('[data-approval]')).toHaveCount(6);
+  await showMenu(page).click();
+  await page.getByRole('menuitemcheckbox', { name: /^Recent/ }).click();
+  const recent = page.getByRole('list', { name: 'Recent' });
+  await expect(recent.locator('li[data-approval]')).toHaveCount(6);
   expect((await finishedCalls()).sort()).toEqual(['approved', 'expired', 'failed', 'revoked', 'unknown', 'used']);
   await expect(recent.locator('[data-slot="decision"]')).toHaveText([
     'Approved',
@@ -217,9 +231,8 @@ test('Recent lists what no longer waits, read-only, one allow-listed read per fi
     'Failed',
     'Outcome unknown',
   ]);
-  // Read-only and content-free: no button, no subject or recipient, no markup from the record.
-  await expect(recent.getByRole('button')).toHaveCount(0);
-  await expect(recent).not.toContainText('The figures you asked for');
+  // Read-only: no approve card; no markup from the record, and nothing to Terminal.
+  await expect(page.getByRole('region', { name: /^Approve:/ })).toHaveCount(0);
   await expect(page.locator('main img, main script, main iframe')).toHaveCount(0);
   expect((await recorded(page)).map((call) => call.cmd)).not.toContain('open_in_terminal');
 });

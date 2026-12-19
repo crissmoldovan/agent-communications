@@ -1,5 +1,5 @@
-import { createHash, randomBytes } from 'node:crypto';
-import { chmod, open, readFile, stat } from 'node:fs/promises';
+import { createHash, randomInt } from 'node:crypto';
+import { chmod, type FileHandle, open, readFile } from 'node:fs/promises';
 import { homedir, platform } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
@@ -10,6 +10,7 @@ import {
   agentLabelOf,
   classifyAgentLabelChange,
 } from './agent-label.ts';
+import { classifyAiAccountsChange } from './ai-accounts.ts';
 import type { ChangeBinding } from './approvals.ts';
 import {
   type BehaviourAct,
@@ -105,6 +106,8 @@ export interface ClientConfig {
 export interface InboxConfig {
   /** Immutable id (`ibx_` + 16 base32 characters). Secrets and all state are keyed by it; the alias is a label. */
   id: string;
+  /** The workspace it belongs to, read only through `tenantOfEntry` (design 2026-11-06-workspaces WS17). */
+  tenant?: unknown;
   provider: string;
   email: string;
   /** Stable account id (OIDC `sub`). Absent for inboxes imported from tools that never asked for it. */
@@ -191,6 +194,8 @@ export interface Defaults {
  */
 export interface AccountConfig {
   id: string;
+  /** The workspace it belongs to, read only through `tenantOfEntry` (design 2026-11-06-workspaces WS17). */
+  tenant?: unknown;
   /** `slack`. */
   platform: string;
   /** The workspace or team id. Every other id this account sees is only meaningful inside it. */
@@ -283,7 +288,8 @@ interface ConfigBody {
   defaults: Defaults;
   /**
    * How what an agent sends is labelled (design 2026-10-15-agent-label, L5): the word, the name, the rules that say
-   * who a message appears to come from, and each Slack account's agent emoji.
+   * who a message appears to come from, each Slack account's agent emoji and style, the emoji that leads the label
+   * (`icon`, L7) and the Slack accounts whose posts as the person leave the name out of it (`repeatName`, L8).
    *
    * `unknown` here, on purpose: it is read only through `agentLabelOf`, which reads a value it does not understand
    * as the stricter one — an unknown word as `agent`, a rule list it cannot read as no rules — so a hand edit or a
@@ -331,6 +337,30 @@ interface ConfigBody {
    * required and a 👀 on taking are loosenings; the rest applies at once.
    */
   taking?: unknown;
+  /**
+   * The workspaces (design 2026-11-06-workspaces WS17): `{ acme: { label, createdAt, jobs } }`.
+   *
+   * `unknown` here, as `taking` is: it is read only through `readTenants`, which reads a value it does not understand as
+   * no record, so a hand edit or a later release's word can only allow less. Kept through every write as the schemas
+   * keep every key they do not name, so older releases keep it too.
+   */
+  tenants?: unknown;
+  /**
+   * The names the person gave accounts for their own screens (design 2026-11-10-account-names §4): `{ "<kind>:<id>": {
+   * label, identity? } }`, Mac-wide, beside the workspaces.
+   *
+   * `unknown` here, as `tenants` is: it is read only through `readAccountNames`, which reads an entry it does not
+   * understand as no name, so a hand edit or a later release's word can only show less. Kept through every write as the
+   * schemas keep every key they do not name, so older releases keep it too. Not a setting: it changes nothing anything
+   * may do, so no change classifies it.
+   */
+  accountNames?: unknown;
+  /**
+   * Which workspaces each AI account is enabled in (design 2026-11-06-workspaces WS4, WS17): `{ claude: { in: 'all' |
+   * [<word>…] } }`. `unknown` here, as `tenants` is: it is read only through `readAiAccounts`, which reads what it does
+   * not understand as enabled nowhere, and judged by `classifyChange`: enabling one is a loosening.
+   */
+  aiAccounts?: unknown;
   /**
    * The MCP connections (single-server design D9): each place an app uses Agent Comms, by id — its name, app, where its
    * entry is, its parts and their pins, read-only, and its key's hash.
@@ -441,6 +471,12 @@ export interface OrganisationRecord {
     | undefined;
   /** The organisation's update caps, from the file beside its profile; absent when it names none. */
   updates?: OrganisationUpdates | undefined;
+  /** The private copy's own digest (workspaces design WS37): `{ sha256 }`, whatever shape it has, read through `keptOf`. */
+  kept?: unknown;
+  /** The Linear workspaces the profile suggests (workspaces design §11), as its `suggests` extension says them. */
+  suggests?: unknown;
+  /** The organisation's Linear app (design 2026-11-26-linear-app-connect D1), as its `linear-app` extension says it. */
+  linearApp?: unknown;
   /**
    * The entries of the profile's `extensions` this release did not know and skipped, being optional (design 2026-10-19,
    * X3): the release that first understands each, and the SHA-256 of the entry's canonical JSON — as
@@ -557,10 +593,13 @@ export const INBOX_ID_PATTERN: RegExp = /^ibx_[A-Z0-9]{16}$/;
 
 export const ACCOUNT_ID_PATTERN: RegExp = /^acc_[A-Z0-9]{16}$/;
 
+/**
+ * Each character drawn uniformly from the alphabet. A byte taken modulo its length was uniform only because the
+ * alphabet is 32 characters, which divides 256; drawn this way it stays uniform whatever the alphabet becomes.
+ */
 function newId(prefix: string): string {
-  const bytes = randomBytes(16);
   let out = prefix;
-  for (const byte of bytes) out += BASE32[byte % BASE32.length];
+  for (let index = 0; index < 16; index++) out += BASE32[randomInt(BASE32.length)];
   return out;
 }
 
@@ -770,6 +809,8 @@ const organisationRecordSchema = z.looseObject({
     .optional(),
   // Any shape: read through `ignoredListOf`, so one malformed entry never makes config.json unreadable (X3).
   ignoredExtensions: z.unknown().optional(),
+  // The private copy's digest (workspaces design WS37). Any shape, for the same reason: read through `keptOf`.
+  kept: z.unknown().optional(),
 });
 
 const formerNameSchema = z.looseObject({ name: nameSchema, id: z.string().min(1) });
@@ -1240,19 +1281,29 @@ export class ConfigStore {
 
   /** The current config; an empty one when the file does not exist yet. */
   async load(): Promise<Config> {
-    let key: string;
+    /*
+     * Looked at and read through one opened file. Looking by the path and then reading by the path again let a write
+     * land between the two, and the bytes of the new file were kept under the old file's description — handed out
+     * again when a file that looked the same was back (code scanning, js/file-system-race).
+     */
+    let handle: FileHandle;
     try {
-      // Every write is a rename onto the path, so the inode changes even when two writes share a timestamp.
-      const info = await stat(this.path);
-      key = `${info.ino}:${info.mtimeMs}:${info.size}`;
+      handle = await open(this.path, 'r');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyConfig();
       throw error;
     }
-    if (this.#cache && this.#cache.key === key) return structuredClone(this.#cache.config);
-    const config = parseConfig(await readFile(this.path, 'utf8'), this.path);
-    this.#cache = { key, config };
-    return structuredClone(config);
+    try {
+      // Every write is a rename onto the path, so the inode changes even when two writes share a timestamp.
+      const info = await handle.stat();
+      const key = `${info.ino}:${info.mtimeMs}:${info.size}`;
+      if (this.#cache && this.#cache.key === key) return structuredClone(this.#cache.config);
+      const config = parseConfig(await handle.readFile('utf8'), this.path);
+      this.#cache = { key, config };
+      return structuredClone(config);
+    } finally {
+      await handle.close();
+    }
   }
 
   /**
@@ -1375,8 +1426,8 @@ export class ConfigStore {
    * something else. Nothing waits for a person while holding a lock; the preview happens before this is called.
    *
    * `build` produces version 2 from the locked snapshot. What it may change is checked rather than trusted: the same
-   * accounts, byte for byte, under new keys — a rename grants nothing, so a build that changed anything else is a
-   * bug and is refused before it is written.
+   * accounts, byte for byte, under new keys and stamped with their new word — a rename grants nothing, so a build that
+   * changed anything else is a bug and is refused before it is written.
    *
    * Idempotent, but only for this plan. A retry after a write that committed — even one whose lock release then
    * failed — finds version 2, recognises its own mapping in it, and says so. Version 2 that does *not* carry this
@@ -1792,17 +1843,20 @@ function followsReauth(before: NamedConfig, after: NamedConfig, fromId: string, 
 
 /**
  * Null when `after` is `before` with only account keys changed — plus the version, exactly one record of each former
- * name naming where it went, and the behaviour rules that held an account by its old name holding it by its new one
- * (`behaviourRulesMigrated`) — or a description of the first other difference.
+ * name naming where it went, each account stamped with its new name's word, and the behaviour rules that held an account
+ * by its old name holding it by its new one (`behaviourRulesMigrated`) — or a description of the first other difference.
  */
 function onlyKeysRenamed(before: PlainConfig, after: NamedConfig): string | null {
   const renames: { from: string; to: string; id: string }[] = [];
   for (const map of ['inboxes', 'accounts'] as const) {
-    const was = new Map(Object.values(before[map]).map((row) => [row.id, canonicalJson(row)]));
-    const now = Object.values(after[map]);
+    const unstamped = ({ tenant: _tenant, ...row }: InboxConfig | AccountConfig): string => canonicalJson(row);
+    const was = new Map(Object.values(before[map]).map((row) => [row.id, unstamped(row)]));
+    const now = Object.entries(after[map]);
     if (now.length !== was.size) return `the number of ${map} changed`;
-    for (const row of now) {
-      if (was.get(row.id) !== canonicalJson(row)) return `${map} row ${row.id} changed`;
+    for (const [key, row] of now) {
+      if (was.get(row.id) !== unstamped(row)) return `${map} row ${row.id} changed`;
+      // The one thing on a row a migration writes: the word of the name it has now (design 2026-11-06-workspaces WS17).
+      if (row.tenant !== parseName(key)?.org) return `${map} row ${row.id} changed`;
     }
     // Every old key recorded once, pointing at the key its account has now — no forgeries, no omissions, no extras.
     const keyOf = new Map(Object.entries(after[map]).map(([key, row]) => [row.id, key]));
@@ -1955,6 +2009,11 @@ const ACCOUNT_PLATFORM_MODES: Readonly<Record<string, readonly AccountMode[]>> =
     ),
   ),
 );
+
+/** The narrowest mode `platform` has (`read` on Slack), or undefined for a platform this release cannot describe. */
+export function narrowestAccountMode(platform: string): string | undefined {
+  return Object.hasOwn(ACCOUNT_PLATFORM_MODES, platform) ? ACCOUNT_PLATFORM_MODES[platform]?.[0] : undefined;
+}
 
 /** Where `mode` sits on `platform`, narrow to wide — or `Infinity` for a word or a platform this release does not know. */
 function modeRank(platform: string, mode: string): number {
@@ -2160,7 +2219,11 @@ export function classifyChange(before: Config, after: Config): { loosened: strin
   // The agent label (design 2026-10-15-agent-label, L5), read as every channel reads it: a change that could leave a
   // message unlabelled, or that changes how the label looks, waits for the person. Its values are rendered as the
   // other settings' are, so the preview shows them and the approval binds them.
-  for (const loosening of classifyAgentLabelChange(agentLabelOf(before), agentLabelOf(after))) {
+  for (const loosening of classifyAgentLabelChange(
+    agentLabelOf(before),
+    agentLabelOf(after),
+    slackAccountIds(before, after),
+  )) {
     loosen(
       loosening.path,
       labelSettingValue(loosening, loosening.was, before),
@@ -2212,6 +2275,10 @@ export function classifyChange(before: Config, after: Config): { loosened: strin
   for (const loosening of classifyTakingChange(before, after)) {
     loosen(loosening.path, loosening.was, loosening.now, loosening.id);
   }
+  // AI accounts (workspaces design WS8, WS11): enabling one somewhere it was not. Taking one out applies at once (WS12).
+  for (const loosening of classifyAiAccountsChange(before, after)) {
+    loosen(loosening.path, loosening.before, loosening.after);
+  }
   // The MCP connections (single-server design §6.2), read on each side as the gateway reads them: a connection or a
   // part added, a pin taken away or moved, read-only off. Removing, pinning, read-only on and cutting off apply at once.
   for (const loosening of classifyConnectionChange(before, after)) {
@@ -2250,6 +2317,22 @@ function behaviourLevels(deltas: readonly BehaviourDelta[]): {
 }
 
 /**
+ * The ids of the Slack workspaces connected in any of `configs` (agent label L9): where the agent's posts can go as the
+ * app, whose name in them is the only word that says whose agent it is.
+ */
+export function slackAccountIds(...configs: Config[]): string[] {
+  return [
+    ...new Set(
+      configs.flatMap((config) =>
+        connectedAccounts(config)
+          .filter((account) => account.platform === 'slack')
+          .map((account) => account.id),
+      ),
+    ),
+  ];
+}
+
+/**
  * One label rule in words, as a preview lists it: `acme/slack in C0ACME for post/reply: me`. No comma inside, since a
  * preview joins a list of them with commas.
  */
@@ -2260,10 +2343,11 @@ export function agentLabelRuleText(rule: AgentLabelRule): string {
 }
 
 /**
- * A label setting's value as a loosening carries it: the rules in words, the icons and the Slack styles by the name of
- * the workspace each is for, in `config` — the side the value was read from — and the rest as text.
+ * A label setting's value as a loosening carries it: the rules in words, the icons, the Slack styles and each account's
+ * label switches (L9) by the name of the account each is for, in `config` — the side the value was read from — and the
+ * rest as text.
  *
- * Icons and styles are stored by the account's id, so they follow a rename; a preview names the workspace as the person
+ * Icons, styles and the name-once switches are stored by the account's id, so they follow a rename; a preview names the workspace as the person
  * knows it, `acme/slack`, never its id, which they have never seen (0.21). The ids are still what an approval binds:
  * `changedSettings` records the stored values as they are. An id that names no connected account — one removed since —
  * has no other name, and keeps its id.
@@ -2271,7 +2355,13 @@ export function agentLabelRuleText(rule: AgentLabelRule): string {
 function labelSettingValue(loosening: AgentLabelLoosening, value: unknown, config: Config): SettingValue | undefined {
   if (value === undefined || value === null) return undefined;
   if (loosening.path === 'agentLabel.rules') return (value as readonly AgentLabelRule[]).map(agentLabelRuleText);
-  if (loosening.path === 'agentLabel.slackIcons' || loosening.path === 'agentLabel.slackStyles') {
+  // The defaults' parts, each `on` or `off`: `word on` → `word off`.
+  if (loosening.path === 'agentLabel.show') return { ...(value as Readonly<Record<string, string>>) };
+  if (
+    loosening.path === 'agentLabel.slackIcons' ||
+    loosening.path === 'agentLabel.slackStyles' ||
+    loosening.path === 'agentLabel.accounts'
+  ) {
     const accounts = connectedAccounts(config);
     return Object.fromEntries(
       Object.entries(value as Readonly<Record<string, string>>).map(([id, entry]) => [
@@ -2284,7 +2374,17 @@ function labelSettingValue(loosening: AgentLabelLoosening, value: unknown, confi
 }
 
 /** The label settings a change can write, as the file holds them — raw, as `changedSettings` records every setting. */
-const LABEL_SETTINGS = ['word', 'name', 'rules', 'slackIcons', 'slackStyles'] as const;
+const LABEL_SETTINGS = [
+  'word',
+  'name',
+  'rules',
+  'slackIcons',
+  'slackStyles',
+  'icon',
+  'repeatName',
+  'show',
+  'accounts',
+] as const;
 
 function storedAgentLabel(config: Config): Readonly<Record<string, unknown>> {
   const stored = config.agentLabel;

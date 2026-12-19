@@ -11,6 +11,7 @@ import { PassThrough, Writable } from 'node:stream';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { assertLoopbackSeal } from '../../../test/helpers/loopback-seal-preload.mjs';
+import { REAL_SIGNALS_SKIP } from '../../../test/helpers/throwaway-vm.mjs';
 import {
   createLayaWorkerBoundary,
   createLayaWorkerBoundaryForTest,
@@ -1553,7 +1554,9 @@ test('E2 boundary: only EPERM or EACCES, on the error, its cause or an aggregate
 });
 
 test('E2 boundary: a sandbox launcher that cannot start is never signalled, so the daemon process group survives', {
-  skip: WINDOWS_SKIP,
+  // Its stand-in's kill names PID 0, a whole process group, should the guard ever let it through: on a throwaway VM
+  // only (owner's rule, 2026-11-27).
+  skip: WINDOWS_SKIP || REAL_SIGNALS_SKIP,
   timeout: CHILD_TEST_TIMEOUT_MS,
 }, async () => {
   await withTemporaryDirectory(async (directory) => {
@@ -1595,7 +1598,7 @@ test('E2 boundary: a sandbox launcher that cannot start is never signalled, so t
         );
         let stdout = '';
         const timer = setTimeout(() => {
-          if (child.pid !== undefined) process.kill(child.pid, 'SIGKILL');
+          child.kill('SIGKILL');
         }, 15_000);
         child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
           stdout += chunk;

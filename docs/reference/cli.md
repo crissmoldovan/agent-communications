@@ -42,6 +42,8 @@ Scripts should read these rather than parse output.
 | [`timeline`](#agent-gmail-timeline) | what happened in a conversation, computed from the messages |
 | [`attachments`](#agent-gmail-attachments) | find and download files people sent |
 | [`contacts`](#agent-gmail-contacts) | find someone’s address: from the address book, from people written to, and from past mail |
+| [`people`](#agent-gmail-people) | who you write with: the people in threads you wrote in, a batch at a time (a person only) |
+| [`your-threads`](#agent-gmail-your-threads) | what you wrote: your messages in threads lately, each with the one it answered (a person only) |
 | [`followups`](#agent-gmail-followups) | conversations waiting on somebody |
 | [`export`](#agent-gmail-export) | write a message or a thread to a file, to read without filling the conversation |
 | [`draft`](#agent-gmail-draft) | write messages into Drafts — never sent from here |
@@ -160,6 +162,7 @@ agent-gmail inbox reauth [options] [alias]
 | `--url <url>` | the address the browser ended up at, pasted back | — |
 | `--wait <seconds>` | with --finish, how long to wait for the browser: 0 to 600 seconds | `"60"` |
 | `--approval <id>` | start the sign-in this approval was given for | — |
+| `--app-approval <id>` | in the Agent Comms app: start the sign-in the person approved there (on macOS, only from the app itself) | — |
 
 ### `agent-gmail inbox list`
 
@@ -179,7 +182,7 @@ agent-gmail inbox show [options] <alias>
 
 ### `agent-gmail inbox rename`
 
-change the name an inbox is known by
+change the name an inbox is known by; it stays in its workspace, so the first word cannot change
 
 ```
 agent-gmail inbox rename [options] <from> <to>
@@ -198,6 +201,7 @@ agent-gmail inbox policy [options] <alias>
 | `--send <policy>` | how a send is approved: chat \| confirm \| never | — |
 | `--change <policy>` | how a loosening of its settings is approved: chat \| confirm | — |
 | `--approval <id>` | apply the change this approval was given for | — |
+| `--app-approval <id>` | in the Agent Comms app: apply the change the person approved there (on macOS, only from the app itself) | — |
 
 ### `agent-gmail inbox import`
 
@@ -228,6 +232,7 @@ agent-gmail inbox remove [options] <alias>
 |---|---|---|
 | `--revoke` | also ask Google to revoke the token (may affect other tools sharing the grant) | `false` |
 | `--approval <id>` | apply the removal this approval was given for | — |
+| `--app-approval <id>` | in the Agent Comms app: apply the removal the person approved there (on macOS, only from the app itself) | — |
 
 ### `agent-gmail search`
 
@@ -347,6 +352,36 @@ agent-gmail contacts [options] <query>
 | `--inbox <alias...>` | search these mailboxes | `all` |
 | `--sources <source...>` | where to look; all three when left out (choices: "contacts", "other-contacts", "history") | — |
 | `--limit <number>` | how many rows: 1 to 50 (default 20) | — |
+
+### `agent-gmail people`
+
+who you write with: the people in threads you wrote in, a batch at a time (a person only)
+
+```
+agent-gmail people [options]
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--inbox <alias>` | which mailbox | — |
+| `--since <when>` | 7d, 30d, 90d or an ISO time | `"30d"` |
+| `--cursor <cursor>` | continue from the last answer | — |
+| `--limit <number>` | threads this call: 1 to 50 (default 50) | — |
+
+### `agent-gmail your-threads`
+
+what you wrote: your messages in threads lately, each with the one it answered (a person only)
+
+```
+agent-gmail your-threads [options]
+```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--inbox <alias>` | which mailbox | — |
+| `--since <when>` | 7d, 30d, 90d or an ISO time | `"30d"` |
+| `--cursor <cursor>` | continue from the last answer | — |
+| `--limit <number>` | threads this call: 1 to 50 (default 25) | — |
 
 ### `agent-gmail followups`
 
@@ -571,6 +606,11 @@ approve a send or a change at this terminal: read it, then type the code back �
 ```
 agent-gmail approve [options] <approvalId>
 ```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--app-show` | in the Agent Comms app on a Mac: read the approval back and show it with its code (only from the app itself) | — |
+| `--app-answer <digest>` | in the Agent Comms app on a Mac: the person's answer, on stdin, to the approval shown with this digest (only from the app itself) | — |
 
 ### `agent-gmail confirm-clients`
 

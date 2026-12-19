@@ -77,6 +77,8 @@ async function withThread(work: (threaded: Threaded) => Promise<void>): Promise<
       relay: async () => ({ client }),
       sessionRoots: async () => [join(homeDirectory, 'work')],
       deniedFolders: () => [],
+      // No folder here is the home folder or one kept from sessions: those are `relay-folders.test.ts`'s.
+      sessionFolderProblem: async () => null,
       laneBinding: () => null,
       threadHolder: (input) => takes.threadHolder(input),
     };
@@ -192,7 +194,7 @@ test('the output holds session and provider only: no folder, client or key of th
   });
 });
 
-test("the run's record keeps the message and its thread for a flow that finds by thread, and only then", async () => {
+test("the run's record keeps the message and its thread for a flow that finds by thread or starts a session, and only then", async () => {
   const definition = catalogueEntry('slack.message.posted', 1);
   assert.ok(definition.ok);
   const reply = definition.value.examples.find((example) => (example as { threadTs?: unknown }).threadTs !== null) as
@@ -202,10 +204,18 @@ test("the run's record keeps the message and its thread for a flow that finds by
   const channel = (reply.channel as { id: string }).id;
   const projected = minimiseProjection(THREAD_RULE, reply).event;
   assert.equal(projected.threadTs, reply.threadTs, "the projection keeps the thread's id");
-  assert.equal(minimiseProjection(OWNER_EXAMPLE, reply).event.threadTs, undefined, 'and only for such a flow');
+  // A flow with no session step keeps neither (native sessions design 2026-11-21 §5.2 keeps both for one that has).
+  const noSessions = {
+    ...OWNER_EXAMPLE,
+    flow: { version: 1, start: 'tell', steps: { tell: { kind: 'notify', text: 'x', next: {} } } },
+  } as unknown as CanonicalFullRuleDocument;
+  assert.equal(minimiseProjection(noSessions, reply).event.threadTs, undefined, 'and only for such a flow');
   const message = runMessageOf(THREAD_RULE, projected);
-  assert.deepEqual(message, { id: `${channel}/${reply.ts}`, thread: `${channel}/${reply.threadTs}` });
-  assert.equal(runMessageOf(OWNER_EXAMPLE, projected), undefined);
+  assert.deepEqual(message === undefined ? undefined : { id: message.id, thread: message.thread }, {
+    id: `${channel}/${reply.ts}`,
+    thread: `${channel}/${reply.threadTs}`,
+  });
+  assert.equal(runMessageOf(noSessions, projected), undefined);
   // Sealed with the run's fields, and read back by the step's context.
   const plain: ProjectionCipher = {
     encrypt: async (_location: unknown, plaintext: Uint8Array) => Buffer.from(plaintext),

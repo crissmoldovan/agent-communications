@@ -91,3 +91,13 @@ test('PROVIDER-SLOT: migration 29 gives Anthropic a key slot and keeps every slo
     database.close();
   }
 });
+
+test('J6: migration 37 gives Vercel AI Gateway and OpenAI a key slot and keeps every slot it had', () => {
+  const migration = EVENT_MIGRATIONS.find((candidate) => candidate.version === 37);
+  assert.equal(migration?.name, 'event-secret-judge-provider-slots-v1');
+  const database = new DatabaseSync(':memory:');
+  applyMigrations(database);
+  for (const provider of ['vercel', 'openai']) insert(database, slot(provider));
+  assert.throws(() => insert(database, slot('someone-else')), /CHECK/u);
+  database.close();
+});

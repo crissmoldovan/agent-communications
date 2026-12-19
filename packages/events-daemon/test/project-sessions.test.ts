@@ -22,6 +22,7 @@ const SENTINEL_TITLE = 'SENTINEL a title someone else wrote';
 
 const projectAt = (folder: string): ProjectV1 => ({
   projectId: 'acme-site',
+  tenant: 'personal',
   name: 'acme-site',
   repo: 'github.com/example/acme-site',
   profile: '',
@@ -131,6 +132,7 @@ test('project show and projects list answer with the sessions working in each pr
     const session = relay.addSession({ cwd: tree });
     const deps = {
       store,
+      config: { load: async () => ({ version: 2, inboxes: {}, accounts: {} }) as never },
       sessions: {
         sessionRoots: async () => [join(homeDirectory, 'work')],
         deniedFolders: () => [],

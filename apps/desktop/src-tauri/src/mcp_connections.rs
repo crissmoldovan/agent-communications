@@ -826,11 +826,12 @@ mod tests {
             timeout(json!({ "kind": "connectionRemove", "connectionId": CONNECTION })),
             Duration::from_secs(90)
         );
+        // A remove the person approved in the app waits for core's origin check (security review L6).
         assert_eq!(
             timeout(
                 json!({ "kind": "connectionRemove", "connectionId": CONNECTION, "appApproval": ID })
             ),
-            Duration::from_secs(90)
+            Duration::from_secs(300)
         );
         assert_eq!(
             timeout(json!({ "kind": "connectionMigrate" })),
@@ -1128,6 +1129,8 @@ mod tests {
                     approval_id: ID.to_string(),
                     preview: "Add the connection \"Work — Claude Code\" for Claude Code".into(),
                     expires_at: None,
+                    profile: None,
+                    label: None,
                 },
             );
             record
@@ -1207,6 +1210,8 @@ mod tests {
                 approval_id: ID.to_string(),
                 preview: String::new(),
                 expires_at: None,
+                profile: None,
+                label: None,
             },
         );
         assert!(run_app_approval(&record, &with_approval(add()), ok).is_err());
@@ -1227,7 +1232,9 @@ mod tests {
             assert_eq!(sample.needs(), Some(CONNECTIONS_VERSION), "{value}");
             assert_eq!(
                 sample.words().expect("it builds"),
-                sample.connection_words().expect("it builds"),
+                crate::allowlist::bounded_for_app_approval(
+                    sample.connection_words().expect("it builds")
+                ),
                 "{value}"
             );
             // The test build's core is the test profile's, and its connections' entries would be the person's real

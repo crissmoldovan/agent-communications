@@ -41,10 +41,23 @@ export interface RuleVersionView {
   activatedAt: number | null;
   supersededAt: number | null;
   revokedAt: number | null;
+  /** When the version was saved (the event service's migration 44); null for one saved before it kept that. */
+  savedAt: number | null;
   /** The sentence, from the event service; null from an events service older than 0.32.0. */
   summary: RulePart[] | null;
   counts7d: RuleCounts | null;
   document: Record<string, unknown> | null;
+}
+
+/**
+ * Why a running workflow is stopped at the wall (design 2026-11-06-workspaces WS22): the kind of what it reaches and the
+ * step, worked out each time the list is read and never stored. `waitsForAdoption` when all it waits for is this Mac moving
+ * over to workspaces: it then starts again by itself, and nothing goes out meanwhile.
+ */
+export interface RuleStoppedV1 {
+  kind: string;
+  step: string | null;
+  waitsForAdoption: boolean;
 }
 
 /** One rule, as the list groups its versions: its id, the state of each version, and whether the app may open it. */
@@ -54,6 +67,18 @@ export interface RuleRow {
   openable: boolean;
   versions: { version: number; state: VersionState }[];
   status: RuleStatus;
+  /** Its running version's stop at the wall, from an event service with workspaces; null when it runs, or can't say. */
+  stopped: RuleStoppedV1 | null;
+}
+
+/** A row's `stopped`, read; null for none, or one the app can't read. */
+function stoppedOf(value: unknown): RuleStoppedV1 | null {
+  if (!isRecord(value) || typeof value.kind !== 'string') return null;
+  return {
+    kind: value.kind,
+    step: typeof value.step === 'string' ? value.step : null,
+    waitsForAdoption: value.waitsForAdoption === true,
+  };
 }
 
 type Json = Record<string, unknown>;
@@ -84,6 +109,7 @@ const STATUS_ORDER: Readonly<Record<RuleStatus, number>> = { on: 0, 'not-switche
 export function readRulesList(value: unknown): RuleRow[] | null {
   if (!Array.isArray(value)) return null;
   const rules = new Map<string, { version: number; state: VersionState }[]>();
+  const stops = new Map<string, RuleStoppedV1>();
   for (const row of value) {
     if (!isRecord(row)) continue;
     const id = text(row.rule_id);
@@ -92,11 +118,19 @@ export function readRulesList(value: unknown): RuleRow[] | null {
     const versions = rules.get(id) ?? [];
     versions.push({ version, state: stateOf(row.state) });
     rules.set(id, versions);
+    const stopped = stateOf(row.state) === 'active' ? stoppedOf(row.stopped) : null;
+    if (stopped !== null) stops.set(id, stopped);
   }
   return [...rules.entries()]
     .map(([id, versions]) => {
       const sorted = versions.sort((a, b) => a.version - b.version);
-      return { id, openable: isRuleId(id), versions: sorted, status: ruleStatus(sorted) };
+      return {
+        id,
+        openable: isRuleId(id),
+        versions: sorted,
+        status: ruleStatus(sorted),
+        stopped: stops.get(id) ?? null,
+      };
     })
     .sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || a.id.localeCompare(b.id));
 }
@@ -142,6 +176,7 @@ export function readRuleShow(value: unknown): RuleVersionView[] | null {
         activatedAt: moment(entry.activatedAt),
         supersededAt: moment(entry.supersededAt),
         revokedAt: moment(entry.revokedAt),
+        savedAt: moment(entry.savedAt),
         summary: partsOf(entry.summary),
         counts7d: countsOf(entry.counts7d),
         document,
@@ -242,6 +277,15 @@ export function accountIdsOf(document: Json | null): string[] {
   return ids.flatMap((id) => (typeof id === 'string' && id !== '' ? [id] : []));
 }
 
+/**
+ * Whether a workflow shows in the workspace view, by its trigger accounts (design 2026-11-06-workspaces §12): in the view
+ * when one of them is; one naming none, or not read yet, only in All. The Workflows list and Deliveries place it alike.
+ */
+export function workflowInView(document: Json | null, showsAccount: (accountId: string | null) => boolean): boolean {
+  const accounts = accountIdsOf(document);
+  return accounts.length === 0 ? showsAccount(null) : accounts.some((account) => showsAccount(account));
+}
+
 /** A rule's delivery retention, in milliseconds: how long after a delivery is made it expires. */
 export function deliveryRetentionOf(document: Json | null): number | null {
   return isRecord(document?.retention) ? whole(document.retention.deliveryMs) : null;
@@ -281,6 +325,11 @@ const FIELD_NAMES: Readonly<Record<string, string>> = {
   '/attachments': 'the attachments',
   '/hasAttachments': 'whether it has attachments',
 };
+
+/** A message field's name in words, by its pointer (`/author/userId` → "who wrote it"); null for one not named here. */
+export function fieldName(pointer: string): string | null {
+  return Object.hasOwn(FIELD_NAMES, pointer) ? (FIELD_NAMES[pointer] as string) : null;
+}
 
 /** A field by its pointer: its name in words, or the pointer itself as a value. */
 function field(pointer: unknown): RulePart {
@@ -480,12 +529,19 @@ export function judgeName(kind: unknown): string {
       return 'Laya';
     case 'local-endpoint':
       return 'A local model server';
+    case 'decision-model':
+      return 'A decision model';
     default:
       return typeof kind === 'string' && kind !== '' ? kind : 'A judge';
   }
 }
 
-const PROVIDER_NAMES: Readonly<Record<string, string>> = { openrouter: 'OpenRouter', typesafe: 'TypeSafe' };
+const PROVIDER_NAMES: Readonly<Record<string, string>> = {
+  openrouter: 'OpenRouter',
+  typesafe: 'TypeSafe',
+  vercel: 'Vercel AI Gateway',
+  openai: 'OpenAI',
+};
 
 /** The judge a rule asks, and what it asks; or that it asks none. */
 export function judgeLine(document: Json | null): PanelLine {
@@ -552,7 +608,9 @@ export function whereTheyGo(document: Json | null): PanelLine[] {
       case 'queue':
         return {
           main: targetWords(target),
-          detail: [plain(target.lane === null ? 'Your list in this app' : 'Wakes the agent window bound to that lane')],
+          detail: [
+            plain(target.lane === null ? 'Your list in this app' : 'Wakes the agent session bound to that lane'),
+          ],
         };
       case 'webhook':
         return {

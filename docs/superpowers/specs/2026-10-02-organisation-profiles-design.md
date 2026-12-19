@@ -131,6 +131,7 @@ Nothing in it is executed or used as a command line. It names apps and nothing e
   | `slack.apps.*.clientId` | `^[0-9]{1,20}\.[0-9]{1,20}$` |
   | `slack.apps.*.appId` | `^A[A-Z0-9]{2,20}$` |
   | `slack.redirectPort` | an integer from 1024 to 65535 |
+  | `extensions.linear-app` | ignorable, since 0.37.0: `clientId` 16–64 letters, digits, `_` or `-`, never key-shaped; `redirectPort` an integer from 1024 to 65535; `clientSecret`, optional, 16–128 letters, digits, `_` or `-`, never key-shaped, kept only in the secret store and never shown anywhere ([Linear app design](2026-11-26-linear-app-connect-design.md) D1; added 2026-11-26, the secret the same day) |
 
   On top of the grammar, the two free-text fields are untrusted text as the base design treats every outside string
   (§9 of [the base design](2026-09-18-agent-communications-design.md)): wherever they are shown — previews, effects,

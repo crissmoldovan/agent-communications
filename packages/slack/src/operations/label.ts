@@ -1,9 +1,10 @@
 import {
+  type AccountLabelLook,
   type ActKind,
   type AgentLabelSettings,
+  accountLabelLook,
   agentLabelOf,
   CommsError,
-  DEFAULT_AGENT_LABEL_WORD,
   fallbackLabelLine,
   fallbackTextPrefix,
   labelPhrase,
@@ -43,12 +44,18 @@ export type SlackIcon = { readonly emoji: string } | { readonly url: string };
 /** One act's identity and route, as prepare decided it and the approval binds it. */
 export interface SlackLabel {
   readonly identity: MessageIdentity;
-  /** What decided it (L3): the message's `as`, a rule, or the default. Shown, not bound. */
-  readonly source: 'message' | 'rule' | 'default';
+  /**
+   * What decided it (L3): the message's `as`, a rule, or the default — or the account's switches (L9), whose label shows
+   * neither the word nor an icon. Shown, not bound.
+   */
+  readonly source: 'message' | 'rule' | 'default' | 'switches';
   readonly route: SlackRoute;
-  /** `<name> (<word>)`, for every `agent` act that carries words. */
+  /**
+   * `<name> (<word>)`, led by the label's icon when one is set (L7), for every `agent` act that carries words — each part
+   * only where the account's look shows it (L8, L9). On the fallback the workspace's own emoji leads it, where one is set.
+   */
   readonly phrase?: string | undefined;
-  /** The name the phrase was made from, for the fallback's first line. */
+  /** The name the person appears as, for the fallback's first line: the phrase's, or Slack's where it has none. */
   readonly name?: string | undefined;
   /** An app post's icon. */
   readonly icon?: SlackIcon | undefined;
@@ -170,20 +177,53 @@ async function profileOf(call: SlackCall, userId: string): Promise<Profile> {
   };
 }
 
+/** What a phrase is made with (L7, L9): the parts the account's look shows, and what leads it. */
+interface PhraseLook {
+  readonly look: AccountLabelLook;
+  readonly icon: string | undefined;
+  /** An app post's name: Slack's APP tag and the post's picture beside it carry the mark (`labelPhrase`). */
+  readonly markBeside?: boolean | undefined;
+}
+
 /**
- * The phrase (L1, L2): the Slack display name, else the real name, else the name setting — the first that makes a
- * label that fits. Nothing is guessed, and nothing is cut short: with none, the prepare is refused, naming `label name`.
+ * The phrase (L1, L2, L7, L9): with the name on, the Slack display name, else the real name, else the name setting — the
+ * first that makes a label that fits — and the word and the icon where the account's look shows them. Nothing is
+ * guessed, and nothing is cut short: with none, the prepare is refused, naming `label name`. With the name off, it needs
+ * none; the name the preview's first line shows is still the profile's, when it has one that can be labelled.
  */
-function phraseOf(profile: Profile, settings: AgentLabelSettings): { phrase: string; name: string } {
-  const word = settings.word ?? DEFAULT_AGENT_LABEL_WORD;
-  const candidates = [profile.displayName, profile.realName, settings.name].filter(
-    (name): name is string => name !== undefined,
-  );
+function phraseOf(
+  profile: Profile,
+  settings: AgentLabelSettings,
+  { look, icon, markBeside }: PhraseLook,
+): { phrase: string; name: string | undefined } {
+  const word = look.word;
+  if (!look.show.name) {
+    const phrase = labelPhrase(null, word, SLACK_USERNAME_LIMIT, { icon, markBeside });
+    let name: string | undefined;
+    try {
+      name = phraseOf(profile, settings, {
+        look: { ...look, show: { ...look.show, name: true } },
+        icon,
+        markBeside,
+      }).name;
+    } catch {
+      name = undefined;
+    }
+    return { phrase, name };
+  }
+  const suffix = word === null ? null : ` (${word})`;
+  // The account's own name (L9) leads over Slack's for the person; else Slack's display name, real name, the setting.
+  const candidates = (
+    look.name !== undefined ? [look.name] : [profile.displayName, profile.realName, settings.name]
+  ).filter((name): name is string => name !== undefined);
   let first: CommsError | undefined;
   for (const candidate of candidates) {
     try {
-      const phrase = labelPhrase(candidate, word, SLACK_USERNAME_LIMIT);
-      return { phrase, name: phrase.slice(0, -` (${word})`.length) };
+      const phrase = labelPhrase(candidate, word, SLACK_USERNAME_LIMIT, { icon, markBeside });
+      return {
+        phrase,
+        name: suffix !== null && candidate.endsWith(suffix) ? candidate.slice(0, -suffix.length) : candidate,
+      };
     } catch (error) {
       if (!(error instanceof CommsError)) throw error;
       first ??= error;
@@ -195,6 +235,9 @@ function phraseOf(profile: Profile, settings: AgentLabelSettings): { phrase: str
     { hint: LABEL_NAME_HINT, details: { reason: 'label-name', limit: SLACK_USERNAME_LIMIT } },
   );
 }
+
+/** A Slack emoji by its name, `:jo-agent:`: an app post's picture, never words in its name. */
+const SLACK_EMOJI_NAME = /^:[a-z0-9_+'-]{1,100}:$/u;
 
 /** At most this many pages of `conversations.members` are read looking for the bot (S2). */
 const MEMBER_PAGES = 10;
@@ -286,6 +329,7 @@ export async function decideLabel(
   const decision = resolveIdentity(label.settings, {
     account: label.account,
     accountId: label.accountId,
+    platform: 'slack',
     kind: request.kind,
     requested: request.requested,
     slack: { channel: request.channelId, dmWith: channel?.withUserId },
@@ -303,9 +347,31 @@ export async function decideLabel(
         };
   }
   const profile = await profileOf(deps.call, deps.postingAs);
-  const { phrase, name } = phraseOf(profile, label.settings);
-  if (route === 'fallback') return { identity: 'agent', source: decision.source, route, phrase, name, reason };
-  const emoji = label.settings.slackIcons?.[label.accountId];
+  // The account's look (L9): each part where its switch is on. Posted as the person, its own emoji leads the words.
+  const look = accountLabelLook(label.settings, { id: label.accountId, platform: 'slack' });
+  const fallback = phraseOf(profile, label.settings, { look, icon: look.icon });
+  if (route === 'fallback') {
+    return {
+      identity: 'agent',
+      source: decision.source,
+      route,
+      phrase: fallback.phrase,
+      ...(fallback.name === undefined ? {} : { name: fallback.name }),
+      reason,
+    };
+  }
+  /*
+   * An app post's name is led by the account's icon where it is one emoji. An emoji by its name — the workspace's own,
+   * `:jo-agent:` — Slack shows in a post's name as plain text, so it is the post's picture (S4) instead, and the name is
+   * led by the label's default icon. Neither while the icon is off.
+   */
+  const named = look.icon !== undefined && SLACK_EMOJI_NAME.test(look.icon);
+  const { phrase, name } = phraseOf(profile, label.settings, {
+    look,
+    icon: !look.show.icon ? undefined : named ? label.settings.icon : look.icon,
+    markBeside: true,
+  });
+  const emoji = named ? look.icon : undefined;
   const icon: SlackIcon | undefined =
     emoji !== undefined ? { emoji } : profile.image192 !== undefined ? { url: profile.image192 } : undefined;
   return withApp(
@@ -319,7 +385,7 @@ export async function decideLabel(
       botUserId: label.app?.userId,
     },
     label,
-    { phrase, name },
+    fallback,
   );
 }
 
@@ -330,7 +396,7 @@ export async function decideLabel(
 async function withApp(
   decided: SlackLabel,
   label: LabelDeps,
-  words?: { phrase: string; name: string },
+  words?: { phrase: string; name: string | undefined },
 ): Promise<SlackLabel> {
   try {
     await label.app?.call();
@@ -348,7 +414,8 @@ async function withApp(
       identity: 'agent',
       source: decided.source,
       route: 'fallback',
-      ...words,
+      phrase: words.phrase,
+      ...(words.name === undefined ? {} : { name: words.name }),
       reason: FALLBACK_REASONS.tokenUnreadable,
     };
   }
@@ -409,10 +476,12 @@ export function identityLine(label: SlackLabel, appName?: string | undefined): s
   if (label.identity === 'me') return UNLABELLED_PREVIEW_LINE;
   if (label.route === 'app') {
     const app = appName === undefined ? 'the app' : `the app ${appName}`;
-    return `${label.phrase ?? ''} · posted by ${app}`;
+    // The picture beside it, where it is not the person's own photo (after review): an emoji the person chose.
+    const picture = label.icon !== undefined && 'emoji' in label.icon ? ` · its picture ${label.icon.emoji}` : '';
+    return `${label.phrase ?? ''} · posted by ${app}${picture}`;
   }
   if (label.route === 'fallback') {
-    return `${label.name ?? ''} · labelled "${fallbackTextPrefix(label.phrase ?? '').trimEnd()}" at the start of the message · ${label.reason ?? ''}`;
+    return `${label.name ?? 'you'} · labelled "${fallbackTextPrefix(label.phrase ?? '').trimEnd()}" at the start of the message · ${label.reason ?? ''}`;
   }
   // An `agent` reaction the person makes: it carries no label at all, and says so.
   return `you, with no label · ${label.reason ?? ''}`;
@@ -474,7 +543,7 @@ export function decideEditLabel(
 export function editLine(label: SlackLabel, appName?: string | undefined): string {
   if (label.identity === 'me') return identityLine(label, appName);
   if (label.route === 'app') return `${label.phrase ?? 'the app’s message'} · edited by the app, which posted it`;
-  return `${label.name ?? ''} · labelled "${fallbackTextPrefix(label.phrase ?? '').trimEnd()}" at the start of the new words · ${label.reason ?? ''}`;
+  return `${label.name ?? 'you'} · labelled "${fallbackTextPrefix(label.phrase ?? '').trimEnd()}" at the start of the new words · ${label.reason ?? ''}`;
 }
 
 /** The risk flags that carry what the message asked for, so the gate decides the same way at send and approval. */

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
+import type { AppOriginCheck } from '@agentcomms/core';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { run } from '../../src/cli/program.ts';
@@ -86,6 +87,8 @@ export async function cli(
     platform?: NodeJS.Platform;
     /** The folder the command runs in: what a download offers as the current folder. A temporary one, always. */
     cwd?: string;
+    /** Where an `--app-approval` came from: a test is never the signed app, so it says what the check would. */
+    appOrigin?: AppOriginCheck;
   } = {},
 ): Promise<CliRun> {
   let stdout = '';
@@ -123,6 +126,7 @@ export async function cli(
   const code = await run(argv, {
     core: harness.core,
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(options.appOrigin === undefined ? {} : { appOrigin: options.appOrigin }),
     env: { ...harness.env, ...options.env },
     // Tests that need Windows override this. Every other printed-command assertion is intentionally POSIX-pinned.
     platform: options.platform ?? 'darwin',

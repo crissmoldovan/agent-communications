@@ -1,0 +1,444 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflows · Discover workflows — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+<style>
+/* The list's head: Workflows · ⓘ · All ▾, then Discover workflows as an icon (as People and Projects have it) and + New. */
+.disc{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--s1);color:var(--text)}
+.disc:hover{background:var(--s2)}
+.disc svg{width:15px;height:15px;color:var(--text3)}
+.disc[aria-pressed="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+.disc[aria-pressed="true"] svg{color:var(--accent)}
+/* Discover workflows: its own pane beside the list, as Discover people and Discover projects are. */
+.dv{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.dv-h{padding:16px 24px 8px;display:flex;align-items:center;gap:8px;position:relative}
+.dv-h h1{margin:0;font-size:20px;font-weight:600;white-space:nowrap}
+.wch{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:2px 9px 2px 4px;border-radius:999px;background:var(--s2);color:var(--text2);white-space:nowrap}
+.wsmk{width:14px;height:14px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;font-size:8.5px;font-weight:700;color:#fff;background:var(--ok)}
+.dv-h .x{margin-left:auto;width:28px;height:28px;border:0;border-radius:8px;background:transparent;color:var(--text3);font-size:18px;line-height:1;flex:0 0 28px}
+.dv-h .x:hover{background:var(--s2);color:var(--text)}
+.dv-s{flex:1;min-height:0;overflow:auto;padding:0 24px 32px;display:flex;flex-direction:column;gap:16px}
+.col{max-width:760px;width:100%;display:flex;flex-direction:column;gap:16px}
+/* Choose what to read. */
+input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--accent);flex:0 0 15px}
+.src{display:flex;align-items:center;gap:10px;padding:9px 2px;border-top:1px solid var(--line);cursor:pointer}
+.src .sn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.src .kw{color:var(--text3);font-size:12.5px;white-space:nowrap}
+.src svg{width:15px;height:15px;color:var(--text3);flex:0 0 15px}
+.span{display:flex;align-items:center;gap:10px;padding:9px 2px;border-top:1px solid var(--line)}
+.span select{font:inherit;color:var(--text);background:var(--s2);border:1px solid var(--line);border-radius:8px;padding:4px 8px}
+.runon{display:flex;align-items:center;gap:8px;padding:9px 2px;border-top:1px solid var(--line);position:relative}
+.runon .k{color:var(--text3);width:140px;flex:0 0 140px}
+.pjb{height:28px;display:inline-flex;align-items:center;gap:7px;padding:0 9px;border:1px solid var(--line);border-radius:8px;background:var(--s1);font-size:12.5px;white-space:nowrap}
+.pjb .ch{color:var(--text3)}
+.pjb[aria-expanded="true"]{border-color:var(--accent)}
+.runon .ag-menu{left:150px;right:auto;top:40px;min-width:230px}
+.ag-menu .tk{color:var(--accent);width:12px;flex:0 0 12px}
+.ag-menu button{display:flex;align-items:center;gap:8px}
+.go{display:flex;align-items:center;gap:12px;padding-top:2px;flex-wrap:wrap}
+.go .fact{color:var(--text3);font-size:12.5px}
+.btn[disabled]{opacity:.45;cursor:default}
+.btn.pri{display:inline-flex;align-items:center;gap:7px}
+/* Reading: one banner, each source its own progress, then Claude looking. */
+.stk{position:sticky;top:0;z-index:4;background:var(--bg);padding:4px 0 10px;margin-bottom:-6px}
+.bn{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;background:var(--s1);border:1px solid var(--line);box-shadow:var(--shadow);min-width:0;flex-wrap:wrap}
+.bn .ttl{font-weight:600;white-space:nowrap}
+.bar{flex:1;min-width:60px;height:6px;border-radius:3px;background:var(--s3);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.srcs{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--text2)}
+.sc{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sc svg{width:13px;height:13px;color:var(--text3)}
+.sc.wait{color:var(--text3)}
+.sc .ok{color:var(--ok);font-weight:700}
+.spin{width:16px;height:16px;flex:0 0 16px;border-radius:50%;border:2px solid var(--s3);border-top-color:var(--accent);animation:spin .8s linear infinite;display:inline-block}
+.spin.s12{width:12px;height:12px;flex-basis:12px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none;border-color:var(--accent);border-right-color:var(--s3)}}
+.sk{display:block;height:10px;border-radius:5px;background:var(--s3);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.55}}
+@media (prefers-reduced-motion: reduce){.sk{animation:none}}
+.chipx{font-size:12px;padding:2px 9px;border-radius:999px;background:var(--s2);color:var(--text2);white-space:nowrap;font-variant-numeric:tabular-nums}
+.fail{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text2);padding:2px 2px 0}
+.fail .w{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A finding: what repeats and what you did, how often, the steps a workflow would take, Make it a workflow…. */
+.fd{background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;row-gap:6px}
+.fd.dim{background:transparent;box-shadow:none}
+.fd .t{font-size:14px;font-weight:600;min-width:0}
+.fd .you{grid-column:1 / -1;color:var(--text2);margin-top:-2px}
+.fd .rt{grid-row:1;grid-column:2;display:flex;align-items:center;gap:8px;position:relative;color:var(--text3);font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.fd .rt .ag-menu{top:32px;min-width:210px}
+.steps{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-size:12px;color:var(--text2)}
+.steps .s{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:999px;background:var(--s2);white-space:nowrap}
+.steps .s i{font-style:normal;color:var(--text3)}
+.steps .ar{color:var(--text3)}
+.fd .acts{grid-column:1 / -1;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:2px}
+.ev{border:0;background:transparent;padding:2px 6px;margin-left:-6px;border-radius:6px;color:var(--text2);font-size:12.5px;display:inline-flex;align-items:center;gap:6px}
+.ev:hover{background:var(--s2);color:var(--text)}
+.ev .cv{color:var(--text3);font-size:10px}
+.msgs{grid-column:1 / -1;background:var(--s2);border-radius:10px;padding:2px 12px}
+.mr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:8px 0;border-top:1px solid var(--line);font-size:12.5px}
+.mr:first-child{border-top:0}
+.mr .who{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr .when{color:var(--text3);white-space:nowrap}
+.mr .tx{grid-column:1 / -1;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr .did{grid-column:1 / -1;color:var(--text3);font-size:12px}
+.msgs .more{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:12px;color:var(--text3)}
+.msgs .more .ag-link{font-size:12px;margin-left:auto}
+.fd .cov{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text2)}
+/* ⓘ: what a thing means, in an overlay — never on the page. */
+.pop{position:absolute;z-index:9;background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(0,0,0,.28);padding:12px 14px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--text2);white-space:normal;font-weight:400;width:min(380px,calc(100vw - 48px))}
+.dv-h .pop{top:44px;left:24px}
+.ainfo{top:40px;left:150px}
+.pop b{color:var(--text);font-size:13px}
+.pop p{margin:0}
+.info[aria-expanded="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+.ag-empty .fact{color:var(--text3);font-size:12.5px;margin-top:-4px}
+.au-lh .au-rel .au-menu{min-width:230px}
+.note a{color:var(--accent);font-weight:500}
+.au-prefill{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text2)}
+.au-prefill .chipx{background:var(--accentSoft);color:var(--accent)}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// Workflows · Discover workflows (board, 2026-11-22). The owner, 2026-11-21: "instead of having New Workflow, would it
+// be possible for this to have almost like Discover Workflow, Discover Repetitive Tasks, that looks through previous
+// communications in Slack and identifies things that could be automated?" — and, on the 22nd, "just draw it".
+// The shape is Discover people's and Discover projects': an icon on the list's head opens a pane beside the list; tick
+// what to read and a span; one banner while it reads; then what it found. Each finding is something that came again
+// and again and what you did each time, with how often, the steps a workflow would take, and Make it a workflow…, which
+// opens Describe it with the words written and the messages as test cases. Prototype only; every name is made up.
+
+const ICON = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const SPARK = ICON('<path d="M9.94 14.06 4 20"/><path d="m12 3 1.9 5.8L20 10l-6.1 1.2L12 17l-1.9-5.8L4 10l6.1-1.2z"/>');
+const REPEAT = ICON('<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>');
+const CHAT = ICON('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>');
+const MAIL = ICON('<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>');
+const HISTORY = ICON('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>');
+const MORE = ICON('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>');
+const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const lastOf = (l) => (l === 'Yesterday' ? 'yesterday' : `last ${l}`);
+
+// The list, as on the Workflows board.
+const WF = [
+  { id: 'build-alerts', when: '2:06 AM', meta: 'Gmail · acme/gmail', st: ['warn', '1 problem'] },
+  { id: 'client-asks', when: 'Yesterday', meta: 'Slack · acme/slack', st: ['warn', '2 problems'] },
+  { id: 'david-on-slack', when: '1:45 AM', meta: 'Slack · acme/slack', st: ['ok', 'On'] },
+  { id: 'invoices', when: '2:12 AM', meta: 'Gmail · acme/gmail', st: ['ok', 'On'] },
+  { id: 'deploy-alerts', when: 'Mon', meta: 'Gmail · acme/gmail', st: ['warn', 'Not switched on'] },
+  { id: 'newsletters', when: '12 Nov', meta: 'Gmail · acme/gmail', st: ['', 'Off'] },
+];
+
+// What it may read: this workspace's accounts only. Slack reads the conversations you wrote in; past sessions read what
+// you asked agents. Mail is offered, not ticked (the owner asked about Slack).
+const SRC = [
+  { id: 's1', ic: CHAT, name: 'Acme', word: 'Slack', sub: 'conversations you wrote in', on: true, total: 31, unit: 'conversations', ends: 8, fail: 'Couldn’t read Acme Slack: its key was refused' },
+  { id: 'a1', ic: HISTORY, name: 'Past sessions', word: 'Activity', sub: 'what agents did with your messages', on: true, total: 30, unit: 'days', ends: 14, fail: 'Couldn’t read past sessions: the event service isn’t on' },
+  { id: 'm1', ic: MAIL, name: 'ana@acme.example', word: 'Mail', sub: 'threads you wrote in', on: false, total: 120, unit: 'threads', ends: 18, fail: 'Couldn’t read ana@acme.example' },
+];
+const RUN_ON = [['claude', 'Claude · this Mac'], ['codex', 'Codex · this Mac'], ['openrouter', 'OpenRouter · Acme key']];
+
+// What it found. `n`: how many times in the span; `who`/`where`: where it came from; `you`: what you did each time;
+// `steps`: what a workflow would do, in the designer's own step names; `words`: what Describe it starts with.
+const ST = (ic, t) => ({ ic, t });
+const FOUND = [
+  {
+    id: 'f1', t: 'Mira reports a bug in #support', you: 'You make a Linear issue in WEB with her screenshot, then tell her its number.',
+    n: 11, last: 'Tue', src: 's1',
+    steps: [ST('▸', 'When · #support'), ST('?', 'Ask a judge: is it a bug?'), ST('◇', 'Create a Linear issue · WEB'), ST('!', 'Notify me')],
+    words: 'When Mira reports a bug in #support, make a Linear issue in WEB with her screenshot and tell me its number.',
+    msgs: [
+      ['Mira Okafor', '#support', 'Tue 10:12', 'The checkout button does nothing on Safari, screenshot attached', 'You made WEB-214'],
+      ['Mira Okafor', '#support', 'Mon 16:40', 'Prices show twice on the cart page for some people', 'You made WEB-209'],
+      ['Mira Okafor', '#support', '14 Nov', 'Login page is blank on the iPad, see the screenshot', 'You made WEB-197'],
+    ],
+  },
+  {
+    id: 'f2', t: '“Is staging up to date?” in #dev', you: 'You answer with when it was last deployed and what went out.',
+    n: 9, last: 'Yesterday', src: 's1', from: '3 people',
+    steps: [ST('▸', 'When · #dev'), ST('?', 'Ask a judge: asking about staging?'), ST('○', 'Find a session · acme-site'), ST('→', 'Deliver to the session')],
+    words: 'When someone in #dev asks whether staging is up to date, hand it to the acme-site session so it drafts the answer for my yes.',
+    msgs: [
+      ['Tomas Reyes', '#dev', 'Yesterday 09:05', 'is staging on the latest? want to test the new filters', 'You replied: deployed 18:20 Mon, filters are in'],
+      ['Priya Natarajan', '#dev', 'Thu 14:31', 'Did yesterday’s fix make it to staging?', 'You replied: yes, 11:02 today'],
+      ['Mira Okafor', '#dev', '13 Nov', 'is staging up to date before I demo?', 'You replied: not yet, deploying now'],
+    ],
+  },
+  {
+    id: 'f3', t: 'Build failed in #alerts', you: 'You start a session in that project and ask it to fix the build.',
+    n: 6, last: 'Mon', src: 's1', from: 'Acme CI',
+    steps: [ST('▸', 'When · #alerts · Acme CI'), ST('⋔', 'Which project?'), ST('○', 'Find a session'), ST('→', 'Deliver to the session')],
+    words: 'When Acme CI says a build failed in #alerts, find that project’s session and ask it to fix the build.',
+    msgs: [
+      ['Acme CI', '#alerts', 'Mon 02:14', 'billing · main · build failed at test', 'You started a session in billing'],
+      ['Acme CI', '#alerts', 'Fri 23:50', 'acme-site · main · build failed at lint', 'You started a session in acme-site'],
+      ['Acme CI', '#alerts', '13 Nov', 'billing · main · build failed at test', 'You started a session in billing'],
+    ],
+  },
+];
+// Already done by a workflow: shown last, quiet, with the workflow it matches.
+const COVERED = { id: 'f4', t: 'Dana asks for a change to a site', you: 'You make a Linear issue and hand it to the project’s session.', n: 14, last: 'Tue', wf: 'client-asks', src: 's1' };
+// What it can't make yet: a workflow starts on a message, never at a set time.
+const LATER = { id: 'f5', t: 'Every Friday: the week’s summary in #client-acme', you: 'A session in acme-site posts it on Friday afternoon.', n: 4, last: 'Fri', src: 'a1' };
+
+let S = null;
+function fresh(k) {
+  return { k, mode: 'discover', step: 'choose', picked: new Set(SRC.filter((s) => s.on).map((s) => s.id)), span: 30, runOn: 'claude', tick: 0,
+    looking: false, stopped: false, failed: new Set(), agent: 'ok', open: null, menu: null, info: false, ainfo: false, gone: new Set(), toast: null, busy: null };
+}
+const srcState = (s) => !S.picked.has(s.id) ? 'off' : S.failed.has(s.id) ? 'failed' : S.tick >= s.ends ? 'done' : S.stopped ? 'stopped' : S.tick > 0 ? 'running' : 'waiting';
+const LAST = 14;
+
+// ── The list: Discover workflows as an icon on its head, + New beside it ────────────────────────────────────────────
+function list() {
+  const on = S.mode === 'discover';
+  return `<section class="au-list" aria-label="Workflows">
+    <div class="au-lh"><h1>Workflows</h1><button class="info" title="What this page is for">i</button><span class="sp"></span>
+      <span class="au-rel"><button class="au-mb" title="Show">All <span class="c">${WF.length}</span> ▾</button></span>
+      <button class="disc" data-discover="1" aria-pressed="${on}" aria-label="Discover workflows" title="Discover workflows">${REPEAT}</button>
+      <a class="btn sm pri au-plain" href="describe.html" title="New workflow…">+ New</a></div>
+    <div class="au-rows">${WF.map((w) => `<a class="au-r au-plain" href="workflows.html" title="${w.id}">
+      <span class="l1"><span class="n">${w.id}</span><span class="w">${w.when}</span></span>
+      <span class="l2"><span class="m">${w.meta}</span>${AU.dot(w.st[0], w.st[1])}</span></a>`).join('')}</div></section>`;
+}
+
+// ── Discover workflows ─────────────────────────────────────────────────────────────────────────────────────────────
+const onName = () => RUN_ON.find(([k]) => k === S.runOn)[1];
+const aiName = () => onName().split(' · ')[0];
+function infoPop() {
+  return `<div class="pop" role="dialog" aria-label="About Discover workflows"><b>Discover workflows</b>
+    <p>Reads Acme Studio’s conversations you wrote in, and what agents did with your messages, for the span you pick. ${aiName()} looks for what came again and again and what you did each time.</p>
+    <p>What it found stays here until you quit the app. No copy of the messages is kept anywhere. Not useful is remembered.</p>
+    <p>Nothing is made until you press Make it a workflow, and a workflow does nothing until you approve it. Only you can start it, here; no agent can.</p></div>`;
+}
+function agentPop() {
+  const key = S.runOn === 'openrouter';
+  return `<div class="pop ainfo" role="dialog" aria-label="What it is sent"><b>${onName()}</b>
+    <p>Sent: what the ticked conversations say, who wrote each message and when, marked as someone else’s words; and your workflows’ names, so it doesn’t suggest one you have.</p>
+    <p>${key ? 'It goes to OpenRouter with Acme’s key.' : 'It stays with Claude Code on this Mac, on your own sign-in.'} It only suggests.</p></div>`;
+}
+function head() {
+  return `<div class="dv-h"><h1>Discover workflows</h1><span class="wch"><span class="wsmk">A</span>Acme Studio</span>
+    <button class="info" data-info="1" aria-expanded="${S.info}" aria-label="About Discover workflows" title="About Discover workflows">i</button>
+    <button class="x" data-close="1" aria-label="Close" title="Close">×</button>${S.info ? infoPop() : ''}</div>`;
+}
+function runOnMenu() {
+  return `<div class="ag-menu" role="menu" aria-label="Run on">${RUN_ON.map(([k, n]) => `<button role="menuitemradio" aria-checked="${k === S.runOn}" data-runon="${k}"><span class="tk">${k === S.runOn ? '✓' : ''}</span>${n}</button>`).join('')}</div>`;
+}
+function choose() {
+  const none = S.agent === 'none';
+  const run = none
+    ? '<span class="ag-st ag-idle"></span><span>No AI account</span><a class="ag-link au-plain" href="ai-accounts.html" style="margin-left:6px">Set up…</a>'
+    : `<button class="pjb" data-runmenu="1" aria-haspopup="menu" aria-expanded="${S.menu === 'runon'}">${onName()}<span class="ch">▾</span></button>
+       <span style="display:inline-flex"><button class="info" data-ainfo="1" aria-expanded="${S.ainfo}" aria-label="What it is sent" title="What it is sent">i</button>${S.ainfo ? agentPop() : ''}</span>`;
+  return `<div class="col"><section class="ag-sec"><div class="ag-sh">Read</div>
+      ${SRC.map((s) => `<label class="src"><input type="checkbox" data-pick="${s.id}" ${S.picked.has(s.id) ? 'checked' : ''}>${s.ic}<span class="sn">${s.name} <span class="muted">· ${s.sub}</span></span><span class="kw">${s.word}</span></label>`).join('')}</section>
+    <section class="ag-sec"><div class="ag-sh">From</div>
+      <div class="span"><select aria-label="From" data-span="1">${[7, 30, 90].map((d) => `<option value="${d}" ${d === S.span ? 'selected' : ''}>Last ${d} days</option>`).join('')}</select></div></section>
+    <section class="ag-sec"><div class="ag-sh">Looks for repeats</div>
+      <div class="runon"><span class="k">Run on</span>${run}${S.menu === 'runon' ? runOnMenu() : ''}</div></section>
+    <div class="go"><button class="btn pri" data-start="1" ${S.picked.size && !none ? '' : 'disabled'}>Discover</button>
+      ${none ? '' : `<span class="fact">${aiName()} reads what these say, as someone else’s words.</span>`}</div></div>`;
+}
+function srcChip(s) {
+  const st = srcState(s);
+  if (st === 'off') return '';
+  const done = Math.min(s.total, Math.round((S.tick / s.ends) * s.total));
+  const lead = st === 'done' ? '<span class="ok">✓</span>' : st === 'running' ? '<span class="spin s12" aria-hidden="true"></span>'
+    : st === 'failed' ? '<span class="ag-st ag-bad"></span>' : st === 'stopped' ? '<span class="ag-st ag-idle"></span>' : s.ic;
+  const tail = st === 'done' ? ` · ${s.total} ${s.unit}` : st === 'running' || st === 'stopped' ? ` · ${done} of ${s.total} ${s.unit}` : st === 'failed' ? ' · Couldn’t read' : '';
+  const name = s.word === 'Activity' ? s.name : `${s.name} ${s.word}`;
+  return `<span class="sc ${st === 'waiting' ? 'wait' : ''}">${lead}${name}${tail}</span>`;
+}
+function banner() {
+  const picked = SRC.filter((s) => S.picked.has(s.id));
+  const pct = S.looking ? 92 : (picked.reduce((a, s) => a + Math.min(1, S.tick / s.ends), 0) / picked.length) * 85;
+  const look = S.looking ? `<span class="sc"><span class="spin s12" aria-hidden="true"></span>${aiName()} is looking for repeats</span>` : `<span class="sc wait">${SPARK}${aiName()} looks for repeats</span>`;
+  return `<div class="stk"><div class="bn" role="status" aria-live="polite" aria-busy="true"><span class="spin" aria-hidden="true"></span>
+    <span class="ttl">Discovering workflows</span>
+    <span class="bar" role="progressbar" aria-label="Discovering workflows" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></span>
+    <button class="btn sm" data-stop="1">Stop</button>
+    <span class="srcs">${picked.map(srcChip).join('')}${look}</span></div></div>`;
+}
+function skCard(i) {
+  return `<div class="fd" aria-hidden="true"><span class="sk" style="height:13px;width:${[48, 36][i % 2]}%;margin:4px 0"></span><span></span>
+    <span class="sk" style="grid-column:1 / -1;height:10px;width:${[62, 54][i % 2]}%"></span>
+    <span class="sk" style="grid-column:1 / -1;height:16px;width:${[70, 58][i % 2]}%;border-radius:999px"></span></div>`;
+}
+function steps(f) {
+  return `<div class="steps" aria-label="What a workflow would do">${f.steps.map((s) => `<span class="s"><i>${s.ic}</i>${s.t}</span>`).join('<span class="ar">›</span>')}</div>`;
+}
+function messages(f) {
+  return `<div class="msgs">${f.msgs.map(([who, where, when, tx, did]) => `<div class="mr"><span class="who">${who} · <span class="muted" style="font-weight:400">${where}</span></span><span class="when">${when}</span>
+      <span class="tx">${tx}</span><span class="did">${did}</span></div>`).join('')}
+    <div class="more"><span>${f.n - f.msgs.length} more</span><button class="ag-link">Show all ${f.n}</button></div></div>`;
+}
+function rowMenu(f) {
+  return `<div class="ag-menu" role="menu"><button data-notuseful="${f.id}">Not useful</button><button>Open in Slack</button></div>`;
+}
+function card(f) {
+  const open = S.open === f.id;
+  const from = f.from ? ` · from ${f.from}` : '';
+  const busy = S.busy === f.id;
+  return `<article class="fd" aria-label="${f.t}"><span class="t">${f.t}</span>
+    <span class="rt">${pl(f.n, 'time', 'times')} · ${lastOf(f.last)}<button class="ag-ib" data-menu="${f.id}" aria-haspopup="menu" aria-expanded="${S.menu === f.id}" aria-label="More for ${f.t}">${MORE}</button>${S.menu === f.id ? rowMenu(f) : ''}</span>
+    <span class="you">${f.you}</span>
+    ${steps(f)}
+    <div class="acts"><button class="btn sm pri" data-make="${f.id}" ${busy ? 'aria-busy="true"' : ''}>${busy ? '<span class="spin s12" aria-hidden="true" style="border-color:transparent;border-top-color:currentColor;border-right-color:currentColor"></span>' : ''}Make it a workflow…</button>
+      <button class="ev" data-ev="${f.id}" aria-expanded="${open}">${pl(f.n, 'message', 'messages')}${from}<span class="cv">${open ? '▴' : '▾'}</span></button></div>
+    ${open ? messages(f) : ''}</article>`;
+}
+function covered() {
+  const c = COVERED;
+  return `<section class="ag-sec"><div class="ag-sh">A workflow does this already</div>
+    <article class="fd dim"><span class="t">${c.t}</span><span class="rt">${pl(c.n, 'time', 'times')} · ${lastOf(c.last)}</span>
+      <span class="you">${c.you}</span>
+      <div class="acts"><span class="cov">${AU.dot('warn', `${c.wf} · 2 problems`)}</span><a class="ag-link au-plain" href="workflows.html">Open ${c.wf} ›</a></div></article></section>`;
+}
+function later() {
+  const c = LATER;
+  return `<section class="ag-sec"><div class="ag-sh">Can’t be a workflow yet<span style="position:relative;display:inline-flex;margin-left:2px"><button class="info" data-linfo="1" aria-expanded="${S.linfo || false}" aria-label="Why not" title="Why not">i</button>${S.linfo ? '<div class="pop" style="top:26px;left:0"><b>Starts at a set time</b><p>A workflow starts when a message comes. Starting one on a day and time isn’t there yet.</p></div>' : ''}</span></div>
+    <article class="fd dim"><span class="t">${c.t}</span><span class="rt">${pl(c.n, 'time', 'times')} · ${lastOf(c.last)}</span>
+      <span class="you">${c.you}</span></article></section>`;
+}
+function fails() {
+  return SRC.filter((s) => srcState(s) === 'failed').map((s) => `<div class="fail" role="alert"><span class="ag-st ag-bad"></span>
+    <span class="w">${s.fail}</span><button class="ag-link" data-retry="${s.id}">Try again</button></div>`).join('');
+}
+function results() {
+  const read = SRC.filter((s) => srcState(s) === 'done');
+  const shown = FOUND.filter((f) => !S.gone.has(f.id) && read.some((s) => s.id === f.src));
+  const stoppedChip = S.stopped ? `<span class="chipx">${read.length} of ${S.picked.size} read</span><button class="ag-link" data-goon="1">Go on</button>` : '';
+  const line = `<div class="ag-sh" style="padding-bottom:0">Found ${shown.length}<span class="end">${stoppedChip}<span class="muted">Last ${S.span} days · ${aiName()}</span></span></div>`;
+  return `<div class="col">${fails()}${line}${shown.map(card).join('')}${srcState(SRC[0]) === 'done' ? covered() : ''}${srcState(SRC[1]) === 'done' ? later() : ''}</div>`;
+}
+function nothing() {
+  return `<div class="ag-empty"><span class="ic">${REPEAT}</span><h2>Nothing came up often enough</h2>
+    <span class="fact">Last ${S.span} days · 31 conversations · 30 days of sessions</span>
+    <div class="acts"><button class="btn pri" data-back="1">Look at the last 90 days</button><button class="btn" data-close="1">Done</button></div></div>`;
+}
+function discover() {
+  let body;
+  if (S.step === 'choose') body = choose();
+  else if (S.step === 'nothing') body = nothing();
+  else if (S.step === 'reading') body = `<div class="col">${banner()}${[0, 1].map(skCard).join('')}</div>`;
+  else body = results();
+  return `<section class="dv" aria-label="Discover workflows">${head()}<div class="dv-s">${body}</div></section>`;
+}
+
+// Describe it, opened from a finding: the words written, the messages as test cases, nothing sent yet.
+function made(f) {
+  const bar = `<div class="au-tb"><a class="au-ib au-plain" href="?state=results" title="Back to Discover workflows">←</a><h1>New workflow</h1>
+    <span class="q">Describe it · Claude</span><span class="sp"></span><a class="btn sm au-plain" href="?state=results">Cancel</a></div>`;
+  return `<div class="au-ed">${bar}<div class="au-conv"><div class="au-col" style="padding-top:48px;gap:14px">
+    <div class="ph"><h1 style="font-size:20px">Describe your workflow</h1><button class="info" title="What Describe it does, and what it reads">i</button></div>
+    <div class="au-ta">${f.words}</div>
+    <div class="au-prefill"><span class="chipx">From Discover</span>${pl(f.n, 'message', 'messages')} from ${f.t.replace(/^.*in /, '')} wait as test cases</div>
+    <div class="au-strip">Looks things up in <button class="au-link">Acme’s Gmail and Slack ▾</button><span>·</span>Drafts with <button class="au-link">Claude ▾</button></div>
+    <div style="display:flex;gap:8px"><button class="btn pri">Start</button><a class="btn au-plain" href="?state=results">Back</a></div>
+  </div></div></div>`;
+}
+
+// No workflows yet: Discover leads, Describe it and Start from scratch after it.
+function empty() {
+  return `<div class="page" style="padding:16px 24px;flex:1;display:flex;flex-direction:column"><div class="ph"><h1>Workflows</h1><button class="info" title="What this page is for">i</button></div>
+    <div class="au-empty"><div class="ic">${REPEAT}</div><h3>No workflows in Acme Studio yet</h3>
+      <div class="x"><a class="btn pri au-plain" href="?state=choose">Discover from your messages…</a><a class="btn au-plain" href="describe.html">Describe it…</a><a class="btn au-plain" href="designer.html?state=settings">Start from scratch</a></div></div></div>`;
+}
+
+function render() {
+  const m = AU.main();
+  if (S.k === 'empty') { m.innerHTML = empty(); return; }
+  if (S.k === 'made') { document.querySelector('.nav').classList.add('folded'); m.innerHTML = made(FOUND[0]); return; }
+  document.querySelector('.nav').classList.remove('folded');
+  m.innerHTML = list() + (S.mode === 'discover' ? discover() : '<section class="au-detail"></section>')
+    + (S.toast ? `<div class="ag-toast" role="status"><span class="ag-st ag-ok"></span>${S.toast}</div>` : '');
+}
+
+function apply(k) {
+  stop();
+  S = fresh(k);
+  if (k === 'choose' || k === 'runon' || k === 'sent' || k === 'info' || k === 'no-agent') S.step = 'choose';
+  if (k === 'runon') S.menu = 'runon';
+  if (k === 'sent') S.ainfo = true;
+  if (k === 'info') S.info = true;
+  if (k === 'no-agent') S.agent = 'none';
+  if (k === 'reading') { S.step = 'reading'; S.tick = 6; }
+  if (k === 'looking') { S.step = 'reading'; S.tick = LAST; S.looking = true; }
+  if (['results', 'messages', 'menu', 'notuseful', 'stopped', 'failed', 'later'].includes(k)) { S.step = 'results'; S.tick = LAST; }
+  if (k === 'messages') S.open = 'f1';
+  if (k === 'menu') S.menu = 'f2';
+  if (k === 'later') S.linfo = true;
+  if (k === 'notuseful') { S.gone.add('f2'); S.toast = 'Not useful: it won’t come up again <button class="ag-link" data-undo="f2" style="margin-left:6px">Undo</button>'; }
+  if (k === 'stopped') { S.tick = 9; S.stopped = true; }
+  if (k === 'failed') { S.failed.add('a1'); }
+  if (k === 'nothing') { S.step = 'nothing'; S.tick = LAST; }
+  render();
+  // Can't be a workflow yet sits last: the state shows it scrolled into view.
+  if (k === 'later') { const s = document.querySelector('.dv-s'); if (s) s.scrollTop = s.scrollHeight; }
+}
+
+// ── Moving through it (only a press starts an animation; a state picked from the menu stays still) ────────────────
+let timer = null;
+function stop() { if (timer) { clearInterval(timer); clearTimeout(timer); timer = null; } }
+function read() {
+  stop();
+  S.step = 'reading'; S.tick = 0; S.looking = false; render();
+  timer = setInterval(() => {
+    S.tick += 1;
+    if (S.tick >= LAST) { clearInterval(timer); S.looking = true; render(); timer = setTimeout(() => { S.looking = false; S.step = 'results'; AU.state = 'results'; document.getElementById('au-state').value = 'results'; render(); }, 1600); return; }
+    render();
+  }, 220);
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button, a, input, select');
+  if (!t) {
+    // A press on a label or the page: close what is open, and only then draw again (a label's own click still reaches its box).
+    if (!e.target.closest('label') && (S.menu || S.info || S.ainfo || S.linfo)) { S.menu = null; S.info = false; S.ainfo = false; S.linfo = false; render(); }
+    return;
+  }
+  const d = t.dataset;
+  if (d.discover) { if (S.mode === 'discover') { S.mode = 'list'; stop(); } else { S.mode = 'discover'; S.step = 'choose'; } render(); return; }
+  if (d.close) { stop(); S.mode = 'list'; render(); return; }
+  if (d.info) { S.info = !S.info; render(); return; }
+  if (d.ainfo) { S.ainfo = !S.ainfo; render(); return; }
+  if (d.linfo) { S.linfo = !S.linfo; render(); return; }
+  if (d.runmenu) { S.menu = S.menu === 'runon' ? null : 'runon'; render(); return; }
+  if (d.runon) { S.runOn = d.runon; S.menu = null; render(); return; }
+  if (d.pick) { if (t.checked) S.picked.add(d.pick); else S.picked.delete(d.pick); render(); return; }
+  if (d.start) { read(); return; }
+  if (d.stop) { stop(); S.stopped = true; S.step = 'results'; render(); return; }
+  if (d.goon) { S.stopped = false; read(); return; }
+  if (d.retry) { S.failed.delete(d.retry); render(); return; }
+  if (d.ev) { S.open = S.open === d.ev ? null : d.ev; render(); return; }
+  if (d.menu) { S.menu = S.menu === d.menu ? null : d.menu; render(); return; }
+  if (d.notuseful) { S.gone.add(d.notuseful); S.menu = null; S.toast = `Not useful: it won’t come up again <button class="ag-link" data-undo="${d.notuseful}" style="margin-left:6px">Undo</button>`; render(); return; }
+  if (d.undo) { S.gone.delete(d.undo); S.toast = null; render(); return; }
+  if (d.make) { S.busy = d.make; render(); setTimeout(() => AU.go('made'), 700); return; }
+  if (d.back) { S.span = 90; read(); return; }
+  if (t.tagName !== 'INPUT' && t.tagName !== 'SELECT' && (S.menu || S.info || S.ainfo || S.linfo)) { S.menu = null; S.info = false; S.ainfo = false; S.linfo = false; render(); }
+});
+document.addEventListener('change', (e) => { if (e.target.dataset && e.target.dataset.span) { S.span = Number(e.target.value); render(); } });
+
+AU.boot({
+  board: 'workflows-discover',
+  title: 'Discover workflows',
+  active: 'workflows',
+  note: '<b>Discover workflows</b> (22 Nov), in Workflows: an icon on the list’s head, as People and Projects have it; with no workflows yet it leads the empty page. It reads this workspace’s Slack conversations you wrote in and what agents did with your messages (mail offered, not ticked), for 7, 30 or 90 days; the AI you pick looks for what came at least 3 times and what you did each time. A finding shows how often, the steps a workflow would take, its messages, and <b>Make it a workflow…</b>, which opens Describe it with the words written and the messages waiting as test cases. One a workflow does already shows last, quiet; one that needs a set time says it can’t be made yet. What it found stays in the pane until the app quits; no copy of the messages is kept. Only you start it, here. Spec: <code>2026-11-22-discover-workflows-design.md</code>. Before: <a href="workflows.html">Workflows</a> · <a href="describe.html">Describe it</a>.',
+  states: [
+    ['choose', 'Choose what to read'], ['info', 'ⓘ About Discover workflows'], ['runon', 'Run on menu open'], ['sent', 'What Claude is sent (ⓘ)'],
+    ['reading', 'Reading'], ['looking', 'Claude looking for repeats'], ['results', 'What it found'], ['messages', 'A finding’s messages open'],
+    ['menu', 'A finding’s ⋯'], ['notuseful', 'After Not useful'], ['later', 'Can’t be a workflow yet (ⓘ)'], ['made', 'Make it a workflow… → Describe it'],
+    ['stopped', 'Stopped early'], ['failed', 'Past sessions couldn’t be read'], ['no-agent', 'No AI account'], ['nothing', 'Nothing came up'], ['empty', 'No workflows yet'],
+  ],
+  render: apply,
+});
+</script>
+</body>
+</html>

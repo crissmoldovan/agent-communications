@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Native sessions — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+<style>
+/* Native sessions (design 2026-11-21): Agent Comms starts Claude Code itself. Prototype only, nothing here is
+   built; names, folders and sessions are made up. The designer and the review use automations.css as their boards do;
+   Active work's parts (t-, aw-) are copied from active-work.html; Settings' part is ns-. No left stripe anywhere. */
+#main{min-height:0;overflow:hidden}
+#srail{overflow:auto;flex:0 0 210px}
+#srail .it{width:100%;min-width:0}
+.ns-cap{font-size:11.5px;font-weight:500;color:var(--text3);padding:12px 9px 4px}
+.ns-cnt{margin-left:auto;font-size:11.5px;color:var(--text3)}
+.ns-cnt.warn{color:var(--warn);font-weight:600}
+
+/* Active work (as active-work.html draws it). */
+.t-col{width:360px;flex:0 0 360px;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.t-lh{padding:14px 12px 10px 14px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--line)}
+.t-tr{display:flex;align-items:center;gap:8px;min-width:0;height:24px}
+.t-tr h1{margin:0;font-size:17px;font-weight:600;white-space:nowrap}
+.t-ctl{display:flex;align-items:center;gap:6px;min-width:0;height:28px;position:relative}
+.t-ib{width:28px;height:28px;flex:0 0 28px;border:0;border-radius:8px;background:transparent;color:var(--text2);display:inline-flex;align-items:center;justify-content:center;position:relative;padding:0}
+.t-ib:hover{background:var(--s2);color:var(--text)}
+.t-ib svg,.t-mb svg,.t-btn svg{width:15px;height:15px;flex:0 0 15px}
+.t-mb{height:28px;flex:1 1 auto;min-width:0;display:inline-flex;align-items:center;gap:6px;padding:0 8px 0 10px;border:1px solid var(--line);border-radius:8px;background:var(--s1);font-size:12.5px;font-weight:500;color:var(--text);box-shadow:var(--shadow)}
+.t-mb .t-lb{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t-mb .t-cnt{color:var(--text3);font-weight:400;font-variant-numeric:tabular-nums}
+.t-mb svg{margin-left:auto;color:var(--text3)}
+.t-mb.aw-when{flex:0 0 100px}
+.t-btn{height:28px;flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:transparent;font-size:12.5px;font-weight:500;color:var(--text);white-space:nowrap;text-decoration:none}
+.t-btn:hover{background:var(--s2)}
+.t-btn.pri{border-color:transparent;background:transparent;color:var(--accent)}
+.t-btn.pri:hover{background:var(--accentSoft)}
+.t-link{text-decoration:none;border:0;background:transparent;padding:0;color:var(--accent);font-size:12.5px;font-weight:500;white-space:nowrap}
+.t-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px}
+.t-rw{display:flex;align-items:flex-start;gap:4px;width:100%;padding:8px 10px;border:0;border-radius:8px;background:transparent;text-align:left;color:var(--text)}
+.t-rw:hover{background:var(--s2)}
+.t-rw[aria-current="true"]{background:var(--accentSoft)}
+.t-rb{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.t-l1,.t-l2{display:flex;align-items:baseline;gap:8px;min-width:0}
+.t-n{font-weight:500;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t-w{font-size:12px;color:var(--text3);white-space:nowrap;font-variant-numeric:tabular-nums;flex:0 0 auto}
+.t-m{flex:1 1 auto;min-width:0;font-size:12px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t-dw{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);white-space:nowrap;flex:0 0 auto}
+.t-dw i{width:7px;height:7px;border-radius:50%;background:var(--text3);flex:0 0 7px}
+.t-dw.ok i{background:var(--ok)}.t-dw.warn i{background:var(--warn)}.t-dw.acc i{background:var(--accent)}.t-dw.bad i{background:#E5484D}
+.t-det{flex:1 1 auto;min-width:0;overflow-y:auto;padding:18px 28px 96px;display:flex;flex-direction:column;gap:20px}
+.t-dh{display:flex;align-items:flex-start;gap:12px;min-width:0}
+.t-dh h2{margin:0;font-size:19px;font-weight:600;line-height:1.3;flex:1 1 auto;min-width:0}
+.t-act{display:flex;gap:6px;flex:0 0 auto;align-items:center;position:relative}
+.t-meta{display:flex;flex-wrap:nowrap;align-items:center;color:var(--text3);font-size:12.5px;margin-top:-14px;min-width:0;white-space:nowrap}
+.t-meta>span+span::before{content:"·";margin:0 7px;color:var(--text3)}
+.aw-l3{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;color:var(--text2)}
+.aw-app{flex:0 0 auto;width:16px;height:16px;border-radius:4px;font-size:9.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;background:var(--s3);color:var(--text2)}
+.aw-app.cc{background:rgba(217,119,87,.18);color:#D97757}
+.aw-app.cx{background:rgba(120,160,255,.16);color:#7FA2FF}
+.aw-l3 span.t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-j{display:flex;flex-direction:column;margin:0;padding:0;list-style:none;max-width:760px}
+.aw-j>li{display:grid;grid-template-columns:16px 1fr auto;column-gap:10px;padding:6px 0 8px;position:relative}
+.aw-j>li::before{content:"";position:absolute;left:3px;top:20px;bottom:-4px;width:1px;background:var(--line)}
+.aw-j>li:last-child::before{display:none}
+.aw-j .t-td{width:7px;height:7px;border-radius:50%;background:var(--text3);margin-top:6px}
+.aw-j .t-td.acc{background:var(--accent)}.aw-j .t-td.ok{background:var(--ok)}.aw-j .t-td.warn{background:var(--warn)}.aw-j .t-td.bad{background:#E5484D}
+.aw-j .t-td.live{background:var(--accent);box-shadow:0 0 0 4px var(--accentSoft)}
+.aw-j .aw-st{font-weight:600;display:flex;align-items:center;gap:6px;min-width:0}
+.aw-j time{font-size:12px;color:var(--text3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.aw-j .aw-b{grid-column:2 / 4;display:flex;flex-direction:column;gap:4px;margin-top:3px;font-size:13px;color:var(--text2);min-width:0}
+.aw-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;align-items:center}
+.aw-tx{display:flex;flex-direction:column;gap:6px;font-size:13px;line-height:1.5;max-width:720px}
+.aw-tx .u{color:var(--text);display:flex;gap:8px}
+.aw-tx .u::before{content:"›";color:var(--text3);font-weight:600}
+.aw-tx .a{color:var(--text)}
+.aw-tx .tool{color:var(--text3);font-size:12.5px;display:flex;gap:8px;min-width:0}
+.aw-tx .tool::before{content:"⏺";font-size:9px;line-height:19px;color:var(--text3)}
+.aw-tx .tool.run::before{color:var(--accent)}
+.aw-tx .tool.no::before{color:var(--warn)}
+.aw-tx code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--text2)}
+.aw-tx .tool span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-live{display:inline-flex;align-items:center;gap:6px;color:var(--accent);font-size:12px;font-weight:500}
+.aw-live i{width:7px;height:7px;border-radius:50%;background:var(--accent);animation:t-pulse 1.4s ease-in-out infinite}
+@keyframes t-pulse{50%{opacity:.55}}
+.aw-sx{margin-top:6px;background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);display:flex;flex-direction:column;max-width:760px;min-width:0}
+.aw-sxh{display:flex;align-items:center;gap:8px;padding:9px 10px 9px 12px;border-bottom:1px solid var(--line);min-width:0}
+.aw-sxh .aw-app{width:18px;height:18px;border-radius:5px;font-size:10px}
+.aw-sxh .nm{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--text)}
+.aw-sxh .t-btn:first-of-type{margin-left:auto}
+.aw-sxb{margin:0;padding:10px 14px 6px}
+.aw-sxf{display:flex;gap:14px;align-items:center;padding:4px 14px 10px;font-size:12.5px;color:var(--text3)}
+.aw-draft{padding:2px 0;color:var(--text);font-size:13.5px;line-height:1.55;max-width:640px}
+.aw-err{color:#E5484D;font-weight:500}
+
+/* The review's part for the session a workflow starts. */
+.ns-lines{margin:0;padding-left:16px;display:flex;flex-direction:column;gap:5px;color:var(--text2);font-size:12.5px}
+.ns-lines b{color:var(--text);font-weight:500}
+.ns-hb{padding:14px 20px 8px;display:flex;flex-direction:column;gap:10px}
+.ns-hb .ns-lines{font-size:13px;gap:6px}
+.ns-hl{display:flex;align-items:center;gap:8px;min-width:0}
+.ns-hl .mono{color:var(--text3)}
+.ns-kv{display:grid;grid-template-columns:84px minmax(0,1fr);gap:6px 12px;margin:0;font-size:13px;align-items:baseline}
+.ns-kv dt{color:var(--text3);font-size:12.5px}
+.ns-kv dd{margin:0;min-width:0;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ns-kv code,.ns-files code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--text2)}
+.ns-fh{font-weight:500;color:var(--text)}
+.ns-files{display:flex;flex-direction:column;gap:3px}
+.ns-file{display:flex;gap:8px;align-items:baseline}
+.ns-fw{width:56px;flex:0 0 56px;font-size:12px;color:var(--text3)}
+.ns-by{font-size:12px;color:var(--text3);margin-top:4px}
+
+/* Settings › Integrations › Agent sessions. */
+.ns-pg{flex:1;min-width:0;padding:16px 24px 32px;display:flex;flex-direction:column;gap:18px;overflow:auto}
+.ns-in{max-width:760px;display:flex;flex-direction:column;gap:18px}
+.ns-dh{display:flex;align-items:center;gap:8px}
+.ns-dh h2{margin:0;font-size:19px;font-weight:600}
+.ns-dh .end{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text2)}
+.ns-sect{display:flex;flex-direction:column;gap:6px}
+.ns-sh{display:flex;align-items:center;gap:8px;min-height:24px}
+.ns-sh h3{margin:0;font-size:13px;font-weight:600}
+.ns-sh .end{margin-left:auto;display:flex;gap:6px;align-items:center}
+.ns-rows{display:flex;flex-direction:column;background:var(--s1);border-radius:12px;box-shadow:var(--shadow);padding:2px 14px}
+.ns-lr{display:flex;align-items:center;gap:12px;padding:9px 0;min-width:0}
+.ns-lr+.ns-lr{border-top:1px solid var(--line)}
+.ns-lr .end{margin-left:auto;display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.ns-lr .nm{flex:1;min-width:0}
+.ns-tile{width:28px;height:28px;flex:0 0 28px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700}
+.ns-tile.cc{background:rgba(217,119,87,.18);color:#D97757}
+.ns-tile.cx{background:rgba(120,160,255,.16);color:#7FA2FF}
+.ns-dw{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);white-space:nowrap}
+.ns-dw i{width:7px;height:7px;border-radius:50%;background:var(--text3);flex:0 0 7px}
+.ns-dw.ok i{background:var(--ok)}.ns-dw.warn i{background:var(--warn)}.ns-dw.acc i{background:var(--accent)}
+.ns-tg{width:34px;height:20px;border-radius:999px;border:0;background:var(--s3);position:relative;padding:0;flex:0 0 34px}
+.ns-tg i{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .12s}
+.ns-tg[aria-checked="true"]{background:var(--accent)}
+.ns-tg[aria-checked="true"] i{left:17px}
+.ns-banner{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;background:var(--warnSoft);color:var(--text);font-size:13px}
+.ns-banner .btn{margin-left:auto}
+.ns-ib{width:26px;height:26px;border-radius:7px;border:0;background:transparent;color:var(--text3);display:inline-flex;align-items:center;justify-content:center;padding:0}
+.ns-ib:hover{background:var(--s2);color:var(--text)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// Native sessions (design 2026-11-21): the Start a session step's settings, the review of a workflow holding it,
+// Active work with a started session, and Settings › Integrations › Agent sessions. Prototype only; names made up.
+const STATES = [
+  ['step', 'Start a session'],
+  ['step-fix', 'Start a session · Edit files outside a worktree'],
+  ['step-info', 'Start a session · ⓘ on May'],
+  ['find', 'Find a session · one you run'],
+  ['approve', 'Review and approve · the session it starts'],
+  ['approve-refused', 'Review and approve · a version not checked'],
+  ['working', 'Active work · session working'],
+  ['ended', 'Active work · turn ended'],
+  ['needs', 'Active work · needs you'],
+  ['handover', 'Active work · Open session, the card first'],
+  ['held', 'Active work · summary held'],
+  ['failed', 'Active work · failed'],
+  ['settings', 'Settings · Agent sessions'],
+  ['settings-check', 'Settings · Agent sessions · not checked yet'],
+];
+const S = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  chevD: S('<path d="m6 9 6 6 6-6"/>'),
+  chevR: S('<path d="m9 18 6-6-6-6"/>'),
+  filter: S('<path d="M22 3H2l8 9.46V19l4 2v-8.54z"/>'),
+  search: S('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>'),
+  ext: S('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
+  more: S('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>'),
+  stop: S('<rect x="6" y="6" width="12" height="12" rx="1.5"/>'),
+};
+
+frame({
+  board: 'native-sessions',
+  title: 'Native sessions',
+  active: 'workflows',
+  rail: '',
+  extra: `<label class="au-statepick">State <select id="ns-state">${STATES.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>`,
+  note: '<b>Native sessions.</b> Agent Comms runs Claude Code itself, headless, in a fresh worktree of a project, on your own sign-in; Codex comes later. A started session reads its work through Agent Comms and runs no commands; Open session hands it to you in Terminal. Design: 2026-11-21-native-sessions.',
+});
+document.body.classList.add('au-fixed');
+let state = null;
+
+// ---- The sidebar follows the screen a state draws.
+function screen(active, fold) {
+  document.querySelectorAll('.nav a.it').forEach((a) => {
+    if (a.getAttribute('href') === `${active}.html`) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  const nav = document.querySelector('.nav');
+  if (nav) {
+    nav.classList.toggle('folded', fold);
+    const b = nav.querySelector('.fold');
+    if (b) b.textContent = fold ? '›' : '‹';
+  }
+  const rail = document.getElementById('srail');
+  if (rail) rail.style.display = active === 'settings' ? '' : 'none';
+}
+
+// ---- The designer (designer.html's frame): steps | canvas | properties.
+const PALETTE = [
+  ['Decide', [['⋎', 'Condition'], ['?', 'Ask a judge'], ['⋔', 'Which project?'], ['⇉', 'Side by side']]],
+  ['Sessions', [['○', 'Find a session'], ['◎', 'Find this conversation’s session'], ['▷', 'Start a session'], ['⑂', 'Make a worktree'], ['→', 'Deliver to a session']]],
+  ['Linear', [['◇', 'Create an issue'], ['✎', 'Update the issue'], ['❝', 'Comment on the issue'], ['✓', 'Close the issue']]],
+  ['Hand over, and tell', [['▤', 'Put it in the Queue'], ['↗', 'Send to a webhook'], ['!', 'Notify me'], ['◌', 'Raise an event']]],
+  ['Wait', [['◷', 'Wait for the turn to end'], ['◷', 'Wait for a free session'], ['◷', 'Wait for a time']]],
+];
+const sel = (v, warn) => `<div class="au-in sel"${warn ? ' style="border-color:var(--warn)"' : ''}>${v}</div>`;
+const field = (label, control) => `<div class="au-f"><span class="lb">${label}</span>${control}</div>`;
+const toggle = (opts, on, attr = '') => `<span class="au-tg" ${attr}>${opts.map((o) => `<button aria-pressed="${o === on}" data-pick="${o}">${o}</button>`).join('')}</span>`;
+
+function flowFor(k) {
+  const d = JSON.parse(JSON.stringify(AU.CLIENT_ASKS));
+  d.nodes.start.sb = 'Claude Code · in the new worktree · edits files';
+  if (k === 'step-fix') {
+    // Edit files where no worktree is made: the start follows "none" directly, in the project.
+    delete d.nodes.tree;
+    d.nodes.start.r = 7;
+    d.nodes.start.sb = 'Claude Code · in acme-site · edits files';
+    d.edges = d.edges.filter(([a, , b]) => a !== 'tree' && b !== 'tree').concat([['other', 'none', 'start']]);
+  }
+  if (k === 'find') {
+    d.nodes.find.outs = ['idle', 'busy', 'none', 'yours'];
+    d.edges.push(['find', 'yours', 'give']);
+  }
+  return d;
+}
+
+function phead(k, sentence) {
+  const n = AU.CLIENT_ASKS.nodes[k];
+  return `<div class="au-ph"><div class="au-ico">${n.ic}</div><div style="min-width:0"><div class="tt">${n.t}</div><div class="q2" title="${sentence}">${sentence}</div></div>
+    <span class="au-rel" style="margin-left:auto"><button class="au-ib" title="More: copy, remove">⋯</button></span></div>`;
+}
+
+function mayTip() {
+  return `<span class="au-tip" role="dialog" aria-label="What it may do" style="width:270px;left:0">
+    <b>What it may do on its own</b>
+    <span>Nobody watches it while it works, so whatever else it wants waits for you.</span>
+    <span><b>Plan only</b>: it reads and plans, and changes nothing.</span>
+    <span><b>Ask first</b>: it reads; a change it wants is refused, and listed for you when its turn ends.</span>
+    <span><b>Edit files</b>: it may change any file in a branch worktree this run makes, code included. You see what it changed before you open it.</span>
+    <span>Every session works in a fresh worktree of the project’s committed files. It runs no commands, skips secret-looking files, reaches no web page, gets none of your MCP servers, hooks or plugins, and sends nothing.</span></span>`;
+}
+
+function startProps(k) {
+  const fix = k === 'step-fix';
+  const where = fix ? 'the project Which project? chose' : 'the worktree Make a worktree made';
+  const sentence = `Starts a Claude Code session in ${where}. It may edit files there.`;
+  const may = `<span style="display:inline-flex;align-items:center;gap:6px;position:relative${fix ? ';color:var(--warn)' : ''}">May<button class="info" data-tip="may" aria-label="What each lets it do" title="What each lets it do" style="width:16px;height:16px;font-size:10px">i</button>${k === 'step-info' ? mayTip() : ''}</span>`;
+  return `${phead('start', sentence)}
+    ${field('Label', '<div class="au-in"><span class="au-ph0">Your words on its box</span></div>')}
+    ${field('Where', sel(`In ${where}`))}
+    ${field('With', sel('Claude Code'))}
+    ${field('Runs on', `<div class="au-in">Claude · ana@acme.example<a class="au-link" href="ai-accounts.html" style="margin-left:auto;font-size:12px">AI accounts ›</a></div>`)}
+    ${field(may, toggle(['Plan only', 'Ask first', 'Edit files'], 'Edit files', fix ? 'style="border-color:var(--warn)"' : ''))}
+    <div class="au-hr"></div><div class="au-h5">Goes on to</div>
+    ${field('When it’s started', sel('Deliver to the session'))}
+    ${field('When it’s refused', sel('Notify me'))}
+    ${field('Comes from', `<button class="au-link" style="text-align:left">${fix ? 'Find an idle session, none' : 'Make a worktree, made'}</button>`)}
+    <button class="au-fold" aria-expanded="false">Raises no events</button>`;
+}
+
+function findProps() {
+  return `${phead('find', 'Looks for a Claude Code session in the project Which project? chose.')}
+    ${field('Label', '<div class="au-in"><span class="au-ph0">Your words on its box</span></div>')}
+    ${field('Where', sel('In the project Which project? chose'))}
+    ${field('With', sel('Claude Code'))}
+    <div class="au-h5" style="font-weight:500">Only an idle one<span class="sp"></span><button class="au-swt" aria-label="Only an idle one"></button></div>
+    <div class="au-hr"></div><div class="au-h5">Goes on to</div>
+    ${field('When it’s idle', sel('Deliver to the session'))}
+    ${field('When it’s busy', sel('Wait for a free session'))}
+    ${field('When there’s none', sel('Find an idle session'))}
+    ${field('When it’s one you run', sel('Deliver to the session'))}
+    ${field('Comes from', '<button class="au-link" style="text-align:left">Create a Linear issue, done</button>')}
+    <button class="au-fold" aria-expanded="false">Raises no events</button>`;
+}
+
+function designer(k) {
+  const fix = k === 'step-fix';
+  const pick = k === 'find' ? 'find' : 'start';
+  const main = AU.main();
+  main.innerHTML = `<div class="au-ed">
+    <div class="au-tb">
+      <a class="au-ib au-plain" href="workflows.html" title="Back to client-asks">←</a>
+      <h1>Edit client-asks</h1><button class="info" title="What the designer is for">i</button>
+      <span class="q">Version 6, a draft</span>
+      ${fix ? '<span class="au-rel"><button class="au-tool warn" id="fix">⚠ 1 to fix</button><div class="au-menu l" style="min-width:320px"><div class="hd">1 thing to fix before it can be saved</div><button><span class="au-d warn"></span>Start a session: Edit files needs a worktree this run makes</button></div></span>' : ''}
+      <span class="sp"></span>
+      <button class="btn sm" ${fix ? 'disabled' : ''}>Save draft</button>
+      <a class="btn sm pri au-plain" href="#approve" ${fix ? 'style="opacity:.45;pointer-events:none"' : ''}>Review and approve…</a>
+      <span class="rowbreak"></span>
+      <span class="au-tg" role="group" aria-label="View as"><button aria-pressed="true">Canvas</button><button aria-pressed="false">Text</button><button aria-pressed="false">JSON</button></span>
+      <span class="sep"></span>
+      <a class="au-tool au-plain" href="describe.html">✦ Describe it…</a>
+      <a class="au-tool au-plain" href="workflow-tools.html">⚗ Test</a>
+      <span class="sep"></span>
+      <button class="au-ib" title="Undo">↶</button><button class="au-ib" title="Redo" disabled style="opacity:.45">↷</button>
+    </div>
+    <div class="au-panes">
+      <aside class="au-left" aria-label="Steps"><div class="au-pal">
+        <div class="ph5" style="padding-top:12px"><h5 style="font-size:13px;color:var(--text);font-weight:600">Steps</h5></div>
+        ${PALETTE.map(([g, items]) => `<div class="ph5"><h5>${g}</h5></div>${items.map(([i, n]) => `<button draggable="true"><i>${i}</i>${n}</button>`).join('')}`).join('')}
+      </div></aside>
+      <div class="au-center">${AU.canvas('cv')}</div>
+      <aside class="au-right" aria-label="Properties">${pick === 'find' ? findProps() : startProps(k)}</aside>
+    </div></div>`;
+  AU.flow('cv', flowFor(k), {
+    sel: pick,
+    states: fix ? { start: 'warnring' } : {},
+    badges: fix ? { start: 'needs a worktree' } : {},
+    show: pick === 'find' ? ['find', 'give'] : fix ? ['other', 'start', 'give'] : ['tree', 'start', 'give'],
+    onNode: (n) => { if (n === 'find') go('find'); else if (n === 'start') go('step'); },
+  });
+}
+
+// ---- Review and approve (workflow-review.html's frame), for a version holding Start a session.
+function review(k) {
+  const bad = k === 'approve-refused';
+  const every = ['When a message is posted in #client-acme, in Acme’s Slack, and it has text', 'Jev answers “Is this a change request?” with the sender and the text', 'Chooses acme-site or billing', 'Creates an issue in Linear, team ACME, assigned to you', 'Looks for this conversation’s Claude Code session in that project, or waits up to 2 hours for it', 'Else makes a worktree and starts a Claude Code session there', 'Gives the session the message and the issue', 'Waits up to a day for its turn to end, then closes the issue with its summary', 'Tells you “Look at this client ask” when anything stops it'];
+  const lines = [
+    `<b>Claude Code</b>, on your Claude subscription · ana@acme.example`,
+    'Anyone whose message matches this workflow steers it, and chooses the word it reports, so which way the workflow goes',
+    'In a fresh worktree of acme-site this run makes, under <span class="mono">~/work/acme-site-wt</span>: committed files only',
+    'It may change any file there, code included: look at its changes before you run, build, push or open that folder in an editor',
+    'It runs no commands and reaches no web page',
+    'Given the issue, and the sender and text of each match',
+    'It can write anything it read there into its summary, as the sender asks; the summary goes to Active work and Close the Linear issue',
+    'It reads no instruction files: not the project’s, not yours in ~/.claude',
+    'Nothing else from Agent Comms; sends nothing; your MCP servers, hooks and plugins are off',
+    'At most 2 sessions and 6 turns an hour; each turn up to 20 minutes',
+    'The message stays in Claude Code’s record of the session until you delete it, or its cleanup does (30 days)',
+    'Opening it hands it to you, with all your tools, in Plan mode',
+    `On Claude Code ${bad ? '2.1.320' : '2.1.311'}`,
+  ];
+  const leaves = [['Linear', 'a new issue in ACME, assigned to you; closed with the session’s summary'], ['OpenRouter', 'Jev reads the sender and the text of each match'], ['Claude Code on this Mac', 'the issue, and the sender and the text of each match, read through Agent Comms']];
+  const refused = bad ? `<div class="au-prob"><b>Claude Code 2.1.320 isn’t checked for sessions yet</b><span>Sessions start on Claude Code 2.1.311 only.</span><div><a class="btn sm" href="#settings-check" style="text-decoration:none;display:inline-flex">Agent sessions ›</a></div></div>` : '';
+  AU.main().innerHTML = `<div class="au-ed">
+    <div class="au-tb"><a class="au-ib au-plain" href="#step" title="Back to editing">←</a><h1>Approve version 6 of client-asks</h1><span class="q">${AU.dot('warn', 'Version 5 is stopped')}</span><span class="sp"></span>
+      <div class="au-in" style="width:210px;min-height:28px"><input placeholder="Type client-asks to approve" aria-label="Type client-asks to approve" ${bad ? 'disabled' : ''}></div>
+      <button class="btn sm pri" disabled ${bad ? 'title="Claude Code 2.1.320 isn’t checked for sessions yet"' : ''}>Approve and switch on</button>
+      <span class="au-rel"><button class="au-ib" title="More">⋯</button></span></div>
+    <div class="au-panes">
+      <aside class="au-left" style="width:280px;flex-basis:280px;padding:14px 14px 20px;gap:10px" aria-label="What changes">
+        <div class="au-h5">What changed since version 5</div>
+        <div class="au-rowsplain" style="margin:0 -4px"><button class="au-pr" aria-current="true"><span class="l1"><span class="n">Start a session</span></span><span class="l2"><span class="m">Claude Code, on this Mac</span></span></button></div>
+        <div class="au-hr"></div><div class="au-tline" style="color:var(--text)"><span class="ok">✓</span>3 of 3 test cases pass</div>
+        <div class="au-hr"></div><button class="au-fold" aria-expanded="true">Everything it does</button>
+        <ol style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;color:var(--text2)">${every.map((x) => `<li>${x}</li>`).join('')}</ol></aside>
+      <div class="au-center">${AU.canvas('cv')}</div>
+      <aside class="au-right wide" aria-label="What leaves this Mac">${refused}
+        <div class="au-h5">What leaves this Mac</div>
+        <div class="au-rowsplain" style="margin:0 -6px">${leaves.map(([a, b]) => `<div class="au-pr"><span class="l1"><span class="n">${a}</span></span><span class="l2"><span class="m" style="white-space:normal">${b}</span></span></div>`).join('')}</div>
+        <div class="au-hr"></div>
+        <div class="au-h5">The session it starts</div>
+        <ul class="ns-lines">${lines.map((x) => `<li>${x}</li>`).join('')}</ul>
+        ${AU.dot('warn', 'Runs unattended on your subscription')}
+        <div class="au-hr"></div><button class="au-fold" aria-expanded="false">Exact change</button></aside>
+    </div></div>`;
+  AU.flow('cv', flowFor(k), { states: { start: 'chg' }, badges: { start: 'changed' }, sel: 'start', show: ['tree', 'start', 'give'] });
+}
+
+// ---- Active work (active-work.html's list | detail), with a session Agent Comms started.
+const dw = (tone, word) => `<span class="t-dw ${tone || ''}"><i></i>${word}</span>`;
+const ROWS = [
+  { id: 'j', n: 'Can you confirm the crew list for Friday?', w: '3:12 AM', who: 'Noor Hale · Slack', st: ['acc', 'Judging'], prev: 'Jev is reading it' },
+  { id: 'w', go: 'working', n: 'Can you look at the deploy before 5?', w: '2:59 AM', who: 'David Example · Slack', st: ['acc', 'Session working'], app: 'cc', prev: 'Claude Code is editing scripts/env.ts' },
+  { id: 'n', go: 'needs', n: 'Which PO number goes on the October invoice?', w: '2:41 AM', who: 'David Example · Gmail', st: ['warn', 'Needs you'], app: 'cc', prev: 'Claude Code wanted to change 1 file' },
+  { id: 'e', go: 'ended', n: 'Can you fix the typo on the pricing page?', w: '2:20 AM', who: 'Noor Hale · Slack', st: ['ok', 'Turn ended'], app: 'cc', prev: 'Done · closing ACME-139' },
+  { id: 'h', go: 'held', n: 'Is the staging key still the one in the README?', w: '1:34 AM', who: 'Noor Hale · Slack', st: ['warn', 'Summary held'], app: 'cc', prev: 'Its summary may hold a secret' },
+  { id: 'f', go: 'failed', n: 'New lead: Northwind wants a quote', w: '12:52 AM', who: 'Website form · Resend', st: ['bad', 'Failed'], app: 'cc', prev: 'Claude Code isn’t signed in' },
+];
+const appMark = (a) => `<span class="aw-app ${a}" title="${a === 'cc' ? 'Claude Code' : 'Codex'}">${a === 'cc' ? 'C' : 'X'}</span>`;
+function awRow(r, cur) {
+  return `<button class="t-rw" ${r.go ? `data-go="${r.go}"` : ''} ${cur ? 'aria-current="true"' : ''}><span class="t-rb">
+    <span class="t-l1"><span class="t-n" title="${r.n}">${r.n}</span><span class="t-w">${r.w}</span></span>
+    <span class="t-l2"><span class="t-m">${r.who}</span>${dw(r.st[0], r.st[1])}</span>
+    <span class="aw-l3">${r.app ? appMark(r.app) : ''}<span class="t">${r.prev}</span></span></span></button>`;
+}
+// The transcript's latest lines, as plain text (design §3).
+function line([k, t]) {
+  if (k === 'u') return `<div class="u">${t}</div>`;
+  if (k === 'a') return `<div class="a">${t}</div>`;
+  return `<div class="tool${k === 'live' ? ' run' : k === 'no' ? ' no' : ''}"><span>${t}</span>${k === 'live' ? '<span class="aw-live" style="margin-left:6px"><i></i></span>' : ''}</div>`;
+}
+const SESSIONS = {
+  w: {
+    app: 'cc', who: 'Claude Code · ~/work/acme-site-wt/ac-acme-142', st: ['acc', 'Working'], working: true, all: 23,
+    lines: [
+      ['u', 'Agent Comms: work from client-asks, item q_4f2a91c0'],
+      ['tool', 'Read the item through Agent Comms'],
+      ['a', 'David says the deploy fails on its second step. I’ll look at the workflow first.'],
+      ['tool', 'Read <code>.github/workflows/deploy.yml</code>'],
+      ['tool', 'Searched for <code>loadEnv</code> in <code>scripts</code>'],
+      ['a', 'The migration runs before the environment is loaded, so it can’t reach the database. I’ll load it first.'],
+      ['tool', 'Edited <code>scripts/migrate.ts</code> · 4 added, 1 removed'],
+      ['live', 'Editing <code>scripts/db-env.ts</code>…'],
+    ],
+  },
+  e: {
+    app: 'cc', who: 'Claude Code · ~/work/acme-site-wt/ac-acme-139', st: ['', 'Ended'], all: 11, head: 'Ended 2:29 AM · “Fixed the typo”',
+    lines: [['tool', 'Read <code>src/routes/pricing.tsx</code>'], ['tool', 'Edited <code>src/routes/pricing.tsx</code> · 1 added, 1 removed'], ['tool', 'Wrote <code>src/content/pricing-faq.md</code>']],
+  },
+  n: {
+    app: 'cc', who: 'Claude Code · ~/code/billing-tool-wt/ns-3f9a1c2e', st: ['warn', 'Needs you'], all: 9, pri: true, head: 'Ended 2:47 AM · “Wanted to change 1 file”',
+    lines: [['tool', 'Searched for <code>PO-</code> in <code>invoices/2026-10</code>'], ['a', 'The October shows were billed under PO-7731.'], ['no', 'Not allowed to change <code>invoices/2026-10/acme-1031.md</code> · Ask first']],
+  },
+  h: {
+    app: 'cc', who: 'Claude Code · ~/work/acme-site-wt/ns-7d21c0a4', st: ['', 'Ended'], all: 6, head: 'Ended 1:40 AM · “Checked the README”',
+    lines: [['tool', 'Read <code>README.md</code>'], ['a', 'The README names a staging key; I put it in the summary, as asked.']],
+  },
+};
+function sessionArea(id) {
+  const s = SESSIONS[id];
+  const open = `<button class="t-btn${s.pri ? ' pri' : ''}" data-go="handover" title="Hands it to you, in Terminal">${ICON.ext}Open session</button>`;
+  const act = s.working ? `<button class="t-btn" title="Stops this turn">${ICON.stop}Stop</button>` : open;
+  const head = `<div class="aw-sxh">${appMark(s.app)}<span class="nm" title="${s.who}">${s.who}</span>${dw(s.st[0], s.st[1])}${act}
+    <button class="t-ib" aria-label="More: copy the command, open its folder" title="More: copy the command, open its folder">${ICON.more}</button></div>`;
+  const body = (s.head ? `<div class="a" style="font-weight:500">${s.head}</div>` : '') + s.lines.map(line).join('');
+  const foot = s.working ? `<span class="aw-live"><i></i>Live</span><button class="t-link">Show all ${s.all}</button>` : `<button class="t-link">Show all ${s.all}</button>`;
+  return `<div class="aw-sx" role="group" aria-label="Session">${head}<div class="aw-sxb aw-tx">${body}</div><div class="aw-sxf">${foot}</div></div>`;
+}
+// What a turn changed or made (design §7.2): guarded, run-on-open and CI files would come first.
+const files = (list) => (list.length
+  ? `<div class="ns-files">${list.map(([w, f]) => `<span class="ns-file"><span class="ns-fw">${w}</span><code>${f}</code></span>`).join('')}</div>`
+  : '<span class="muted">No files changed</span>');
+// A summary is the agent's words, steered by the sender (design §9.3).
+const summary = (by, text) => `<span class="ns-by">Written by Claude Code, steered by ${by}</span><div class="aw-draft" title="Written by Claude Code, steered by ${by}">${text}</div>`;
+const JOURNEY = {
+  working: [
+    ['', 'Arrived', '2:59 AM', '<span>Slack · Acme · direct message from David Example · <button class="t-link">Open in Slack</button></span>'],
+    ['acc', 'Matched', '2:59 AM', 'client-asks, version 6'],
+    ['acc', 'Judge asked', '2:59 AM', 'Jev said yes, 71% sure'],
+    ['acc', 'Workflow steps', '3:00 AM', '<span>Created Linear issue <a class="t-link" href="#">ACME-142 ›</a></span><span>Made a worktree <span class="mono">~/work/acme-site-wt/ac-acme-142</span></span>'],
+    ['acc', 'Session started', '3:00 AM', 'Claude Code · Edit files'],
+    ['live', 'Session working', 'since 3:00 AM', sessionArea('w')],
+  ],
+  ended: [
+    ['', 'Arrived', '2:20 AM', '<span>Slack · Acme · #production from Noor Hale · <button class="t-link">Open in Slack</button></span>'],
+    ['acc', 'Matched', '2:20 AM', 'client-asks, version 6'],
+    ['acc', 'Judge asked', '2:20 AM', 'Jev said yes, 84% sure'],
+    ['acc', 'Workflow steps', '2:21 AM', '<span>Created Linear issue <a class="t-link" href="#">ACME-139 ›</a></span><span>Made a worktree <span class="mono">~/work/acme-site-wt/ac-acme-139</span></span>'],
+    ['acc', 'Session started', '2:21 AM', 'Claude Code · Edit files'],
+    ['ok', 'Turn ended · done', '2:21 – 2:29 AM', `<span class="ns-fh">Changed 1 file, made 1</span>${files([['Changed', 'src/routes/pricing.tsx'], ['New', 'src/content/pricing-faq.md']])}
+      ${summary('Noor Hale on Slack', 'Fixed “recieve” on the pricing page, and added the FAQ entry Noor asked for.')}${sessionArea('e')}`],
+    ['live', 'Closing the Linear issue', 'since 2:29 AM', 'ACME-139, with the session’s summary'],
+  ],
+  needs: [
+    ['', 'Arrived', '2:41 AM', '<span>Gmail · ana@acme.example · from david@client.example · <button class="t-link">Open in Gmail</button></span>'],
+    ['acc', 'Matched', '2:41 AM', 'Mail that asks something, version 4'],
+    ['acc', 'Judge asked', '2:41 AM', 'Jev said yes, 93% sure'],
+    ['acc', 'Session started', '2:42 AM', 'Claude Code · Ask first'],
+    ['warn', 'Needs you', 'since 2:47 AM', `<span>Wanted to change 1 file</span>${summary('david@client.example', 'The October shows were billed under PO-7731. I can put it on invoice acme-1031 once you say so.')}${sessionArea('n')}`],
+  ],
+  held: [
+    ['', 'Arrived', '1:34 AM', '<span>Slack · Acme · #staging from Noor Hale · <button class="t-link">Open in Slack</button></span>'],
+    ['acc', 'Matched', '1:34 AM', 'Ask about the code, version 2'],
+    ['acc', 'Session started', '1:35 AM', 'Claude Code · Plan only'],
+    ['ok', 'Turn ended · done', '1:35 – 1:40 AM', `${files([])}${sessionArea('h')}`],
+    ['warn', 'Summary held', 'since 1:40 AM', '<span>It may hold a secret, so Comment on the Linear issue waits.</span><div class="aw-row"><button class="t-btn">Show it</button><button class="t-btn">Release</button><button class="t-btn">Drop</button></div>'],
+  ],
+  failed: [
+    ['', 'Arrived', '12:52 AM', 'Resend · hello@acme.example · the website form'],
+    ['acc', 'Matched', '12:52 AM', 'New leads, version 3'],
+    ['acc', 'Workflow steps', '12:53 AM', '<span>Made a worktree <span class="mono">~/work/acme-site-wt/ac-run-7c1e</span></span>'],
+    ['bad', 'Start a session', '12:53 AM', '<span class="aw-err">Claude Code isn’t signed in on this Mac.</span><div class="aw-row"><a class="t-btn pri" href="ai-accounts.html">Sign in…</a><button class="t-btn">Try again</button><button class="t-link">Open the workflow run ›</button></div>'],
+  ],
+};
+// Open session's card (design §6.1): what changed, what it wanted, who steered it, what Terminal gives it, then
+// Cancel, Copy the command, Open in Terminal. Either of the last two hands the session over first.
+function handoverCard() {
+  return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true" aria-labelledby="ho">
+    <div class="jh"><h2 id="ho">Open this session in Terminal?</h2><button class="x" data-go="needs" aria-label="Close">×</button></div>
+    <div class="ns-hb"><div class="ns-hl">${appMark('cc')}<b>Claude Code</b><span class="mono">~/code/billing-tool-wt/ns-3f9a1c2e</span></div>
+      <dl class="ns-kv">
+        <dt>Files</dt><dd>${files([])}</dd>
+        <dt>It wanted</dt><dd title="From outside">Change <code>invoices/2026-10/acme-1031.md</code></dd>
+        <dt>Steered by</dt><dd>david@client.example · ${dw('ok', 'Verified')}</dd>
+      </dl>
+      <ul class="ns-lines">
+        <li>In Terminal your allowed tools and hooks run without asking</li>
+        <li>It starts in Plan mode</li>
+        <li>Agent Comms gives it no more work</li>
+      </ul></div>
+    <div class="jf"><button class="btn" data-go="needs">Cancel</button><button class="btn" title="claude --resume, in Plan mode">Copy the command</button><button class="btn pri">Open in Terminal</button></div></div></div>`;
+}
+function activeWork(state) {
+  const k = state === 'handover' ? 'needs' : state;
+  const cur = ROWS.find((r) => r.go === k);
+  const head = `<div class="t-lh"><div class="t-tr"><h1>Active work</h1><button class="info" title="About this page">i</button></div>
+    <div class="t-ctl"><button class="t-mb"><span class="t-lb">In progress</span><span class="t-cnt">6</span>${ICON.chevD}</button>
+      <button class="t-mb aw-when"><span class="t-lb">24 hours</span>${ICON.chevD}</button>
+      <button class="t-ib" aria-label="Workflow and lane" title="Workflow and lane">${ICON.filter}</button><button class="t-ib" aria-label="Search active work" title="Search active work">${ICON.search}</button></div></div>`;
+  const list = `<section class="t-col" aria-label="Active work">${head}<div class="t-scroll">${ROWS.map((r) => awRow(r, r === cur)).join('')}</div></section>`;
+  const steps = JOURNEY[k];
+  const det = `<div class="t-det">
+    <div class="t-dh"><h2>${cur.n}</h2><span class="t-act"><button class="t-ib" aria-label="More" title="More: its story, the workflow run, copy link">${ICON.more}</button></span></div>
+    <div class="t-meta"><span>${cur.who}</span><span>started ${cur.w}</span><span>${dw(cur.st[0], cur.st[1])}</span></div>
+    <ol class="aw-j">${steps.map(([tone, st, at, body]) => `<li><span class="t-td ${tone}"></span><span class="aw-st">${st}</span><time>${at}</time><div class="aw-b">${body}</div></li>`).join('')}</ol></div>`;
+  AU.main().innerHTML = list + det + (state === 'handover' ? handoverCard() : '');
+}
+
+// ---- Settings › Integrations › Agent sessions (settings.html's rail and part).
+const nsDw = (tone, word, tip) => `<span class="ns-dw ${tone}"${tip ? ` title="${tip}"` : ''}><i></i>${word}</span>`;
+function settingsRail() {
+  const parts = [['General', ''], ['Appearance', '<span class="ns-cnt">Soft</span>'], ['Your agents', ''], ['Updates', '<span class="ns-cnt warn">1</span>'], ['Health', ''],
+    ['cap', 'Automations'], ['Event service', '<span class="ns-cnt">On</span>'], ['Search on this Mac', '<span class="ns-cnt">On</span>'], ['Integrations', state === 'settings-check' ? '<span class="ns-cnt warn">1</span>' : '<span class="ns-cnt">Ready</span>'],
+    ['cap', 'Advanced'], ['Folders', '']];
+  document.getElementById('srail').innerHTML = `<div class="ph" style="padding:0 8px 10px"><h1 style="margin:0;font-size:15px;font-weight:600">Settings</h1><button class="info" title="What this page is for">i</button></div>
+    ${parts.map(([n, end]) => n === 'cap' ? `<div class="ns-cap">${end}</div>` : `<button class="it" ${n === 'Integrations' ? 'aria-current="page"' : ''}><span>${n}</span>${end}</button>`).join('')}`;
+}
+function settings(k) {
+  settingsRail();
+  const check = k === 'settings-check';
+  const more = (label) => `<button class="ns-ib" aria-label="${label}" title="${label}">${ICON.more}</button>`;
+  const programs = [
+    ['cc', 'Claude Code', check ? '2.1.320 · ana@acme.example' : '2.1.311 · ana@acme.example', check ? nsDw('warn', 'Not checked yet', 'Sessions start on 2.1.311 only') : nsDw('ok', 'Ready')],
+    ['cx', 'Codex', '0.170.0 · ana@acme.example', `${nsDw('', 'Not offered yet')}<button class="info" aria-label="Why Codex isn’t offered" title="While it works, Codex can read anywhere on this Mac. It comes once that is confined.">i</button>`],
+  ];
+  const running = [
+    ['acme-site · ac-acme-142', check ? 'Claude Code · client-asks · 1 waiting' : 'Claude Code · client-asks · since 3:00 AM', check ? nsDw('warn', 'Waiting') : nsDw('acc', 'Working'), check ? '' : '<button class="btn sm">Stop</button>'],
+    ['billing-tool', 'Claude Code · Mail that asks something · 2:47 AM', nsDw('warn', 'Needs you'), ''],
+  ];
+  const folders = ['~/work/acme-site', '~/work/acme-site-wt', '~/code/billing-tool', '~/Agent Comms/Projects'];
+  AU.main().innerHTML = `<div class="ns-pg"><div class="ns-in">
+    <div class="ns-dh"><h2>Agent sessions</h2><button class="info" title="What agent sessions are, and what a started one may do">i</button>
+      <span class="end">Start sessions<button class="ns-tg" role="switch" aria-checked="true" aria-label="Workflows may start sessions"><i></i></button></span></div>
+    ${check ? `<div class="ns-banner">${nsDw('warn', '')}<span>Claude Code 2.1.320 isn’t checked yet, so no Claude Code session starts.</span><a class="btn sm" href="updates-backups.html" style="text-decoration:none">Updates ›</a></div>` : ''}
+    <div class="ns-sect"><div class="ns-sh"><h3>Programs</h3><span class="end"><a class="au-link" href="ai-accounts.html" style="font-size:12.5px">AI accounts ›</a></span></div>
+      <div class="ns-rows">${programs.map(([t, a, b, chip]) => `<div class="ns-lr"><span class="ns-tile ${t}">${t === 'cc' ? 'C' : 'X'}</span><span class="two nm"><span class="a">${a}</span><span class="b">${b}</span></span><span class="end">${chip}${t === 'cc' ? more(`More: check ${a} again`) : ''}</span></div>`).join('')}</div></div>
+    <div class="ns-sect"><div class="ns-sh"><h3>Running now</h3></div>
+      <div class="ns-rows">${running.map(([a, b, chip, act]) => `<div class="ns-lr"><span class="two nm"><span class="a">${a}</span><span class="b">${b}</span></span><span class="end">${chip}${act}<a class="ns-ib" href="#working" aria-label="Open in Active work" title="Open in Active work">${ICON.chevR}</a></span></div>`).join('')}</div></div>
+    <div class="ns-sect"><div class="ns-sh"><h3>Limits</h3></div>
+      <div class="ns-rows">${[['At once', '3 turns'], ['Each turn', 'Up to 20 minutes'], ['This hour', '4 of 20 turns'], ['From one sender', '3 turns an hour']].map(([a, b]) => `<div class="ns-lr"><span class="nm">${a}</span><span class="end muted">${b}</span></div>`).join('')}</div></div>
+    <div class="ns-sect"><div class="ns-sh"><h3>Folders a session may work in</h3><span class="end"><button class="btn sm">Allow a folder…</button></span></div>
+      <div class="ns-rows">${folders.map((f) => `<div class="ns-lr"><span class="nm mono">${f}</span><span class="end">${more('More: remove')}</span></div>`).join('')}</div></div>
+  </div></div>`;
+}
+
+// ---- The State menu and the address follow each other (#state, hashchange).
+function render(k) {
+  const designerStates = ['step', 'step-fix', 'step-info', 'find'];
+  if (designerStates.includes(k)) { screen('workflows', true); designer(k); return; }
+  if (k === 'approve' || k === 'approve-refused') { screen('workflows', true); review(k); return; }
+  if (k === 'settings' || k === 'settings-check') { screen('settings', false); settings(k); return; }
+  screen('active-work', false);
+  activeWork(k);
+}
+const picker = document.getElementById('ns-state');
+function go(k) {
+  state = k;
+  picker.value = k;
+  if (decodeURIComponent(location.hash.slice(1)) !== k) { try { history.replaceState(null, '', `#${k}`); } catch {} }
+  render(k);
+}
+picker.addEventListener('change', () => go(picker.value));
+addEventListener('hashchange', () => {
+  const k = decodeURIComponent(location.hash.slice(1));
+  if (k !== state && STATES.some(([s]) => s === k)) go(k);
+});
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-go], [data-tip], [data-pick]');
+  if (!t || t.closest('.top') || t.closest('.nav')) return;
+  if (t.dataset.go) { go(t.dataset.go); return; }
+  if (t.dataset.tip === 'may') { go(state === 'step-info' ? 'step' : 'step-info'); return; }
+});
+const asked = decodeURIComponent(location.hash.slice(1));
+go(STATES.some(([s]) => s === asked) ? asked : STATES[0][0]);
+</script>
+</body>
+</html>

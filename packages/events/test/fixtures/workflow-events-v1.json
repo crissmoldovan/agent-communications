@@ -50,6 +50,11 @@
     "own": ["found", "busy", "not-found", "watched"],
     "standard": ["started", "succeeded", "failed", "skipped", "retrying"]
   },
+  "step.find-issue": {
+    "outputs": ["issue", "teamKey"],
+    "own": ["found", "not-found"],
+    "standard": ["started", "succeeded", "failed", "skipped", "retrying"]
+  },
   "step.judge": {
     "outputs": ["score"],
     "own": ["yes", "no", "unsure"],
@@ -65,6 +70,11 @@
   "step.start-session": {
     "outputs": ["session", "provider", "mode", "refusal"],
     "own": ["session-started", "refused"],
+    "standard": ["started", "succeeded", "failed", "waiting", "skipped", "retrying"]
+  },
+  "step.team": {
+    "outputs": ["teamKey", "reason", "score"],
+    "own": ["matched", "none", "unsure"],
     "standard": ["started", "succeeded", "failed", "waiting", "skipped", "retrying"]
   },
   "step.wait": {

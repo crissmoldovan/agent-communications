@@ -51,6 +51,9 @@ export const OWNER_CONTROL_WIRE_OPERATIONS = [
   { capabilityOperation: 'deliveriesList', wireOperation: 'deliveriesList', desktopCallable: true, family: 'b3' },
   { capabilityOperation: 'retryDelivery', wireOperation: 'retryDelivery', desktopCallable: true, family: 'b3' },
   { capabilityOperation: 'dropDelivery', wireOperation: 'dropDelivery', desktopCallable: true, family: 'b3' },
+  // Sending again a webhook delivery that gave up (screens rework §8): the person's, from the attested app or an
+  // interactive terminal, through the owner's own wire; no tool reaches it, and `retryDelivery` still refuses a dead letter.
+  { capabilityOperation: 'resendDelivery', wireOperation: 'delivery-resend', desktopCallable: true, family: 'owner' },
   { capabilityOperation: 'heldList', wireOperation: 'heldList', desktopCallable: true, family: 'b3' },
   { capabilityOperation: 'decideHeld', wireOperation: 'decideHeld', desktopCallable: true, family: 'b3' },
   {
@@ -150,6 +153,11 @@ export const OWNER_CONTROL_WIRE_OPERATIONS = [
   },
   { capabilityOperation: 'laneWait', wireOperation: 'lane-wait', desktopCallable: false, family: 'owner' },
   { capabilityOperation: 'laneItem', wireOperation: 'lane-item', desktopCallable: false, family: 'owner' },
+  // Native sessions (design 2026-11-21 §10): the person's commands over the sessions Agent Comms started — list, show,
+  // stop, hand over, a held summary's answer, and the switch and limits. The person's alone, from the app or their
+  // terminal, as Active work's relay reads are; no tool reaches it. A loosening — sessions on, a limit raised, a held
+  // summary released — is refused from an origin nothing attests.
+  { capabilityOperation: 'nativeSession', wireOperation: 'native-session', desktopCallable: true, family: 'owner' },
   // A story per message (0.32.0): the person's read of what happened to each observed event, CLI and app only.
   { capabilityOperation: 'messagesList', wireOperation: 'messages-list', desktopCallable: true, family: 'owner' },
   { capabilityOperation: 'messageShow', wireOperation: 'message-show', desktopCallable: true, family: 'owner' },
@@ -165,6 +173,8 @@ export const OWNER_CONTROL_WIRE_OPERATIONS = [
   // the AI provider keys Jev uses. Setup and the two key operations are the app's and the CLI's, from the person's
   // origin only; the provider list says only whether each has a key.
   { capabilityOperation: 'judgeSetup', wireOperation: 'judge-setup', desktopCallable: true, family: 'owner' },
+  // Laya turned on by the person (screens rework §8): the same path as judge setup, from their origin only.
+  { capabilityOperation: 'layaSetup', wireOperation: 'laya-setup', desktopCallable: true, family: 'owner' },
   // A rule's activation, approved by the person in the app after its preview (0.33.0 design §3.1): from the app's
   // origins only, for exactly the digest the person saw, as judge setup approves its enablements.
   { capabilityOperation: 'approveRuleFromApp', wireOperation: 'rule-approve', desktopCallable: true, family: 'owner' },
@@ -177,6 +187,92 @@ export const OWNER_CONTROL_WIRE_OPERATIONS = [
     family: 'owner',
   },
   { capabilityOperation: 'providerList', wireOperation: 'provider-list', desktopCallable: true, family: 'owner' },
+  // AI accounts (design 2026-11-06-workspaces §12): where each may be used, and what would stop. Enabling and taking one
+  // out write the configuration in the CLI, so they have no wire.
+  { capabilityOperation: 'aiAccountsList', wireOperation: 'ai-accounts-list', desktopCallable: true, family: 'owner' },
+  { capabilityOperation: 'aiUses', wireOperation: 'ai-accounts-uses', desktopCallable: true, family: 'owner' },
+  // Adoption's second half (workspaces design WS30): what the event service reads for it. The CLI writes the config.
+  {
+    capabilityOperation: 'eventsTenantAdopt',
+    wireOperation: 'tenant-adopt-plan',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  // Its Linear step, which writes only the event service's own table and key slot. The app runs `workspace adopt`, whose
+  // operation is the row above, so this has no row of its own and is no desktop call.
+  {
+    capabilityOperation: 'tenantAdoptApply',
+    wireOperation: 'tenant-adopt-apply',
+    desktopCallable: false,
+    family: 'owner',
+  },
+  // Linear connections (design 2026-11-06-workspaces WS25, §12): the list is for anyone, and the rest are the person's.
+  {
+    capabilityOperation: 'linearConnectionsList',
+    wireOperation: 'linear-connections-list',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'linearCheck',
+    wireOperation: 'linear-connection-check',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  { capabilityOperation: 'linearAdd', wireOperation: 'linear-connection-add', desktopCallable: true, family: 'owner' },
+  {
+    capabilityOperation: 'linearKeySet',
+    wireOperation: 'linear-connection-key',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'linearTeams',
+    wireOperation: 'linear-connection-teams',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'linearRemove',
+    wireOperation: 'linear-connection-remove',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'linearUses',
+    wireOperation: 'linear-connection-uses',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  // Discover people (design 2026-11-20 §3, §9): who a connection's Linear workspace holds, the person's read alone.
+  { capabilityOperation: 'linearPeople', wireOperation: 'linear-people', desktopCallable: true, family: 'owner' },
+  // Connect Linear with the organisation's Linear app (design 2026-11-26-linear-app-connect D2, D7): the person's alone,
+  // from the app or their terminal; no tool starts, waits on or ends an approval.
+  {
+    capabilityOperation: 'linearConnectStart',
+    wireOperation: 'linear-connect-start',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'linearConnectWait',
+    wireOperation: 'linear-connect-wait',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'linearConnectCancel',
+    wireOperation: 'linear-connect-cancel',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  // An app connection approved again in Linear: its teams, name and workflows stay.
+  {
+    capabilityOperation: 'linearApprove',
+    wireOperation: 'linear-connection-approve',
+    desktopCallable: true,
+    family: 'owner',
+  },
   { capabilityOperation: 'providerKeySet', wireOperation: 'provider-key-set', desktopCallable: true, family: 'owner' },
   {
     capabilityOperation: 'providerKeyRemove',
@@ -192,12 +288,24 @@ export const OWNER_CONTROL_WIRE_OPERATIONS = [
   { capabilityOperation: 'projectShow', wireOperation: 'project-show', desktopCallable: true, family: 'owner' },
   { capabilityOperation: 'projectAdd', wireOperation: 'project-add', desktopCallable: true, family: 'owner' },
   { capabilityOperation: 'projectUpdate', wireOperation: 'project-update', desktopCallable: true, family: 'owner' },
+  { capabilityOperation: 'projectMove', wireOperation: 'project-move', desktopCallable: true, family: 'owner' },
   { capabilityOperation: 'projectRemove', wireOperation: 'project-remove', desktopCallable: true, family: 'owner' },
+  { capabilityOperation: 'projectFolder', wireOperation: 'project-folder', desktopCallable: true, family: 'owner' },
+  { capabilityOperation: 'projectUses', wireOperation: 'project-uses', desktopCallable: true, family: 'owner' },
+  { capabilityOperation: 'tenantUses', wireOperation: 'tenant-uses', desktopCallable: true, family: 'owner' },
   { capabilityOperation: 'projectScan', wireOperation: 'project-scan', desktopCallable: true, family: 'owner' },
   // Agent sessions through claude-stream (0.33.0 §3.5): where the person's relay is — theirs to set, from the app or
   // their terminal (its show is `integration-show` above) — and the busy queue, the person's to read and drop from; a
   // bound window sees its own lane's.
   { capabilityOperation: 'integrationSet', wireOperation: 'integration-set', desktopCallable: true, family: 'owner' },
+  // Claude Stream's add-working-folders link (discover projects design §7.3): a single-use ticket its relay mints, the
+  // person's alone, for the app to open the link with; never an agent's, and never logged.
+  {
+    capabilityOperation: 'integrationFoldersTicket',
+    wireOperation: 'integration-folders-ticket',
+    desktopCallable: true,
+    family: 'owner',
+  },
   {
     capabilityOperation: 'sessionQueueList',
     wireOperation: 'session-queue-list',
@@ -207,6 +315,27 @@ export const OWNER_CONTROL_WIRE_OPERATIONS = [
   {
     capabilityOperation: 'sessionQueueDrop',
     wireOperation: 'session-queue-drop',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  // Active work's session reads (screens rework design 2026-11-16 §10): the relay's sessions, one session's snapshot and
+  // its latest turn's last activities, through the service's own relay client — the person's, from the app or their
+  // terminal, read for the screen only and never stored; no tool reads another session's activity.
+  {
+    capabilityOperation: 'relaySessionsList',
+    wireOperation: 'relay-sessions-list',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'relaySessionShow',
+    wireOperation: 'relay-session-show',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'relaySessionEvents',
+    wireOperation: 'relay-session-events',
     desktopCallable: true,
     family: 'owner',
   },
@@ -226,6 +355,129 @@ export const OWNER_CONTROL_WIRE_OPERATIONS = [
     capabilityOperation: 'workflowDescribeBrief',
     wireOperation: 'workflow-describe-brief',
     desktopCallable: false,
+    family: 'owner',
+  },
+  // A workflow's test cases (0.37.0 round 3, design 2026-10-29-describe-test-bench §2.4): the person's, from the app or
+  // their terminal — a case can hold a real message — and no tool reaches them.
+  {
+    capabilityOperation: 'workflowCasesList',
+    wireOperation: 'workflow-cases-list',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'workflowCaseShow',
+    wireOperation: 'workflow-case-show',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'workflowCaseAdd',
+    wireOperation: 'workflow-case-add',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'workflowCaseUpdate',
+    wireOperation: 'workflow-case-update',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'workflowCaseRemove',
+    wireOperation: 'workflow-case-remove',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'workflowCasesForgetReal',
+    wireOperation: 'workflow-cases-forget-real',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'workflowCasesRun',
+    wireOperation: 'workflow-cases-run',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  // Real examples (0.37.0 round 3 §3.5): the person's own messages, classified against a workflow's trigger.
+  {
+    capabilityOperation: 'workflowExamples',
+    wireOperation: 'workflow-examples',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  // A simpler version (0.37.0 round 3 §4.3): content-free and writing nothing, CLI and MCP alike, as a check is.
+  {
+    capabilityOperation: 'workflowSimplify',
+    wireOperation: 'workflow-simplify',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  // People match (discover people design 2026-11-20 §6): which found rows are probably one person, asked of the
+  // workspace's Analyse account with no tools — the person's, from the app or their terminal; no tool reaches it.
+  { capabilityOperation: 'peopleMatch', wireOperation: 'people-match', desktopCallable: true, family: 'owner' },
+  // Discover workflows (discover workflows design 2026-11-22 §5, §8; kept findings design 2026-11-23 §5): what repeats in
+  // one group the app read, asked of the workspace's Analyse account with no tools, and kept — the person's, from the app
+  // or their terminal; no tool reaches it.
+  {
+    capabilityOperation: 'workflowDiscover',
+    wireOperation: 'workflow-discover',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  // The write-up of one finding (discover hand-over design 2026-11-22 §4): what was seen, asked of the AI that found it
+  // with no tools — the person's, from the app or their terminal, as Discover is; no tool reaches it.
+  {
+    capabilityOperation: 'workflowDiscoverWriteup',
+    wireOperation: 'workflow-discover-writeup',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  // Kept findings (kept findings design 2026-11-23 §6–§9, §12): what Discover found and kept, listed, opened, written up,
+  // removed and restored, made into a workflow, and found beside the workflows — the person's, from the app or their
+  // terminal, as Discover is; no tool reaches any of them.
+  {
+    capabilityOperation: 'workflowFindingsList',
+    wireOperation: 'workflow-findings-list',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'workflowFindingShow',
+    wireOperation: 'workflow-finding-show',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'workflowFindingWriteup',
+    wireOperation: 'workflow-finding-writeup',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'workflowFindingRemove',
+    wireOperation: 'workflow-finding-remove',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'workflowFindingRestore',
+    wireOperation: 'workflow-finding-restore',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'workflowFindingMade',
+    wireOperation: 'workflow-finding-made',
+    desktopCallable: true,
+    family: 'owner',
+  },
+  {
+    capabilityOperation: 'workflowFind',
+    wireOperation: 'workflow-find',
+    desktopCallable: true,
     family: 'owner',
   },
   {

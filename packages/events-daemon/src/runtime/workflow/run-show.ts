@@ -273,7 +273,8 @@ function summaryOf(flow: FlowDocumentV1 | null, steps: readonly StepRow[]): RunS
     if (kind === undefined || output === null) continue;
     if (kind === 'route' && step.outcome === 'chosen' && typeof output.projectName === 'string')
       project = output.projectName;
-    if (kind === 'deliver') {
+    // A Linear issue the run made, or one an earlier run made that it found (design 2026-11-22-describe-linear §6.2).
+    if (kind === 'deliver' || (kind === 'find-issue' && step.outcome === 'found')) {
       const made = output.issue as { readonly identifier?: unknown } | null | undefined;
       if (typeof made === 'object' && made !== null && !Array.isArray(made) && typeof made.identifier === 'string')
         issue = made.identifier;

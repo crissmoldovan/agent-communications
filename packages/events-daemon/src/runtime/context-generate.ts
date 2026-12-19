@@ -1,4 +1,4 @@
-import { canonicalJson, newBoundary, wrapUntrusted } from '@agentcomms/core';
+import { CommsError, canonicalJson, newBoundary, wrapUntrusted } from '@agentcomms/core';
 import { CONTEXT_LIMITS, contextFieldName, type GenerateFailure } from '@agentcomms/events';
 import {
   ANALYSE_ROUTES,
@@ -93,8 +93,11 @@ export function generateFailure(code: AnalyseCallRefusal): GenerateFailure {
 }
 
 export interface ContextGeneratorOptions {
-  /** The person's key for a provider, read from its slot at each call; null when there is none. */
-  readonly key: (provider: AnalyseProvider) => Promise<string | null>;
+  /**
+   * The person's key for a provider, read from its slot at each call, for the delivery's account; null when there is none.
+   * It throws where the AI account is not enabled in that account's workspace.
+   */
+  readonly key: (input: { readonly accountId: string; readonly provider: AnalyseProvider }) => Promise<string | null>;
   /** Tests give a stand-in; the owner composes Analyse's transport under the `session-context` purpose. */
   readonly transport?: Pick<AnalyseTransport, 'call'> | undefined;
 }
@@ -106,7 +109,17 @@ export function contextGenerator(options: ContextGeneratorOptions): ContextGener
     new Transport({ hostedPurpose: 'session-context', deadlineMs: CONTEXT_LIMITS.generateTimeoutMs });
   return async (call) => {
     const provider = call.part.provider;
-    const key = await options.key(provider);
+    let key: string | null;
+    try {
+      key = await options.key({ accountId: call.accountId, provider });
+    } catch (error) {
+      if (
+        error instanceof CommsError &&
+        (error.details as { reason?: unknown } | undefined)?.reason === 'AI_ACCOUNT_NOT_ENABLED'
+      )
+        return { ok: false, reason: 'not-enabled' };
+      throw error;
+    }
     if (key === null || key.length === 0) return { ok: false, reason: 'no-key' };
     let request: AnalyseWireRequest;
     try {

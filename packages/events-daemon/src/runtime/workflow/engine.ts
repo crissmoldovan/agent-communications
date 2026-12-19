@@ -6,6 +6,7 @@ import {
   type FlowDocumentV1,
   type FlowStep,
   nextSteps,
+  outcomesOf,
   STEP_OUTCOMES,
   type StepId,
   stepOrder,
@@ -16,6 +17,8 @@ import type { EventDatabase } from '../../store/database.ts';
 import { isRemovedAccountError } from '../account-fence.ts';
 import { assertDisclosable } from '../disclosure-fence.ts';
 import type { ProjectionCipher } from '../projections.ts';
+import { isWallStopped, wallContext, wallProblems } from '../wall.ts';
+import { workspaceOfAccount } from '../workspace-of.ts';
 import { type WriterQuiescer, withOwnEventWriterLease } from '../writer-quiescer.ts';
 import { stepContextFor } from './context.ts';
 import {
@@ -173,6 +176,8 @@ function isRunNotLive(error: unknown): boolean {
 }
 
 function reasonOf(error: CommsError): string {
+  // Past the wall (WS22): the run's code says so, and names nothing else.
+  if (isWallStopped(error)) return 'WALL';
   const reason = error.details?.reason;
   return typeof reason === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/u.test(reason) ? reason : error.code;
 }
@@ -395,6 +400,7 @@ export class WorkflowEngine {
       answer: this.#answer(input.rule),
       installationId: this.#store.installationId,
       now: this.#now,
+      workspaceOf: workspaceOfAccount(this.#config),
     });
   }
 
@@ -407,9 +413,20 @@ export class WorkflowEngine {
         | { switch_generation: number }
         | undefined
     )?.switch_generation;
+    // Asked once, and only if a route comes up. Which project? reads each candidate's words and hands them to its judge, so a
+    // workflow the wall stops, which at use would never get here, gets no real answer: that may be another workspace's project.
+    let stopped: Promise<boolean> | undefined;
+    const wallStops = (): Promise<boolean> => {
+      stopped ??= this.#config
+        .load()
+        .then((config) => wallProblems(rule, wallContext(this.#store.database, config)))
+        .then((problems) => problems.length > 0);
+      return stopped;
+    };
     return async ({ run, message, fields, stepId, step, outputs }) => {
       if (!TRY_READING_KINDS.has(step.kind)) return null;
       try {
+        if (step.kind === 'route' && (await wallStops())) return null;
         const executor = this.#executors.get(step.kind);
         const judge =
           generation === undefined
@@ -785,6 +802,7 @@ export class WorkflowEngine {
           installationId: this.#store.installationId,
           now: this.#now(),
           newDeliveryId: () => randomUUID(),
+          workspaceOf: workspaceOfAccount(this.#config),
         });
         result = shadowed.result;
         shadowRecord = shadowed.record;
@@ -1046,7 +1064,13 @@ export class WorkflowEngine {
   /** A result an executor gave, held to its step: an outcome the step has, and a closed output that is an object. */
   #checked(step: FlowStep, result: StepResult): StepResult {
     if (result.kind !== 'settled') return result;
-    const outcomes = step.kind === 'split' ? [SPLIT_OUTCOME] : (STEP_OUTCOMES[step.kind] ?? []);
+    // A team step's outcomes are its teams' own words, then none and unsure (design 2026-11-22-describe-linear §6.1).
+    const outcomes =
+      step.kind === 'split'
+        ? [SPLIT_OUTCOME]
+        : step.kind === 'team'
+          ? outcomesOf(step)
+          : (STEP_OUTCOMES[step.kind] ?? []);
     if (!outcomes.includes(result.outcome)) return { kind: 'failed', code: 'OUTCOME_UNKNOWN' };
     if (!isOutputObject(result.output)) return { kind: 'failed', code: 'OUTPUT_INVALID' };
     return result;

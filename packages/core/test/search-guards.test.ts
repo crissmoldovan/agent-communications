@@ -6,7 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { searchRetentionDays } from '../src/activity-settings.ts';
 import { gatedChange } from '../src/change-flow.ts';
 import { activitySettingsChange, activitySettingsReport } from '../src/operations/activity.ts';
-import { searchDeleteEverything, searchQuery, searchSettingsChange, searchStatus } from '../src/operations/search.ts';
+import {
+  searchAdd,
+  searchAka,
+  searchApart,
+  searchDeleteEverything,
+  searchQuery,
+  searchSettingsChange,
+  searchStatus,
+} from '../src/operations/search.ts';
 import { captureForSearch, resetCaptureForTests, type SearchCapture } from '../src/search/capture.ts';
 import { ensureSearchKey, readSearchKey, SEARCH_KEY_REF, searchSecretStore } from '../src/search/crypto.ts';
 import { searchEndpoint } from '../src/search/endpoint-rule.ts';
@@ -93,10 +101,23 @@ const PERSON_ONLY: readonly (readonly string[])[] = [
   ['search', 'index'],
   ['search', 'rebuild'],
   ['search', 'link', 'p_0000000000000000000000000A', 'p_0000000000000000000000000B'],
+  ['search', 'link', 'p_0000000000000000000000000A', 'p_0000000000000000000000000B', '--forget-apart'],
   ['search', 'unlink', 'email:david@acme.example'],
   ['search', 'label', 'p_0000000000000000000000000A', 'David'],
+  // Profiles (discover people design §9): keeping a person, the names they go by, the pairs kept apart — and reading
+  // them. `search add -` is refused before its request is read from stdin.
+  ['search', 'add', '-', '--workspace', 'acme'],
+  ['search', 'aka', 'p_0000000000000000000000000A'],
+  ['search', 'aka', 'p_0000000000000000000000000A', '--add', 'Dana R.'],
+  ['search', 'aka', 'p_0000000000000000000000000A', '--hide', 'Dana'],
+  ['search', 'apart', 'email:dana@reyes.example', 'email:mira@okafor.example'],
+  ['search', 'apart', 'email:dana@reyes.example', 'email:mira@okafor.example', '--why', 'separated'],
+  ['search', 'apart', '--forget', 'email:dana@reyes.example', 'email:mira@okafor.example'],
+  ['search', 'apart', '--list'],
+  ['search', 'apart', '--list', '--person', 'p_0000000000000000000000000A'],
   ['search', 'on'],
   ['search', 'accounts', 'add', MAIL.alias],
+  ['search', 'accounts', 'add', MAIL.alias, SLACK.alias],
   ['search', 'model', 'set', 'http://127.0.0.1:11434'],
   // The person's alone (review 2026-10-27): an irreversible delete of their store, and its key, is not an agent's.
   ['search', 'delete', '--all', '--confirm'],
@@ -166,6 +187,31 @@ test('GUARD: the operations refuse by themselves, whatever surface calls them', 
   assert.doesNotThrow(() =>
     searchSettingsChange(machine.core, { enabled: 'off' }, 'cli', { env: { GEMINI_CLI: '1' } }),
   );
+  // Keeping a person, the names they go by and the pairs kept apart are the person's (discover people design §9).
+  for (const env of [{ CLAUDECODE: '1' }, { AGENTCOMMS_MCP_SERVER: 'core' }]) {
+    const as = { env, deps: machine.deps };
+    await assert.rejects(
+      searchAdd(
+        machine.core,
+        { workspace: 'acme', identities: [{ handle: 'email:dana@reyes.example', place: MAIL.id, count: 1 }] },
+        as,
+      ),
+      { code: 'APPROVAL_REQUIRED' },
+    );
+    for (const request of [
+      { person: 'p_0000000000000000000000000A' },
+      { person: 'p_0000000000000000000000000A', add: 'Dana R.' },
+    ]) {
+      await assert.rejects(searchAka(machine.core, request, as), { code: 'APPROVAL_REQUIRED' });
+    }
+    for (const request of [
+      { a: 'email:dana@reyes.example', b: 'email:mira@okafor.example', why: 'not-them' as const },
+      { a: 'email:dana@reyes.example', b: 'email:mira@okafor.example', forget: true as const },
+      { list: true as const },
+    ]) {
+      await assert.rejects(searchApart(machine.core, request, as), { code: 'APPROVAL_REQUIRED' });
+    }
+  }
   // Delete everything is the person's: refused before the folder or the key is touched.
   await capture(machine, MAIL, [mail()]);
   for (const env of [{ CLAUDECODE: '1' }, { AGENTCOMMS_MCP_SERVER: 'core' }]) {
@@ -183,7 +229,13 @@ test('GUARD: no MCP tool reads what Search keeps: every search command is an exc
     readFileSync(fileURLToPath(new URL('../../../capabilities.json', import.meta.url)), 'utf8'),
   ) as { capabilities: { id: string; cli: string | null; mcp: string | null; status: string; reason?: string }[] };
   const rows = table.capabilities.filter((row) => row.cli?.startsWith('search ') && row.id.startsWith('core.'));
-  assert.ok(rows.length >= 17, `found ${rows.length} rows`);
+  assert.ok(rows.length >= 21, `found ${rows.length} rows`);
+  for (const id of ['core.search.add', 'core.search.aka', 'core.search.apart']) {
+    assert.ok(
+      rows.some((row) => row.id === id),
+      `${id} is a person-only exception row`,
+    );
+  }
   for (const row of rows) {
     assert.equal(row.mcp, null, row.id);
     assert.equal(row.status, 'exception', row.id);
@@ -282,6 +334,8 @@ test('GUARD: only the reviewed models are taken, and a …cloud name never is', 
     assert.equal(searchModelName(name), undefined, name);
   }
   assert.equal(isCloudModelName('gpt-oss:120b-cloud'), true);
+  assert.equal(isCloudModelName('x-cloud:latest'), true);
+  assert.equal(isCloudModelName('cloudy:latest'), false);
   const machine = searchMachine(on());
   for (const name of ['llama3', 'deepseek-v3.1:671b-cloud']) {
     assert.throws(
@@ -474,7 +528,8 @@ test('GUARD: an index a 0.35 test build made, whose words index held the words, 
   assert.equal(holds(), false);
   const after = new sqlite.DatabaseSync(paths.database, { readOnly: true });
   try {
-    assert.equal(after.prepare("SELECT value FROM meta WHERE key = 'schema'").get()?.value, '2');
+    // 1 → 2 → 3: the words rebuilt, then the profile's tables added (discover people design §8).
+    assert.equal(after.prepare("SELECT value FROM meta WHERE key = 'schema'").get()?.value, '3');
   } finally {
     after.close();
   }

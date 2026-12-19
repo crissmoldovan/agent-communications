@@ -1,8 +1,10 @@
 import { canonicalJson, newBoundary, wrapUntrusted } from '@agentcomms/core';
 import type { AgenticConditionV1, JsonValue } from '@agentcomms/events';
+import { subscriptionRouteOfJudge } from '../../domain/judge-routes.ts';
 import type { CanonicalJudgeDocument, LayaJudgeDocument } from '../../domain/judges.ts';
-import { JUDGE_KIND_LAYA, JUDGE_KIND_TYPESAFE } from '../../domain/lifecycle.ts';
+import { isHostedJudgeKind, JUDGE_KIND_LAYA } from '../../domain/lifecycle.ts';
 import type { EventDatabase } from '../../store/database.ts';
+import type { HostedJudgeKeyFor, JudgeAccountCheck } from '../ai-keys.ts';
 import {
   FLOW_JUDGE_WORK_PREFIX,
   finalizeJudgeTransportRefusal,
@@ -15,8 +17,14 @@ import {
   type SourceJudgeWork,
   settleJudgeWork,
 } from '../judge-budget.ts';
-import { type HostedJudgeCredential, JudgeTransport, prepareJudgeTransportRequest } from '../judge-transport.ts';
+import { type HostedJudgeCredential, JudgeTransport, type JudgeTransportCall } from '../judge-transport.ts';
 import { layaJudgeExecutorFor } from '../laya/worker-supervisor.ts';
+import { type LocalModelCheck, prepareJudgeRequestHere } from '../local-judge-check.ts';
+import {
+  prepareSubscriptionJudgementHere,
+  SUBSCRIPTION_JUDGE_RUNNER,
+  type SubscriptionJudgeRunner,
+} from '../subscription-judge.ts';
 import type { JudgeAnswer, StepContext } from './contracts.ts';
 import type { JudgedAttempt } from './engine.ts';
 
@@ -38,12 +46,16 @@ export interface FlowJudgeDeps {
   readonly store: EventDatabase;
   readonly attempt: JudgedAttempt;
   readonly transport?: JudgeTransport | undefined;
+  /** Whether this judge's AI account is enabled in the run's workspace (WS20.3). A test run's no-op fence never asks. */
+  readonly judgeAccount: JudgeAccountCheck;
   /** The hosted judge's current key, read only at the request boundary and never kept. */
-  readonly hostedApiKeyFor?:
-    | ((input: { readonly judgeId: string; readonly judgeVersion: number }) => Promise<HostedJudgeCredential | null>)
-    | undefined;
+  readonly hostedApiKeyFor?: HostedJudgeKeyFor | undefined;
   readonly now: () => number;
   readonly newId?: (() => string) | undefined;
+  /** What a local judge's server says of its model, asked before a step's fields go to it: the owner process's one. */
+  readonly localModels?: Pick<LocalModelCheck, 'staysHere'> | undefined;
+  /** What runs a judge on the person's own subscription (owner decision 2026-11-18): the owner process's one. */
+  readonly subscriptions?: Pick<SubscriptionJudgeRunner, 'execute'> | undefined;
 }
 
 /** The judge's typed envelope over the step's inputs: each string inside `wrapUntrusted`'s envelope, by its pointer. */
@@ -122,6 +134,12 @@ export function flowJudge(deps: FlowJudgeDeps): StepContext['judge'] {
   return async (ask, inputs, question) => {
     calls += 1;
     const judge = ask.judge as unknown as CanonicalJudgeDocument;
+    // Before the Laya and hosted branches, so a local judge and a Laya judge meet it with no key in play.
+    try {
+      await deps.judgeAccount({ accountId: run.accountId, judge });
+    } catch {
+      return { kind: 'failed', code: 'AI_ACCOUNT_NOT_ENABLED' };
+    }
     const workId = `${FLOW_JUDGE_WORK_PREFIX}${run.id}:${stepId}:${attemptId}:${calls}`;
     const scope: SourceJudgeWork = {
       scope: 'source-owned',
@@ -195,10 +213,62 @@ export function flowJudge(deps: FlowJudgeDeps): StepContext['judge'] {
       return gateRefusal(gate, deps.now()) ?? { kind: 'failed', code: result.code.toUpperCase().replaceAll('-', '_') };
     }
 
-    let hostedApiKey: HostedJudgeCredential | null | undefined;
-    if (judge.kind === JUDGE_KIND_TYPESAFE) {
+    // A decision model on the person's own subscription (owner decision 2026-11-18): the signed-in program on this Mac,
+    // with no key in play, under the same reservation, gate and settlement as a hosted call.
+    if (subscriptionRouteOfJudge(judge) !== undefined) {
+      const prepared = prepareSubscriptionJudgementHere(
+        {
+          judge,
+          state,
+          instructions,
+          maxInputTokens: ask.maxInputTokens,
+          maxOutputTokens: ask.maxOutputTokens,
+        },
+        deps.store.database,
+      );
+      if ('kind' in prepared) return { kind: 'failed', code: prepared.code };
+      let reservation: JudgeReservation;
       try {
-        hostedApiKey = (await deps.hostedApiKeyFor?.({ judgeId: judge.judgeId, judgeVersion: judge.version })) ?? null;
+        reservation = reserve(prepared.request);
+      } catch (error) {
+        return refused(deps.store, error, scope, judge.provider, deps.now());
+      }
+      const gate = new JudgeReservationIoGate({
+        store: deps.store,
+        reservationId: reservation.id,
+        judgeKind: judge.kind,
+        now: deps.now,
+      });
+      const result = await (deps.subscriptions ?? SUBSCRIPTION_JUDGE_RUNNER).execute(
+        prepared,
+        {
+          // A hosted judge's reservation enters at its first physical action; here that is the program's start.
+          beforeStart: () => gate.finalGate('dns'),
+          beforeWrite: () => gate.finalGate('write'),
+        },
+        { root: deps.store.paths.root },
+      );
+      if (result.kind === 'answer')
+        return answered(reservation.id, result.value, result.inputTokens ?? prepared.request.byteLength);
+      finalizeJudgeTransportRefusal({
+        store: deps.store,
+        reservationId: reservation.id,
+        result: result.code === 'PROGRAM_DEADLINE_EXCEEDED' ? 'timeout' : 'unknown',
+        now: deps.now(),
+      });
+      return gateRefusal(gate, deps.now()) ?? { kind: 'failed', code: result.code };
+    }
+
+    let hostedApiKey: HostedJudgeCredential | null | undefined;
+    if (isHostedJudgeKind(judge.kind)) {
+      try {
+        hostedApiKey =
+          (await deps.hostedApiKeyFor?.({
+            judgeId: judge.judgeId,
+            judgeVersion: judge.version,
+            judge,
+            accountId: run.accountId,
+          })) ?? null;
       } catch {
         hostedApiKey = null;
       }
@@ -218,8 +288,9 @@ export function flowJudge(deps: FlowJudgeDeps): StepContext['judge'] {
       maxInputTokens: ask.maxInputTokens,
       maxOutputTokens: ask.maxOutputTokens,
       ...(hostedApiKey === null || hostedApiKey === undefined ? {} : { hostedApiKey }),
-    } as Parameters<typeof prepareJudgeTransportRequest>[0];
-    const prepared = prepareJudgeTransportRequest(call);
+    } as JudgeTransportCall;
+    // A local judge's server is asked first, and one that runs the model elsewhere fails the step (keys review, finding 5).
+    const prepared = await prepareJudgeRequestHere(call, deps.localModels);
     if ('kind' in prepared) return { kind: 'failed', code: prepared.kind === 'refused' ? prepared.code : 'REFUSED' };
     let reservation: JudgeReservation;
     try {

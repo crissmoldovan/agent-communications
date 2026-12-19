@@ -5,6 +5,7 @@ import {
   canonicalJudge,
   normaliseActivationDocument,
 } from '../src/domain/activation-documents.ts';
+import { JUDGE_ROUTES } from '../src/domain/judge-routes.ts';
 import * as judges from '../src/domain/judges.ts';
 import { EventDomainError } from '../src/domain/lifecycle.ts';
 
@@ -68,9 +69,10 @@ test('E1: canonical rules require a deterministic condition and retain an option
 });
 
 test('E6-M: TypeSafe documents name only concrete provider-record models, never aliases', () => {
-  assert.deepEqual((judges as { readonly APPROVED_TYPESAFE_MODELS?: readonly string[] }).APPROVED_TYPESAFE_MODELS, [
-    'jev-1.13.0',
-  ]);
+  assert.ok(
+    JUDGE_ROUTES.every((route) => !/latest|preview|router|^~/u.test(route.model)),
+    'no row of the routes table is an alias or a router',
+  );
   assert.deepEqual(canonicalJudge(typesafeJudge), typesafeJudge);
   for (const model of ['jev', 'jev-latest', 'jev-preview', 'jev-99.0.0']) {
     assert.throws(
@@ -153,4 +155,24 @@ test('E1: judge budgets use only the judge-budget singleton and canonical kind d
       }),
     (error: unknown) => error instanceof EventDomainError && error.code === 'E2_EXTERNAL_REFERENCE_BLOCKED',
   );
+});
+
+test('a local judge never names a cloud model: its request would leave this machine while every screen says none does', () => {
+  const local = {
+    judgeId: 'local',
+    version: 1,
+    kind: 'local-endpoint',
+    provider: 'ollama',
+    model: 'nimble',
+    endpoint: 'http://127.0.0.1:11434/v1/systemone',
+    approvedAddressSet: ['127.0.0.1'],
+    promptTemplate: 'local-noul-v1',
+    protocol: 'noul',
+  };
+  assert.equal((canonicalJudge(local) as { model: string }).model, 'nimble');
+  for (const model of ['nimble:cloud', 'tev1-cloud', 'NIMBLE:CLOUD', 'x-cloud:latest', 'gpt-oss:120b-cloud'])
+    assert.throws(() => canonicalJudge({ ...local, model }), /not a cloud one/u, model);
+  // A word that only starts that way is not one: `cloud` has to end the name or its tag.
+  for (const model of ['cloudy:latest', 'cloudberry'])
+    assert.equal((canonicalJudge({ ...local, model }) as { model: string }).model, model);
 });

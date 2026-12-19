@@ -261,7 +261,11 @@ async function laya(options: { readonly laya?: SyntheticLaya; readonly origin?: 
     internalDomains: [],
     createdAt: '2026-10-20T00:00:00.000Z',
   };
-  await writeFile(join(configDir, 'config.json'), `${JSON.stringify(config)}\n`);
+  // A judge is asked only where its AI account is enabled (workspaces design WS20.3). Laya is hidden while dormant.
+  await writeFile(
+    join(configDir, 'config.json'),
+    `${JSON.stringify({ ...config, aiAccounts: { laya: { in: 'all' } } })}\n`,
+  );
   // Approving a rule writes event secrets; a headless runner has no keychain, so the file backend is chosen first.
   const selected = await openEventDatabase({ stateDir });
   try {

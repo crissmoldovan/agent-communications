@@ -1,0 +1,1 @@
+{"title": "One account, one part at a time", "screen": "accounts", "props": {"acct": {"editor": "enum", "options": ["acme/slack", "acme/gmail"], "default": "acme/slack"}, "sec": {"editor": "enum", "options": ["about", "may", "over", "taking", "look", "advance"], "default": "about"}}}

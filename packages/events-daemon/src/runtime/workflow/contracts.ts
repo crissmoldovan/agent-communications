@@ -25,6 +25,13 @@ export type Output = Readonly<Record<string, JsonValue>>;
 export interface RunMessage {
   readonly id: string;
   readonly thread: string | null;
+  /**
+   * Who sent it, for a flow that starts or finds a native session (design 2026-11-21 §5.2): the channel's own id for
+   * them — a Slack user id, a Gmail or Resend From address — and whether the channel vouches for it: a Slack user id
+   * always; a Gmail address only when Google's own `Authentication-Results` says DMARC passed with the DKIM domain
+   * aligned; a Resend address never. Sealed with the record; a session's record keeps only a keyed hash of it.
+   */
+  readonly sender?: { readonly id: string; readonly verified: boolean } | null;
 }
 
 /** A run as an executor sees it: content-free. */

@@ -3,24 +3,27 @@ import { compareUtf8, isWellFormed, type RouteCandidate, utf8ByteLength } from '
 import { isKeptSenderDomain } from './sender-domain.ts';
 
 /**
- * A project (workflows design §8.1, W11, W12): a GitHub repository, its folders on this Mac — checkouts and their
- * worktrees — a profile the person writes, and hints that choose it without a judge. Projects are the person's alone:
+ * A project (workflows design §8.1, W11, W12; workspaces design WS38): a GitHub repository with its folders on this Mac —
+ * checkouts and their worktrees — or any folder, with no repository at all, and in either case a profile the person writes
+ * and hints that choose it without a judge. Projects are the person's alone:
  * only the person adds, changes or removes one, at their terminal or in the app, and no agent reads the list. A
  * project's folders become authority only when an approved workflow's route step binds them, by value, as a candidate;
  * the profile and the hints only choose among candidates, and change at once.
  *
- * This module is the document's shape, pure: an id, a name, a repository folded to `github.com/<owner>/<name>`, a
+ * This module is the document's shape, pure: an id, a name, a repository folded to `github.com/<owner>/<name>` or null, a
  * profile of at most 2,000 characters, the hint lists (the person's words, each list at most 2,000 characters) and the
- * folders, written as absolute paths. That each folder is its own realpath, a checkout or worktree of that repository,
- * inside the relay's allowed roots and outside Agent Comms' own folders is checked by `runtime/projects.ts`, which can
- * look at the disk and run git.
+ * folders, written as absolute paths. A project with a repository holds checkouts and worktrees; one with none holds
+ * plain folders, and no document mixes them. That each folder is its own realpath, a checkout or worktree of that
+ * repository where it has one, inside the relay's allowed roots and outside Agent Comms' own folders is checked by
+ * `runtime/projects.ts`, which can look at the disk and run git.
  */
 
 /** One of a project's folders, as `project show` gives it. */
 export interface ProjectFolderV1 {
   readonly folder: string;
-  readonly kind: 'checkout' | 'worktree';
-  /** The branch a new worktree starts from by default; null for a worktree, or when the person gave none. */
+  /** `folder` is a folder project's, and has no branch or worktree root: a run does no git there (WS38). */
+  readonly kind: 'checkout' | 'worktree' | 'folder';
+  /** The branch a new worktree starts from by default; null for a worktree or a folder, or when the person gave none. */
   readonly defaultBranch: string | null;
   /** Where this checkout's worktrees go: null for `<checkout>-wt` beside it. Always null for a worktree. */
   readonly worktreeRoot: string | null;
@@ -40,7 +43,8 @@ export interface ProjectHintsV1 {
 export interface ProjectDocument {
   readonly projectId: string;
   readonly name: string;
-  readonly repo: string;
+  /** Its GitHub repository, or null for a folder project (WS38). */
+  readonly repo: string | null;
   readonly profile: string;
   readonly hints: ProjectHintsV1;
   readonly folders: readonly ProjectFolderV1[];
@@ -63,7 +67,20 @@ export interface ProjectSessionV1 {
   readonly folder: string;
 }
 
+/**
+ * A stored folder the wall won't pass: `moved` where it leads somewhere else, `gone` where it isn't there, `two-workspaces` where
+ * it meets a folder of a project in another workspace, which it doesn't name.
+ */
+export interface ProjectFolderProblemV1 {
+  readonly folder: string;
+  readonly state: 'moved' | 'gone' | 'two-workspaces';
+  /** Where its stored path leads now, when it has moved; null otherwise. */
+  readonly leadsTo: string | null;
+}
+
 export interface ProjectV1 extends ProjectDocument {
+  /** The workspace it belongs to (workspaces design WS19): not part of its document, and moved only by the person (WS24). */
+  readonly tenant: string;
   readonly profileBy: 'person' | null;
   readonly profileAt: number | null;
   readonly createdAt: number;
@@ -74,10 +91,21 @@ export interface ProjectV1 extends ProjectDocument {
    */
   readonly sessions?: readonly ProjectSessionV1[] | null;
   readonly sessionsReason?: string | null;
+  /** What is wrong with its folders (`project show`, `projects list`); absent when nothing is, and from every other answer. */
+  readonly folderProblems?: readonly ProjectFolderProblemV1[];
+  /** True for a project from before workspaces that no person or adoption has placed: `tenant` is only the default until then. */
+  readonly unplaced?: true;
 }
 
 export interface ProjectsListResultV1 {
   readonly projects: readonly ProjectV1[];
+}
+
+/** What would stop if this project moved (WS24): the active workflows that name it, for the person's confirmation. */
+export interface ProjectUsesResultV1 {
+  readonly projectId: string;
+  readonly tenant: string;
+  readonly workflows: readonly { readonly ruleId: string; readonly version: number }[];
 }
 
 export interface ProjectRemoveResultV1 {
@@ -152,12 +180,15 @@ const LINE_CONTROL = /[\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/u;
 const TEXT_CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f‪-‮⁦-⁩]/u;
 /** Fields the server sets: a document copied from `project show` may carry them, and they are not read. */
 const SERVER_FIELDS: readonly string[] = [
+  'tenant',
   'profileBy',
   'profileAt',
   'createdAt',
   'updatedAt',
   'sessions',
   'sessionsReason',
+  'folderProblems',
+  'unplaced',
 ];
 const DOCUMENT_FIELDS: readonly string[] = ['projectId', 'name', 'repo', 'profile', 'hints', 'folders'];
 
@@ -254,7 +285,7 @@ function hints(value: unknown): ProjectHintsV1 {
   };
 }
 
-function folders(value: unknown): readonly ProjectFolderV1[] {
+function folders(value: unknown, repo: string | null): readonly ProjectFolderV1[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > PROJECT_LIMITS.folders)
     invalid(`a project has 1 to ${PROJECT_LIMITS.folders} folders`);
   const seen = new Set<string>();
@@ -267,8 +298,14 @@ function folders(value: unknown): readonly ProjectFolderV1[] {
       invalid('a project folder is an absolute folder, written without . or .. steps or a trailing /');
     if (seen.has(entry.folder)) invalid(`the folder ${entry.folder} is listed once`);
     seen.add(entry.folder);
-    if (entry.kind !== 'checkout' && entry.kind !== 'worktree') invalid('a project folder is a checkout or a worktree');
+    if (entry.kind !== 'checkout' && entry.kind !== 'worktree' && entry.kind !== 'folder')
+      invalid('a project folder is a checkout, a worktree or a plain folder');
+    if (repo === null && entry.kind !== 'folder')
+      invalid('a project with no repository holds only plain folders: a checkout or a worktree needs its repository');
+    if (repo !== null && entry.kind === 'folder')
+      invalid('a project with a repository holds its checkouts and worktrees, and no plain folder');
     const defaultBranch = entry.defaultBranch ?? null;
+    if (entry.kind === 'folder' && defaultBranch !== null) invalid('a plain folder has no default branch');
     if (
       defaultBranch !== null &&
       (typeof defaultBranch !== 'string' ||
@@ -314,8 +351,9 @@ export function canonicalProject(value: unknown): ProjectDocument {
     !isWellFormed(name)
   )
     invalid(`a project's name is one line of 1 to ${PROJECT_LIMITS.name} characters`);
-  const repo = foldGitHubRepo(value.repo);
-  if (repo === null) invalid("a project's repository is a GitHub one: owner/name, or its https or ssh address");
+  const repo = value.repo === null ? null : foldGitHubRepo(value.repo);
+  if (repo === null && value.repo !== null)
+    invalid("a project's repository is a GitHub one: owner/name, or its https or ssh address; or null for a folder");
   const profile = value.profile ?? '';
   if (
     typeof profile !== 'string' ||
@@ -330,7 +368,7 @@ export function canonicalProject(value: unknown): ProjectDocument {
     repo,
     profile,
     hints: hints(value.hints),
-    folders: folders(value.folders),
+    folders: folders(value.folders, repo),
   };
 }
 

@@ -24,11 +24,13 @@ import type { DraftResult, DraftSummary } from '../operations/drafts.ts';
 import type { ImportResult } from '../operations/import-legacy.ts';
 import type { InboxView, WhoamiResult } from '../operations/inboxes.ts';
 import type { ModifyResult, TrashResult } from '../operations/organise.ts';
+import type { MailPeopleResult } from '../operations/people.ts';
 import type { ReadMessageResult, ReadThreadResult } from '../operations/read.ts';
 import type { SearchResult } from '../operations/search.ts';
 import type { ApprovalList, SendPreparation, SendResult } from '../operations/send.ts';
 import { FINISH_WAIT_SECONDS, type StartedSignIn } from '../operations/signin.ts';
 import type { UnsentDraft, UnsentSection } from '../operations/unsent.ts';
+import type { MailYourThreadsResult } from '../operations/your-threads.ts';
 
 type ApprovalView = ApprovalList['approvals'][number];
 
@@ -615,6 +617,42 @@ export function renderContacts(result: ContactsResult, color: boolean): string {
   return lines.join('\n');
 }
 
+/** Discover people's batch of a mailbox: who, how many messages, and when last; then how far the read got. */
+export function renderMailPeople(result: MailPeopleResult, color: boolean): string {
+  const unwrapped = (name: string | null): string =>
+    name === null
+      ? '—'
+      : (/^<untrusted-content[^>\n]*>\n([\s\S]*)\n<\/untrusted-content[^>]*>$/.exec(name)?.[1] ?? name);
+  const lines =
+    result.people.length === 0
+      ? ['Nobody in these threads.']
+      : [
+          table(
+            [
+              ['ADDRESS', 'NAME', 'MESSAGES', 'LAST'],
+              ...result.people.map((person) => [
+                person.address,
+                unwrapped(person.name),
+                String(person.messages),
+                person.lastAt.slice(0, 10),
+              ]),
+            ],
+            color,
+          ),
+        ];
+  const { own, lists, odd } = result.leftOut;
+  lines.push(
+    '',
+    paint(
+      color,
+      'dim',
+      `${result.threads} threads read of about ${result.estimate}; left out: ${own} own, ${lists} lists, ${odd} other.`,
+    ),
+  );
+  if (result.cursor !== null) lines.push(paint(color, 'dim', `More: --cursor ${result.cursor}`));
+  return lines.join('\n');
+}
+
 export function renderFollowUps(result: FollowUpsResult, color: boolean): string {
   if (result.rows.length === 0) return 'Nothing is waiting.';
   const lines = [
@@ -1089,3 +1127,38 @@ export function renderSetupPlan(
 
 // Moved to `@agentcomms/core` when Slack needed the same renderer; re-exported so callers here are unchanged.
 export { renderInstall, renderPrune } from '@agentcomms/core';
+
+/** Discover workflows' batch of a mailbox: each message of yours with the one it answered, then how far it got. */
+export function renderMailYourThreads(result: MailYourThreadsResult, color: boolean): string {
+  const unwrapped = (text: string | null): string =>
+    text === null
+      ? '—'
+      : (/^<untrusted-content[^>\n]*>\n([\s\S]*)\n<\/untrusted-content[^>]*>$/.exec(text)?.[1] ?? text);
+  const short = (text: string, most: number): string => {
+    const flat = text.replace(/\s+/g, ' ').trim();
+    return flat.length > most ? `${flat.slice(0, most - 1)}…` : flat;
+  };
+  const lines =
+    result.items.length === 0
+      ? ['None of your messages in these threads.']
+      : [
+          table(
+            [
+              ['SUBJECT', 'ANSWERED', 'YOURS', 'WHEN'],
+              ...result.items.map((item) => [
+                short(unwrapped(item.subject), 32),
+                item.answered === null
+                  ? '—'
+                  : short(`${item.answered.from.address}: ${unwrapped(item.answered.text)}`, 40),
+                short(unwrapped(item.yours.text), 40),
+                item.yours.at.slice(0, 10),
+              ]),
+            ],
+            color,
+          ),
+        ];
+  lines.push('', paint(color, 'dim', `${result.threads} threads read in this call, ${result.read} in all.`));
+  if (!result.complete) lines.push(paint(color, 'dim', 'Stopped at the most a span is read for.'));
+  if (result.cursor !== null) lines.push(paint(color, 'dim', `More: --cursor ${result.cursor}`));
+  return lines.join('\n');
+}

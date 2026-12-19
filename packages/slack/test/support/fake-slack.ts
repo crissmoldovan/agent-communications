@@ -802,7 +802,8 @@ export async function startFakeSlack(script: Record<string, Reply> = {}): Promis
         response.end('followed');
         return;
       }
-      const reply = fake.script[method];
+      // Only a method the script was given: a name such as `constructor` or `toString` reaches nothing it inherits.
+      const reply = Object.hasOwn(fake.script, method) ? fake.script[method] : undefined;
       const answer = reply ? await reply(recorded) : { ok: false, error: 'unknown_method' };
       if (answer === DROP) {
         response.socket?.destroy();

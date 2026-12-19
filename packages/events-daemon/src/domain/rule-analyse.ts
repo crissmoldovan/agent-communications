@@ -1,5 +1,17 @@
 import { isDangerous } from '@agentcomms/core';
-import { catalogueEntry, type JsonValue, matchesPattern, printRuleText } from '@agentcomms/events';
+import {
+  catalogueEntry,
+  compareUtf8,
+  type FlowDocumentV1,
+  type FlowStep,
+  type JsonValue,
+  matchesPattern,
+  printRuleText,
+  RESERVED_STEP_IDS,
+  STEP_OUTCOMES,
+  stepOrder,
+} from '@agentcomms/events';
+import type { AnalyseChoice, AnalyseProvider } from './analyse-model.ts';
 import { MESSAGE_DECISION_OUTCOMES, type MessageDecisionOutcome } from './messages.ts';
 import { hasSenderAddress, isKeptSenderDomain } from './sender-domain.ts';
 
@@ -12,6 +24,11 @@ import { hasSenderAddress, isKeptSenderDomain } from './sender-domain.ts';
  * This module is pure: the counts, the three suggestions made from them with no model, the parts a model may improve
  * and the strict reading of what a model answers. The model's fixed briefs are `analyse-prompts.ts`; its wire is
  * `analyse-model.ts`; the owner's reads and calls are `runtime/rule-analyse.ts`.
+ *
+ * A workflow with a `flow` (the owner's word of 2026-11-09, design 2026-10-29-describe-test-bench §4.4) is read inside
+ * too: each judge, route and condition step, after every part at the top, in the order the text prints the steps. Their
+ * counts are each step's closed outcomes in the runs of the last 30 days, and a judge step's number — the one field of
+ * a step's output read, and only as a number. A suggestion about a step names it in `step`; one about the top has none.
  */
 
 /** How far back Analyse counts: 30 days. */
@@ -54,6 +71,8 @@ export type ModelPart = (typeof MODEL_PARTS)[number];
  */
 export interface RuleSuggestionV1 {
   readonly part: RuleAnalysePart;
+  /** The flow step the part is in: absent for a part at the top of the workflow, as every suggestion before 0.37. */
+  readonly step?: string;
   readonly before: string | null;
   readonly after: string | null;
   readonly why: string;
@@ -75,6 +94,35 @@ export interface QueueFact {
   readonly score: number | null;
 }
 
+/** The kinds of step Analyse reads: those that decide, by their condition, their judge or their choice. */
+export const ANALYSE_STEP_KINDS: readonly ['judge', 'route', 'condition'] = Object.freeze([
+  'judge',
+  'route',
+  'condition',
+] as const);
+export type AnalyseStepKind = (typeof ANALYSE_STEP_KINDS)[number];
+
+/** A step Analyse reads: its id, its kind and its fields, in the order the text prints the flow. */
+export interface AnalysedStep {
+  readonly id: string;
+  readonly kind: AnalyseStepKind;
+  readonly fields: Readonly<Record<string, unknown>>;
+}
+
+/** One run's settled step: its closed outcome, and for a judge step its number when the step kept one. */
+export interface StepRunFact {
+  readonly step: string;
+  readonly outcome: string;
+  readonly score: number | null;
+}
+
+/** A queue item one of the workflow's runs made, with a judge step's number in that run. */
+export interface StepQueueFact {
+  readonly step: string;
+  readonly state: 'open' | 'done' | 'dismissed';
+  readonly score: number | null;
+}
+
 /** Everything Analyse reads of the rule's last 30 days: counts and numbers, and no message content. */
 export interface RuleAnalyseFacts {
   readonly since: number;
@@ -82,6 +130,15 @@ export interface RuleAnalyseFacts {
   readonly outcomes: Readonly<Record<MessageDecisionOutcome, number>>;
   readonly judged: readonly JudgedFact[];
   readonly queue: readonly QueueFact[];
+  /**
+   * A workflow with a flow: the steps read, and what its runs' steps came to. Absent for a straight workflow, whose
+   * counts are then exactly what they were before steps were read.
+   */
+  readonly steps?: {
+    readonly read: readonly AnalysedStep[];
+    readonly runs: readonly StepRunFact[];
+    readonly queue: readonly StepQueueFact[];
+  };
 }
 
 /** The judge's answers, and their spread in ten bands of 0.1 (the last includes 1). */
@@ -112,6 +169,19 @@ export interface RuleAnalyseQueueCountsV1 {
   readonly highestDismissed: number | null;
 }
 
+/**
+ * How one step answered in the runs of the last 30 days: each of its kind's closed outcomes, counted, and for a judge
+ * step the lowest and highest number it gave. A route's choice is only counted: which project it chose is not read.
+ */
+export interface RuleAnalyseStepCountV1 {
+  readonly step: string;
+  readonly kind: AnalyseStepKind;
+  readonly runs: number;
+  readonly outcomes: Readonly<Record<string, number>>;
+  readonly lowest: number | null;
+  readonly highest: number | null;
+}
+
 /** What Analyse counted, as the result gives it. Domains are sender-chosen: the result wraps each in the envelope. */
 export interface RuleAnalyseCountsV1 {
   readonly windowDays: typeof ANALYSE_WINDOW_DAYS;
@@ -123,6 +193,8 @@ export interface RuleAnalyseCountsV1 {
   readonly domainsKnown: number;
   readonly domains: readonly RuleAnalyseDomainCountV1[];
   readonly queue: RuleAnalyseQueueCountsV1;
+  /** A workflow with a flow: each step read, in the order the text prints them. Absent for a straight workflow. */
+  readonly steps?: readonly RuleAnalyseStepCountV1[];
 }
 
 /** At most this many domains are listed, and at most this many excluded by one suggestion. */
@@ -196,16 +268,98 @@ export function summariseAnalyseFacts(
       lowestDone: doneScores.length === 0 ? null : finite(Math.min(...doneScores)),
       highestDismissed: dismissedScores.length === 0 ? null : finite(Math.max(...dismissedScores)),
     },
+    ...(facts.steps === undefined ? {} : { steps: stepCounts(facts.steps.read, facts.steps.runs) }),
   };
+}
+
+/** Each step read, its closed outcomes counted in its runs, and a judge step's numbers' range. */
+function stepCounts(read: readonly AnalysedStep[], runs: readonly StepRunFact[]): RuleAnalyseStepCountV1[] {
+  return read.map(({ id, kind }) => {
+    const mine = runs.filter((run) => run.step === id);
+    const scores = kind === 'judge' ? mine.flatMap((run) => (run.score === null ? [] : [run.score])) : [];
+    return {
+      step: id,
+      kind,
+      runs: mine.length,
+      outcomes: Object.fromEntries(
+        STEP_OUTCOMES[kind].map((outcome) => [outcome, mine.filter((run) => run.outcome === outcome).length]),
+      ),
+      lowest: scores.length === 0 ? null : finite(Math.min(...scores)),
+      highest: scores.length === 0 ? null : finite(Math.max(...scores)),
+    };
+  });
 }
 
 /**
  * The counts a model is given: the same numbers, without the domains. A domain is the sender's choice, not the rule's
- * text, so no domain is ever sent: the model sees how many judged decisions kept one, and nothing of which.
+ * text, so no domain is ever sent: the model sees how many judged decisions kept one, and nothing of which. No step's
+ * id is sent either: a part inside the flow is given its own step's counts as `step`, by its kind alone.
  */
-export function modelCounts(counts: RuleAnalyseCountsV1): Readonly<Record<string, JsonValue>> {
-  const { domains: _domains, ...rest } = counts;
-  return rest as unknown as Readonly<Record<string, JsonValue>>;
+export function modelCounts(counts: RuleAnalyseCountsV1, step?: string): Readonly<Record<string, JsonValue>> {
+  const { domains: _domains, steps, ...rest } = counts;
+  const own = step === undefined ? undefined : steps?.find((entry) => entry.step === step);
+  if (own === undefined) return rest as unknown as Readonly<Record<string, JsonValue>>;
+  const { step: _id, ...numbers } = own;
+  return { ...rest, step: numbers } as unknown as Readonly<Record<string, JsonValue>>;
+}
+
+const STEP_ID = /^[a-z][a-z0-9-]{0,31}$/u;
+
+/**
+ * The steps of the workflow's flow Analyse reads — judge, route and condition steps with an id a step may have — in
+ * the order the text prints them (`stepOrder`: depth first from the start, each kind's arrows in order, a step that
+ * several reach once all before it are, and any the start cannot reach last, by id). A flow the graph cannot read is
+ * taken by id. None for a straight workflow.
+ */
+export function analysedSteps(doc: Doc): readonly AnalysedStep[] {
+  const flow = record(doc.flow);
+  const steps = flow === null ? null : record(flow.steps);
+  if (flow === null || steps === null) return [];
+  const ids = Object.keys(steps).filter(
+    (id) => STEP_ID.test(id) && !(RESERVED_STEP_IDS as readonly string[]).includes(id),
+  );
+  let order: readonly string[];
+  try {
+    order = stepOrder({ ...flow, steps: graphView(steps, ids) } as unknown as FlowDocumentV1);
+  } catch {
+    order = [...ids].sort(compareUtf8);
+  }
+  return order.flatMap((id) => {
+    const fields = record(steps[id]);
+    if (fields === null || !ids.includes(id)) return [];
+    const kind = fields.kind;
+    return (ANALYSE_STEP_KINDS as readonly unknown[]).includes(kind)
+      ? [{ id, kind: kind as AnalyseStepKind, fields }]
+      : [];
+  });
+}
+
+/** The steps as the graph reads them, whatever shape a draft is in: their kinds, and their arrows that are words. */
+function graphView(steps: Doc, ids: readonly string[]): Record<string, FlowStep> {
+  const view: Record<string, FlowStep> = {};
+  for (const id of ids) {
+    const step = record(steps[id]) ?? {};
+    const next: Record<string, string> = {};
+    const arrows = record(step.next);
+    if (arrows !== null)
+      for (const [outcome, target] of Object.entries(arrows)) if (typeof target === 'string') next[outcome] = target;
+    const branches = Array.isArray(step.branches)
+      ? step.branches.filter((branch): branch is string => typeof branch === 'string')
+      : [];
+    Object.defineProperty(view, id, {
+      value: {
+        kind: typeof step.kind === 'string' ? step.kind : 'notify',
+        next,
+        branches,
+        for: record(step.for) ?? {},
+        ...(step.only === 'idle' ? { only: 'idle' } : {}),
+      } as unknown as FlowStep,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return view;
 }
 
 type Doc = Readonly<Record<string, unknown>>;
@@ -317,11 +471,22 @@ function barBetween(highestDismissed: number, lowestKept: number): number {
 /** Kept against dismissed numbers → a judge bar between them, only when they separate. */
 function barSuggestion(doc: Doc, facts: RuleAnalyseFacts): RuleSuggestionV1 | null {
   const agentic = record(doc.agentic);
-  if (agentic === null || typeof agentic.threshold !== 'number') return null;
-  const kept = facts.queue.flatMap((item) => (item.state === 'done' && item.score !== null ? [item.score] : []));
-  const dismissed = facts.queue.flatMap((item) =>
-    item.state === 'dismissed' && item.score !== null ? [item.score] : [],
-  );
+  if (agentic === null) return null;
+  return barBetweenScores(agentic, facts.queue, (ask) => yesLine(printRuleText({ ...doc, agentic: ask })));
+}
+
+/**
+ * A judge's bar between the numbers of the items the person kept and those they dismissed, when they separate and the
+ * bar is not already between them. `yesLineOf` prints the judge's `yes at …` line, as the text editor shows it.
+ */
+function barBetweenScores(
+  agentic: Doc,
+  queue: readonly Pick<QueueFact, 'state' | 'score'>[],
+  yesLineOf: (ask: Doc) => string | null,
+): RuleSuggestionV1 | null {
+  if (typeof agentic.threshold !== 'number') return null;
+  const kept = queue.flatMap((item) => (item.state === 'done' && item.score !== null ? [item.score] : []));
+  const dismissed = queue.flatMap((item) => (item.state === 'dismissed' && item.score !== null ? [item.score] : []));
   if (kept.length === 0 || dismissed.length === 0) return null;
   const lowestKept = Math.min(...kept);
   const highestDismissed = Math.max(...dismissed);
@@ -331,8 +496,8 @@ function barSuggestion(doc: Doc, facts: RuleAnalyseFacts): RuleSuggestionV1 | nu
   if (threshold > highestDismissed && threshold <= lowestKept) return null;
   const bar = barBetween(highestDismissed, lowestKept);
   if (bar < 0 || bar > 1) return null;
-  const before = yesLine(printRuleText(doc));
-  const after = yesLine(printRuleText({ ...doc, agentic: { ...agentic, threshold: bar } }));
+  const before = yesLineOf(agentic);
+  const after = yesLineOf({ ...agentic, threshold: bar });
   if (before === null || after === null) return null;
   return {
     part: 'judge.threshold',
@@ -389,7 +554,88 @@ function quietSuggestion(facts: RuleAnalyseFacts, hasHistory: boolean): RuleSugg
   };
 }
 
-/** The suggestions made from the counts alone, with no model, in this order: condition, bar, a note. */
+/** A step that gave the same answer this many times or more, and no other, is said to. */
+export const ANALYSE_STEP_SAME_MINIMUM = 5;
+
+/** What a step's one answer means, in words: a judge's and a condition's yes or no, a route's choice. */
+const STEP_ANSWER: Readonly<Record<AnalyseStepKind, Readonly<Record<string, string>>>> = {
+  judge: { yes: 'yes', no: 'no', unsure: 'unsure' },
+  condition: { yes: 'yes', no: 'no' },
+  route: { chosen: 'chose a project', none: 'chose no project', unsure: 'could not choose' },
+};
+
+/** A step that answered the same way every time it ran, five times or more → say so, with its counts. */
+function sameAnswerSuggestion(step: AnalysedStep, runs: readonly StepRunFact[]): RuleSuggestionV1 | null {
+  const mine = runs.filter((run) => run.step === step.id);
+  const [first] = mine;
+  if (first === undefined || mine.length < ANALYSE_STEP_SAME_MINIMUM) return null;
+  if (mine.some((run) => run.outcome !== first.outcome)) return null;
+  const words = STEP_ANSWER[step.kind][first.outcome];
+  if (words === undefined) return null;
+  const times = `every one of the ${mine.length} runs that reached it in the last ${ANALYSE_WINDOW_DAYS} days`;
+  const why =
+    step.kind === 'route'
+      ? `This step ${words} on ${times}. If that is not what you mean, look at the projects it chooses between and their hints.`
+      : step.kind === 'judge'
+        ? `This judge answered ${words} on ${times}. If that is not what you expect, its question or its bar may be off; if it is, the step may not be needed.`
+        : `This condition said ${words} on ${times}, so it has not yet decided anything. If that is not what you expect, it may be narrower or wider than you mean.`;
+  return {
+    part: 'general',
+    step: step.id,
+    before: null,
+    after: null,
+    why,
+    evidence: { by: 'counts', windowDays: ANALYSE_WINDOW_DAYS, runs: mine.length, outcome: first.outcome },
+  };
+}
+
+/** A judge step's yes line, as the text editor would show its `ask`: the workflow printed with that judge at the top. */
+function stepYesLine(doc: Doc, ask: Doc): string | null {
+  const { flow: _flow, ...straight } = doc;
+  try {
+    return yesLine(printRuleText({ ...straight, agentic: ask }));
+  } catch {
+    return null;
+  }
+}
+
+/** The suggestions made from a flow's step counts alone, step by step in the printed order: a judge's bar, a note. */
+function stepSuggestions(doc: Doc, facts: RuleAnalyseFacts): RuleSuggestionV1[] {
+  const steps = facts.steps;
+  if (steps === undefined) return [];
+  return steps.read.flatMap((step) => {
+    const ask = step.kind === 'judge' ? record(step.fields.ask) : null;
+    const bar =
+      ask === null
+        ? null
+        : barBetweenScores(
+            ask,
+            steps.queue.filter((item) => item.step === step.id),
+            (changed) => stepYesLine(doc, changed),
+          );
+    const same = sameAnswerSuggestion(step, steps.runs);
+    return [
+      ...(bar === null
+        ? []
+        : [
+            {
+              part: bar.part,
+              step: step.id,
+              before: bar.before,
+              after: bar.after,
+              why: bar.why,
+              evidence: bar.evidence,
+            },
+          ]),
+      ...(same === null ? [] : [same]),
+    ];
+  });
+}
+
+/**
+ * The suggestions made from the counts alone, with no model, in this order: condition, bar, a note; then, for a flow,
+ * each step's, in the printed order.
+ */
 export function deterministicSuggestions(
   doc: Doc,
   facts: RuleAnalyseFacts,
@@ -399,6 +645,7 @@ export function deterministicSuggestions(
     exclusionSuggestion(doc, facts, input.wrapDomain),
     barSuggestion(doc, facts),
     quietSuggestion(facts, input.hasHistory),
+    ...stepSuggestions(doc, facts),
   ].filter((suggestion): suggestion is RuleSuggestionV1 => suggestion !== null);
 }
 
@@ -406,13 +653,19 @@ export function deterministicSuggestions(
 export interface ModelPartRequest {
   readonly part: ModelPart;
   readonly current: string;
-  /** Where in the rule the part is, for the app: the target and the context part, when it is a target's. */
+  /**
+   * Where in the rule the part is, for the app: the target and the context part, when it is a target's; the step, when
+   * it is inside the flow.
+   */
   readonly at: Readonly<Record<string, JsonValue>>;
   /** The `{{slot}}` names a Linear title may use: the rule's mapped fields. */
   readonly slots: readonly string[];
+  /** The flow step the part is in, and that step's judge, whose settings the model is given; absent at the top. */
+  readonly step?: string;
+  readonly judge?: Readonly<Record<string, unknown>>;
 }
 
-/** At most this many model calls one Analyse makes. */
+/** At most this many model calls one Analyse makes, the top's parts and the steps' together. */
 export const ANALYSE_MAX_MODEL_PARTS = 6;
 /** The longest part a model is asked to improve, and the longest condition shown before and after. */
 export const ANALYSE_MAX_PART_TEXT = 2_000;
@@ -443,6 +696,16 @@ function plainText(value: unknown): string | null {
 
 /** The parts of this rule a model may improve: the judge's question, each session's text context, each Linear title. */
 export function modelPartsOf(doc: Doc): readonly ModelPartRequest[] {
+  return modelPartsPlan(doc).parts;
+}
+
+/**
+ * The parts a model is asked to improve, and how many were left out for the cap. The top's come first — the judge's
+ * question, each session's text context, each Linear title — then each judge step's question, in the printed order. A
+ * route's judge is asked a question of its own about each project when it runs, so its written question is not one. A
+ * part longer than a model may write back is never one; past `ANALYSE_MAX_MODEL_PARTS`, the rest are left out, counted.
+ */
+export function modelPartsPlan(doc: Doc): { readonly parts: readonly ModelPartRequest[]; readonly leftOut: number } {
   const parts: ModelPartRequest[] = [];
   const slots = mappedFieldNames(doc.mapping);
   const agentic = record(doc.agentic);
@@ -468,8 +731,24 @@ export function modelPartsOf(doc: Doc): readonly ModelPartRequest[] {
         parts.push({ part: 'linear.title', current: title, at: { targetId: entry.targetId }, slots });
     }
   }
+  for (const step of analysedSteps(doc)) {
+    const ask = step.kind === 'judge' ? record(step.fields.ask) : null;
+    if (ask !== null && typeof ask.question === 'string' && ask.question.trim() !== '')
+      parts.push({
+        part: 'judge.question',
+        current: ask.question,
+        at: { step: step.id },
+        slots,
+        step: step.id,
+        judge: ask,
+      });
+  }
   // A part longer than a model may write back is left as it is: its answer could not replace it within the limit.
-  return parts.filter((part) => part.current.length <= ANALYSE_MAX_PART_TEXT).slice(0, ANALYSE_MAX_MODEL_PARTS);
+  const fitting = parts.filter((part) => part.current.length <= ANALYSE_MAX_PART_TEXT);
+  return {
+    parts: fitting.slice(0, ANALYSE_MAX_MODEL_PARTS),
+    leftOut: Math.max(0, fitting.length - ANALYSE_MAX_MODEL_PARTS),
+  };
 }
 
 /** The longest `after` a model may give for each part, and the longest `why`. */
@@ -604,14 +883,15 @@ export function redactConditionLiterals(doc: Doc): unknown {
 /**
  * The user turn of one model call: the rule's own text around the part — its condition with each address and domain as
  * a placeholder — the part as it is now, and the counts without any domain. Nothing a sender wrote is in it, and no
- * account: only what the person wrote and numbers.
+ * account: only what the person wrote and numbers. For a judge step's question, the judge is that step's, and the counts
+ * carry how that step answered, by its kind: no step's id or label is sent.
  */
 export function modelInput(doc: Doc, request: ModelPartRequest, counts: RuleAnalyseCountsV1): string {
   const event = record(doc.event);
   // The condition's addresses and domains — a person the rule watches for, a domain an applied suggestion left out —
   // go as typed placeholders: the model learns the condition's shape, never who or which domain it names.
   const condition = section(printRuleText({ ...doc, condition: redactConditionLiterals(doc) }), 'match');
-  const agentic = record(doc.agentic);
+  const agentic = request.judge === undefined ? record(doc.agentic) : request.judge;
   const unsure = agentic?.onUncertain === 'hold' ? 'hold for the person' : 'leave it out';
   return JSON.stringify({
     part: request.part,
@@ -636,23 +916,28 @@ export function modelInput(doc: Doc, request: ModelPartRequest, counts: RuleAnal
       mappedFields: request.slots,
     },
     now: request.current,
-    counts: modelCounts(counts),
+    counts: modelCounts(counts, request.step),
   });
 }
 
 /** What the model part of an Analyse did: where it ran, or why it did not, and what came of each part. */
 export interface RuleAnalyseModelV1 {
-  /** The provider and model used, or that would have been: null when no provider has a key and none was named. */
-  readonly provider: 'openrouter' | 'anthropic' | null;
+  /**
+   * The provider and model used, or that would have been: null when no provider has a key and none was named. A
+   * subscription (`claude`, `codex`) runs the model the person's plan gives its program, so its model is null.
+   */
+  readonly provider: AnalyseChoice | null;
   readonly name: string | null;
   readonly model: string | null;
   readonly ran: boolean;
   /** Why it did not run: no key for the provider (`noKey` says which), or nothing in the rule for a model to improve. */
-  readonly reason: 'NO_KEY' | 'NO_MODEL_PARTS' | null;
-  /** Analyse's providers that have no key. */
-  readonly noKey: readonly ('openrouter' | 'anthropic')[];
+  readonly reason: 'NO_KEY' | 'NO_MODEL_PARTS' | 'AI_ACCOUNT_NOT_ENABLED' | null;
+  /** Analyse's providers that have no key: a subscription has none to have, so it is never one of them. */
+  readonly noKey: readonly AnalyseProvider[];
   /** What was sent, in plain words: the same every time. */
   readonly sent: string;
+  /** How many parts a model would have improved were left out for `ANALYSE_MAX_MODEL_PARTS`: present only when any were. */
+  readonly partsLeftOut?: number;
   readonly parts: readonly {
     readonly part: ModelPart;
     readonly at: Readonly<Record<string, JsonValue>>;
@@ -671,4 +956,4 @@ export interface RuleAnalyseResultV1 {
 
 /** The plain words for what a model is sent, as the result and the screen give them. */
 export const ANALYSE_SENT =
-  "The workflow's own text — its question, a session's text and a Linear title as you wrote them, and its condition with each address and domain replaced by <address> or <domain> — and content-free counts of its last 30 days. Never a message or anything from one: no sender, subject, body or address.";
+  "The workflow's own text — its judges' questions, a session's text and a Linear title as you wrote them, and its condition with each address and domain replaced by <address> or <domain> — and content-free counts of its last 30 days, how its steps answered among them. Never a message or anything from one: no sender, subject, body or address.";

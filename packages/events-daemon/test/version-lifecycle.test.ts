@@ -234,3 +234,54 @@ test('E1: a rule embeds its stored immutable agentic judge version byte for byte
     await rm(stateDir, { recursive: true, force: true });
   }
 });
+
+test('a webhook host that keeps its secret in its address is refused as a plain URL, and named the way to add it', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  // Security review of the screens rework, L3: a plain URL is stored, listed and shown, so Slack's, Discord's, Teams',
+  // Zapier's, IFTTT's or Telegram's address — whose path is the secret — is a secret URL, made with `target url set`.
+  const stateDir = await shortTempDir('events-vl-');
+  const webhook = (value: string, version = 1) => ({
+    targetId: 'hook-1',
+    version,
+    kind: 'webhook' as const,
+    url: { kind: 'plain' as const, value },
+    approvedAddressSet: ['203.0.113.10'],
+    signing: 'standard-webhooks' as const,
+    ordering: 'strict' as const,
+    retryLimit: 20,
+    representation: 'enveloped' as const,
+  });
+  try {
+    const store = await openEventDatabase({ stateDir });
+    try {
+      const versions = new ImmutableVersions(store.database);
+      for (const value of [
+        'https://hooks.slack.com/services/T0EXAMPLE/B0EXAMPLE/fakefakefakefakefake',
+        'https://discord.com/api/webhooks/123/fake-token',
+        'https://DiscordApp.com/api/webhooks/123/fake-token',
+        'https://acme.webhook.office.com/webhookb2/fake',
+        'https://outlook.office.com/webhook/fake',
+        'https://hooks.zapier.com/hooks/catch/1/fake/',
+        'https://maker.ifttt.com/trigger/x/with/key/fake',
+        'https://api.telegram.org/bot123:fake/sendMessage',
+      ]) {
+        assert.throws(
+          () => versions.createTarget(webhook(value)),
+          (error: unknown) =>
+            error instanceof EventDomainError &&
+            /keeps the webhook's secret in its address/u.test(error.message) &&
+            /target url set/u.test(error.message),
+          value,
+        );
+      }
+      // Any other host's plain URL is made as before, and a look-alike host is not one of them.
+      versions.createTarget(webhook('https://hooks.acme.example/agent-comms'));
+      versions.createTarget(webhook('https://hooks.slack.com.acme.example/agent-comms', 2));
+    } finally {
+      store.close();
+    }
+  } finally {
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});

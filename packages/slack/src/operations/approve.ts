@@ -58,6 +58,12 @@ export interface ApprovalPrompt {
   readonly preview: string;
   /** The code to type back. Never stored; only its hash is. */
   readonly challenge: string;
+  /**
+   * The conversation by the name Slack gives it — `#engineering`, or a person's name for a direct message — as the
+   * preview names it; none for a reaction, whose screen asks Slack nothing. For the words the desktop app has macOS show
+   * (DA18), never the conversation's id.
+   */
+  readonly where?: string | undefined;
 }
 
 /**
@@ -103,6 +109,8 @@ function renderReaction(
   // Who reacts, when the label decided it (design 2026-10-15 S6): read from the flags the digest was just checked with.
   const label = reactionLabelOf(record.riskFlags, undefined);
   return [
+    // From the record: the person is no session, and what they read is what the prepare found (workspaces WS36).
+    ...(record.otherWorkspaceLine === undefined ? [] : [record.otherWorkspaceLine]),
     [
       'REACTION PREVIEW',
       `workspace ${truncateDisplay(workspace, 120)}`,
@@ -345,31 +353,34 @@ export async function beginApproval(
     const view = await currentDeletion(context, record, name, deletion, deps);
     const preview = renderDeletionPreview({
       ...view.preview,
+      otherWorkspace: record.otherWorkspaceLine,
       context: { ...view.preview.context, approvalId, note: 'nothing has been deleted — approving does not delete it' },
     });
     const challenge = await context.core.approvals.issueChallenge(approvalId, 'send', context.platform);
-    return { approvalId, kind: 'delete', preview, challenge };
+    return { approvalId, kind: 'delete', preview, challenge, where: view.preview.channel };
   }
   const edit = editOfApproval(record);
   if (edit) {
     const { view } = await currentEdit(context, record, name, edit, deps);
     const preview = renderSlackPreview({
       ...view.preview,
+      otherWorkspace: record.otherWorkspaceLine,
       context: { ...view.preview.context, approvalId, note: 'nothing has been changed — approving does not change it' },
     });
     const challenge = await context.core.approvals.issueChallenge(approvalId, 'send', context.platform);
-    return { approvalId, kind: 'edit', preview, challenge };
+    return { approvalId, kind: 'edit', preview, challenge, where: view.preview.channel };
   }
 
   // Shown only if it is what the approval binds.
   const { view } = await currentPost(context, record, name, deps);
   const preview = renderSlackPreview({
     ...view.preview,
+    otherWorkspace: record.otherWorkspaceLine,
     context: { ...view.preview.context, approvalId, note: 'nothing has been posted — approving does not post it' },
   });
 
   const challenge = await context.core.approvals.issueChallenge(approvalId, 'send', context.platform);
-  return { approvalId, kind: 'post', preview, challenge };
+  return { approvalId, kind: 'post', preview, challenge, where: view.preview.channel };
 }
 
 /**
@@ -382,6 +393,8 @@ export async function finishApproval(
   approvalId: string,
   answer: string,
   deps: SessionDeps = {},
+  // `app`: in the desktop app on a Mac, in a process it started (0.37.0, DA18; core's `app-approve.ts` checks that).
+  via: 'terminal' | 'app' = 'terminal',
 ): Promise<void> {
   // First, as every approval does: version 3, and an earlier release's records retired.
   await ensureSendEpochConfig(context.core, { now: context.now });
@@ -393,7 +406,7 @@ export async function finishApproval(
   if (reactionOfApproval(record, account.workspace, botUserIdOf(account))) {
     await context.core.approvals.approve(
       approvalId,
-      'terminal',
+      via,
       { draftMessageId: record.draftMessageId, contentDigest: record.contentDigest },
       answer,
       'send',
@@ -406,7 +419,7 @@ export async function finishApproval(
     const view = await currentDeletion(context, record, name, deletion, deps);
     await context.core.approvals.approve(
       approvalId,
-      'terminal',
+      via,
       { draftMessageId: view.digest, contentDigest: view.digest },
       answer,
       'send',
@@ -421,7 +434,7 @@ export async function finishApproval(
       : await currentEdit(context, record, name, edit, deps);
   await context.core.approvals.approve(
     approvalId,
-    'terminal',
+    via,
     { draftMessageId: draft.revision, contentDigest: view.digest },
     answer,
     'send',

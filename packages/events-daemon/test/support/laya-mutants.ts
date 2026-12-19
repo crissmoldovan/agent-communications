@@ -495,7 +495,12 @@ async function linkInstalledModules(root: string): Promise<void> {
     await symlink(installed, destination, 'dir');
   }
   for (const packageName of ['core', 'events', 'gmail', 'resend', 'slack', 'whatsapp']) {
-    await symlink(join(repositoryRoot, 'packages', packageName), join(root, 'packages', packageName), 'dir');
+    // A copied script can import a sibling's source by path (the boundary gate imports core's guarded kill), so the
+    // closure may already hold part of that package. No mutant edits a sibling package: those files are unmutated
+    // copies of what the link points at, and the whole package replaces them.
+    const destination = join(root, 'packages', packageName);
+    await rm(destination, { recursive: true, force: true });
+    await symlink(join(repositoryRoot, 'packages', packageName), destination, 'dir');
   }
 }
 
@@ -711,6 +716,9 @@ async function copyDesktopTree(root: string, options: { readonly dist: boolean }
   // copy of the app carries that source, and the package's installed modules beside it.
   const events = join(repositoryRoot, 'packages/events');
   await cp(join(events, 'src'), join(root, 'packages/events/src'), { recursive: true });
+  // That source reads its generated Unicode tables from `vendor/` (idna, for the catalogue's email format), which the
+  // app reaches through the workflow designer's flow helpers.
+  await cp(join(events, 'vendor'), join(root, 'packages/events/vendor'), { recursive: true });
   await copyFile(root, 'packages/events/package.json');
   const eventsModules = await stat(join(events, 'node_modules')).catch(() => undefined);
   if (eventsModules?.isDirectory())

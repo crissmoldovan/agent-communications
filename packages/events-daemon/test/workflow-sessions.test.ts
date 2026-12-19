@@ -70,6 +70,9 @@ async function withRelay(work: (relayed: Relayed) => Promise<void>): Promise<voi
       relay: async () => ({ client }),
       sessionRoots: async () => [work_],
       deniedFolders: () => [own],
+      // As the service says it: the folder Agent Comms keeps, by its words; the home folder is `relay-folders.test.ts`'s.
+      sessionFolderProblem: async (folder: string) =>
+        folder === own || folder.startsWith(`${own}/`) ? ('agent-comms' as const) : null,
       laneBinding: (lane: string) => bindings.get(lane) ?? null,
       bindings,
     };
@@ -391,6 +394,7 @@ test("activation checks a start step's folder: inside the allowed roots, outside
   const check = startFolderCheck({
     sessionRoots: async () => ['/example/home/work'],
     deniedFolders: () => ['/example/home/work/agentcomms'],
+    sessionFolderProblem: async () => null,
   });
   const refused = (pattern: RegExp) => (error: unknown) =>
     error instanceof EventDomainError && error.code === 'VERSION_DOCUMENT_INVALID' && pattern.test(error.message);
@@ -403,7 +407,11 @@ test("activation checks a start step's folder: inside the allowed roots, outside
     async () => check(withFolder('/example/home/work/agentcomms/state'), {} as DatabaseSync),
     refused(/one of Agent Comms' own folders/u),
   );
-  const unknown = startFolderCheck({ sessionRoots: async () => [], deniedFolders: () => [] });
+  const unknown = startFolderCheck({
+    sessionRoots: async () => [],
+    deniedFolders: () => [],
+    sessionFolderProblem: async () => null,
+  });
   await assert.rejects(
     async () => unknown(withFolder('/example/home/work/acme-site'), {} as DatabaseSync),
     refused(/cannot be checked/u),

@@ -1,6 +1,16 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '@agentcomms/core';
-import { type CompiledMapping, getPointer, type JsonValue } from '@agentcomms/events';
+import {
+  type CanonicalCondition,
+  type CompiledMapping,
+  checkFlow,
+  conditionPointers,
+  describeCondition,
+  FLOW_LIMIT_DEFAULTS,
+  getPointer,
+  type JsonValue,
+} from '@agentcomms/events';
+import { evaluateFlowCondition } from '../runtime/workflow/steps/condition.ts';
 import { EventDomainError } from './lifecycle.ts';
 
 /*
@@ -34,17 +44,69 @@ export const LINEAR_TEMPLATE_SLOTS_MAX = 20;
 /** The most of one value from the message an issue's description shows. */
 export const LINEAR_OUTSIDE_VALUE_MAX = 2_000;
 
+/**
+ * Linear's own six types of workflow state (design 2026-11-22-describe-linear §4.1), in the order an issue moves through
+ * them. Linear also has `duplicate`, which is its own to set: no issue is made in one, and no change moves one there.
+ */
+export const LINEAR_STATE_TYPES: readonly ['triage', 'backlog', 'unstarted', 'started', 'completed', 'canceled'] =
+  Object.freeze(['triage', 'backlog', 'unstarted', 'started', 'completed', 'canceled'] as const);
+export type LinearStateType = (typeof LINEAR_STATE_TYPES)[number];
+
+/** Whether `value` is one of Linear's six state types. */
+export function isLinearStateType(value: unknown): value is LinearStateType {
+  return (LINEAR_STATE_TYPES as readonly unknown[]).includes(value);
+}
+
 /** A title or description: text with `{{field}}` slots. A model-written one (`{ generate }`) comes later. */
 export interface LinearTemplate {
   readonly text: string;
 }
 
-/** Who an issue is assigned to: the key's own user, one user by id, or nobody. */
-export type LinearAssignee = 'me' | { readonly id: string } | null;
+/**
+ * Who an issue is assigned to: the key's own user, one user by id, or nobody. A user's `name` is the person-approved copy
+ * of their Linear name (design 2026-11-22-describe-linear §8.1), for the approval and the screen only: nothing is sent
+ * to Linear by it, and activation checks the id.
+ */
+export type LinearAssignee = 'me' | { readonly id: string; readonly name?: string } | null;
+
+/** Linear's issue priority (§8.1): 0 none, 1 urgent, 2 high, 3 medium, 4 low. */
+export type LinearPriority = 0 | 1 | 2 | 3 | 4;
+/** Each priority's word, by its number: what the grammar and the approval say. */
+export const LINEAR_PRIORITY_WORDS: readonly ['none', 'urgent', 'high', 'medium', 'low'] = Object.freeze([
+  'none',
+  'urgent',
+  'high',
+  'medium',
+  'low',
+] as const);
+/** The most priority rules one target may have. */
+export const LINEAR_PRIORITY_RULES_MAX = 4;
+/** The most days after it is made an issue may be due. */
+export const LINEAR_DUE_DAYS_MAX = 365;
+
+/** One priority rule: when its condition holds on the mapped fields (`/fields/…` only), the issue gets `value`. */
+export interface LinearPriorityRule {
+  readonly when: CanonicalCondition;
+  readonly value: LinearPriority;
+}
+
+/** Whether `value` is one of Linear's five priorities. */
+export function isLinearPriority(value: unknown): value is LinearPriority {
+  return Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= 4;
+}
 
 export interface LinearLabel {
   readonly id: string;
   readonly name: string;
+}
+
+/**
+ * Which Linear connection a target goes through (design 2026-11-06-workspaces WS26): its id, and the Linear workspace the
+ * person approved, both in the digest. A stored target has none, and keeps its bytes: it resolves by its team's id.
+ */
+export interface LinearTargetConnection {
+  readonly id: string;
+  readonly organization: string;
 }
 
 export interface LinearTargetDocument {
@@ -52,14 +114,24 @@ export interface LinearTargetDocument {
   readonly version: number;
   readonly kind: 'linear';
   readonly team: { readonly id: string; readonly key: string };
+  readonly connection?: LinearTargetConnection;
   readonly title: LinearTemplate;
   readonly description: LinearTemplate;
   /** Sorted by id, each once. */
   readonly labels: readonly LinearLabel[];
   readonly assignee: LinearAssignee;
+  /** The project the issue goes in, one of the team's (design 2026-11-22-describe-linear §8.1); its name as approved. */
+  readonly project?: { readonly id: string; readonly name: string };
+  /** The state the issue starts in, one of the team's, by id, its name and its type as approved. */
+  readonly state?: { readonly id: string; readonly name: string; readonly type: LinearStateType };
+  /** The issue's priority: the first rule that holds on the mapped fields, else `otherwise`, set when it is made. */
+  readonly priority?: { readonly rules: readonly LinearPriorityRule[]; readonly otherwise: LinearPriority };
+  /** The issue's due date: this many days after the Mac's local date when it is made. */
+  readonly due?: { readonly afterDays: number };
 }
 
 const LINEAR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const LINEAR_CONNECTION_ID = /^lnc_[A-Za-z0-9_-]{16}$/u;
 const TEAM_KEY = /^[A-Za-z0-9_]{1,32}$/u;
 const FIELD_SEGMENT = '[A-Za-z0-9_-]+';
 const SLOT = new RegExp(`\\{\\{\\s*(${FIELD_SEGMENT}(?:\\.${FIELD_SEGMENT})*)\\s*\\}\\}`, 'gu');
@@ -80,6 +152,11 @@ export function isLinearId(value: unknown): value is string {
   return typeof value === 'string' && LINEAR_ID.test(value);
 }
 
+/** Whether `value` is a Linear connection's id: `lnc_`, then 16 characters. */
+export function isLinearConnectionId(value: unknown): value is string {
+  return typeof value === 'string' && LINEAR_CONNECTION_ID.test(value);
+}
+
 function exactKeys(value: Record<string, unknown>, allowed: readonly string[], name: string): void {
   for (const key of Object.keys(value)) if (!allowed.includes(key)) fail(`${name} has no ${key} field`);
 }
@@ -87,6 +164,14 @@ function exactKeys(value: Record<string, unknown>, allowed: readonly string[], n
 function linearId(value: unknown, name: string): string {
   if (!isLinearId(value)) return fail(`${name} is a Linear id, a lowercase UUID`);
   return value;
+}
+
+/** A target's connection in its one canonical form: exactly a connection's id and a Linear workspace's id. */
+export function canonicalLinearTargetConnection(value: unknown): LinearTargetConnection {
+  if (!isRecord(value)) return fail("a Linear target's connection is { id, organization }");
+  exactKeys(value, ['id', 'organization'], "a Linear target's connection");
+  if (!isLinearConnectionId(value.id)) return fail('a Linear connection is named by its lnc_ id');
+  return { id: value.id, organization: linearId(value.organization, "a Linear connection's organization") };
 }
 
 /** The field names a template's slots give, in order, each once. */
@@ -140,19 +225,130 @@ function canonicalLabels(value: unknown): readonly LinearLabel[] {
   return sorted;
 }
 
-function canonicalAssignee(value: unknown): LinearAssignee {
-  if (value === undefined || value === null) return null;
+/** A name Linear's admins chose, as the person approved it: one line of 1 to 80 characters, nothing hidden in it. */
+export function linearShownName(value: unknown, name: string): string {
+  if (
+    typeof value !== 'string' ||
+    value.trim().length === 0 ||
+    value.length > 80 ||
+    value.replace(UNSHOWN, '') !== value ||
+    /[\r\n\u2028\u2029]/u.test(value)
+  )
+    return fail(`${name} is one line of 1 to 80 characters`);
+  return value;
+}
+
+/**
+ * Who an issue is assigned to, in its one canonical form: `me`, `{ id }` or `{ id, name }`, or null. Shared with the
+ * Linear change, whose assignee takes the same shapes.
+ */
+export function canonicalLinearAssignee(value: unknown): LinearAssignee {
+  if (value === null) return null;
   if (value === 'me') return 'me';
-  if (!isRecord(value)) return fail('a Linear assignee is "me", { id } or null');
-  exactKeys(value, ['id'], 'a Linear assignee');
-  return { id: linearId(value.id, "a Linear assignee's id") };
+  if (!isRecord(value)) return fail('a Linear assignee is "me", { id }, { id, name } or null');
+  exactKeys(value, ['id', 'name'], 'a Linear assignee');
+  const id = linearId(value.id, "a Linear assignee's id");
+  // Left out when absent, so a stored assignee keeps its bytes.
+  return value.name === undefined ? { id } : { id, name: linearShownName(value.name, "a Linear assignee's name") };
+}
+
+function canonicalAssignee(value: unknown): LinearAssignee {
+  return value === undefined ? null : canonicalLinearAssignee(value);
+}
+
+/**
+ * A priority rule's condition (§8.1): the flow's own condition form — D5's canonical tree, as a condition step's, checked
+ * by the flow's own checker so the grammar, the designer and the event service read one shape — over the mapped fields
+ * only: every path is `/fields/<field>`. Which fields the workflow keeps is activation's to check.
+ */
+function canonicalPriorityWhen(value: unknown): CanonicalCondition {
+  const checked = checkFlow(
+    {
+      flowVersion: 1,
+      start: 'when',
+      steps: { when: { kind: 'condition', when: value, next: {} } },
+      limits: FLOW_LIMIT_DEFAULTS,
+    },
+    {},
+  );
+  if (!checked.ok)
+    return fail(`a Linear priority condition: ${checked.problems[0]?.message ?? 'it is not a condition'}`);
+  const step = checked.flow.steps.when;
+  if (step?.kind !== 'condition') return fail('a Linear priority condition is a single condition');
+  for (const pointer of conditionPointers(step.when))
+    if (!pointer.startsWith('/fields/'))
+      fail(`a Linear priority condition reads the workflow's fields only: ${pointer} is not under /fields/`);
+  return step.when;
+}
+
+function canonicalPriority(value: unknown): NonNullable<LinearTargetDocument['priority']> {
+  if (!isRecord(value)) return fail("a Linear target's priority is { rules, otherwise }");
+  exactKeys(value, ['rules', 'otherwise'], "a Linear target's priority");
+  if (!isLinearPriority(value.otherwise))
+    return fail('a Linear priority is 0 (none), 1 (urgent), 2 (high), 3 (medium) or 4 (low)');
+  const rules = value.rules ?? [];
+  if (!Array.isArray(rules) || rules.length > LINEAR_PRIORITY_RULES_MAX)
+    return fail(`a Linear target has at most ${LINEAR_PRIORITY_RULES_MAX} priority conditions`);
+  return {
+    rules: rules.map((rule) => {
+      if (!isRecord(rule)) return fail('a Linear priority condition is { when, value }');
+      exactKeys(rule, ['when', 'value'], 'a Linear priority condition');
+      if (!isLinearPriority(rule.value))
+        return fail('a Linear priority is 0 (none), 1 (urgent), 2 (high), 3 (medium) or 4 (low)');
+      return { when: canonicalPriorityWhen(rule.when), value: rule.value };
+    }),
+    otherwise: value.otherwise,
+  };
+}
+
+function canonicalProject(value: unknown): NonNullable<LinearTargetDocument['project']> {
+  if (!isRecord(value)) return fail("a Linear target's project is { id, name }");
+  exactKeys(value, ['id', 'name'], "a Linear target's project");
+  return {
+    id: linearId(value.id, "a Linear project's id"),
+    name: linearShownName(value.name, "a Linear project's name"),
+  };
+}
+
+function canonicalState(value: unknown): NonNullable<LinearTargetDocument['state']> {
+  if (!isRecord(value)) return fail("a Linear target's state is { id, name, type }");
+  exactKeys(value, ['id', 'name', 'type'], "a Linear target's state");
+  if (!isLinearStateType(value.type)) return fail(`a Linear state's type is ${LINEAR_STATE_TYPES.join(', ')}`);
+  return {
+    id: linearId(value.id, "a Linear state's id"),
+    name: linearShownName(value.name, "a Linear state's name"),
+    type: value.type,
+  };
+}
+
+function canonicalDue(value: unknown): NonNullable<LinearTargetDocument['due']> {
+  if (!isRecord(value)) return fail("a Linear target's due date is { afterDays }");
+  exactKeys(value, ['afterDays'], "a Linear target's due date");
+  const days = value.afterDays;
+  if (!Number.isSafeInteger(days) || (days as number) < 1 || (days as number) > LINEAR_DUE_DAYS_MAX)
+    return fail(`a Linear issue is due 1 to ${LINEAR_DUE_DAYS_MAX} days after it is made`);
+  return { afterDays: days as number };
 }
 
 /** The canonical immutable Linear target: exact keys, labels sorted by id, and no labels and nobody written out. */
 export function canonicalLinearTarget(value: Record<string, unknown>): LinearTargetDocument {
   exactKeys(
     value,
-    ['targetId', 'version', 'kind', 'team', 'title', 'description', 'labels', 'assignee'],
+    [
+      'targetId',
+      'version',
+      'kind',
+      'team',
+      'connection',
+      'title',
+      'description',
+      'labels',
+      'assignee',
+      'project',
+      'state',
+      'priority',
+      'due',
+    ],
     'a Linear target',
   );
   if (value.kind !== 'linear') return fail('a Linear target document has kind linear');
@@ -169,11 +365,55 @@ export function canonicalLinearTarget(value: Record<string, unknown>): LinearTar
     version: value.version as number,
     kind: 'linear',
     team: { id: linearId(value.team.id, "a Linear team's id"), key },
+    // Left out when absent, so a stored target keeps its bytes and its digest.
+    ...(value.connection === undefined ? {} : { connection: canonicalLinearTargetConnection(value.connection) }),
     title: canonicalTemplate(value.title, 'title'),
     description: canonicalTemplate(value.description ?? { text: '' }, 'description'),
     labels: canonicalLabels(value.labels),
     assignee: canonicalAssignee(value.assignee),
+    // Each left out when absent, so a stored target keeps its bytes and its digest (design 2026-11-22-describe-linear §8).
+    ...(value.project === undefined ? {} : { project: canonicalProject(value.project) }),
+    ...(value.state === undefined ? {} : { state: canonicalState(value.state) }),
+    ...(value.priority === undefined ? {} : { priority: canonicalPriority(value.priority) }),
+    ...(value.due === undefined ? {} : { due: canonicalDue(value.due) }),
   };
+}
+
+/**
+ * The issue's priority (§8.1), from the approved target and the mapped data at prepare: the first rule whose condition
+ * holds on `{ fields: data }`, with that rule's index, else `otherwise` with no rule; null when the target sets none.
+ */
+export function linearPriorityOf(
+  target: LinearTargetDocument,
+  data: JsonValue,
+): { readonly value: LinearPriority; readonly rule: number | null } | null {
+  if (target.priority === undefined) return null;
+  const values = { fields: data } as JsonValue;
+  const rule = target.priority.rules.findIndex((each) => evaluateFlowCondition(each.when, values));
+  return rule === -1
+    ? { value: target.priority.otherwise, rule: null }
+    : { value: (target.priority.rules[rule] as LinearPriorityRule).value, rule };
+}
+
+/** The Mac's own time zone, whose local date a due date counts from. */
+export function localTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+/**
+ * The issue's due date (§8.1): the local date at `now` in `timeZone` — the Mac's, at prepare — plus `afterDays`, as
+ * Linear's `dueDate` takes it (`YYYY-MM-DD`).
+ */
+export function linearDueDate(afterDays: number, now: number, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(new Date(now));
+  const part = (type: 'year' | 'month' | 'day') => Number(parts.find((each) => each.type === type)?.value);
+  const due = new Date(Date.UTC(part('year'), part('month') - 1, part('day') + afterDays));
+  return due.toISOString().slice(0, 10);
 }
 
 /** Where one mapped field comes from: the message (`source`) or the rule's own words (`constant`). */
@@ -220,11 +460,30 @@ export function slotOrigin(
  * workflow's flow a slot may instead name the run's own values (`isClosed`), which the flow's checks hold.
  */
 export function assertLinearSlotsMapped(
-  target: Pick<LinearTargetDocument, 'targetId'> & Partial<Pick<LinearTargetDocument, 'title' | 'description'>>,
+  target: Pick<LinearTargetDocument, 'targetId'> &
+    Partial<Pick<LinearTargetDocument, 'title' | 'description' | 'priority'>>,
   mapping: CompiledMapping,
   isClosed?: (slot: string) => boolean,
 ): void {
   const fields = mappedFields(mapping);
+  // A priority rule reads the mapped fields (design 2026-11-22-describe-linear §8.1): each one it names is kept, as a
+  // slot's is, or the workflow is refused.
+  for (const [index, rule] of (target.priority?.rules ?? []).entries())
+    for (const pointer of conditionPointers(rule.when)) {
+      const field = pointer
+        .split('/')
+        .slice(2)
+        .map((token) => token.replaceAll('~1', '/').replaceAll('~0', '~'))
+        .join('.');
+      if (slotOrigin(fields, field) !== undefined) continue;
+      const known = [...fields.keys()];
+      fail(
+        `Linear target ${target.targetId}'s priority condition ${index + 1} reads fields.${field}, which the workflow does not keep; ${
+          known.length === 0 ? 'the workflow keeps no field' : `it keeps ${known.join(', ')}`
+        }`,
+        'TEMPLATE_FIELD_NOT_MAPPED',
+      );
+    }
   for (const part of ['title', 'description'] as const) {
     const template = target[part];
     if (template === undefined) continue;
@@ -355,7 +614,31 @@ export function renderLinearIssue(input: {
   return { title, description };
 }
 
+/** Whose key a target's approval says it uses. A target with no connection says what it always said. */
+export function linearKeyWords(target: { readonly connection?: LinearTargetConnection }): string {
+  return target.connection === undefined ? 'your Linear key' : `the key of Linear connection ${target.connection.id}`;
+}
+
 /** What the approval preview says a Linear target does, in plain words: where, how it is labelled, and from what. */
+/** A user assignee as the approval says it: by the approved name, when there is one, and always by id. */
+export function linearUserWords(assignee: { readonly id: string; readonly name?: string }): string {
+  return assignee.name === undefined
+    ? `the Linear user ${assignee.id}`
+    : `${JSON.stringify(assignee.name)}, the Linear user ${assignee.id}`;
+}
+
+/** A target's priority as the approval says it: each rule's word and condition, in order, then the otherwise. */
+function priorityWords(priority: NonNullable<LinearTargetDocument['priority']>): string {
+  const rules = priority.rules.map((rule) => `${LINEAR_PRIORITY_WORDS[rule.value]} if ${describeCondition(rule.when)}`);
+  const otherwise = LINEAR_PRIORITY_WORDS[priority.otherwise];
+  return rules.length === 0 ? otherwise : `${rules.join(', ')}, otherwise ${otherwise}`;
+}
+
+/**
+ * What the approval preview says a Linear target does, in plain words: where, how it is labelled, and from what; and
+ * every new slot it sets (design 2026-11-22-describe-linear §8.4) — the project, the starting state, the priority rules
+ * and their otherwise, the due date — each said only when set, so a target without them reads as it always did.
+ */
 export function linearTargetDisclosure(target: LinearTargetDocument): string {
   const labels =
     target.labels.length === 0
@@ -366,10 +649,23 @@ export function linearTargetDisclosure(target: LinearTargetDocument): string {
       ? 'assigned to nobody'
       : target.assignee === 'me'
         ? "assigned to the Linear key's own user"
-        : `assigned to the Linear user ${target.assignee.id}`;
+        : `assigned to ${linearUserWords(target.assignee)}`;
   const from = (template: LinearTemplate) => {
     const slots = linearTemplateSlots(template);
     return slots.length === 0 ? 'no field' : slots.join(', ');
   };
-  return `Linear issue ${target.targetId}@${target.version}: adds an issue in team ${target.team.key} (${target.team.id}) through Linear's API (api.linear.app), with your Linear key; ${labels}; ${assignee}. Its title is filled from ${from(target.title)}; its description from ${from(target.description)}, each value quoted as text, never as links or mentions.`;
+  const slots = [
+    ...(target.project === undefined
+      ? []
+      : [`in project ${JSON.stringify(target.project.name)} (${target.project.id})`]),
+    ...(target.state === undefined
+      ? []
+      : [`starting in the state ${JSON.stringify(target.state.name)} (${target.state.type}, ${target.state.id})`]),
+    ...(target.priority === undefined ? [] : [`priority ${priorityWords(target.priority)}`]),
+    ...(target.due === undefined
+      ? []
+      : [`due ${target.due.afterDays} ${target.due.afterDays === 1 ? 'day' : 'days'} after it is made`]),
+  ];
+  const more = slots.map((slot) => `; ${slot}`).join('');
+  return `Linear issue ${target.targetId}@${target.version}: adds an issue in team ${target.team.key} (${target.team.id}) through Linear's API (api.linear.app), with ${linearKeyWords(target)}; ${labels}; ${assignee}${more}. Its title is filled from ${from(target.title)}; its description from ${from(target.description)}, each value quoted as text, never as links or mentions.`;
 }

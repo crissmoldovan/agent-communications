@@ -35,7 +35,8 @@ export const MESSAGES_TABS_COPY = {
 export const SEARCH_COPY = {
   heading: 'Ask about past messages',
   field: 'Ask about past messages',
-  placeholder: 'Ask in your own words, such as: what did David ask about invoices?',
+  // Short enough for the list's column; an example to try is the help's, and the list's before a question.
+  placeholder: 'Ask in your own words',
   ask: 'Ask',
   searching: 'Searching on this Mac…',
   tooLong: (limit: number) => `A question is at most ${limit} characters.`,
@@ -47,37 +48,27 @@ export const SEARCH_COPY = {
   anyone: 'Anyone',
   when: 'When',
   windows: {
-    kept: (days: number) => `Everything kept (${days} days)`,
+    kept: (days: number) => `Last ${days} days`,
     week: 'Last 7 days',
     today: 'Today',
   },
   state: 'State',
   anyState: 'Any state',
-  amongBest: 'Among the best 50.',
   local: 'Searched on this Mac: nothing leaves it.',
   localWhy: 'No AI provider is asked, and no message goes anywhere.',
-  wordsOnly: 'By words only:',
+  wordsOnly: 'Words only',
   noModel:
-    'no local model is set up, so Ask finds the words you type, not what they mean. Set one up in Settings → Search on this Mac.',
+    'No local model is set up, so Ask finds the words you type, not what they mean. Set one up in Settings → Search on this Mac.',
+  pendingChip: (count: number) => `${count.toLocaleString()} pending`,
   pending: (count: number) =>
     `${counted(count, 'kept message')} ${count === 1 ? "isn't" : "aren't"} searchable by meaning yet.`,
   count: (count: number) => counted(count, 'message'),
-  looked: (looked: number, ms: number) =>
-    `Looked through ${counted(looked, 'message')} on this Mac in ${(ms / 1000).toFixed(1)} seconds`,
-  closest: 'Closest first',
-  suggestion: 'A name in your question matches someone. Names prove nothing, so this is only a suggestion:',
   onlyFrom: 'Only from',
-  fromChip: 'From',
-  removePerson: 'Remove this filter',
-  done: 'What was done',
-  nothingRecorded: 'Agent Comms recorded nothing done with it.',
   open: 'Open its story',
   seePerson: 'See everything they asked',
-  found: {
-    both: 'Found by its words and by its meaning.',
-    words: 'Found by its words.',
-    meaning: 'Found by its meaning, not by the word.',
-  },
+  byMeaningChip: 'By meaning',
+  byMeaning: 'Found by its meaning, not by the word.',
+  partialChip: 'Preview only',
   partial: 'Only part of it is kept: the agent saw a preview, not the whole message.',
   mismatch: 'In Slack it says one thing in the channel and another in its notification.',
   unrenderable: 'In Slack a part of it could not be shown.',
@@ -85,6 +76,8 @@ export const SEARCH_COPY = {
   nothing: 'Nothing close to that in what Search keeps. Try other words, or a person’s name.',
   nothingNarrowed: 'Nothing close to that from whom and when you chose. Widen From or When.',
   nothingInState: 'None of the closest messages is in that state.',
+  nothingFill: 'Nothing found. Earlier messages aren’t kept yet.',
+  nothingOpen: 'Nothing open',
   storyProblem: 'What was done with each could not be read:',
   coverage: (accounts: readonly string[], days: number) =>
     accounts.length === 0
@@ -93,10 +86,10 @@ export const SEARCH_COPY = {
   notEncrypted:
     'The words and names are kept encrypted, and the words index holds keyed hashes of the words, not the words. The vectors can’t be encrypted, so treat Search’s folder like your mail.',
   settings: 'Settings → Search on this Mac',
-  off: 'Search on this Mac is off.',
-  offEmpty: 'Nothing is kept, so there is nothing to ask about yet. Switch it on in Settings → Search on this Mac.',
-  offKept:
-    'Nothing new is kept. What was kept can still be asked about until its days pass, or until you delete everything.',
+  off: 'Search is off',
+  whenOff: 'When Search is off',
+  offWhy:
+    'While Search on this Mac is off, nothing new is kept. What was kept can still be asked about until its days pass, or until you delete everything. Switch it on in Settings → Search on this Mac.',
   needsNode: 'Search’s words index needs Node 22.18 or newer on this Mac.',
   unreadable: 'What Search answered could not be read.',
 } as const;
@@ -104,31 +97,24 @@ export const SEARCH_COPY = {
 /** The words of People (board `Person`). */
 export const PEOPLE_COPY = {
   title: 'People',
-  about: 'Everyone a kept message is from, in Slack and Gmail, and what each asked you.',
   back: 'People',
   none: 'No one yet.',
-  noneHint:
-    'A person shows here once an agent reads a message from them through Agent Comms, while Search on this Mac is on.',
   messages: (count: number) => counted(count, 'message'),
-  lastWrote: 'Last wrote',
   joinedByYou: 'Joined by you',
   someone: 'Someone',
-  about1: 'Everything they asked you, in Slack and Gmail, and what was done with it.',
+  about1: 'A person’s page: everything they asked you, in Slack and Gmail, newest first, and what was done with it.',
   gmail: 'Gmail',
   slack: 'Slack',
   gave: 'gave the name',
-  joinedAuto: 'One address or Slack user, seen in every account that has it.',
-  joinedLinked: 'Joined as one person by you.',
-  separateWhy: 'Not the same person? Separate them.',
+  joinedAuto:
+    'A person is one address or Slack user, seen in every account that has it, unless you joined them: Joined by you says so. Not the same person? Separate them.',
   separate: 'Separate',
   separated: 'Separated at once: that address or Slack user now shows as a person of its own. You can join them again.',
-  sameAs: 'Same person as',
   sameAsWhy:
     'Join a Gmail person and a Slack person you know are one. Names prove nothing, so only you join people; you can separate them again.',
-  choose: 'Choose someone',
-  join: 'Join',
   joined: 'Joined: they now show as one person. You can separate them again.',
-  sameName: 'Someone else gave the same name. That proves nothing: join them only if you know they are one person.',
+  sameName:
+    'When someone else gave the same name, a Same person button offers to join them. A name proves nothing: join them only if you know they are one person.',
   sameNameJoin: 'Same person',
   name: 'Your name for them',
   nameWhy: 'The name you know them by. Only you set it, and it is kept encrypted.',
@@ -140,20 +126,48 @@ export const PEOPLE_COPY = {
   done: 'done',
   waiting: 'waiting for you',
   asked: 'What they asked',
-  newest: 'Newest first',
   searchField: 'Search what they asked',
   searchPlaceholder: 'Search what they asked, such as invoices',
   search: 'Search',
   clear: 'Clear',
-  matched: (count: number) => `${counted(count, 'message')} close to that, found on this Mac.`,
   askAll: 'Ask about all past messages',
   noMatch: 'Nothing they asked is close to that. Try other words.',
   nothingKept: 'Nothing they sent is kept any more.',
   more: 'Older messages are kept too.',
-  showMore: 'Show more',
+  elsewhere: (count: number) => `${count} more in other workspaces.`,
   footnote:
-    'Each line is the message’s subject, or its first words. Open one for the message itself and everything that happened to it.',
+    'Each line of what they asked is the message’s subject, or its first words. Open one for the message itself and everything that happened to it.',
   gone: 'Search no longer keeps this person.',
+  // The list's rail, find, sort and Show, and its help (board `People`, sub-navigation design 2026-11-11).
+  whatFor: 'Everyone who wrote a message that Search on this Mac kept, with what they asked and what happened.',
+  whyShort: 'Why the list is short',
+  whyShortLine:
+    'Search keeps only messages an agent read through Agent Comms, from the accounts you switched on, and only from the moment you switched them on. It never copies a whole inbox or a whole Slack. So People starts empty and grows as agents work.',
+  whyShortFill:
+    'Fill from the past 30 days adds, once, the messages agents already read in the last 30 days: the activity record names them, and each is read again from Gmail or Slack and kept. It asks you first.',
+  steps: [
+    'On the left, pick where they wrote: a channel or one account.',
+    'Find someone by name, address or Slack name; sort by who wrote last, most, or by name.',
+    'Open a person to see their messages, join two entries that are the same person, or give them your own name for them.',
+  ] as readonly string[],
+  rail: 'Where people wrote',
+  everyone: 'Everyone',
+  channel: 'Channel',
+  account: 'Account',
+  personPage: 'A person’s page',
+  onlyWorkspace:
+    'Only people who wrote to the accounts of the workspace chosen at the top: pick All workspaces for everyone.',
+  whyFew: 'Why so few?',
+  find: 'Find someone',
+  findPlaceholder: 'Find someone: a name, an address or a Slack name (press Return)',
+  sort: 'Sort',
+  sorts: { last: 'Wrote last', most: 'Most messages', name: 'Name, A to Z' },
+  show: 'Show',
+  shows: { all: 'All', waiting: 'Waiting for you', outside: 'From outside' },
+  fromOutside: 'From outside',
+  facts: (count: number) => `${counted(count, 'message')} · last wrote `,
+  nobodyMatches: (words: string) => `Nobody here matches “${words}”.`,
+  nobodyHere: 'Nobody here yet. People show up once an agent reads a message from them.',
 } as const;
 
 /** The words of Settings → Search on this Mac (board `SettingsSearch`). */
@@ -166,11 +180,9 @@ export const SEARCH_SETTINGS_COPY = {
   empty: 'Empty',
   keptLine: (messages: number, people: number, size: string, oldest: string | null) =>
     `${counted(messages, 'message')} from ${counted(people, 'person', 'people')} · ${size}${oldest === null ? '' : ` · since ${oldest}`}`,
-  emptyLine: 'Nothing kept yet. New messages agents read are kept as they arrive.',
   waiting: (count: number) => `${counted(count, 'message')} waiting to be added.`,
   off: 'Off: nothing new is kept.',
-  offKept: 'What was kept stays searchable until its days pass, or until you delete everything below.',
-  offEmpty: 'Nothing is kept.',
+  offKept: 'What was kept stays searchable until its days pass, or until you delete everything.',
   askOn: {
     title: 'Keep the words of messages on this Mac, to search them? Approve it',
     body: 'From now on, the words of new messages agents read in the accounts below, and the replies sent, are kept on this Mac for as long as Activity keeps its days: the text encrypted, and the words index as keyed hashes that can’t be read back without the key. Activity keeps no message’s words; this would.',
@@ -180,6 +192,16 @@ export const SEARCH_SETTINGS_COPY = {
   local: 'Searched on this Mac: nothing leaves it.',
   localWhy: 'No AI provider is asked, to make it searchable or to answer.',
   kept: 'What is kept',
+  // Settings → Search on this Mac's parts (sub-navigation design, board `Settings`).
+  whatItKeeps: 'What it keeps',
+  keptAccounts: 'Accounts it keeps',
+  /** The review's heading: the part's draft. */
+  draftWhat: (count: number) => `${count} ${count === 1 ? 'change' : 'changes'} to Search on this Mac`,
+  keptChip: 'Kept',
+  chosenChip: 'Chosen',
+  notKeptChip: 'Not kept',
+  rebuildRow: 'Rebuild what it found',
+  deleteRow: 'Delete everything it kept',
   keptRows: [
     {
       term: 'The message’s words',
@@ -199,21 +221,37 @@ export const SEARCH_SETTINGS_COPY = {
   ],
   coverage:
     'Only what Agent Comms already had in hand: messages agents read through it. Nothing is fetched for Search, and never WhatsApp or your own messages.',
-  accounts: 'From these accounts',
   accountSwitch: (alias: string) => `Keep messages from ${alias}`,
   gmailLine: (address: string | null) => (address === null ? 'Gmail' : `Gmail · ${address}`),
   slackLine: (workspace: string | null) => (workspace === null ? 'Slack' : `Slack · workspace ${workspace}`),
   noAccounts: 'No Gmail mailbox or Slack workspace is connected yet.',
-  askAccount: (alias: string) => ({
-    title: `Keep ${alias}’s messages too? Approve it`,
-    body: `The words of new messages agents read in ${alias} would be kept on this Mac, to search.`,
-    approved: `Approved. New messages agents read in ${alias} are kept too.`,
-  }),
+  accountsUnreadable: (channel: string) => `${channel}’s accounts could not be read.`,
+  // Choosing accounts to keep (0.37.0): a switch turned on only chooses; one approval keeps every chosen account.
+  chosenSay: 'Not kept yet: the button under the list keeps it.',
+  keepCount: (count: number) => `Keep messages from ${counted(count, 'account')}`,
+  keepThem: (count: number) => (count === 1 ? 'Keep it…' : 'Keep them…'),
+  oneAtATime: 'This version of Agent Comms keeps one account at a time. Update it to choose several.',
+  askAccounts: (aliases: readonly string[]) => {
+    const one = aliases.length === 1 ? aliases[0] : null;
+    return {
+      title: one === null ? `Keep messages from ${aliases.length} more accounts?` : `Keep ${one}’s messages too?`,
+      body:
+        one === null
+          ? 'The words of new messages agents read in these accounts would be kept on this Mac, to search:'
+          : `The words of new messages agents read in ${one} would be kept on this Mac, to search.`,
+      approved:
+        one === null
+          ? `Approved. New messages agents read in ${aliases.join(', ')} are kept too.`
+          : `Approved. New messages agents read in ${one} are kept too.`,
+    };
+  },
+  whatChanges: 'What changes',
+  removing: 'Taking it out…',
+  working: (alias: string) => `Changing ${alias}`,
   accountRemoved: (alias: string, deleted: number) =>
     `Left out at once: nothing new from ${alias} is kept${deleted === 0 ? '.' : `, and ${counted(deleted, 'kept message')} from it ${deleted === 1 ? 'was' : 'were'} deleted.`}`,
   howLong: 'How long',
-  howLongLine: (days: number) =>
-    `${counted(days, 'day')}, the same as Activity. Older messages are deleted as their days pass.`,
+  howLongLine: (days: number) => `${counted(days, 'day')}, the same as Activity.`,
   howLongChange:
     'To change it, change how many days Activity keeps, with activity retention at a terminal: fewer days delete the older messages at once, and more are approved first.',
   model: 'How it’s made searchable',

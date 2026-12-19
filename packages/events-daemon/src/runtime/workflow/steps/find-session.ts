@@ -1,5 +1,5 @@
 import { isTakeChannel, type TakeChannel, type TakeMessageRef } from '@agentcomms/core';
-import { isInside } from '../../agent-sessions.ts';
+import { type ClaudeStreamSwitch, isInside } from '../../agent-sessions.ts';
 import { isPromptableSession, type RelayClient, RelayError, type RelaySessionV1 } from '../../relay-client.ts';
 import type { Output, StepContext, StepExecutor, StepResult } from '../contracts.ts';
 import { lastActive, newestFirst, relayRetry, resolvePlace } from './session-place.ts';
@@ -18,6 +18,9 @@ import { lastActive, newestFirst, relayRetry, resolvePlace } from './session-pla
  * message with no thread all find `none`.
  *
  * The output is find's closed one: the relay session's id, or null, and the provider. No folder, and nothing of a take.
+ *
+ * It finds through Claude Stream alone: while its switch is off (design 2026-11-19 §4) the step stops at once,
+ * `CLAUDE_STREAM_OFF`, before it looks at anything.
  */
 
 /** Snapshots read per find, at most: claude-stream lists no status or cwd filter, so each candidate costs one. */
@@ -31,10 +34,17 @@ export interface StepRelay {
 export interface SessionStepDeps {
   /** The person's relay, checked ready; refused with a `RelayError` when it cannot be used. */
   readonly relay: () => Promise<StepRelay>;
-  /** The folders a session may work in: the relay's allowed roots (asked of `ready`), else the person's. */
+  /** Claude Stream's switch: `off`, and a find or start step stops with `CLAUDE_STREAM_OFF`. `on` when left out. */
+  readonly claudeStream?: (() => ClaudeStreamSwitch) | undefined;
+  /** The folders a session may work in: the person's; the relay's roots (asked of `ready`) only while it is on. */
   readonly sessionRoots: (ready?: StepRelay) => Promise<readonly string[]>;
   /** Agent Comms' own folders: no session works in them. */
   readonly deniedFolders: () => readonly string[];
+  /**
+   * Why no session may be found, started or sent to in a folder, by its words and its real path: the home folder itself,
+   * or one that is or holds a folder kept from sessions (security review of discover projects §7, finding 3).
+   */
+  readonly sessionFolderProblem: (folder: string) => Promise<'home' | 'agent-comms' | null>;
   /** The window bound to a lane: its Claude Code session id, and since when; null when none is. */
   readonly laneBinding: (lane: string) => { readonly sessionId: string | null; readonly since: number } | null;
   /** Core's take store, read for who took a conversation (`TakeStore.threadHolder`); without one, nobody did. */
@@ -85,6 +95,7 @@ function found(outcome: 'idle' | 'busy' | 'none' | 'watched', session: string | 
 async function find(ctx: StepContext, deps: SessionStepDeps): Promise<StepResult> {
   const step = ctx.step;
   if (step.kind !== 'find-session') return { kind: 'failed', code: 'STEP_KIND' };
+  if (deps.claudeStream?.() === 'off') return { kind: 'failed', code: 'CLAUDE_STREAM_OFF' };
   const none = () => found('none', null, step.provider);
   const place = await resolvePlace(ctx, step.in);
   if (place.kind === 'nowhere') return none();
@@ -103,7 +114,8 @@ async function find(ctx: StepContext, deps: SessionStepDeps): Promise<StepResult
       if (
         where === undefined ||
         !roots.some((root) => isInside(where, root)) ||
-        denied.some((folder) => isInside(where, folder) || isInside(folder, where))
+        denied.some((folder) => isInside(where, folder) || isInside(folder, where)) ||
+        (await deps.sessionFolderProblem(where)) !== null
       )
         return none();
       matching = sessions.filter(
@@ -117,8 +129,17 @@ async function find(ctx: StepContext, deps: SessionStepDeps): Promise<StepResult
       matching = sessions.filter(
         (session) => session.nativeSessionId === binding.sessionId && session.provider === step.provider,
       );
+      // A lane's window working in the home folder itself, or in a folder kept from sessions, is never sent to: the step
+      // fails, saying why, rather than finding it (review of 03543e7ba, 3).
+      for (const session of matching) {
+        const problem = await deps.sessionFolderProblem(session.cwd);
+        if (problem !== null)
+          return { kind: 'failed', code: problem === 'home' ? 'SESSION_FOLDER_HOME' : 'AGENT_COMMS_FOLDER' };
+      }
     } else {
-      const folders = new Set(place.folders);
+      // A home project's folder is for matching which project, never for a session (discover projects design §7.4).
+      const folders = new Set<string>();
+      for (const folder of place.folders) if ((await deps.sessionFolderProblem(folder)) === null) folders.add(folder);
       matching = sessions.filter((session) => session.provider === step.provider && folders.has(session.cwd));
     }
     const snapshots = [];

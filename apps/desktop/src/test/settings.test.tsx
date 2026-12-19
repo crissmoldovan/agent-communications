@@ -1,9 +1,23 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { AppSettings, FolderOverrides, Folders, UpdaterState } from '../ipc.ts';
-import { LOGIN_ITEM_UNKNOWN, SETTINGS_COPY } from '../screens/Settings.tsx';
+import type { AppSettings, Bridge, FolderOverrides, Folders, UpdaterState } from '../ipc.ts';
+import { askFor, type SettingsPart } from '../navigation.tsx';
+import { FIRST_RUN_COPY } from '../screens/FirstRun.tsx';
+import { LOGIN_ITEM_UNKNOWN, SETTINGS_COPY, SETTINGS_HELP } from '../screens/Settings.tsx';
+import { APPEARANCE_COPY } from '../screens/settings/AppearancePart.tsx';
 import { createFakeBridge, EXAMPLE_FOLDERS, EXAMPLE_INSTALLATION } from './fake-bridge.ts';
 import { renderApp } from './render.tsx';
+
+/** Settings, opened at `part` as a link opens it (sub-navigation design N6); at the part it remembers, or General. */
+function renderSettings(bridge: Bridge, part?: SettingsPart) {
+  if (part !== undefined) askFor({ screen: 'settings', section: part });
+  return renderApp(bridge, { screen: 'settings' });
+}
+
+/** Settings' rail: its parts, by name. */
+async function rail(): Promise<HTMLElement> {
+  return screen.findByRole('navigation', { name: SETTINGS_COPY.rail });
+}
 
 const OFF = 'Updates for this app are off: this copy was built without the updater key.';
 
@@ -50,7 +64,7 @@ describe('Settings', () => {
     const bridge = createFakeBridge({
       setFolders: async (folders) => settings(folders, folders.configDir ? ELSEWHERE : EXAMPLE_FOLDERS),
     });
-    renderApp(bridge, { screen: 'settings' });
+    renderSettings(bridge, 'folders');
     const folders = await screen.findByRole('region', { name: 'Folders' });
     // The four folders in use, read-only, before anything is saved.
     const inUse = await within(folders).findByRole('region', { name: 'Folders in use' });
@@ -78,8 +92,9 @@ describe('Settings', () => {
     for (const folder of Object.values(ELSEWHERE)) expect(within(now).getByText(folder)).toBeTruthy();
     expect(within(region('Folders')).getByText('Saved.')).toBeTruthy();
 
-    // The app's own updater, built without its key: it says so, and offers nothing to check.
-    const updater = region('Updates for this app');
+    // The app's own updater, built without its key, in General: it says so, and offers nothing to check.
+    fireEvent.click(within(await rail()).getByRole('button', { name: 'General' }));
+    const updater = await screen.findByRole('region', { name: 'Updates for this app' });
     expect(await within(updater).findByText(OFF)).toBeTruthy();
     expect((within(updater).getByRole('button', { name: 'Check for Updates' }) as HTMLButtonElement).disabled).toBe(
       true,
@@ -89,7 +104,7 @@ describe('Settings', () => {
 
   it('a folder that is not a whole path is refused before anything is saved', async () => {
     const bridge = createFakeBridge();
-    renderApp(bridge, { screen: 'settings' });
+    renderSettings(bridge, 'folders');
     const folders = await changeFolders();
     fireEvent.change(within(folders).getByLabelText('State folder'), { target: { value: 'relative/state' } });
     fireEvent.click(within(folders).getByRole('button', { name: 'Save' }));
@@ -108,7 +123,7 @@ describe('Settings', () => {
 
   it('a network share is never taken as a folder, in any of its forms', async () => {
     const bridge = createFakeBridge();
-    renderApp(bridge, { screen: 'settings' });
+    renderSettings(bridge, 'folders');
     const folders = await changeFolders();
     for (const share of [
       '\\\\server\\share\\data',
@@ -130,14 +145,14 @@ describe('Settings', () => {
           launcherProblem: `the core launcher at ${EXAMPLE_FOLDERS.dataDir}/launch/core can be changed by other users (its mode is 777), so the app will not run it`,
         }),
     });
-    renderApp(bridge, { screen: 'settings' });
+    renderSettings(bridge, 'folders');
     const inUse = await screen.findByRole('region', { name: 'Folders in use' });
     expect(within(inUse).getByText('Launcher')).toBeTruthy();
     expect(within(inUse).getByText(`${EXAMPLE_FOLDERS.dataDir}/launch/core`)).toBeTruthy();
     expect(within(inUse).getByRole('alert').textContent).toMatch(/can be changed by other users/);
   });
 
-  it('Start at login switches through the app, and is disabled with a note where it is not offered', async () => {
+  it('Start at login switches through the app, and is disabled with a chip where it is not offered', async () => {
     const bridge = createFakeBridge();
     const view = renderApp(bridge, { screen: 'settings' });
     const login = await screen.findByRole('switch', { name: 'Start at login' });
@@ -157,7 +172,7 @@ describe('Settings', () => {
       getSettings: async () => settings({}, EXAMPLE_FOLDERS, { loginItemAvailable: false }),
     });
     renderApp(unavailable, { screen: 'settings' });
-    expect(await screen.findByText("Starting at login isn't offered here.")).toBeTruthy();
+    expect(await screen.findByText(SETTINGS_COPY.loginItemNotOffered)).toBeTruthy();
     const off = screen.getByRole('switch', { name: 'Start at login' });
     expect(off.getAttribute('aria-disabled') === 'true' || off.hasAttribute('data-disabled')).toBe(true);
   });
@@ -177,7 +192,7 @@ describe('Settings', () => {
       "macOS's login-items service is not responding, so whether Agent Comms starts at login can't be read or changed.",
     );
     // The rest of Settings is there as usual.
-    expect(region('Folders')).toBeTruthy();
+    expect(within(await rail()).getByRole('button', { name: 'Folders' })).toBeTruthy();
   });
 
   it('the updater checks when asked, and installs only an update that is available', async () => {
@@ -203,23 +218,77 @@ describe('Settings', () => {
     await waitFor(() => expect(bridge.calls.filter((call) => call.command === 'installUpdate')).toHaveLength(1));
   });
 
-  it('This app comes first, with the updater then Start at login; the folders in use follow', async () => {
-    renderApp(createFakeBridge(), { screen: 'settings' });
-    const app = await screen.findByRole('region', { name: 'This app' });
-    const updater = within(app).getByRole('region', { name: 'Updates for this app' });
-    const login = await within(app).findByRole('switch', { name: 'Start at login' });
+  it('opens on General, with the updater then Start at login; the rail lists the parts in the board’s order', async () => {
+    renderSettings(createFakeBridge());
+    const general = await screen.findByRole('region', { name: 'General' });
+    const updater = within(general).getByRole('region', { name: 'Updates for this app' });
+    const login = await within(general).findByRole('switch', { name: 'Start at login' });
     expect(within(updater).getByRole('button', { name: 'Check for Updates' })).toBeTruthy();
-    // In the page's order: the updater, Start at login, then the folders.
-    const folders = region('Folders');
     expect(updater.compareDocumentPosition(login) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(app.compareDocumentPosition(folders) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The appearance menu stays in the window's bar, not on the screen.
-    expect(screen.getByRole('button', { name: 'Appearance' })).toBeTruthy();
-    expect(within(screen.getByRole('main')).queryByRole('button', { name: 'Appearance' })).toBeNull();
+    // The row is its name and its switch: what it does is in the page's help (screen text design T1).
+    expect(within(general).queryByText(/when you log in/u)).toBeNull();
+    expect(SETTINGS_HELP.steps.join(' ')).toContain('whether it starts when you log in');
+    // One part at a time: the folders are their own part, under Advanced.
+    expect(screen.queryByRole('region', { name: 'Folders' })).toBeNull();
+    const parts = await rail();
+    // Screens rework design §4: Your agents, Updates and Health are parts here, and Taking messages none.
+    expect(Array.from(parts.querySelectorAll('[data-part]')).map((item) => item.getAttribute('data-part'))).toEqual([
+      'general',
+      'appearance',
+      'agents',
+      'updates',
+      'health',
+      'event-service',
+      'search',
+      'integrations',
+      'folders',
+    ]);
+    expect(within(parts).getByText('Automations')).toBeTruthy();
+    expect(within(parts).getByText('Advanced')).toBeTruthy();
+    expect(within(parts).getByRole('button', { name: 'General' }).getAttribute('aria-current')).toBe('page');
+    // Appearance says the theme worn.
+    expect(within(parts).getByRole('button', { name: /^Appearance\s*Soft$/ })).toBeTruthy();
+    // Appearance is Settings' alone: the sidebar has no menu of its own for it (the owner, 2026-11-13).
+    expect(
+      within(screen.getByRole('navigation', { name: 'Sections' })).queryByRole('button', { name: 'Appearance' }),
+    ).toBeNull();
+  });
+
+  it('Updates › opens Settings’ own Updates part', async () => {
+    renderSettings(createFakeBridge());
+    const updater = await screen.findByRole('region', { name: 'Updates for this app' });
+    fireEvent.click(within(updater).getByRole('button', { name: SETTINGS_COPY.updatesScreen }));
+    // A part of Settings now (screens rework design §4): its heading is the part's, under Settings' own.
+    expect(await screen.findByRole('heading', { level: 2, name: 'Updates' })).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeTruthy();
+    expect(
+      within(await rail())
+        .getByRole('button', { name: /^Updates/ })
+        .getAttribute('aria-current'),
+    ).toBe('page');
+  });
+
+  it('a link opens a part while Settings is open; Settings opens again on the part last picked', async () => {
+    const first = renderSettings(createFakeBridge());
+    await screen.findByRole('region', { name: 'General' });
+    // Asked for while Settings is open, as a screen's banner or People's link asks.
+    act(() => askFor({ screen: 'settings', section: 'folders' }));
+    expect(await screen.findByRole('region', { name: 'Folders in use' })).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'General' })).toBeNull();
+    expect(
+      within(await rail())
+        .getByRole('button', { name: 'Folders' })
+        .getAttribute('aria-current'),
+    ).toBe('page');
+    fireEvent.click(within(await rail()).getByRole('button', { name: /^Appearance/ }));
+    expect(await screen.findByRole('region', { name: APPEARANCE_COPY.title })).toBeTruthy();
+    first.unmount();
+    renderSettings(createFakeBridge());
+    expect(await screen.findByRole('region', { name: APPEARANCE_COPY.title })).toBeTruthy();
   });
 
   it('Change folders… keeps the folder fields closed until asked, and opens on them when one is set', async () => {
-    const view = renderApp(createFakeBridge(), { screen: 'settings' });
+    const view = renderSettings(createFakeBridge(), 'folders');
     const folders = await screen.findByRole('region', { name: 'Folders' });
     const inUse = await within(folders).findByRole('region', { name: 'Folders in use' });
     for (const folder of Object.values(EXAMPLE_FOLDERS)) expect(within(inUse).getByText(folder)).toBeTruthy();
@@ -235,9 +304,11 @@ describe('Settings', () => {
     for (const label of ['Config folder', 'State folder', 'Data folder']) {
       expect(within(folders).getByLabelText(label)).toBeTruthy();
     }
-    // Its two explanations are hints, each beside what it explains.
-    expect(await hint(within(folders).getByRole('button', { name: SETTINGS_COPY.elsewhereLabel }))).toBe(
-      'An app started from the Dock or the Start menu sees no shell variables, so it needs the same folders named here.',
+    // The fields stand alone: who they are for, and why, is in the page's help under Folders (screen text design T3).
+    expect(within(folders).queryByText(/Only if you keep/u)).toBeNull();
+    expect(within(folders).queryByRole('button', { name: 'Why name them here' })).toBeNull();
+    expect(SETTINGS_HELP.sections?.find((section) => section.heading === 'Folders')?.lines.join(' ')).toMatch(
+      /an app started from the Dock or the Start menu sees no shell variables/iu,
     );
     fireEvent.click(toggle);
     expect(within(folders).queryByRole('textbox')).toBeNull();
@@ -247,7 +318,7 @@ describe('Settings', () => {
     const named = createFakeBridge({
       getSettings: async () => settings({ stateDir: '/example/home/elsewhere/state' }, EXAMPLE_FOLDERS),
     });
-    renderApp(named, { screen: 'settings' });
+    renderSettings(named, 'folders');
     const shown = await screen.findByRole('region', { name: 'Folders' });
     expect((await within(shown).findByRole('button', { name: CHANGE })).getAttribute('aria-expanded')).toBe('true');
     expect((within(shown).getByLabelText('State folder') as HTMLInputElement).value).toBe(
@@ -255,10 +326,11 @@ describe('Settings', () => {
     );
   });
 
-  it('what the folders in use are is a hint beside their heading', async () => {
-    renderApp(createFakeBridge(), { screen: 'settings' });
-    const inUse = await screen.findByRole('region', { name: 'Folders in use' });
-    expect(await hint(within(inUse).getByRole('button', { name: SETTINGS_COPY.inUseLabel }))).toBe(
+  it('what the folders in use are is a hint beside the part’s heading', async () => {
+    renderSettings(createFakeBridge(), 'folders');
+    const folders = await screen.findByRole('region', { name: 'Folders' });
+    await within(folders).findByRole('region', { name: 'Folders in use' });
+    expect(await hint(within(folders).getByRole('button', { name: SETTINGS_COPY.inUseLabel }))).toBe(
       'Every call pins these four folders, and starts the launcher in the data folder.',
     );
   });
@@ -271,7 +343,7 @@ describe('Settings', () => {
       },
     });
     renderApp(bridge);
-    fireEvent.click(await screen.findByRole('button', { name: 'Open Settings' }));
+    fireEvent.click(await screen.findByRole('button', { name: FIRST_RUN_COPY.folders }));
     expect(await screen.findAllByText('get_settings is not built yet')).not.toHaveLength(0);
     expect(bridge.calls.filter((call) => call.command === 'cli')).toEqual([]);
   });

@@ -33,6 +33,9 @@ if (typeof window !== 'undefined') {
     unobserve(): void {}
     disconnect(): void {}
   };
+  // jsdom has no Web Animations either: Base UI asks an element for its animations from a timer, which on a slow runner
+  // fired after a test had ended and failed the run (release dry run of 2026-12-19). None run here.
+  Element.prototype.getAnimations ??= () => [];
   afterEach(() => {
     cleanup();
     window.localStorage.clear();

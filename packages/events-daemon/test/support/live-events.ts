@@ -94,7 +94,7 @@ export async function withLiveEvents(
     const stateDir = lane.stateDir;
     const tokens = new Map<string, string>();
     for (const subscriber of subscribers) {
-      await lane.control.request('addSubscriber', { document: subscriber.document });
+      await lane.control.request('addSubscriber', { document: subscriber.document, tenant: 'events' });
       if (subscriber.document.kind !== 'sse') continue;
       const id = subscriber.document.subscriberId as string;
       const made = await runCli(
@@ -122,7 +122,7 @@ export async function withLiveEvents(
         representation: 'plain',
       })),
     ];
-    for (const target of targets) await lane.control.request('target-add', { document: target });
+    for (const target of targets) await lane.control.request('target-add', { document: target, tenant: 'events' });
     await lane.control.request('rule-create', {
       document: { ...rule(1, targets), subscribers: bound.map((subscriber) => subscriber.document) },
     });

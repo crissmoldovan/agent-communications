@@ -310,3 +310,14 @@ it('the bundle check refuses a font inlined as a data: URI, which the content po
   // A data: image elsewhere in the stylesheet is the policy's `img-src data:`, and is not a font.
   expect(planted(app, 'dist/assets/index.css', 'a{background:url("data:image/svg+xml,%3Csvg%3E")}\n')).toEqual([]);
 });
+
+it('the profile drop window passes as words, and is refused with a script in it', () => {
+  const app = builtApp();
+  writeFileSync(join(app, 'dist', 'profile-drop.html'), '<!doctype html><title>Drop</title><p>Drop it here</p>');
+  writeFileSync(join(app, 'dist', 'profile-drop.css'), 'body{color:CanvasText}');
+  expect(bundleProblems({ app })).toEqual([]);
+  writeFileSync(join(app, 'dist', 'profile-drop.html'), '<!doctype html><script>alert(1)</script>');
+  expect(bundleProblems({ app }).join('\n')).toMatch(/profile-drop\.html holds a script/);
+  writeFileSync(join(app, 'dist', 'another.html'), '<!doctype html>');
+  expect(bundleProblems({ app }).join('\n')).toMatch(/dist\/another\.html is neither/);
+});

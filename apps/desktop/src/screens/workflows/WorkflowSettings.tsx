@@ -4,14 +4,18 @@
  * of other workflows that start it (a chain); and shadow, where every effect is a dry run. Each is part of the
  * document, so a change here is a new version, approved again. A straight line has none of these until a change makes
  * it a workflow with steps.
+ *
+ * What is wrong with the workflow as a whole is said here, above its settings. A new workflow with no steps yet says
+ * how to add one instead of the event service's own lines about an empty flow, which wait until it has a step; the
+ * designer's own lines (the account it watches, a target's id) still show (round 3, the owner's second look).
  */
-import { Field, FieldError, FieldLabel, Input, Panel, Switch, Textarea } from '@cueplusplus/ui';
+import { Field, FieldError, FieldLabel, Input, Switch, Textarea, Toggle } from '@cueplusplus/ui';
 import { useState } from 'react';
 import type { AccountNames } from '../../account-aliases.ts';
 import { UntrustedText } from '../../components/UntrustedText.tsx';
 import { isObject, type JsonObject } from '../../rule-editor/model.ts';
 import type { DesignerProblem } from '../../workflows/checks.ts';
-import { SETTINGS_COPY as COPY } from '../../workflows/copy.ts';
+import { SETTINGS_COPY as COPY, EDITOR_LAYOUT_COPY } from '../../workflows/copy.ts';
 import { FLOW_BOUNDS, FLOW_LIMIT_DEFAULTS, type FlowLimits, RUN_EVENTS } from '../../workflows/flow.ts';
 import {
   eventNames,
@@ -87,15 +91,21 @@ export function WorkflowSettings({
     : [];
   const within = typeof on?.withinMs === 'number' ? on.withinMs : FLOW_BOUNDS.onWithinDefaultMs;
   const [chainText, setChainText] = useState(patterns.join('\n'));
-  const general = problems.filter((problem) => problem.stepId === null);
+  const empty = flow !== null && (!isObject(flow.steps) || Object.keys(flow.steps).length === 0);
+  const general = problems.filter((problem) => problem.stepId === null && !(empty && problem.checker === true));
   return (
-    <Panel aria-label={COPY.workflowSettings} className="flex flex-col gap-(--cue-space-4) p-(--cue-space-4)">
-      <div className="flex flex-col gap-(--cue-space-1)">
-        <h3 className="font-semibold text-fg">{COPY.workflowSettings}</h3>
-        <p className="text-(length:--cue-text-label) text-fg-muted">
-          {flow === null ? COPY.straightLine : COPY.workflowSettingsBody}
+    // A plain section under a hairline, as the gate's sections above it are (L5): never a boxed card.
+    <section
+      aria-label={COPY.workflowSettings}
+      data-slot="workflow-limits"
+      className="flex flex-col gap-(--cue-space-4) border-border border-t pt-(--cue-space-3)"
+    >
+      <h3 className="m-0 font-semibold text-fg">{COPY.workflowSettings}</h3>
+      {empty ? (
+        <p data-slot="no-steps" className="text-fg-muted">
+          {EDITOR_LAYOUT_COPY.noSteps}
         </p>
-      </div>
+      ) : null}
       {general.length === 0 ? null : (
         <section aria-label={COPY.toFix} className="flex flex-col gap-(--cue-space-1)">
           {general.map((problem, index) => (
@@ -106,9 +116,10 @@ export function WorkflowSettings({
           ))}
         </section>
       )}
-      <section aria-label={COPY.limits} className="flex flex-col gap-(--cue-space-2)">
+      {/* Two columns of limits only where the panel is wide enough for two labels side by side (its own width). */}
+      <section aria-label={COPY.limits} className="@container flex flex-col gap-(--cue-space-2)">
         <h4 className="font-semibold text-(length:--cue-text-label) text-fg">{COPY.limits}</h4>
-        <div className="grid grid-cols-1 gap-(--cue-space-2) sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-(--cue-space-2) @md:grid-cols-2">
           {LIMIT_KEYS.map((key) => (
             <LimitField key={key} document={document} name={key} value={limits[key]} onChange={onChange} />
           ))}
@@ -150,16 +161,16 @@ export function WorkflowSettings({
         {patterns.length === 0 ? null : (
           <div className="flex flex-wrap items-center gap-(--cue-space-2)">
             <span className="text-(length:--cue-text-label) text-fg-muted">{COPY.within}</span>
+            {/* cue-ui's toggles, as every other choice of this kind in the editor is: an edge at rest (`styles.css`). */}
             {WITHIN.map((each) => (
-              <button
+              <Toggle
                 key={each}
-                type="button"
-                aria-pressed={within === each}
-                className="rounded-control px-(--cue-space-2) py-(--cue-space-1) text-(length:--cue-text-label) text-fg hover:bg-surface-2 aria-pressed:bg-accent-soft aria-pressed:text-accent"
-                onClick={() => onChange(setChain(document, patterns, each))}
+                size="sm"
+                pressed={within === each}
+                onPressedChange={() => onChange(setChain(document, patterns, each))}
               >
                 {spanWords(each)}
-              </button>
+              </Toggle>
             ))}
           </div>
         )}
@@ -172,6 +183,6 @@ export function WorkflowSettings({
         />
         <p className="text-(length:--cue-text-label) text-fg-muted">{COPY.shadowBody}</p>
       </section>
-    </Panel>
+    </section>
   );
 }

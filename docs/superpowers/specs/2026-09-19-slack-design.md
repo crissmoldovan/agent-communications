@@ -43,6 +43,12 @@ That produces the central design decision:
 | **`read`** (default) | history, read, `users:read`, `files:read`, `search:read` | **Slack.** The token physically cannot post | Read, search, analyse, and compose drafts held locally. To send, the person copies from the preview, or re-installs in `send` mode |
 | **`send`** | the above plus `chat:write`, `files:write`, `reactions:write` | **Us**, exactly as for Gmail | Everything, with the approval gate between a draft and `chat.postMessage` |
 
+Both modes also ask for `users:read.email` (Discover people design 2026-11-20 §4, the owner's yes, 2026-11-20). It
+reads people's addresses and posts nothing. It is **optional** (`OPTIONAL_SCOPES`): never drift in either direction, so a
+workspace signed in before it, or through an app not yet saved with it, works as before. `doctor` warns `emails: off`
+with signing in again, and a sign-in's finish says `emails: false` with why (`APP_NOT_UPDATED` for an own app,
+`ORGANISATION_APP` for a profile's). `slack people` and `slack_people` never answer an email.
+
 `agent-slack workspace add --mode read` is the default and what the setup skill recommends. Moving a workspace
 from `read` to `send` is a **re-installation** — a new OAuth grant a person must approve in Slack's own UI, which
 is a better gate than anything we could write, and it is also a config loosening in the sense

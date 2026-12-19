@@ -1,12 +1,14 @@
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { channelManifest, narrowingArgs, serverFacts } from '../channel-servers.ts';
 import type { Config } from '../config.ts';
-import { type ConnectionRecord, partFacts } from '../connections.ts';
+import { type ConnectionPart, type ConnectionRecord, PART_FACTS, partFacts } from '../connections.ts';
 import { launcherName, launcherPaths } from '../launcher.ts';
 import { findById } from '../names.ts';
 import { nodeProgram } from '../node-program.ts';
 import { localPartCli } from '../operations/servers.ts';
 import { VERSION } from '../version.ts';
+import { DESCRIBE_SERVERS, type DescribeAccounts } from './describe.ts';
 import type { PartSpec } from './router.ts';
 
 /**
@@ -73,7 +75,7 @@ function pathPins(paths: PartsContext['paths']): string[] {
 
 /** Each part of `record` as the gateway starts it, and the parts it cannot start, with why. */
 export async function partSpecs(
-  record: ConnectionRecord,
+  record: Pick<ConnectionRecord, 'parts' | 'launcher'>,
   config: Config,
   context: PartsContext,
 ): Promise<{ specs: PartSpec[]; skipped: SkippedPart[] }> {
@@ -137,4 +139,40 @@ export async function partSpecs(
     specs.push({ server: part.server, label: facts.label, prefix: facts.prefix, command, args, env: context.env });
   }
   return { specs, skipped };
+}
+
+/**
+ * The parts Describe it's gateway starts (describe-agent design §3.1, §3.5), as a connection's record would name them:
+ * each declared server with a tool in the allow-list (`DESCRIBE_SERVERS`), in the gateway's order — but a part that
+ * reaches accounts only when one of its accounts was chosen, pinned to it when it is the only one (a part cannot be
+ * pinned to two, single-server D12: the gateway checks each call instead), and a part with a read-only switch started
+ * with it. Events only when it is here (`withEvents`), as a new connection's default parts take it.
+ */
+export function describeRecord(
+  accounts: DescribeAccounts,
+  launcher: 'managed' | 'local',
+  withEvents: boolean,
+): Pick<ConnectionRecord, 'parts' | 'launcher'> {
+  const parts: ConnectionPart[] = [];
+  for (const facts of PART_FACTS) {
+    if (!DESCRIBE_SERVERS.includes(facts.server)) continue;
+    if (facts.kind === 'service' && !withEvents) continue;
+    const chosen = accounts.byServer[facts.server] ?? [];
+    if (facts.accounts !== undefined && chosen.length === 0) continue;
+    const only = chosen.length === 1 ? chosen[0] : undefined;
+    parts.push({
+      server: facts.server,
+      ...(only !== undefined && facts.pin !== undefined ? { pin: { id: only.id, alias: only.alias } } : {}),
+      ...(facts.readOnlySwitch ? { readOnly: true } : {}),
+    });
+  }
+  return { parts, launcher };
+}
+
+/**
+ * How Describe it's gateway starts its parts: as this core runs. From a checkout's source, each part from the same
+ * checkout (`local`); otherwise each from its managed runtime, through its launcher, as a managed connection does.
+ */
+export function describeLauncher(): 'managed' | 'local' {
+  return fileURLToPath(import.meta.url).endsWith('.ts') ? 'local' : 'managed';
 }

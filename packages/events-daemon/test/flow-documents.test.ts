@@ -413,7 +413,15 @@ test('B1: a linear-change state id is checked against the team in fake Linear', 
     assert.equal(await integration.assertActivation(change({ ...FAKE_STATES[1] })), 'checked');
     await assert.rejects(
       integration.assertActivation(change({ ...FAKE_STATES[1], name: 'Shipped' })),
-      refusedWith('LINEAR_STATE_MISMATCH'),
+      (error: unknown) => {
+        assert.ok(refusedWith('LINEAR_STATE_MISMATCH')(error));
+        assert.doesNotMatch(
+          String((error as Error).message),
+          new RegExp(FAKE_STATES[1].name, 'u'),
+          'Linear’s own word',
+        );
+        return true;
+      },
     );
     await assert.rejects(
       integration.assertActivation(change({ ...FAKE_STATES[1], type: 'canceled' })),
@@ -436,7 +444,7 @@ test('B1: through a real owner, a flow is created and prepared, and a refusal ca
 }, async () => {
   await withLaneOwner(async (harness) => {
     const target = dryRun();
-    await harness.control.request('target-add', { document: target });
+    await harness.control.request('target-add', { document: target, tenant: 'events' });
     const flow = {
       flowVersion: 1,
       start: 'check',

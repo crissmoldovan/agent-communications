@@ -34,6 +34,30 @@
       "reason": "Every agent session on this machine, every project and account among them, is the person's view — the CLI's and the desktop app's through it. An MCP tool that listed them would hand one project's mail subjects to another project's agent, so over MCP comms_activity answers only for the session it is called from (design 2026-10-25-activity S3)."
     },
     {
+      "id": "core.activity.folders",
+      "package": "core",
+      "cli": "activity folders",
+      "mcp": null,
+      "status": "exception",
+      "reason": "Every folder agent sessions worked in, with the accounts, channels and Slack conversations each used and its newest Claude Code session's title, is the person's view, for Discover projects in the app's Projects. A tool that listed them would hand one project's clients to another project's agent, so no tool reads them, and the command refuses inside an MCP server's process and in an agent's shell, as activity transcript does; over MCP comms_activity answers only for the calling window (Discover projects design 2026-11-18 §3; activity design S3)."
+    },
+    {
+      "id": "core.activity.people",
+      "package": "core",
+      "cli": "activity people",
+      "mcp": null,
+      "status": "exception",
+      "reason": "Who a workspace's agent sessions met — the senders of the messages they read whole and the recipients of what they sent, by handle — is the person's view, for Discover people in the app's People. A tool that listed them would hand one project's correspondents to another project's agent, so no tool reads them, and the command refuses inside an MCP server's process and under an agent's marker, as activity folders does; over MCP comms_activity answers only for the calling window (discover people design 2026-11-20 §3, §9; activity design S3)."
+    },
+    {
+      "id": "core.activity.writes",
+      "package": "core",
+      "cli": "activity writes",
+      "mcp": null,
+      "status": "exception",
+      "reason": "What a workspace's agent sessions did with its messages — each post, reply, draft, send and approval, and each read by its poster, with its project and place but never a subject or a word — is the person's view, for Discover workflows in the app's Workflows. A tool that listed it would hand one project's work to another project's agent, so no tool reads it, and the command refuses inside an MCP server's process and under an agent's marker, as activity people does (discover workflows design 2026-11-22 §4, §8; activity design S3)."
+    },
+    {
       "id": "core.activity.show",
       "package": "core",
       "cli": "activity show",
@@ -48,6 +72,14 @@
       "mcp": null,
       "status": "exception",
       "reason": "Every session's calls that name an item, grouped by the item — which window read a message, replied to it or posted in its thread — is the person's view, the CLI's and the desktop app's through it, and is refused inside an MCP server's process. A tool that answered it would hand one project's mail subjects and senders to another project's agent; over MCP comms_activity answers only for the calling window (design 2026-10-25-activity S3; 2026-10-26-owner-feedback-0320 §3.6, §4)."
+    },
+    {
+      "id": "core.activity.transcript",
+      "package": "core",
+      "cli": "activity transcript",
+      "mcp": null,
+      "status": "exception",
+      "reason": "A session's own transcript holds what it was asked, said and ran \u2014 the words of whoever wrote to it among them \u2014 so reading one is the person's view alone, for Active work's screen, read from a path core derives from what it recorded and stored nowhere. Refused inside an MCP server's process and in an agent's shell; over MCP no argument names a session and no tool reads a transcript, so no agent reads another session's (screens rework design 2026-11-16 \u00a710; activity design S3)."
     },
     {
       "id": "core.activity.mine",
@@ -171,6 +203,30 @@
       "reason": "The name the person knows someone by is kept sealed in the person's own store and is theirs to give; refused inside an MCP server's process and under an agent's marker (design 2026-10-26-local-search S5, S11, S13)."
     },
     {
+      "id": "core.search.add",
+      "package": "core",
+      "cli": "search add",
+      "mcp": null,
+      "status": "exception",
+      "reason": "Keeping a person with identities no message names is the person's own act on their own store, as search link is; a tool would let an agent decide who someone is (discover people design §9; local-search S5, S13)."
+    },
+    {
+      "id": "core.search.aka",
+      "package": "core",
+      "cli": "search aka",
+      "mcp": null,
+      "status": "exception",
+      "reason": "The names the person knows someone by are kept sealed in their own store and are theirs to give, as search label is (discover people design §7, §9)."
+    },
+    {
+      "id": "core.search.apart",
+      "package": "core",
+      "cli": "search apart",
+      "mcp": null,
+      "status": "exception",
+      "reason": "Keeping two handles apart is the person's answer to Same person?; no agent may decide who is who (discover people design §5, §9)."
+    },
+    {
       "id": "core.search.on",
       "package": "core",
       "cli": "search on",
@@ -192,7 +248,7 @@
       "cli": "search accounts add",
       "mcp": null,
       "status": "exception",
-      "reason": "Keeping one more account's messages is a loosening the person approves, at a terminal or in the attested app, and refused inside an MCP server's process and under an agent's marker (design 2026-10-26-local-search S1, S2, S13)."
+      "reason": "Keeping more accounts' messages, one or several under one approval, is a loosening the person approves, at a terminal or in the attested app, and refused inside an MCP server's process and under an agent's marker (design 2026-10-26-local-search S1, S2, S13)."
     },
     {
       "id": "core.search.accounts.remove",
@@ -217,6 +273,14 @@
       "mcp": null,
       "status": "exception",
       "reason": "Words only applies at once from anywhere and drops every vector; the person's setting, with no tool (design 2026-10-26-local-search S9, §8)."
+    },
+    {
+      "id": "core.search.fill",
+      "package": "core",
+      "cli": "search fill",
+      "mcp": null,
+      "status": "exception",
+      "reason": "Fill from the past 30 days reads again, through each account's own recorded read, the messages agents already read whole there, and keeps them as those reads are kept: a new reader of the person's mail that the person starts once, on People in the app or at a terminal. It is refused inside an MCP server's process and under an agent's marker, and reads only for a person at an interactive terminal or the attested app; a tool would let an agent widen what Search keeps (design 2026-11-11-sub-navigation T2; 2026-10-26-local-search S2, S13)."
     },
     {
       "id": "core.search.delete",
@@ -380,7 +444,9 @@
         "request.addRule.as": null,
         "request.removeRule.as": null,
         "request.icon.emoji": null,
-        "request.style.style": null
+        "request.style.style": null,
+        "request.labelIcon": null,
+        "request.repeatName.account": null
       },
       "reason": "A new word changes how the label looks, so it is a change the person approves; the preview shows the phrase recipients will see."
     },
@@ -399,7 +465,9 @@
         "request.addRule.as": null,
         "request.removeRule.as": null,
         "request.icon.emoji": null,
-        "request.style.style": null
+        "request.style.style": null,
+        "request.labelIcon": null,
+        "request.repeatName.account": null
       },
       "reason": "A new name changes how the label looks, so it is a change the person approves; `--clear` and `name: null` take it away the same way."
     },
@@ -419,7 +487,9 @@
         "request.addRule.as": "me",
         "request.removeRule.as": null,
         "request.icon.emoji": null,
-        "request.style.style": null
+        "request.style.style": null,
+        "request.labelIcon": null,
+        "request.repeatName.account": null
       },
       "reason": "A rule `as: me` sends a kind of message unlabelled, so it is approved first; a rule `as: agent` labels more and applies at once."
     },
@@ -439,7 +509,9 @@
         "request.removeRule.account": "parity/slack",
         "request.removeRule.as": "me",
         "request.icon.emoji": null,
-        "request.style.style": null
+        "request.style.style": null,
+        "request.labelIcon": null,
+        "request.repeatName.account": null
       },
       "reason": "Removing an `agent` rule can leave a message unlabelled, so it is approved first; removing a `me` rule labels more and applies at once."
     },
@@ -459,7 +531,9 @@
         "request.removeRule.as": null,
         "request.icon.account": "parity/slack",
         "request.icon.emoji": ":parity:",
-        "request.style.style": null
+        "request.style.style": null,
+        "request.labelIcon": null,
+        "request.repeatName.account": null
       },
       "reason": "The icon of the app's Slack posts changes how the label looks, so it is a change the person approves; `--clear` and `emoji: null` go back to the person's photo the same way."
     },
@@ -479,9 +553,236 @@
         "request.removeRule.as": null,
         "request.icon.emoji": null,
         "request.style.account": "parity/slack",
-        "request.style.style": "labelled"
+        "request.style.style": "labelled",
+        "request.labelIcon": null,
+        "request.repeatName.account": null
       },
       "reason": "A Slack workspace's style `labelled` trades Slack's own APP tag, which no one can fake, for words in the message, so it is a change the person approves; `app`, the default, applies at once."
+    },
+    {
+      "id": "core.label.labelIcon",
+      "package": "core",
+      "cli": "label",
+      "mcp": "comms_label",
+      "status": "both",
+      "operation": "labelChange",
+      "argv": ["--icon", "🤖"],
+      "args": { "labelIcon": "🤖" },
+      "expect": {
+        "request.word": null,
+        "request.name": null,
+        "request.addRule.as": null,
+        "request.removeRule.as": null,
+        "request.icon.emoji": null,
+        "request.style.style": null,
+        "request.labelIcon": "🤖",
+        "request.repeatName.account": null
+      },
+      "reason": "The emoji that leads the label (L7) changes how it looks: one added where there was none only adds, and applies at once; taken away (`--icon none`, `labelIcon: null`) or changed, it is a change the person approves."
+    },
+    {
+      "id": "core.label.repeatName",
+      "package": "core",
+      "cli": "label",
+      "mcp": "comms_label",
+      "status": "both",
+      "operation": "labelChange",
+      "argv": ["--repeat-name", "off", "--account", "parity/slack"],
+      "args": { "repeatName": { "account": "parity/slack", "on": false } },
+      "expect": {
+        "request.word": null,
+        "request.name": null,
+        "request.addRule.as": null,
+        "request.removeRule.as": null,
+        "request.icon.emoji": null,
+        "request.style.style": null,
+        "request.labelIcon": null,
+        "request.repeatName.account": "parity/slack",
+        "request.repeatName.on": false
+      },
+      "reason": "The name's switch for one Slack workspace (L8, written where `label show` writes it since L9): off or on, it applies at once, since the name is never the label's mark. It is refused for a mail account, whose name is `label show name … --account`."
+    },
+    {
+      "id": "core.label.show",
+      "package": "core",
+      "cli": "label show",
+      "mcp": "comms_label",
+      "status": "both",
+      "operation": "labelChange",
+      "argv": ["word", "off", "--account", "parity/slack"],
+      "args": { "show": { "account": "parity/slack", "word": false } },
+      "expect": {
+        "request.word": null,
+        "request.name": null,
+        "request.addRule.as": null,
+        "request.removeRule.as": null,
+        "request.icon.emoji": null,
+        "request.style.style": null,
+        "request.labelIcon": null,
+        "request.repeatName.account": null,
+        "request.show.account": "parity/slack",
+        "request.show.word": false
+      },
+      "reason": "Which parts of the label show (L9), by default or on one account: the word or the icon switched off takes a mark away, so it is a change the person approves, and an account left with neither sends as the person; a part switched on, and the name either way, apply at once."
+    },
+    {
+      "id": "core.label.show.reset",
+      "package": "core",
+      "cli": "label show reset",
+      "mcp": "comms_label",
+      "status": "both",
+      "operation": "labelChange",
+      "argv": ["--account", "parity/slack"],
+      "args": { "reset": { "account": "parity/slack" } },
+      "expect": {
+        "request.word": null,
+        "request.name": null,
+        "request.addRule.as": null,
+        "request.removeRule.as": null,
+        "request.icon.emoji": null,
+        "request.style.style": null,
+        "request.labelIcon": null,
+        "request.repeatName.account": null,
+        "request.show.account": null,
+        "request.values.account": null,
+        "request.reset.account": "parity/slack"
+      },
+      "reason": "One account back to the defaults (L9): every switch and value of its own taken away, with its name once and Slack emoji from before. Judged by what it then shows: a mark off, a name, word or icon that changes, waits; otherwise it applies at once."
+    },
+    {
+      "id": "core.label.custom",
+      "package": "core",
+      "cli": "label custom",
+      "mcp": "comms_label",
+      "status": "both",
+      "operation": "labelChange",
+      "argv": ["parity/slack"],
+      "args": { "custom": { "account": "parity/slack" } },
+      "expect": {
+        "request.word": null,
+        "request.name": null,
+        "request.addRule.as": null,
+        "request.removeRule.as": null,
+        "request.icon.emoji": null,
+        "request.style.style": null,
+        "request.labelIcon": null,
+        "request.repeatName.account": null,
+        "request.show.account": null,
+        "request.values.account": null,
+        "request.reset.account": null,
+        "request.custom.account": "parity/slack"
+      },
+      "reason": "One account given a label of its own (L9, 2026-11-18): an empty record that follows the defaults until a switch or value of it is changed, so a screen can list it. Nothing that goes out changes, so it applies at once; `label show reset` takes it away."
+    },
+    {
+      "id": "core.label.values.word",
+      "package": "core",
+      "cli": "label word",
+      "mcp": "comms_label",
+      "status": "both",
+      "operation": "labelChange",
+      "argv": ["twin", "--account", "parity/slack"],
+      "args": { "values": { "account": "parity/slack", "word": "twin" } },
+      "expect": {
+        "request.word": null,
+        "request.name": null,
+        "request.addRule.as": null,
+        "request.removeRule.as": null,
+        "request.icon.emoji": null,
+        "request.style.style": null,
+        "request.labelIcon": null,
+        "request.repeatName.account": null,
+        "request.show.account": null,
+        "request.values.account": "parity/slack",
+        "request.values.word": "twin",
+        "request.values.name": null,
+        "request.values.icon": null,
+        "request.reset.account": null
+      },
+      "reason": "One account's own word (L9), in place of the default's: a new word changes how the label looks there, so it is a change the person approves; `default` and `word: null` follow the defaults again."
+    },
+    {
+      "id": "core.label.values.name",
+      "package": "core",
+      "cli": "label name",
+      "mcp": "comms_label",
+      "status": "both",
+      "operation": "labelChange",
+      "argv": ["Parity Ops", "--account", "parity/slack"],
+      "args": { "values": { "account": "parity/slack", "name": "Parity Ops" } },
+      "expect": {
+        "request.word": null,
+        "request.name": null,
+        "request.addRule.as": null,
+        "request.removeRule.as": null,
+        "request.icon.emoji": null,
+        "request.style.style": null,
+        "request.labelIcon": null,
+        "request.repeatName.account": null,
+        "request.show.account": null,
+        "request.values.account": "parity/slack",
+        "request.values.name": "Parity Ops",
+        "request.values.word": null,
+        "request.values.icon": null,
+        "request.reset.account": null
+      },
+      "reason": "One account's own name (L9), used there before the channel's own name for the person: a new name is a change the person approves; `--clear` and `name: null` follow the defaults again."
+    },
+    {
+      "id": "core.label.values.icon",
+      "package": "core",
+      "cli": "label",
+      "mcp": "comms_label",
+      "status": "both",
+      "operation": "labelChange",
+      "argv": ["--icon", "👻", "--account", "parity/slack"],
+      "args": { "values": { "account": "parity/slack", "icon": "👻" } },
+      "expect": {
+        "request.word": null,
+        "request.name": null,
+        "request.addRule.as": null,
+        "request.removeRule.as": null,
+        "request.icon.emoji": null,
+        "request.style.style": null,
+        "request.labelIcon": null,
+        "request.repeatName.account": null,
+        "request.show.account": null,
+        "request.values.account": "parity/slack",
+        "request.values.icon": "👻",
+        "request.values.word": null,
+        "request.values.name": null,
+        "request.reset.account": null
+      },
+      "reason": "One account's own icon (L9): one emoji, or in a Slack workspace an emoji by its name. Where there was none it only adds, and applies at once; taken away or changed, it is a change the person approves."
+    },
+    {
+      "id": "core.label.apply",
+      "package": "core",
+      "cli": "label apply",
+      "mcp": "comms_label",
+      "status": "both",
+      "operation": "labelApply",
+      "argv": ["show.word=off", "parity/slack:custom"],
+      "args": { "apply": [{ "show": { "word": false } }, { "custom": { "account": "parity/slack" } }] },
+      "expect": {
+        "request.changes.0.show.word": false,
+        "request.changes.1.custom.account": "parity/slack"
+      },
+      "reason": "Several label changes reviewed as one (L10, 2026-11-18), as How agents sign's draft holds them: what only adds applies at once, even beside what waits; what waits is one preview and one approval, bound to the whole set, so a changed set is refused."
+    },
+    {
+      "id": "core.label.apply.preview",
+      "package": "core",
+      "cli": "label apply",
+      "mcp": "comms_label",
+      "status": "both",
+      "operation": "labelApplyPreview",
+      "argv": ["parity/slack:reset", "--dry-run"],
+      "args": { "apply": [{ "reset": { "account": "parity/slack" } }], "dryRun": true },
+      "expect": {
+        "request.changes.0.reset.account": "parity/slack"
+      },
+      "reason": "What a batch of label changes would do, read without writing anything or preparing an approval: each change in core's words and whether it waits, and the lines its approval would bind. The desktop app's review shows it before the person approves."
     },
     {
       "id": "core.behaviour",
@@ -725,6 +1026,97 @@
       "operation": "channelsAvailable"
     },
     {
+      "id": "core.tenants.list",
+      "package": "core",
+      "cli": "workspaces list",
+      "mcp": "comms_tenants_list",
+      "status": "both",
+      "operation": "tenantsList"
+    },
+    {
+      "id": "core.tenant.show",
+      "package": "core",
+      "cli": "workspace show",
+      "mcp": "comms_tenant_show",
+      "status": "both",
+      "operation": "tenantShow",
+      "argv": ["parity"],
+      "args": { "word": "parity" }
+    },
+    {
+      "id": "core.tenant.add",
+      "package": "core",
+      "cli": "workspace add",
+      "mcp": "comms_tenant_add",
+      "status": "both",
+      "operation": "tenantAdd",
+      "argv": ["parity"],
+      "args": { "word": "parity" },
+      "reason": "An empty workspace reaches nothing, so it applies at once. Over MCP its label is its word: only a person names one (design 2026-11-06-workspaces §12)."
+    },
+    {
+      "id": "core.tenant.remove",
+      "package": "core",
+      "cli": "workspace remove",
+      "mcp": "comms_tenant_remove",
+      "status": "both",
+      "operation": "tenantRemove",
+      "argv": ["parity"],
+      "args": { "word": "parity" },
+      "reason": "Refused while anything belongs to it, so it takes nothing away from anyone and applies at once (design 2026-11-06-workspaces §12)."
+    },
+    {
+      "id": "core.tenant.adopt",
+      "package": "core",
+      "cli": "workspace adopt",
+      "mcp": null,
+      "status": "exception",
+      "reason": "Moving a whole install over is the person's: its preview is the one check they asked to keep, and it is refused inside an MCP server's process and under an agent's marker (design 2026-11-06-workspaces WS30)."
+    },
+    {
+      "id": "core.tenant.jobs",
+      "package": "core",
+      "cli": "workspace jobs",
+      "mcp": null,
+      "status": "exception",
+      "reason": "A job says where a person's fields go (WS28), so choosing one is the person's: refused inside an MCP server's process and under an agent's marker, with no tool. Judging is only a default for new drafts, and no approved workflow reads it."
+    },
+    {
+      "id": "core.tenant.label",
+      "package": "core",
+      "cli": "workspace label",
+      "mcp": null,
+      "status": "exception",
+      "reason": "A label names a workspace in previews, so an agent changing one could mislead the person reading them, as 0.35.0's security review (M1) found of other settings: the person's, refused inside an MCP server's process and under an agent's marker (design 2026-11-06-workspaces §12)."
+    },
+    {
+      "id": "core.tenant.move",
+      "package": "core",
+      "cli": "workspace move",
+      "mcp": "comms_tenant_move",
+      "status": "both",
+      "operation": "tenantMoveChange",
+      "argv": ["parity", "parity"],
+      "args": { "account": "parity", "word": "parity" },
+      "reason": "An account moves into a workspace, or to another, renamed to its word (WS3 as the owner changed it on 2026-11-28). The workspace's workflows, projects and agents may then use it, and every workflow that watches it stops, to be approved again there (WS23), so every move is a change approved first under the account's change policy, in the app with --app-approval (screens rework design 2026-11-16 §4a; parity design §3.1)."
+    },
+    {
+      "id": "core.account.name",
+      "package": "core",
+      "cli": "account name",
+      "mcp": null,
+      "status": "exception",
+      "reason": "A shown name labels an account in previews and approvals, so an agent changing one could mislead the person, exactly as with a workspace label: the person's, refused inside an MCP server's process and under an agent's marker, with no tool (design 2026-11-10-account-names A4)."
+    },
+    {
+      "id": "core.account.names",
+      "package": "core",
+      "cli": "account names",
+      "mcp": null,
+      "status": "exception",
+      "reason": "Shown names are the person's (A4), and each is kept with the identity it was given for, which can be an email: read only by the person and the app, refused inside an MCP server's process and under an agent's marker, with no tool (design 2026-11-10-account-names A4)."
+    },
+    {
       "id": "core.org.add",
       "package": "core",
       "cli": "org add",
@@ -751,6 +1143,16 @@
       "mcp": "comms_org_show",
       "status": "both",
       "operation": "orgShow",
+      "argv": ["parity"],
+      "args": { "organisation": "parity" }
+    },
+    {
+      "id": "core.org.check",
+      "package": "core",
+      "cli": "org check",
+      "mcp": "comms_org_check",
+      "status": "both",
+      "operation": "orgCheck",
       "argv": ["parity"],
       "args": { "organisation": "parity" }
     },
@@ -875,12 +1277,36 @@
       "reason": "Where updates stand here, read from local files, asking npm nothing (desktop design DA13)."
     },
     {
+      "id": "core.backup.list",
+      "package": "core",
+      "cli": "backup list",
+      "mcp": null,
+      "status": "exception",
+      "reason": "The backups of Agent Comms' data taken before updates — what each holds, from which version, for which update — are the person's view: refused inside an MCP server's process and under an agent's marker, since the backups hold the secrets folder as it is on disk (design 2026-11-20-backups-before-updates §4)."
+    },
+    {
+      "id": "core.backup.create",
+      "package": "core",
+      "cli": "backup create",
+      "mcp": null,
+      "status": "exception",
+      "reason": "A backup copies every part of Agent Comms' data, the secrets folder byte for byte among them, into one folder on this Mac: the person's own act, refused inside an MCP server's process and under an agent's marker. An update takes one itself before it changes anything, so no tool needs to (design 2026-11-20-backups-before-updates §3, §4)."
+    },
+    {
+      "id": "core.backup.restore",
+      "package": "core",
+      "cli": "backup restore",
+      "mcp": null,
+      "status": "exception",
+      "reason": "A restore stops the event service and puts a backup's data back over what is there now — never approvals, standing approvals, send records, the audit log or taint; with --settings it only repairs the settings and secrets missing or unreadable here — a config.json that is missing or does not parse at its strictest, with no secret, only with --strictest — then voids every outstanding approval; the event database comes back with collection, every workflow, judge kind and subscriber off, and the person's own settings in it at their live values. The person's alone: refused inside an MCP server's process and under an agent's marker, and only from an interactive terminal or the attested app; a tool would put it one agent call away (design 2026-11-20-backups-before-updates §4)."
+    },
+    {
       "id": "core.approve",
       "package": "core",
       "cli": "approve",
       "mcp": null,
       "status": "exception",
-      "reason": "Approving a change under the `confirm` change policy means a person at a terminal typing the code shown; a tool that approved would make `confirm` mean nothing (design §6.3). Under `chat` there is nothing to approve from a tool: the tool that prepared the change applies it when called again with the approval id, after the person's yes."
+      "reason": "Approving a change under the `confirm` change policy means a person at a terminal typing the code shown; a tool that approved would make `confirm` mean nothing (design §6.3). Under `chat` there is nothing to approve from a tool: the tool that prepared the change applies it when called again with the approval id, after the person's yes. On a Mac the Agent Comms app may instead give that code (`approve --app-show`, then `--app-answer`, 0.37.0, desktop design DA18), only in a process the app itself started and only after macOS has authenticated the device's owner; the code never reaches the app's window, and no tool reaches either step."
     },
     {
       "id": "core.mcp.serve",
@@ -888,7 +1314,7 @@
       "cli": "mcp",
       "mcp": null,
       "status": "exception",
-      "reason": "It runs the MCP server — or, with `--connection <id>`, the gateway an app starts for one MCP connection (single-server design D2). A tool is a call into a server that is already running, so no tool can be the one that starts it."
+      "reason": "It runs the MCP server — or, with `--connection <id>`, the gateway an app starts for one MCP connection (single-server design D2); or, with `--describe [--accounts <a,…>]`, Describe it's gateway, which serves only the read-only look-ups of the describe-agent design's allow-list (§3.2): tools that exist already, each with its own row here. A tool is a call into a server that is already running, so no tool can be the one that starts it."
     },
     {
       "id": "core.connection.list",
@@ -986,6 +1412,26 @@
       "args": { "undo": "cn_0123456789ABCDEFGHJKMNPQRS" },
       "expect": { "request.id": "cn_0123456789ABCDEFGHJKMNPQRS" },
       "reason": "A connection's parts registered again as entries of their own, under the names they had, and the connection taken out: approved first, as every registration is (design §9.1, step 6)."
+    },
+    {
+      "id": "core.install",
+      "package": "core",
+      "cli": "install",
+      "mcp": null,
+      "status": "exception",
+      "reason": "Agent Comms' tools on this machine for the first time: core's runtime, verified as a first `mcp install` verifies one, and its launcher, with no client registered and no yes asked, since it is refused wherever they are there already (screens rework design 2026-11-16 §9). It runs before any MCP server exists, so no tool can be the one that does it, as with `mcp` itself."
+    },
+    {
+      "id": "core.channel.install",
+      "package": "core",
+      "cli": "channel install",
+      "mcp": "comms_channel_install",
+      "status": "both",
+      "operation": "channelInstallChange",
+      "argv": ["resend"],
+      "args": { "channel": "resend" },
+      "expect": { "request.channel": "resend" },
+      "reason": "One channel's runtime and launcher on a machine that has Agent Comms already, verified as `install` verifies core's and sharing every step that writes with it, registered with no client (desktop board add-account.html, #resend-install). Unlike the first `install`, it is a change approved first, every time, under the defaults' change policy — in the app on a Mac with --app-approval, once macOS confirms the device's owner — since it fetches code and puts a program on the person's machine (parity design §3.1). A command of its own beside `install`, whose exception row says it has no tool."
     },
     {
       "id": "core.mcp.install",
@@ -1257,6 +1703,22 @@
       "operation": "searchContacts"
     },
     {
+      "id": "gmail.people",
+      "package": "gmail",
+      "cli": "people",
+      "mcp": null,
+      "status": "exception",
+      "reason": "It lists in bulk who a mailbox corresponds with, from the threads the person wrote in, for Discover people in the app's People: what Search's People keeps from agents, since a tool would hand one project's correspondents to another project's agent. No tool reads it, and the command refuses inside an MCP server's process and under an agent's marker (discover people design 2026-11-20 §3, §9)."
+    },
+    {
+      "id": "gmail.your.threads",
+      "package": "gmail",
+      "cli": "your-threads",
+      "mcp": null,
+      "status": "exception",
+      "reason": "It reads in bulk what the person wrote in a mailbox's threads and the message each answered, for Discover workflows in the app's Workflows: a tool would hand one project's correspondence to another project's agent. No tool reads it, and the command refuses inside an MCP server's process and under an agent's marker, as gmail people does (discover workflows design 2026-11-22 §4, §8)."
+    },
+    {
       "id": "gmail.followups",
       "package": "gmail",
       "cli": "followups",
@@ -1370,7 +1832,7 @@
       "cli": "approve",
       "mcp": null,
       "status": "exception",
-      "reason": "Approving under the `confirm` policy means a person at a terminal typing the code shown (design §6.3). A tool that approved would make `confirm` mean nothing; over MCP the answer is the command to run."
+      "reason": "Approving under the `confirm` policy means a person at a terminal typing the code shown (design §6.3). A tool that approved would make `confirm` mean nothing; over MCP the answer is the command to run. On a Mac the Agent Comms app may instead give that code (`approve --app-show`, then `--app-answer`, 0.37.0, desktop design DA18), only in a process the app itself started and only after macOS has authenticated the device's owner; the code never reaches the app's window, and no tool reaches either step."
     },
     {
       "id": "gmail.confirm-clients.list",
@@ -1653,7 +2115,7 @@
       "cli": "account add",
       "mcp": null,
       "status": "exception",
-      "reason": "A Resend API key is typed by a person at a terminal, from a hidden prompt or `RESEND_API_KEY` in that terminal: a key typed into a chat stays in the transcript. From chat, the answer is the command to run."
+      "reason": "A Resend API key is typed by a person at a terminal, from a hidden prompt or `RESEND_API_KEY` in that terminal: a key typed into a chat stays in the transcript. From chat, the answer is the command to run. On a Mac the Agent Comms app may hand it on stdin (`--key-stdin`), read only when the app itself started the command (0.37.0, DA18); no tool takes a key."
     },
     {
       "id": "resend.account.list",
@@ -1820,7 +2282,7 @@
       "cli": "approve",
       "mcp": null,
       "status": "exception",
-      "reason": "Approving under the `confirm` policy means a person at a terminal typing the code shown. A tool that approved would make `confirm` mean nothing; over MCP the answer is the command to run."
+      "reason": "Approving under the `confirm` policy means a person at a terminal typing the code shown. A tool that approved would make `confirm` mean nothing; over MCP the answer is the command to run. On a Mac the Agent Comms app may instead give that code (`approve --app-show`, then `--app-answer`, 0.37.0, desktop design DA18), only in a process the app itself started and only after macOS has authenticated the device's owner; the code never reaches the app's window, and no tool reaches either step."
     },
     {
       "id": "resend.mcp.serve",
@@ -2124,6 +2586,22 @@
       "operation": "listPeople"
     },
     {
+      "id": "slack.conversation.people",
+      "package": "slack",
+      "cli": "conversation-people",
+      "mcp": null,
+      "status": "exception",
+      "reason": "It lists in bulk who a workspace's account talks with — the people in its conversations, with their addresses where the workspace granted them — for Discover people in the app's People: what Search's People keeps from agents. No tool reads it; the command refuses inside an MCP server's process and under an agent's marker, and slack_people stays without addresses (discover people design 2026-11-20 §4, §9)."
+    },
+    {
+      "id": "slack.your.threads",
+      "package": "slack",
+      "cli": "your-threads",
+      "mcp": null,
+      "status": "exception",
+      "reason": "It reads in bulk what the person wrote in a workspace and what each message answered, for Discover workflows in the app's Workflows: a tool would hand one project's conversations to another project's agent. No tool reads it, and the command refuses inside an MCP server's process and under an agent's marker, as conversation-people does (discover workflows design 2026-11-22 §4, §8)."
+    },
+    {
       "id": "slack.icon.make",
       "package": "slack",
       "cli": "icon make",
@@ -2281,7 +2759,7 @@
       "cli": "approve",
       "mcp": null,
       "status": "exception",
-      "reason": "Approving under the `confirm` policy means a person at a terminal typing the code shown (design §6.3). A tool that approved would make `confirm` mean nothing; over MCP the answer is the command to run."
+      "reason": "Approving under the `confirm` policy means a person at a terminal typing the code shown (design §6.3). A tool that approved would make `confirm` mean nothing; over MCP the answer is the command to run. On a Mac the Agent Comms app may instead give that code (`approve --app-show`, then `--app-answer`, 0.37.0, desktop design DA18), only in a process the app itself started and only after macOS has authenticated the device's owner; the code never reaches the app's window, and no tool reaches either step."
     },
     {
       "id": "slack.approval.wait",
@@ -2697,7 +3175,10 @@
       "cli": "workflows list",
       "mcp": "events_rules_list",
       "status": "both",
-      "operation": "rulesList"
+      "operation": "rulesList",
+      "argv": ["--removed"],
+      "args": { "removed": true },
+      "expect": { "options.removed": true }
     },
     {
       "id": "events-daemon.rule.show",
@@ -2839,6 +3320,16 @@
       "args": { "document": {} }
     },
     {
+      "id": "events-daemon.rule.simplify",
+      "package": "events-daemon",
+      "cli": "workflow simplify",
+      "mcp": "events_rule_simplify",
+      "status": "both",
+      "operation": "workflowSimplify",
+      "argv": ["{}"],
+      "args": { "document": {} }
+    },
+    {
       "id": "events-daemon.runs.list",
       "package": "events-daemon",
       "cli": "runs list",
@@ -2847,7 +3338,7 @@
       "operation": "runsList",
       "argv": ["--workflow", "client-asks"],
       "expect": { "options.ruleId": "client-asks" },
-      "reason": "A workflow's runs are the person's view of what each workflow did: its steps and their outcomes, what it waits on, the events it raised and the folders a session worked in, so listing and showing runs is the person's, in the app's Events → Workflows or at their terminal (0.36.0 workflows design §7.6, §10.1). No tool reads them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
+      "reason": "A workflow's runs are the person's view of what each workflow did: its steps and their outcomes, what it waits on, the events it raised and the folders a session worked in, so listing and showing runs is the person's, in the app's Workflows or at their terminal (0.36.0 workflows design §7.6, §10.1). No tool reads them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
     },
     {
       "id": "events-daemon.runs.show",
@@ -2858,7 +3349,7 @@
       "operation": "runShow",
       "argv": ["wfr_0123456789abcdefghjkmnpqrs"],
       "expect": { "runId": "wfr_0123456789abcdefghjkmnpqrs" },
-      "reason": "A workflow's runs are the person's view of what each workflow did: its steps and their outcomes, what it waits on, the events it raised and the folders a session worked in, so listing and showing runs is the person's, in the app's Events → Workflows or at their terminal (0.36.0 workflows design §7.6, §10.1). No tool reads them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
+      "reason": "A workflow's runs are the person's view of what each workflow did: its steps and their outcomes, what it waits on, the events it raised and the folders a session worked in, so listing and showing runs is the person's, in the app's Workflows or at their terminal (0.36.0 workflows design §7.6, §10.1). No tool reads them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
     },
     {
       "id": "events-daemon.runs.cancel",
@@ -3130,6 +3621,17 @@
       "argv": ["delivery-1"],
       "args": { "deliveryId": "delivery-1" },
       "expect": { "deliveryId": "delivery-1" }
+    },
+    {
+      "id": "events-daemon.delivery.resend",
+      "package": "events-daemon",
+      "cli": "delivery resend",
+      "mcp": null,
+      "status": "exception",
+      "operation": "resendDelivery",
+      "argv": ["parity"],
+      "expect": { "deliveryId": "parity" },
+      "reason": "Sending again a webhook delivery the event service gave up on discloses content again, outside its automatic tries, so it is the person's own act: from the attested desktop app or an interactive terminal. It refuses an agent's shell, the event service's MCP server and, on macOS, a process the app did not start; on Windows and Linux, which attest nothing, it sends the person to their terminal. No tool performs it, and events_delivery_retry still refuses a delivery that gave up (screens rework §8; events design D7)."
     },
     {
       "id": "events-daemon.held.list",
@@ -3440,7 +3942,7 @@
       "operation": "laneBind",
       "argv": ["parity", "--window", "0123456789abcdef"],
       "expect": { "lane": "parity", "window": "0123456789abcdef" },
-      "reason": "Binding a lane lets one agent window read what arrives in it, so it is the person's act at an interactive terminal, where they type the lane's name, or from the app through one: no tool binds, and the command refuses an agent's shell and the event service's MCP server. An agent learns its own window's id with events_lane_whoami and gives it to the person (routing design 2026-10-25, B1)."
+      "reason": "Binding a lane lets one agent window read what arrives in it, so it is the person's act: at an interactive terminal, where they type the lane's name, or on macOS in the attested desktop app once macOS has authenticated the device's owner, which then hands the lane's name on stdin. No tool binds, and the command refuses an agent's shell, the event service's MCP server and a process the app did not start. An agent learns its own window's id with events_lane_whoami and gives it to the person (routing design 2026-10-25, B1 and its note of 2026-11-16)."
     },
     {
       "id": "events-daemon.lane.unbind",
@@ -3517,6 +4019,44 @@
       "reason": "Judge setup turns a judge kind on, and the judge budget when it has none for the judge's provider: standing disclosure authorisations, which the command approves as the person's own act. So it is the person's, from the attested desktop app or an interactive terminal: it refuses an agent's shell, the event service's MCP server and, on macOS, a process the app did not start; on Windows and Linux, which attest nothing, it sends the person to their terminal, and no tool performs it (owner decision 2026-10-26; events design D2)."
     },
     {
+      "id": "events-daemon.judge.setup-laya",
+      "package": "events-daemon",
+      "cli": "judge setup",
+      "mcp": null,
+      "status": "exception",
+      "operation": "layaSetup",
+      "argv": ["laya"],
+      "reason": "Laya's setup turns the laya judge kind on, a standing disclosure authorisation the command approves as the person's own act, through judge setup's path. So it is the person's, from the attested desktop app or an interactive terminal: it refuses an agent's shell, the event service's MCP server and, on macOS, a process the app did not start; elsewhere Laya is not offered, and no tool performs it (screens rework §8; events design D2's note of 2026-11-16)."
+    },
+    {
+      "id": "events-daemon.judge.routes",
+      "package": "events-daemon",
+      "cli": "judge routes",
+      "mcp": "events_judge_routes",
+      "status": "both",
+      "operation": "judgeRoutes"
+    },
+    {
+      "id": "events-daemon.judge.local-status",
+      "package": "events-daemon",
+      "cli": "judge local-status",
+      "mcp": null,
+      "status": "exception",
+      "operation": "judgeLocalStatus",
+      "argv": ["--url", "http://127.0.0.1:11434", "--model", "nimble"],
+      "reason": "Whether a server answers at an address on this machine is for the person setting up a local model, in the app or at their terminal. As a tool it would let an agent map this machine's loopback ports, with no approval, audit, pause or limit."
+    },
+    {
+      "id": "events-daemon.judge.local-pull",
+      "package": "events-daemon",
+      "cli": "judge local-pull",
+      "mcp": null,
+      "status": "exception",
+      "operation": "judgeLocalPull",
+      "argv": ["--url", "http://127.0.0.1:11434", "--model", "nimble"],
+      "reason": "Getting a model onto this machine is for the person setting up a local model, in the app or at their terminal. As a tool it would let an agent map this machine's loopback ports and fill its disk, with no approval, audit, pause or limit."
+    },
+    {
       "id": "events-daemon.provider.list",
       "package": "events-daemon",
       "cli": "provider list",
@@ -3544,7 +4084,178 @@
       "operation": "providerKeyRemove",
       "argv": ["openrouter"],
       "expect": { "provider": "openrouter" },
-      "reason": "An AI provider's key is the person's account, kept in the app's Settings → AI providers or at their terminal: removing one is theirs too, and an agent must never ask for, see, set or remove one; no tool does. On Windows and Linux, which attest nothing, setting or removing one is done at the person's terminal (owner decision 2026-10-26)."
+      "reason": "An AI provider's key is the person's account, kept on the app's AI accounts page or at their terminal: removing one is theirs too, and an agent must never ask for, see, set or remove one; no tool does. On Windows and Linux, which attest nothing, setting or removing one is done at the person's terminal (owner decision 2026-10-26)."
+    },
+    {
+      "id": "events-daemon.ai.list",
+      "package": "events-daemon",
+      "cli": "ai list",
+      "mcp": "events_ai_accounts_list",
+      "status": "both",
+      "operation": "aiAccountsList",
+      "reason": "Content-free: id, kind, whether it has a key, and where it is enabled. It runs no program, so a subscription's sign-in is asked only by the CLI, with --check, and who it is signed in as only on the person's own --check, never over the tool (designs 2026-11-06-workspaces §12, 2026-11-10-account-names §3)."
+    },
+    {
+      "id": "events-daemon.ai.enable",
+      "package": "events-daemon",
+      "cli": "ai enable",
+      "mcp": null,
+      "status": "exception",
+      "operation": "aiEnable",
+      "argv": ["openrouter", "--all"],
+      "reason": "Only the person enables an AI account (WS11): under the chat change policy an agent could otherwise claim its approval. No tool does it, and the command refuses an MCP server's process, an agent's shell and an unattested origin."
+    },
+    {
+      "id": "events-daemon.ai.disable",
+      "package": "events-daemon",
+      "cli": "ai disable",
+      "mcp": null,
+      "status": "exception",
+      "operation": "aiDisable",
+      "argv": ["openrouter", "--all"],
+      "reason": "It tightens, but it stops workflows, so it is the person's, after a confirmation listing them (WS12), as 0.35.0's security review (M1) found of other settings."
+    },
+    {
+      "id": "events-daemon.ai.uses",
+      "package": "events-daemon",
+      "cli": "ai uses",
+      "mcp": null,
+      "status": "exception",
+      "operation": "aiUses",
+      "argv": ["openrouter"],
+      "reason": "It names workflows, for the person's confirmation before they take an account out (WS12): an agent never reads it, as it never reads what a workspace holds."
+    },
+    {
+      "id": "events-daemon.tenant.adopt",
+      "package": "events-daemon",
+      "cli": "workspace adopt",
+      "mcp": null,
+      "status": "exception",
+      "operation": "eventsTenantAdopt",
+      "reason": "Moving a whole install over is the person's: it writes this Mac's AI accounts and the event service's tables, and its preview is the one check they asked to keep. No tool runs it, and the command refuses an MCP server's process, an agent's shell and an unattested origin (design 2026-11-06-workspaces WS30)."
+    },
+    {
+      "id": "events-daemon.linear.list",
+      "package": "events-daemon",
+      "cli": "linear list",
+      "mcp": "events_linear_connections_list",
+      "status": "both",
+      "operation": "linearConnectionsList",
+      "reason": "Id, name, workspace and the Linear workspace's name, and never a team or a key, so an agent can name a connection in a document. Its teams are what Linear shows the person, so only the person's own list, with --teams, carries them, and whose key each holds beside them (designs 2026-11-10-account-names §3, 2026-11-06-workspaces §12)."
+    },
+    {
+      "id": "events-daemon.linear.check",
+      "package": "events-daemon",
+      "cli": "linear add",
+      "mcp": null,
+      "status": "exception",
+      "operation": "linearCheck",
+      "argv": ["--workspace", "acme", "--check"],
+      "reason": "What it sees is what Linear shows the person, and the key is the person's: no tool takes one, and the command refuses an MCP server's process, an agent's shell and an unattested origin (design 2026-11-06-workspaces §12)."
+    },
+    {
+      "id": "events-daemon.linear.add",
+      "package": "events-daemon",
+      "cli": "linear add",
+      "mcp": null,
+      "status": "exception",
+      "operation": "linearAdd",
+      "argv": ["--workspace", "acme", "--name", "example-north", "--teams", "11111111-1111-4111-8111-111111111111"],
+      "reason": "A key is the person's (provider key set's rule): an agent must never ask for, see or set one. No tool does, and the command refuses an MCP server's process, an agent's shell and an unattested origin (design 2026-11-06-workspaces WS25)."
+    },
+    {
+      "id": "events-daemon.linear.connect",
+      "package": "events-daemon",
+      "cli": "linear connect",
+      "mcp": null,
+      "status": "exception",
+      "operation": "linearConnectStart",
+      "argv": ["--workspace", "acme"],
+      "after": {
+        "linearConnectWait": "At an interactive terminal linear connect sees the approval through: it opens Linear in the browser, waits for Linear's answer as linear connect --wait does, and then asks the teams, who you are in Linear and the name. The app and --json print the start alone, for the app's sheet to wait on.",
+        "linearConnectCancel": "If anything after the start fails at the terminal, or the person's answers are refused, linear connect ends its own approval, as --cancel does, so its listener closes and its port frees."
+      },
+      "reason": "Approving the organisation's Linear app, or approving it again, is the person's own act, in their browser, for their own Linear account: no tool starts, waits on or ends an approval, no key is asked for, and the command refuses an MCP server's process, an agent's shell and an unattested origin (design 2026-11-26-linear-app-connect D7)."
+    },
+    {
+      "id": "events-daemon.linear.connect-wait",
+      "package": "events-daemon",
+      "cli": "linear connect",
+      "mcp": null,
+      "status": "exception",
+      "operation": "linearConnectWait",
+      "argv": ["--wait", "lfl_ABCDEFGH234567AB"],
+      "reason": "Approving the organisation's Linear app, or approving it again, is the person's own act, in their browser, for their own Linear account: no tool starts, waits on or ends an approval, no key is asked for, and the command refuses an MCP server's process, an agent's shell and an unattested origin (design 2026-11-26-linear-app-connect D7)."
+    },
+    {
+      "id": "events-daemon.linear.connect-cancel",
+      "package": "events-daemon",
+      "cli": "linear connect",
+      "mcp": null,
+      "status": "exception",
+      "operation": "linearConnectCancel",
+      "argv": ["--cancel", "lfl_ABCDEFGH234567AB"],
+      "reason": "Approving the organisation's Linear app, or approving it again, is the person's own act, in their browser, for their own Linear account: no tool starts, waits on or ends an approval, no key is asked for, and the command refuses an MCP server's process, an agent's shell and an unattested origin (design 2026-11-26-linear-app-connect D7)."
+    },
+    {
+      "id": "events-daemon.linear.approve",
+      "package": "events-daemon",
+      "cli": "linear approve",
+      "mcp": null,
+      "status": "exception",
+      "operation": "linearApprove",
+      "argv": ["lnc_AAAAAAAAAAAAAAAA", "--flow", "lfl_ABCDEFGH234567AB"],
+      "reason": "Approving the organisation's Linear app, or approving it again, is the person's own act, in their browser, for their own Linear account: no tool starts, waits on or ends an approval, no key is asked for, and the command refuses an MCP server's process, an agent's shell and an unattested origin (design 2026-11-26-linear-app-connect D7)."
+    },
+    {
+      "id": "events-daemon.linear.key",
+      "package": "events-daemon",
+      "cli": "linear key",
+      "mcp": null,
+      "status": "exception",
+      "operation": "linearKeySet",
+      "argv": ["lnc_AAAAAAAAAAAAAAAA"],
+      "reason": "A key is the person's, as for linear add: no tool takes one (design 2026-11-06-workspaces WS25)."
+    },
+    {
+      "id": "events-daemon.linear.teams",
+      "package": "events-daemon",
+      "cli": "linear teams",
+      "mcp": null,
+      "status": "exception",
+      "operation": "linearTeams",
+      "argv": ["lnc_AAAAAAAAAAAAAAAA", "--teams", "11111111-1111-4111-8111-111111111111"],
+      "reason": "The teams are what Linear shows the person, and they decide what workflows may use: an agent never reads or widens them, and taking one out stops workflows (design 2026-11-06-workspaces §12)."
+    },
+    {
+      "id": "events-daemon.linear.remove",
+      "package": "events-daemon",
+      "cli": "linear remove",
+      "mcp": null,
+      "status": "exception",
+      "operation": "linearRemove",
+      "argv": ["lnc_AAAAAAAAAAAAAAAA"],
+      "reason": "It tightens, but it stops workflows at once, so it is the person's, after a confirmation listing them, as 0.35.0's security review (M1) found of other settings (design 2026-11-06-workspaces §12)."
+    },
+    {
+      "id": "events-daemon.linear.uses",
+      "package": "events-daemon",
+      "cli": "linear uses",
+      "mcp": null,
+      "status": "exception",
+      "operation": "linearUses",
+      "argv": ["lnc_AAAAAAAAAAAAAAAA"],
+      "reason": "It names workflows, for the person's confirmation before they disconnect one or take a team out: an agent never reads it, as it never reads what a workspace holds (design 2026-11-06-workspaces §12)."
+    },
+    {
+      "id": "events-daemon.linear.people",
+      "package": "events-daemon",
+      "cli": "linear people",
+      "mcp": null,
+      "status": "exception",
+      "operation": "linearPeople",
+      "argv": ["lnc_AAAAAAAAAAAAAAAA"],
+      "reason": "It lists in bulk who a Linear connection's workspace holds and who is on its issues, with their addresses, fetched through that connection, for Discover people in the app's People: what Search's People keeps from agents. The owner takes it only from the person's origin and never with an agent window's caller, the command refuses an MCP server's process and an agent's shell, and no tool reaches it (discover people design 2026-11-20 §3, §9)."
     },
     {
       "id": "events-daemon.rule.approve",
@@ -3585,7 +4296,7 @@
       "operation": "ruleAnalyse",
       "argv": ["parity"],
       "expect": { "ruleId": "parity" },
-      "reason": "Analyse is the person's view of one workflow and what it did on this Mac in the last 30 days — its counts, the judge's answers per sending domain — run when they press it, in the app or at an interactive terminal, on the model provider they picked with their own key. No tool runs it, and the command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start: an agent never reads those counts and never spends the person's key without getting past that speed bump, and only the person applies a suggestion (0.33.0 design §3.3, §3.7)."
+      "reason": "Analyse is the person's view of one workflow and what it did on this Mac in the last 30 days — its counts, the judge's answers per sending domain, how each step of a branched workflow answered — run when they press it, in the app or at an interactive terminal, on the model provider they picked with their own key or on their own signed-in Claude or Codex. No tool runs it, and the command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start: an agent never reads those counts and never spends the person's key or subscription without getting past that speed bump, and only the person applies a suggestion (0.33.0 design §3.3, §3.7)."
     },
     {
       "id": "events-daemon.rule.describe",
@@ -3594,8 +4305,118 @@
       "mcp": null,
       "status": "exception",
       "operation": "workflowDescribe",
-      "expect": { "request.words": "parity" },
+      "argv": ["--provider", "claude-cli"],
+      "expect": { "request.words": "parity", "choice.provider": "claude-cli" },
       "reason": "Describe it drafts a workflow from the person's own words, on their own Claude subscription in the process of the terminal they started, or with an OpenRouter or Anthropic key they keep for Analyse, and saves nothing: the draft becomes a version only when the person saves it in the designer, and runs only once they approve it (0.36.0 workflows design §11.4, W21). No tool runs it, and the command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start: an agent never spends the person's subscription or key without getting past that speed bump. An agent writes a workflow itself with workflow create, which the person approves as any other."
+    },
+    {
+      "id": "events-daemon.rule.describe-forget",
+      "package": "events-daemon",
+      "cli": "workflow describe",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowDescribeForget",
+      "argv": ["--forget", "6a0c3f1e-2b4d-4c5e-8f60-718293a4b5c6"],
+      "expect": { "session": "6a0c3f1e-2b4d-4c5e-8f60-718293a4b5c6" },
+      "reason": "Forgetting a Describe it conversation removes that session, and everything the agent read in it, from Claude's history on this Mac, for the describe folder alone (0.37.0 round 4, design 2026-10-30-describe-agent §4, security review L7). It is the person's, as Describe it is: no tool runs it, and the command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start. It takes only a session's canonical UUID and removes nothing outside that one folder."
+    },
+    {
+      "id": "events-daemon.rule.cases-list",
+      "package": "events-daemon",
+      "cli": "workflow cases list",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowCasesList",
+      "argv": ["parity"],
+      "expect": { "ruleId": "parity" },
+      "reason": "A workflow's test cases are the person's: a case can hold a copy of a real message they picked, so listing, showing, adding, changing, removing and running a workflow's cases is theirs, in the app's Test panel or at their terminal (0.37.0 round 3, design 2026-10-29-describe-test-bench §2.4, §6). No tool reaches them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin. An agent tries a workflow on a catalogue example with workflow test instead."
+    },
+    {
+      "id": "events-daemon.rule.cases-show",
+      "package": "events-daemon",
+      "cli": "workflow cases show",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowCaseShow",
+      "argv": ["c_0123456789abcdef"],
+      "expect": { "caseId": "c_0123456789abcdef" },
+      "reason": "A workflow's test cases are the person's: a case can hold a copy of a real message they picked, so listing, showing, adding, changing, removing and running a workflow's cases is theirs, in the app's Test panel or at their terminal (0.37.0 round 3, design 2026-10-29-describe-test-bench §2.4, §6). No tool reaches them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin. An agent tries a workflow on a catalogue example with workflow test instead."
+    },
+    {
+      "id": "events-daemon.rule.cases-add",
+      "package": "events-daemon",
+      "cli": "workflow cases add",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowCaseAdd",
+      "argv": [
+        "parity",
+        "{\"name\":\"parity\",\"message\":{\"type\":\"gmail.message.received\",\"from\":\"sam@example.com\",\"where\":null,\"subject\":\"parity\",\"text\":\"parity\",\"attachments\":[],\"account\":null},\"answers\":{},\"realJudges\":false,\"expect\":{\"kind\":\"not-started\"},\"source\":{\"kind\":\"written\"}}"
+      ],
+      "expect": { "ruleId": "parity", "input.name": "parity" },
+      "reason": "A workflow's test cases are the person's: a case can hold a copy of a real message they picked, so listing, showing, adding, changing, removing and running a workflow's cases is theirs, in the app's Test panel or at their terminal (0.37.0 round 3, design 2026-10-29-describe-test-bench §2.4, §6). No tool reaches them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin. An agent tries a workflow on a catalogue example with workflow test instead."
+    },
+    {
+      "id": "events-daemon.rule.cases-update",
+      "package": "events-daemon",
+      "cli": "workflow cases update",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowCaseUpdate",
+      "argv": [
+        "c_0123456789abcdef",
+        "{\"name\":\"parity\",\"message\":{\"type\":\"gmail.message.received\",\"from\":\"sam@example.com\",\"where\":null,\"subject\":\"parity\",\"text\":\"parity\",\"attachments\":[],\"account\":null},\"answers\":{},\"realJudges\":false,\"expect\":{\"kind\":\"not-started\"},\"source\":{\"kind\":\"written\"}}"
+      ],
+      "expect": { "caseId": "c_0123456789abcdef", "input.name": "parity" },
+      "reason": "A workflow's test cases are the person's: a case can hold a copy of a real message they picked, so listing, showing, adding, changing, removing and running a workflow's cases is theirs, in the app's Test panel or at their terminal (0.37.0 round 3, design 2026-10-29-describe-test-bench §2.4, §6). No tool reaches them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin. An agent tries a workflow on a catalogue example with workflow test instead."
+    },
+    {
+      "id": "events-daemon.rule.cases-remove",
+      "package": "events-daemon",
+      "cli": "workflow cases remove",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowCaseRemove",
+      "argv": ["c_0123456789abcdef"],
+      "expect": { "caseId": "c_0123456789abcdef" },
+      "reason": "A workflow's test cases are the person's: a case can hold a copy of a real message they picked, so listing, showing, adding, changing, removing and running a workflow's cases is theirs, in the app's Test panel or at their terminal (0.37.0 round 3, design 2026-10-29-describe-test-bench §2.4, §6). No tool reaches them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin. An agent tries a workflow on a catalogue example with workflow test instead."
+    },
+    {
+      "id": "events-daemon.rule.cases-forget-real",
+      "package": "events-daemon",
+      "cli": "workflow cases forget-real",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowCasesForgetReal",
+      "argv": ["parity"],
+      "expect": { "ruleId": "parity" },
+      "reason": "A workflow's test cases are the person's: a case can hold a copy of a real message they picked, so listing, showing, adding, changing, removing and running a workflow's cases is theirs, in the app's Test panel or at their terminal (0.37.0 round 3, design 2026-10-29-describe-test-bench §2.4, §6). No tool reaches them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin. An agent tries a workflow on a catalogue example with workflow test instead."
+    },
+    {
+      "id": "events-daemon.rule.cases-run",
+      "package": "events-daemon",
+      "cli": "workflow cases run",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowCasesRun",
+      "argv": [
+        "{\"document\":null,\"caseIds\":null,\"cases\":null,\"realJudges\":false,\"keep\":false}",
+        "--workflow",
+        "parity"
+      ],
+      "expect": { "ruleId": "parity", "request.keep": false },
+      "reason": "A workflow's test cases are the person's: a case can hold a copy of a real message they picked, so listing, showing, adding, changing, removing and running a workflow's cases is theirs, in the app's Test panel or at their terminal (0.37.0 round 3, design 2026-10-29-describe-test-bench §2.4, §6). No tool reaches them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin. An agent tries a workflow on a catalogue example with workflow test instead."
+    },
+    {
+      "id": "events-daemon.rule.examples",
+      "package": "events-daemon",
+      "cli": "workflow examples",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowExamples",
+      "argv": ["{\"document\":{},\"words\":null,\"since\":\"90d\",\"limit\":20,\"hits\":null}"],
+      "expect": { "request.since": "90d" },
+      "reason": "Real examples are the person's own messages: the ones the event service still holds for a workflow's accounts, opened for them, and the hits the app's read-only Gmail or Slack search found, each classified against the workflow's trigger (0.37.0 round 3, design 2026-10-29-describe-test-bench §3). They carry what senders wrote, so finding them is the person's, in the app's Test panel or at their terminal: no tool reaches them, and the command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes it only from the person's origin. Nothing reaches a model unless the person lets it, in Describe it."
     },
     {
       "id": "events-daemon.integration.show",
@@ -3606,7 +4427,29 @@
       "operation": "integrationShow",
       "argv": ["linear"],
       "expect": { "integration": "linear" },
-      "reason": "What Linear shows the person — their workspace, its teams and a team's labels, fetched with their own Linear key — is for the person choosing a Linear target, in the app's Settings → Integrations or at a terminal (0.33.0 design §3.4). No tool reaches it, and the command refuses inside the event service's MCP server and in an agent's shell, by its marker (a speed bump against agents, not a boundary); events_provider_list tells an agent whether a Linear key is kept."
+      "reason": "What Linear shows the person — their workspace, its teams and a team's labels, fetched with their own Linear key — is for the person choosing a Linear target, on the app's Linear page or at a terminal (0.33.0 design §3.4). No tool reaches it, and the command refuses inside the event service's MCP server and in an agent's shell, by its marker (a speed bump against agents, not a boundary); events_provider_list tells an agent whether a Linear key is kept."
+    },
+    {
+      "id": "events-daemon.integration.show-linear-connection",
+      "package": "events-daemon",
+      "cli": "integration show",
+      "mcp": null,
+      "status": "exception",
+      "operation": "integrationShow",
+      "argv": ["linear", "--connection", "lnc_AAAAAAAAAAAAAAAA"],
+      "expect": { "options.connection": "lnc_AAAAAAAAAAAAAAAA" },
+      "reason": "What Linear shows the person through one Linear connection's key — its workspace, its teams and, for one team, its labels, statuses, projects and members — is theirs, as integration show linear is: no tool reaches it (design 2026-11-06-workspaces §12; design 2026-11-22-describe-linear §4.1)."
+    },
+    {
+      "id": "events-daemon.integration.show-linear-team",
+      "package": "events-daemon",
+      "cli": "integration show",
+      "mcp": null,
+      "status": "exception",
+      "operation": "integrationShow",
+      "argv": ["linear", "--connection", "lnc_AAAAAAAAAAAAAAAA", "--team", "ACME"],
+      "expect": { "options.team": "ACME" },
+      "reason": "What Linear shows the person of one team through one Linear connection's key — its statuses, projects, labels and people, by name and never by address — is their own read, when they tick a team for Describe it or open a Linear step in the app, or at a terminal; only what they tick reaches Describe, inside its envelope. No tool reaches it, and the command refuses inside the event service's MCP server and in an agent's shell, by its marker (a speed bump against agents, not a boundary) (design 2026-11-22-describe-linear §4.1, §10)."
     },
     {
       "id": "events-daemon.integration.show-agent-sessions",
@@ -3631,13 +4474,24 @@
       "reason": "Pointing Agent Comms at a relay decides which coding-agent sessions a workflow can prompt, with that relay's control token, so it is the person's, from the attested app or an interactive terminal, as an AI provider's key is, and an agent cannot provide it: the command refuses an agent's shell and the event service's MCP server, sends the person to their terminal on Windows and Linux, which attest nothing, the owner takes it only from the person's origin, and no tool sets it (0.33.0 design §3.5)."
     },
     {
+      "id": "events-daemon.integration.folders-ticket",
+      "package": "events-daemon",
+      "cli": "integration folders-ticket",
+      "mcp": null,
+      "status": "exception",
+      "operation": "integrationFoldersTicket",
+      "argv": ["agent-sessions"],
+      "expect": { "integration": "agent-sessions" },
+      "reason": "A single-use ticket for Claude Stream's link to add working folders lets the person's app open Claude Stream's own Mac dialog for the folders they ticked in Discover; Claude Stream asks there, and Agent Comms never writes its settings. The ticket is the person's, from the app or their terminal: the command refuses the event service's MCP server and an agent's shell, the owner takes it only from the person's origin, no tool asks for one, and the ticket is never logged or printed beyond the command's own JSON result (discover projects design §7.3)."
+    },
+    {
       "id": "events-daemon.projects.list",
       "package": "events-daemon",
       "cli": "projects list",
       "mcp": null,
       "status": "exception",
       "operation": "projectsList",
-      "reason": "A project is a GitHub repository, its folders on this Mac, and the profile and hints the person wrote; its folders name the person's clients, so listing, showing and finding projects is the person's, in the app's Events → Projects or at their terminal (0.36.0 workflows design §8.1). No tool reads them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
+      "reason": "A project is a GitHub repository, its folders on this Mac, and the profile and hints the person wrote; its folders name the person's clients, so listing, showing and finding projects is the person's, in the app's Projects or at their terminal (0.36.0 workflows design §8.1). No tool reads them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
     },
     {
       "id": "events-daemon.project.show",
@@ -3648,7 +4502,7 @@
       "operation": "projectShow",
       "argv": ["acme-site"],
       "expect": { "projectId": "acme-site" },
-      "reason": "A project is a GitHub repository, its folders on this Mac, and the profile and hints the person wrote; its folders name the person's clients, so listing, showing and finding projects is the person's, in the app's Events → Projects or at their terminal (0.36.0 workflows design §8.1). No tool reads them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
+      "reason": "A project is a GitHub repository, its folders on this Mac, and the profile and hints the person wrote; its folders name the person's clients, so listing, showing and finding projects is the person's, in the app's Projects or at their terminal (0.36.0 workflows design §8.1). No tool reads them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
     },
     {
       "id": "events-daemon.project.add",
@@ -3659,7 +4513,7 @@
       "operation": "projectAdd",
       "argv": ["{\"projectId\":\"parity\"}"],
       "expect": { "document.projectId": "parity" },
-      "reason": "Adding, changing or removing a project is the person's alone, in the app's Events → Projects or at their terminal: its folders are what a workflow may be approved to route to, and its profile and hints choose among a workflow's approved projects at once (0.36.0 workflows design §8.1, W12). No tool changes a project, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes it only from the person's origin."
+      "reason": "Adding, changing or removing a project is the person's alone, in the app's Projects or at their terminal: its folders are what a workflow may be approved to route to, and its profile and hints choose among a workflow's approved projects at once (0.36.0 workflows design §8.1, W12). No tool changes a project, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes it only from the person's origin."
     },
     {
       "id": "events-daemon.project.update",
@@ -3670,7 +4524,51 @@
       "operation": "projectUpdate",
       "argv": ["{\"projectId\":\"parity\"}"],
       "expect": { "document.projectId": "parity" },
-      "reason": "Adding, changing or removing a project is the person's alone, in the app's Events → Projects or at their terminal: its folders are what a workflow may be approved to route to, and its profile and hints choose among a workflow's approved projects at once (0.36.0 workflows design §8.1, W12). No tool changes a project, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes it only from the person's origin."
+      "reason": "Adding, changing or removing a project is the person's alone, in the app's Projects or at their terminal: its folders are what a workflow may be approved to route to, and its profile and hints choose among a workflow's approved projects at once (0.36.0 workflows design §8.1, W12). No tool changes a project, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes it only from the person's origin."
+    },
+    {
+      "id": "events-daemon.project.folder",
+      "package": "events-daemon",
+      "cli": "project folder",
+      "mcp": null,
+      "status": "exception",
+      "operation": "projectFolder",
+      "argv": ["/parity"],
+      "expect": { "path": "/parity" },
+      "reason": "What a folder is to a workspace names projects and workspaces, and an agent never reads the project list (taking T7): the person's, for what the step and Approve offer (design 2026-11-06-workspaces WS33)."
+    },
+    {
+      "id": "events-daemon.project.uses",
+      "package": "events-daemon",
+      "cli": "project uses",
+      "mcp": null,
+      "status": "exception",
+      "operation": "projectUses",
+      "argv": ["parity"],
+      "expect": { "projectId": "parity" },
+      "reason": "What uses a project names workflows, for the person's confirmation before it moves (design 2026-11-06-workspaces WS24)."
+    },
+    {
+      "id": "events-daemon.tenant.uses",
+      "package": "events-daemon",
+      "cli": "workspace uses",
+      "mcp": null,
+      "status": "exception",
+      "operation": "tenantUses",
+      "argv": ["parity"],
+      "expect": { "word": "parity" },
+      "reason": "Counts that core asks through its launcher, since core cannot depend on the event service; comms_tenant_show carries them to a chat (design 2026-11-06-workspaces §12)."
+    },
+    {
+      "id": "events-daemon.project.update-workspace",
+      "package": "events-daemon",
+      "cli": "project update",
+      "mcp": null,
+      "status": "exception",
+      "operation": "projectMove",
+      "argv": ["{\"projectId\":\"parity\"}", "--workspace", "parity"],
+      "expect": { "tenant": "parity" },
+      "reason": "Moving a project to another workspace is the person's, as every project act is: an agent never reads or moves one (design 2026-11-06-workspaces WS24)."
     },
     {
       "id": "events-daemon.project.remove",
@@ -3681,7 +4579,7 @@
       "operation": "projectRemove",
       "argv": ["acme-site"],
       "expect": { "projectId": "acme-site" },
-      "reason": "Adding, changing or removing a project is the person's alone, in the app's Events → Projects or at their terminal: its folders are what a workflow may be approved to route to, and its profile and hints choose among a workflow's approved projects at once (0.36.0 workflows design §8.1, W12). No tool changes a project, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes it only from the person's origin."
+      "reason": "Adding, changing or removing a project is the person's alone, in the app's Projects or at their terminal: its folders are what a workflow may be approved to route to, and its profile and hints choose among a workflow's approved projects at once (0.36.0 workflows design §8.1, W12). No tool changes a project, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes it only from the person's origin."
     },
     {
       "id": "events-daemon.project.scan",
@@ -3692,7 +4590,7 @@
       "operation": "projectScan",
       "argv": ["--root", "/example/home/work"],
       "expect": { "roots": ["/example/home/work"] },
-      "reason": "A project is a GitHub repository, its folders on this Mac, and the profile and hints the person wrote; its folders name the person's clients, so listing, showing and finding projects is the person's, in the app's Events → Projects or at their terminal (0.36.0 workflows design §8.1). No tool reads them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
+      "reason": "A project is a GitHub repository, its folders on this Mac, and the profile and hints the person wrote; its folders name the person's clients, so listing, showing and finding projects is the person's, in the app's Projects or at their terminal (0.36.0 workflows design §8.1). No tool reads them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
     },
     {
       "id": "events-daemon.session-queue.list",
@@ -3714,6 +4612,138 @@
       "reason": "A match waiting for a busy agent session is passed on when the session's run ends; dropping one is the person's, in the app or at their terminal, as clearing the queue is: no tool drops one, and the command refuses inside the event service's MCP server and in an agent's shell, by its marker (a speed bump against agents, not a boundary). A bound window sees its own lane's waiting matches with events_session_queue_list (0.33.0 design §3.5)."
     },
     {
+      "id": "events-daemon.sessions.list",
+      "package": "events-daemon",
+      "cli": "sessions list",
+      "mcp": null,
+      "status": "exception",
+      "operation": "relaySessionsList",
+      "reason": "Your relay's agent sessions are the person's view, read for Active work's screen and stored nowhere: each one's state, folder and own session id, which name the person's projects and match a session to the work it took. The command refuses inside the event service's MCP server, in an agent's shell and, on macOS, from a process the app did not start; and no tool lists them, so no agent learns of another's session (screens rework design 2026-11-16 \u00a710; taking T7)."
+    },
+    {
+      "id": "events-daemon.sessions.started",
+      "package": "events-daemon",
+      "cli": "sessions started",
+      "mcp": null,
+      "status": "exception",
+      "operation": "nativeSession",
+      "expect": { "request.action": "list" },
+      "reason": "The sessions Agent Comms started are the person's own view and act: their records name the person's worktrees, and stopping, handing over or answering a held summary changes what a session does or sends. The command refuses inside the event service's MCP server, in an agent's shell and from an origin not the person's, and no tool reaches it (native sessions design 2026-11-21 §10)."
+    },
+    {
+      "id": "events-daemon.session.show",
+      "package": "events-daemon",
+      "cli": "session show",
+      "mcp": null,
+      "status": "exception",
+      "operation": "relaySessionShow",
+      "argv": ["sess_0f8fad5b-d9cb-469f-a165-70867728950e"],
+      "expect": { "session": "sess_0f8fad5b-d9cb-469f-a165-70867728950e" },
+      "reason": "One agent session's snapshot is the person's view, for Active work's screen: no tool reads another session's state, as no tool lists the sessions (screens rework design 2026-11-16 \u00a710; taking T7). Refused inside the event service's MCP server, in an agent's shell and, on macOS, from a process the app did not start."
+    },
+    {
+      "id": "events-daemon.session.show-started",
+      "package": "events-daemon",
+      "cli": "session show",
+      "mcp": null,
+      "status": "exception",
+      "operation": "nativeSession",
+      "argv": ["0f8fad5b-d9cb-469f-a165-70867728950e"],
+      "expect": { "request.action": "show", "request.session": "0f8fad5b-d9cb-469f-a165-70867728950e" },
+      "reason": "A session Agent Comms started is the person's own view: its record names their worktree, and its transcript's last lines and the summary its turn wrote carry the words of whoever steered it, so another agent must never read them. Read for Active work's screen with every text enveloped and stored nowhere. The command refuses inside the event service's MCP server, in an agent's shell and from an origin not the person's, and no tool reaches it (native sessions design 2026-11-21 §10)."
+    },
+    {
+      "id": "events-daemon.session.events",
+      "package": "events-daemon",
+      "cli": "session events",
+      "mcp": null,
+      "status": "exception",
+      "operation": "relaySessionEvents",
+      "argv": ["sess_0f8fad5b-d9cb-469f-a165-70867728950e"],
+      "expect": { "session": "sess_0f8fad5b-d9cb-469f-a165-70867728950e" },
+      "reason": "What an agent session was asked, said and ran can carry the words of whoever wrote to it, and another agent must never read them: the person's view alone, read for Active work's screen with every text enveloped and stored nowhere. No tool reads a session's activity; the command refuses inside the event service's MCP server, in an agent's shell and, on macOS, from a process the app did not start (screens rework design 2026-11-16 \u00a710; taking T7)."
+    },
+    {
+      "id": "events-daemon.session.stop",
+      "package": "events-daemon",
+      "cli": "session stop",
+      "mcp": null,
+      "status": "exception",
+      "operation": "nativeSession",
+      "argv": ["0f8fad5b-d9cb-469f-a165-70867728950e"],
+      "expect": { "request.action": "stop", "request.session": "0f8fad5b-d9cb-469f-a165-70867728950e" },
+      "reason": "The sessions Agent Comms started are the person's own view and act: their records name the person's worktrees, and stopping, handing over or answering a held summary changes what a session does or sends. The command refuses inside the event service's MCP server, in an agent's shell and from an origin not the person's, and no tool reaches it (native sessions design 2026-11-21 §10)."
+    },
+    {
+      "id": "events-daemon.session.hand-over",
+      "package": "events-daemon",
+      "cli": "session hand-over",
+      "mcp": null,
+      "status": "exception",
+      "operation": "nativeSession",
+      "argv": ["0f8fad5b-d9cb-469f-a165-70867728950e"],
+      "expect": { "request.action": "hand-over", "request.session": "0f8fad5b-d9cb-469f-a165-70867728950e" },
+      "reason": "The sessions Agent Comms started are the person's own view and act: their records name the person's worktrees, and stopping, handing over or answering a held summary changes what a session does or sends. The command refuses inside the event service's MCP server, in an agent's shell and from an origin not the person's, and no tool reaches it (native sessions design 2026-11-21 §10)."
+    },
+    {
+      "id": "events-daemon.session.hand-over-check",
+      "package": "events-daemon",
+      "cli": "session hand-over",
+      "mcp": null,
+      "status": "exception",
+      "operation": "nativeSession",
+      "argv": ["0f8fad5b-d9cb-469f-a165-70867728950e", "--check"],
+      "expect": {
+        "request.action": "hand-over",
+        "request.session": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "request.check": true
+      },
+      "reason": "The sessions Agent Comms started are the person's own view and act: their records name the person's worktrees, and stopping, handing over or answering a held summary changes what a session does or sends. The command refuses inside the event service's MCP server, in an agent's shell and from an origin not the person's, and no tool reaches it (native sessions design 2026-11-21 §10)."
+    },
+    {
+      "id": "events-daemon.session.summary-release",
+      "package": "events-daemon",
+      "cli": "session summary",
+      "mcp": null,
+      "status": "exception",
+      "operation": "nativeSession",
+      "argv": ["release", "wfr_0123456789abcdefghjkmnpqrs", "close"],
+      "expect": {
+        "request.action": "summary",
+        "request.answer": "release",
+        "request.run": "wfr_0123456789abcdefghjkmnpqrs",
+        "request.step": "close"
+      },
+      "reason": "The sessions Agent Comms started are the person's own view and act: their records name the person's worktrees, and stopping, handing over or answering a held summary changes what a session does or sends. The command refuses inside the event service's MCP server, in an agent's shell and from an origin not the person's, and no tool reaches it (native sessions design 2026-11-21 §10)."
+    },
+    {
+      "id": "events-daemon.session.summary-drop",
+      "package": "events-daemon",
+      "cli": "session summary",
+      "mcp": null,
+      "status": "exception",
+      "operation": "nativeSession",
+      "argv": ["drop", "wfr_0123456789abcdefghjkmnpqrs", "close"],
+      "expect": {
+        "request.action": "summary",
+        "request.answer": "drop",
+        "request.run": "wfr_0123456789abcdefghjkmnpqrs",
+        "request.step": "close"
+      },
+      "reason": "The sessions Agent Comms started are the person's own view and act: their records name the person's worktrees, and stopping, handing over or answering a held summary changes what a session does or sends. The command refuses inside the event service's MCP server, in an agent's shell and from an origin not the person's, and no tool reaches it (native sessions design 2026-11-21 §10)."
+    },
+    {
+      "id": "events-daemon.integration.set-start-sessions",
+      "package": "events-daemon",
+      "cli": "integration set",
+      "mcp": null,
+      "status": "exception",
+      "operation": "nativeSession",
+      "argv": ["agent-sessions", "--start-sessions", "off", "--turn-minutes", "10"],
+      "expect": { "request.action": "settings", "request.startSessions": "off", "request.limits.turnMinutes": 10 },
+      "reason": "The sessions Agent Comms started are the person's own view and act: their records name the person's worktrees, and stopping, handing over or answering a held summary changes what a session does or sends. The command refuses inside the event service's MCP server, in an agent's shell and from an origin not the person's, and no tool reaches it (native sessions design 2026-11-21 §10)."
+    },
+    {
       "id": "events-daemon.judge.show",
       "package": "events-daemon",
       "cli": "judge show",
@@ -3723,6 +4753,126 @@
       "argv": ["parity"],
       "args": { "judgeId": "parity" },
       "expect": { "judgeId": "parity" }
+    },
+    {
+      "id": "events-daemon.people.match",
+      "package": "events-daemon",
+      "cli": "people match",
+      "mcp": null,
+      "status": "exception",
+      "operation": "peopleMatch",
+      "argv": [
+        "{\"workspace\":\"parity\",\"rows\":[{\"id\":\"r1\",\"names\":[\"Dana Reyes\"],\"handles\":[{\"kind\":\"mail\",\"words\":\"dana.reyes@harbor.example\"}],\"seen\":{\"mail\":1,\"slack\":0,\"linear\":0,\"sessions\":0}},{\"id\":\"r2\",\"names\":[\"Dana\"],\"handles\":[],\"seen\":{\"mail\":0,\"slack\":1,\"linear\":0,\"sessions\":0}}],\"apart\":[]}"
+      ],
+      "expect": { "request.workspace": "parity" },
+      "reason": "Which people are the same person is the person's to decide: people match asks the workspace's Analyse AI account, on an AI account the person set up, an API account or their signed-in Claude or Codex, which of the rows Discover people found are probably one person, and is sent who a workspace talks with — their names, addresses and Slack and Linear names. No agent may decide that two handles are one person (core.search.link), and a tool would hand an agent that list and spend the person's account (discover people design §6, §9). No tool runs it, and the command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; it writes nothing, and nothing is joined until the person says so."
+    },
+    {
+      "id": "events-daemon.workflow.discover",
+      "package": "events-daemon",
+      "cli": "workflow discover",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowDiscover",
+      "argv": [
+        "{\"workspace\":\"parity\",\"group\":{\"kind\":\"sessions-conversation\",\"key\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"name\":\"#parity\"},\"authors\":[],\"items\":[],\"facts\":[{\"id\":\"f1\",\"at\":\"2026-11-22T09:00:00.000Z\",\"kind\":\"post\",\"project\":null,\"place\":null,\"placeKey\":null,\"author\":null},{\"id\":\"f2\",\"at\":\"2026-11-22T09:00:00.000Z\",\"kind\":\"post\",\"project\":null,\"place\":null,\"placeKey\":null,\"author\":null},{\"id\":\"f3\",\"at\":\"2026-11-22T09:00:00.000Z\",\"kind\":\"post\",\"project\":null,\"place\":null,\"placeKey\":null,\"author\":null}]}"
+      ],
+      "expect": { "request.workspace": "parity" },
+      "reason": "Discover workflows sends the person's own messages to an AI account: what they wrote in a workspace's Slack conversations and mail threads, what each answered and what their agent sessions did there, read by the app with each channel's own read and asked, one conversation at a time and with no tools, of the workspace's Analyse AI account, an API account or their signed-in Claude or Codex; and what it finds is kept, sealed by the event service, until the person makes it a workflow or says Not useful. Sending what the person wrote, and what is kept of it, is the person's own act, as people match is (discover workflows design 2026-11-22 §5, §8; kept findings design 2026-11-23 §5). No tool runs any of them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin, and nothing is made until the person says so."
+    },
+    {
+      "id": "events-daemon.workflow.discover-writeup",
+      "package": "events-daemon",
+      "cli": "workflow discover writeup",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowDiscoverWriteup",
+      "argv": [
+        "{\"workspace\":\"parity\",\"finding\":{\"title\":\"A session posts in #parity\",\"you\":\"A session posts there each time.\",\"words\":\"When a session posts in #parity, tell me.\"},\"group\":{\"kind\":\"sessions-conversation\",\"key\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"name\":\"#parity\"},\"authors\":[],\"items\":[],\"facts\":[{\"id\":\"f1\",\"at\":\"2026-11-22T09:00:00.000Z\",\"kind\":\"post\",\"project\":null,\"place\":null,\"placeKey\":null,\"author\":null},{\"id\":\"f2\",\"at\":\"2026-11-22T09:00:00.000Z\",\"kind\":\"post\",\"project\":null,\"place\":null,\"placeKey\":null,\"author\":null},{\"id\":\"f3\",\"at\":\"2026-11-22T09:00:00.000Z\",\"kind\":\"post\",\"project\":null,\"place\":null,\"placeKey\":null,\"author\":null}]}"
+      ],
+      "expect": { "request.workspace": "parity" },
+      "reason": "Discover workflows sends the person's own messages to an AI account: what they wrote in a workspace's Slack conversations and mail threads, what each answered and what their agent sessions did there, read by the app with each channel's own read and asked, one conversation at a time and with no tools, of the workspace's Analyse AI account, an API account or their signed-in Claude or Codex; and what it finds is kept, sealed by the event service, until the person makes it a workflow or says Not useful. Sending what the person wrote, and what is kept of it, is the person's own act, as people match is (discover workflows design 2026-11-22 §5, §8; kept findings design 2026-11-23 §5). No tool runs any of them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin, and nothing is made until the person says so."
+    },
+    {
+      "id": "events-daemon.workflow.findings-list",
+      "package": "events-daemon",
+      "cli": "workflow findings list",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowFindingsList",
+      "argv": ["--workspace", "parity"],
+      "expect": { "request.workspace": "parity" },
+      "reason": "Discover's kept findings hold the person's own messages and what an AI account made of them: each finding's title, words and steps, the messages it was found in with their authors, ids and attachment names, and its write-up, sealed by the event service. Reading one, writing up what was seen on the person's AI account, removing or restoring one, making a workflow of one, and finding among them and the workspace's workflows by meaning on this Mac's own model are the person's own acts in the app's Workflows (kept findings design 2026-11-23 §6–§9, §12). No tool reaches any of them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
+    },
+    {
+      "id": "events-daemon.workflow.finding-show",
+      "package": "events-daemon",
+      "cli": "workflow finding show",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowFindingShow",
+      "argv": ["fnd_0000000000000001", "--workspace", "parity"],
+      "expect": { "request.id": "fnd_0000000000000001", "request.workspace": "parity" },
+      "reason": "Discover's kept findings hold the person's own messages and what an AI account made of them: each finding's title, words and steps, the messages it was found in with their authors, ids and attachment names, and its write-up, sealed by the event service. Reading one, writing up what was seen on the person's AI account, removing or restoring one, making a workflow of one, and finding among them and the workspace's workflows by meaning on this Mac's own model are the person's own acts in the app's Workflows (kept findings design 2026-11-23 §6–§9, §12). No tool reaches any of them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
+    },
+    {
+      "id": "events-daemon.workflow.finding-writeup",
+      "package": "events-daemon",
+      "cli": "workflow finding writeup",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowFindingWriteup",
+      "argv": ["fnd_0000000000000001", "--workspace", "parity", "--provider", "claude"],
+      "expect": { "request.id": "fnd_0000000000000001", "request.provider": "claude", "request.workspace": "parity" },
+      "reason": "Discover's kept findings hold the person's own messages and what an AI account made of them: each finding's title, words and steps, the messages it was found in with their authors, ids and attachment names, and its write-up, sealed by the event service. Reading one, writing up what was seen on the person's AI account, removing or restoring one, making a workflow of one, and finding among them and the workspace's workflows by meaning on this Mac's own model are the person's own acts in the app's Workflows (kept findings design 2026-11-23 §6–§9, §12). No tool reaches any of them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
+    },
+    {
+      "id": "events-daemon.workflow.finding-remove",
+      "package": "events-daemon",
+      "cli": "workflow finding remove",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowFindingRemove",
+      "argv": ["fnd_0000000000000001", "--workspace", "parity"],
+      "expect": { "request.id": "fnd_0000000000000001", "request.workspace": "parity" },
+      "reason": "Discover's kept findings hold the person's own messages and what an AI account made of them: each finding's title, words and steps, the messages it was found in with their authors, ids and attachment names, and its write-up, sealed by the event service. Reading one, writing up what was seen on the person's AI account, removing or restoring one, making a workflow of one, and finding among them and the workspace's workflows by meaning on this Mac's own model are the person's own acts in the app's Workflows (kept findings design 2026-11-23 §6–§9, §12). No tool reaches any of them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
+    },
+    {
+      "id": "events-daemon.workflow.finding-restore",
+      "package": "events-daemon",
+      "cli": "workflow finding restore",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowFindingRestore",
+      "argv": ["fnd_0000000000000001", "--workspace", "parity"],
+      "expect": { "request.id": "fnd_0000000000000001", "request.workspace": "parity" },
+      "reason": "Discover's kept findings hold the person's own messages and what an AI account made of them: each finding's title, words and steps, the messages it was found in with their authors, ids and attachment names, and its write-up, sealed by the event service. Reading one, writing up what was seen on the person's AI account, removing or restoring one, making a workflow of one, and finding among them and the workspace's workflows by meaning on this Mac's own model are the person's own acts in the app's Workflows (kept findings design 2026-11-23 §6–§9, §12). No tool reaches any of them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
+    },
+    {
+      "id": "events-daemon.workflow.finding-made",
+      "package": "events-daemon",
+      "cli": "workflow finding made",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowFindingMade",
+      "argv": ["fnd_0000000000000001", "--rule", "parity-workflow", "--workspace", "parity"],
+      "expect": {
+        "request.id": "fnd_0000000000000001",
+        "request.ruleId": "parity-workflow",
+        "request.workspace": "parity"
+      },
+      "reason": "Discover's kept findings hold the person's own messages and what an AI account made of them: each finding's title, words and steps, the messages it was found in with their authors, ids and attachment names, and its write-up, sealed by the event service. Reading one, writing up what was seen on the person's AI account, removing or restoring one, making a workflow of one, and finding among them and the workspace's workflows by meaning on this Mac's own model are the person's own acts in the app's Workflows (kept findings design 2026-11-23 §6–§9, §12). No tool reaches any of them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
+    },
+    {
+      "id": "events-daemon.workflow.find",
+      "package": "events-daemon",
+      "cli": "workflow find",
+      "mcp": null,
+      "status": "exception",
+      "operation": "workflowFind",
+      "argv": ["{\"workspace\":\"parity\",\"words\":\"invoice\"}"],
+      "expect": { "request.words": "invoice", "request.workspace": "parity" },
+      "reason": "Discover's kept findings hold the person's own messages and what an AI account made of them: each finding's title, words and steps, the messages it was found in with their authors, ids and attachment names, and its write-up, sealed by the event service. Reading one, writing up what was seen on the person's AI account, removing or restoring one, making a workflow of one, and finding among them and the workspace's workflows by meaning on this Mac's own model are the person's own acts in the app's Workflows (kept findings design 2026-11-23 §6–§9, §12). No tool reaches any of them, and each command refuses the event service's MCP server, an agent's shell and, on macOS, a process the app did not start; the owner takes them only from the person's origin."
     },
     {
       "id": "events-daemon.mcp.serve",

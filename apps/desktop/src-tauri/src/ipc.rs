@@ -17,6 +17,7 @@ pub use crate::allowlist::{
 pub use crate::launchers::Product;
 pub use crate::paths::{FolderOverrides, Folders};
 pub use crate::rule_editor::RuleVersion;
+pub use crate::tenants::Subscription;
 
 /// What one CLI call came to, read from its output (`runner::parse_output`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -28,11 +29,20 @@ pub use crate::rule_editor::RuleVersion;
 pub enum CliResult {
     /// An `ok: true` envelope, or bare JSON at exit 0. The exit code is kept: doctor's report comes with 78.
     Ok { exit: i32, data: Value },
-    /// A change that waits for the person's approval: its id, the preview to show, and when it lapses.
+    /// A change that waits for the person's approval: its id, the preview to show, and when it lapses. A profile's
+    /// also says which profile it read, as fields: the preview is words to show, and nothing is parsed out of it. Boxed,
+    /// so every result stays small enough to return (Clippy's `result_large_err`).
     ApprovalPending {
         approval_id: String,
         preview: String,
         expires_at: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        profile: Option<Box<PendingProfile>>,
+        /// A batch of label changes (How agents sign's draft, L10): each part that waits and the lines its approval binds,
+        /// in core's words, as core's result said them (`runner::pending_label`) — what macOS names, and what the review
+        /// is compared with. Never from the window.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        label: Option<Box<PendingLabel>>,
     },
     /// An error envelope, the events CLI's stderr, or one of the app's own `APP_*` failures.
     Failed {
@@ -43,6 +53,70 @@ pub enum CliResult {
     },
     /// The installed version, from `--version`.
     Version { version: String },
+}
+
+/// What a prepared batch of label changes waits on, in core's words (`runner::pending_label`).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PendingLabel {
+    pub waits: Vec<String>,
+    pub effects: Vec<String>,
+}
+
+/// Which organisation profile a prepared change read: its word, its label and its file's SHA-256 (`runner::parse_output`),
+/// and what it brings, when core said so in the shape `runner::pending_brings` holds it to.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PendingProfile {
+    pub organisation: String,
+    pub label: String,
+    pub sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brings: Option<ProfileBrings>,
+}
+
+/// What a profile brings, as core's `bringsOf` says it (screens rework §6, board `workspaces.html`): facts, each string
+/// the file's own words made safe by core, and drawn by the page as text from outside. No secret and no id is in it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProfileBrings {
+    pub google: Option<GoogleBrings>,
+    pub slack: Option<SlackBrings>,
+    pub linear: Vec<LinearBrings>,
+    pub updates: Option<UpdatesBrings>,
+}
+
+/// Its own Google app: whom it serves, any address or the domains named.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GoogleBrings {
+    pub serves: Serves,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Serves {
+    /// Always `any`.
+    Any(&'static str),
+    Domains(Vec<String>),
+}
+
+/// Its Slack team, by the name the file gives it, which apps (`read`, `send`), and whether it has an agent app.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SlackBrings {
+    pub team: String,
+    pub apps: Vec<&'static str>,
+    pub agent: bool,
+}
+
+/// A Linear workspace it suggests, by its label, and the teams it names.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct LinearBrings {
+    pub label: String,
+    pub teams: Vec<String>,
+}
+
+/// Its update caps: the most it lets this Mac update, and `false` when it allows no background update.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct UpdatesBrings {
+    pub max: Option<&'static str>,
+    pub background: Option<bool>,
 }
 
 /// What the app found of agent-communications on this machine.
@@ -65,7 +139,8 @@ pub struct Installation {
 }
 
 /// A failure of the app's own, before or instead of a CLI call. The code is one of `APP_REFUSED`, `APP_NOT_INSTALLED`,
-/// `APP_NO_NODE`, `APP_NOT_BUILT`, `APP_IO`, `APP_TIMEOUT` and `APP_UNSAFE_LAUNCHER`.
+/// `APP_NO_NODE`, `APP_NOT_BUILT`, `APP_IO`, `APP_TIMEOUT`, `APP_UNSAFE_LAUNCHER` and (0.37.0, a streaming call)
+/// `APP_TOO_LARGE`. A streaming call that was stopped answers `APP_CANCELLED`, as a failed `CliResult`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct AppError {
     pub code: String,
@@ -116,6 +191,11 @@ impl AppError {
     /// A launcher the app will not run: on a network share, or one another user owns or may change (`check_launcher`).
     pub fn unsafe_launcher(message: impl Into<String>) -> Self {
         Self::new("APP_UNSAFE_LAUNCHER", message)
+    }
+
+    /// A streaming call that printed more than the app takes (0.37.0 round 3 §1.11): a line, or the whole.
+    pub fn too_large(message: impl Into<String>) -> Self {
+        Self::new("APP_TOO_LARGE", message)
     }
 }
 
@@ -211,6 +291,18 @@ pub enum TerminalCommand {
         subscriber_id: SubscriberId,
         version: RuleVersion,
     },
+    /// Signing in to a subscription with its own program, which only the person does, at a terminal (board
+    /// `AiAccounts`): `claude auth login` or `codex login`, the program found where the status check finds it. The app
+    /// runs neither and records nothing; the call names only which, so no free text reaches the line.
+    AiSignIn { account: Subscription },
+    /// Open session of a session Agent Comms started (native sessions design 2026-11-21 §6.1, §6.3): the events
+    /// service's `session hand-over <id>` runs first, and only once it answers is `cd '<worktree>' && '<claude>' --resume
+    /// <id> --permission-mode plan` opened in Terminal — or, with `copy`, put on the pasteboard. The line is built here
+    /// from the checked id and the hand-over's own answer (its worktree and the checked program), never from the window.
+    ResumeSession {
+        session: crate::allowlist::ClaudeSessionId,
+        copy: bool,
+    },
 }
 
 /// What opening the terminal came to.
@@ -240,6 +332,8 @@ pub enum CopyReason {
     /// A word that cannot be written as one safe line — on Windows one cmd.exe would act on, anywhere a line break or
     /// a format character: its words are copied as JSON.
     NoSafeLine,
+    /// The person asked for the command to copy (Copy the command, native sessions design 2026-11-21 §6.1).
+    Asked,
 }
 
 /// A writing profile opened in the default editor, after `profile init` made it if it was missing.
@@ -339,6 +433,8 @@ pub struct EventServiceState {
     pub first_start_question: bool,
     /// `"granted"`, `"missing"` or `"not-needed"` (D6).
     pub full_disk_access: String,
+    /// Whether it was asked to stop, twice, and still runs: never sent a signal (the owner, 2026-11-28).
+    pub did_not_stop: bool,
 }
 
 #[cfg(test)]
@@ -362,6 +458,7 @@ mod tests {
             log_tail: vec!["the runtime could not start".into()],
             first_start_question: false,
             full_disk_access: "not-needed".into(),
+            did_not_stop: false,
         };
         assert_eq!(
             serde_json::to_value(state).expect("json"),
@@ -378,7 +475,8 @@ mod tests {
                 "stoppedFromOutsideAt": null,
                 "logTail": ["the runtime could not start"],
                 "firstStartQuestion": false,
-                "fullDiskAccess": "not-needed"
+                "fullDiskAccess": "not-needed",
+                "didNotStop": false
             })
         );
         let statuses: Vec<serde_json::Value> = [

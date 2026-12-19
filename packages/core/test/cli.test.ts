@@ -5,7 +5,8 @@ import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { asV2 } from '../src/approval-stored.ts';
-import { main, renderAttach } from '../src/cli.ts';
+import { main } from '../src/cli.ts';
+import { renderAttach } from '../src/cli-program.ts';
 import {
   agentMarkerHint,
   inlineCommand,
@@ -21,6 +22,7 @@ import { CommsError } from '../src/errors.ts';
 import { CORE_CALLER, isCommand } from '../src/handoffs.ts';
 import { isInside } from '../src/jail.ts';
 import { resolvePaths } from '../src/paths.ts';
+import { CHILD_NODE_FLAGS } from './helpers/cli-child.ts';
 import { assertNoBareCommand, coreCommand, coreHandoffs, locatedCoreLine } from './helpers/handoffs.ts';
 import { tempDir } from './helpers/temp.ts';
 
@@ -28,8 +30,8 @@ import { tempDir } from './helpers/temp.ts';
 const NOW = '2026-01-01T00:00:00.000Z';
 
 const CLI = fileURLToPath(new URL('../src/cli.ts', import.meta.url));
-// Type stripping is on by default only from Node 22.18; the flag lets the source CLI run on older 22.x too.
-const NODE_FLAGS = ['--experimental-strip-types', '--disable-warning=ExperimentalWarning'];
+// The test preload, so the keychain guard holds in each child too, and type stripping (`helpers/cli-child.ts`).
+const NODE_FLAGS = CHILD_NODE_FLAGS;
 
 /**
  * The environment every command here runs in: a configuration directory and a home of the test's own.
@@ -64,7 +66,8 @@ function run(args: string[], env: Record<string, string> = {}) {
 }
 
 test('mcp carries the selected command platform into the stdio server', async () => {
-  const source = readFileSync(CLI, 'utf8');
+  // The program, which the entry (`CLI`) loads to run a command.
+  const source = readFileSync(fileURLToPath(new URL('../src/cli-program.ts', import.meta.url)), 'utf8');
   assert.match(source, /startCoreStdioServer\(\{\s*core,\s*env,\s*platform\s*\}\)/);
   const { env } = cliEnv();
   let received: NodeJS.Platform | undefined;
@@ -155,7 +158,7 @@ test('--version and --help print and exit 0', () => {
   // first; off, an account removed, no model and delete everything apply at once.
   assert.match(
     prose,
-    /A tightening — policy confirm, attach roots remove, attach deny add, label rule add --as agent, label rule remove --as me, label style app, activity record off, a shorter activity retention, taking --require on, search off, search accounts remove, search model none and search delete — applies at once and asks nobody/,
+    /A tightening — policy confirm, attach roots remove, attach deny add, label rule add --as agent, label rule remove --as me, label style app, label show … on, activity record off, a shorter activity retention, taking --require on, search off, search accounts remove, search model none and search delete — applies at once and asks nobody/,
   );
   assert.match(
     prose,
@@ -1135,6 +1138,8 @@ function beforeTheRename(dir: string): void {
     join(dir, 'config.json'),
     `${JSON.stringify({
       version: 1,
+      // Owner-only files in this throwaway folder: no child here, doctor's included, opens the system keychain.
+      secrets: { store: 'file' },
       inboxes: {
         work: inbox('ibx_AAAAAAAAAAAAAAAA', 'jo@example.test'),
         gmail: inbox('ibx_BBBBBBBBBBBBBBBB', 'jo@gmail.test'),

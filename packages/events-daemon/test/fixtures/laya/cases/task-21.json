@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "task": 21,
+  "owners": [
+    {
+      "id": "task-21"
+    }
+  ],
+  "section5": [],
+  "traceability": [],
+  "awaits": [],
+  "fixtures": [
+    {
+      "path": "task-21.json",
+      "owner": "task-21"
+    }
+  ],
+  "externalSources": [],
+  "supersedes": [
+    {
+      "task": 14,
+      "mutant": "e2-t14-build-ships-laya-worker",
+      "replacement": "e2-t21-build-ships-laya-worker",
+      "reason": "0.37 native sessions (2026-11-21): the native turn's watchdog became a build entry of its own after the Laya worker, so the daemon's entry list is written one entry a line and the anchored one-line list is gone; the replacement drops the Laya worker's entry from the new list, and the same named test, in the same file, kills it."
+    },
+    {
+      "task": 6,
+      "mutant": "e2-owner-startup-update-rule",
+      "replacement": "e2-t21-owner-startup-update-rule",
+      "reason": "0.37 (2026-11-20, a5798547): the owner's start-up runs the Laya update rule only when no restore holds the service, so the rule moved inside that branch, two spaces deeper, and the anchored lines no longer match; the replacement skips the rule at its new place, and the same named test, in the same file, kills it."
+    }
+  ],
+  "matrix": [
+    {
+      "row": "fixture/task-21.json",
+      "owner": "task-21",
+      "test": "E2 mutation: rejects editing a completed task fragment",
+      "mutation": "e2-immutable-fragment-history"
+    }
+  ],
+  "mutations": [
+    {
+      "id": "e2-t21-build-ships-laya-worker",
+      "kind": "production",
+      "owner": "task-21",
+      "source": "packages/events-daemon/tsdown.config.ts",
+      "testFile": "test/release-packages.test.mjs",
+      "testName": "E2: the daemon tarball carries Laya’s reviewed assets, the placeholder lock and its worker, and no runtime or model",
+      "testPattern": "E2: the daemon tarball carries Laya’s reviewed assets, the placeholder lock and its worker, and no runtime or model",
+      "before": "    'laya-worker': 'src/runtime/laya/worker-main.ts',\n    'native-turn-watchdog'",
+      "after": "    'native-turn-watchdog'"
+    },
+    {
+      "id": "e2-t21-owner-startup-update-rule",
+      "kind": "production",
+      "owner": "task-21",
+      "source": "packages/events-daemon/src/runtime/owner.ts",
+      "testFile": "packages/events-daemon/test/laya-update.test.ts",
+      "testName": "E2 laya update: the owner’s start-up applies E’s disable with its audit reason and keeps verified trees",
+      "testPattern": "E2 laya update: the owner’s start-up applies E’s disable with its audit reason and keeps verified trees",
+      "before": "        layaArtifacts.reconcileRelease(() =>\n          new JudgeKinds({ store: database, now, activations }).disable(JUDGE_KIND_LAYA),\n        ),",
+      "after": "        Promise.resolve(null),"
+    }
+  ]
+}

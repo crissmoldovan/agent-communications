@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sessions-on"
+description = "Enables the sessions_on command without any pre-configured scope."
+commands.allow = ["sessions_on"]
+
+[[permission]]
+identifier = "deny-sessions-on"
+description = "Denies the sessions_on command without any pre-configured scope."
+commands.deny = ["sessions_on"]

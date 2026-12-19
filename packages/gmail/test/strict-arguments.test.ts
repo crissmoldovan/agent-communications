@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { GmailContext } from '../src/context.ts';
 import { inboxRename } from '../src/operations/inboxes.ts';
+import { stopRegisteredListeners } from './support/detached-listeners.ts';
 import { type Harness, newHarness } from './support/harness.ts';
 import { connect, type ToolResult, toolError } from './support/surfaces.ts';
 
@@ -38,7 +39,7 @@ afterEach(async () => {
       const flowId = name.replace(/\.(outcome\.)?json$/, '');
       try {
         const flow = await store.get(flowId);
-        if (flow.listenerPid) process.kill(flow.listenerPid, 'SIGTERM');
+        if (flow.listenerPid) await stopRegisteredListeners([{ pid: flow.listenerPid, flowId }]);
         await store.discard(flowId);
       } catch {
         // Finished, or gone already: nothing left to stop.

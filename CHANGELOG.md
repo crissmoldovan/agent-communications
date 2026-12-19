@@ -3,6 +3,1044 @@
 All notable changes to this project are recorded here, newest first. Every package in this repository is released
 together under one version.
 
+## 0.38.0
+
+**What.** Workspaces you can see. Each organisation is now a workspace: a switcher at the top of the sidebar shows one or
+all of them, and Accounts, Messages, the Queue, Approvals, People, Workflows, Deliveries and Activity follow it. A
+Workspace page shows what belongs to each, and All workspaces rolls them up. Accounts now sit under their workspace, and
+Add an account asks which one first. At a terminal, `agentcomms workspaces list` and `agentcomms workspace show` read
+them, and over MCP `comms_tenants_list` and `comms_tenant_show`.
+
+**Why.** An account's name already says which organisation it belongs to, but only the name knew. The design is
+`docs/superpowers/specs/2026-11-06-workspaces-design.md`.
+
+**Impact.** Nothing stops, and no account changes.
+- **Migrations:** seven event service migrations run on their own the first time the new service starts:
+  - 35: a workflow's test cases;
+  - 36: a record of each workflow you remove;
+  - 37: key slots for Vercel AI Gateway and OpenAI;
+  - 38: the decision-model judge kind;
+  - 39: Linear connections, each with a key slot;
+  - 40: a project's workspace, and projects that are any folder. Every project you have starts in `personal` until adoption
+    places it;
+  - 41: whose key each Linear connection holds.
+
+  No stored workflow, target or subscriber document changes. They can't be undone: after that first start an older release
+  refuses the database and names both versions, and nothing keeps a copy for you. If you may want to go back, copy the event
+  database before updating.
+- **The app offers to move you over, once:** it lists each account and the workspace its name says, and writes a mark on
+  each only if you say yes. `agentcomms workspace adopt --dry-run` shows the same list at a terminal.
+- **The move-over sheet** shows each workspace as a card with its accounts by address, asks about your Linear key with a
+  Decide later choice, keeps its explanation behind the info button, and ends on a Done view that says what was placed.
+- **An account can move to another workspace.** On its page, ⋯ → Move to…, or `agentcomms workspace move <account>
+  <word>` (`comms_tenant_move`). You approve it first; in the app on a Mac, macOS asks it's you.
+  - Its sign-in and settings go with it, so nothing is signed in again.
+  - Its name for agents takes the new workspace's word: `acme/slack-2` becomes `globex/slack`, or the next free number.
+    The old name tells agents the new one.
+  - Every workflow that watches it stops, and you approve it again in the new workspace. The move lists them first. If
+    they can't be read or stopped, nothing moves.
+  - An account signed in through an organisation's app stays where it is.
+  - An account in no workspace keeps its Move to… under All workspaces → Not in a workspace. Moving it into a workspace
+    stops its workflows the same way.
+- **A rename still keeps an account in its workspace.** Renaming one to another organisation's word is refused: move it
+  instead.
+- **The switcher only looks.** It changes what the app shows, and nothing a workflow can reach.
+- `agentcomms workspace add`, `remove` and `label` make, take and name a workspace. The word `all` is kept for the view of
+  every workspace, and a workspace can't be called All workspaces. A workspace you named or gave a job can't be removed by an
+  agent: only you can.
+- **Accounts can be named by who they are.** `agentcomms account name <kind> <id> <label> [--identity <identity>]` gives an
+  account a name for your own screens, kept with the identity it was given for, so an account connected again as someone
+  else never inherits it; `--reset` takes it away and `account names` lists them. Its name for agents never changes, and
+  naming is yours alone: no tool offers it, and an agent's shell is refused. The channels now say who each account is:
+  Slack keeps your Slack name at connect (`you`, read again by `doctor`, with no new permission), Resend a full-access
+  key's verified sending domains and `keyAccess`, and WhatsApp which app it reads (`app`, `mac` or `business`).
+- **Wherever you choose a workspace,** a label that differs from its word shows the word beside it, as a label can say
+  anything.
+- **Inside one workspace the app says so.** "Nothing is waiting" says it of that workspace, with how many wait in others; a
+  person's page keeps to it, and Search's From lists who is in it. A queue count read from a list that was cut shows `3+`.
+- **While something is still being read, the app says so:** placeholder rows stand where its rows will go, and "nothing
+  here" or a 0 shows only once the read has answered. Messages draws its list as soon as the messages are read, and fills
+  in names, how far each got, who has it and its runs as those answer. A read that failed says it could not be read, never
+  a 0 or "none".
+- **Messages folds a workflow's empty dry runs into one quiet row:** messages that kept no sender or subject and only went
+  to a dry run's log, from the same workflow and channel, are one line saying how many, where, which days and which
+  workflow ("(off)" when it is switched off, "(removed)" when it is gone), opened on demand. They read Dry run only, not
+  Not seen, and leave No agent has seen's count.
+- **Add an account…** is on each workspace's page too, and **Disconnect…** on each mail and Slack account's row, on Accounts
+  and the workspace's page. Disconnecting first lists the workflows that stop, then shows what it does, and you approve it in
+  Terminal.
+- **Add an account offers a channel that isn't on this Mac.** Gmail, Slack and Resend are always on its first step, and one
+  that isn't here says Not on this Mac. Choosing it adds a step that installs it, at core's release with its release
+  checked: you approve it in the app, macOS asks that it's you, and then the channel's usual steps follow. At a terminal it
+  is `agentcomms channel install <channel>`, and over MCP `comms_channel_install`: a change approved first, which registers
+  the channel with no app and is refused where it is installed already.
+- `search people --json` gains `accounts`, the accounts a person's kept messages are in.
+- **Search on this Mac keeps several accounts with one approval.** Switching an account on under From these accounts now
+  only chooses it, and says it isn't kept yet. Keep them…, on the line under the list, asks once, in a dialog, for all of
+  them; Cancel there, or closing it, takes the approval back. Taking an account out still applies at once, said on its own
+  row, and the rest of the list stays usable meanwhile: it no longer greys out. At a terminal,
+  `agentcomms search accounts add <account>…` takes one account or several, and its approval covers exactly that set, in
+  any order. With one account it works as before. A core before 0.37 keeps one account per change.
+- **Accounts are named by who they are.** In the app each account shows its email, or what the service says of it when it
+  has none: a Slack workspace and your Slack name, a Resend sending domain, WhatsApp for Mac or Business, the email a Linear
+  key belongs to, the email Claude is signed in as, how Codex is signed in. A click on the name opens its details: who it
+  is signed in as, its name for agents, which never changes, and Rename…, kept for that identity only, with the way back to
+  the email. Claude and Codex say Signed in on this Mac, and after Sign in… their row checks by itself until you're done.
+- **Accounts connected before 0.37 fill in who they are on their next check,** with nothing to add again and no new
+  permission. A Resend account keeps its verified sending domains from the list `agent-resend doctor` already reads, and
+  a Slack workspace your Slack name from `agent-slack doctor`; both report what they did before, and `--offline` asks
+  nothing. A Linear connection asks Linear whose key it holds from your own `agent-events linear list --teams`, which
+  the app's Accounts and Linear pages read, at most once a day while Linear names nobody; an agent's list never asks.
+  The app runs Slack's and Resend's doctors offline, so for now run those two once at a terminal.
+
+**Profiles in the app.** Add workspace takes your organisation's profile, chosen from anywhere on this Mac or dragged into
+a small drop area that opens for it, shows what it brings with its fingerprint to compare, and approves it in the app. Each
+workspace's profile has a page: whether its file still matches, what is different if it doesn't, a repair, a newer file,
+and removing it. Agent Comms now keeps a private copy of the file, without its secret, so nothing stops if the original
+goes away.
+
+- **`agentcomms org check <organisation>`**, and `comms_org_check`, say whether a profile's file, and each file beside it,
+  still matches what you approved, or that one can't be read. They read the files again, and apply nothing.
+- **A private copy:** `<config>/profiles/<word>.json`, owner-only, holding only what is known not to be secret: of an
+  extension this release doesn't know, just its name. `org add` names it in its preview, and a profile you added before
+  this release gets one on its next `org update`.
+- **With the file gone or unreadable, an update reads the copy, reports, and changes nothing at once:** whatever differs
+  waits for your yes. A copy that isn't the one approved here isn't used, nor one whose client isn't the one the row holds,
+  and the page says to pick the file again.
+- **`org add` makes the workspace,** labelled from the profile, or joins one of that word, and its preview says which, and
+  that new mailboxes and Slack accounts there will sign in through this profile's apps. Accounts already there keep their
+  own. The words `personal` and `all` can't be a profile's. `org remove` leaves the workspace.
+- **A profile may suggest a Linear workspace** (the `suggests` extension). It draws a row and connects nothing, and a
+  string in it that looks like a key, anywhere in it, refuses the profile.
+- The app's file dialog adds one Rust dependency, `tauri-plugin-dialog`, which the page is granted nothing of.
+
+**AI accounts in the app.** This Mac has a new page, AI accounts, which takes over from Settings → AI providers: your Claude
+and Codex subscriptions, your keys and Ollama, and where each may be used. A workspace's page lists what is available there,
+and lets you choose what Judging, Describe it and Analyse run on, from that.
+
+- **Available in** says All workspaces, which covers ones you add later, or Only these. Ticking a workspace is your own act:
+  nothing asks you to approve it again, and an agent has no way to do it. One with no key or sign-in says Set it up first,
+  and a key you add starts enabled nowhere.
+- **Taking one out shows what stops first.** The sheet lists the workflows, and then it applies at once. Remove key lists the
+  same across every workspace, as it takes the account out of all of them.
+- **A program that can't be asked says so.** Its row says Couldn't check, with Check again, rather than staying on Checking…
+  or saying it needs setting up. It isn't asked again until you press that.
+- **Your programs are asked less often.** Checking starts Claude and Codex, which can take a while on a busy Mac. AI accounts
+  checks when it opens. A workspace's page shows what was last checked since you opened the app, and checks only if nothing
+  has been, or when you press Check again. So if you sign in somewhere else, press Check again to see it.
+- **Sign in… on Claude and Codex.** A subscription that isn't signed in has a Sign in… button. It opens Terminal with the
+  program's own sign-in, `claude auth login` or `codex login`, found where the check looks for it; you sign in there, and the
+  row offers Check again. The app runs neither and sees nothing of the sign-in. A program that isn't on your Mac says so.
+  The sign-in clears `CODEX_HOME` (Codex) or `CLAUDE_CONFIG_DIR` (Claude) for itself, as the check never has them, so a
+  setting in your shell no longer signs you in where Check again doesn't look. The test build refuses it, and says why on
+  the row: it would sign in your real Claude or Codex, and the test build changes nothing of your real apps.
+- **Describe it is held to one workspace.** It names the workspace on each turn, so a Mac with accounts in two workspaces gets
+  a draft, not "say which". It offers what is enabled there, starts on what the workspace chose, and looks only in that
+  workspace's accounts. New workflow asks which workspace in All.
+- **Analyse says why it didn't run** when no AI account it can use is enabled in the workspace, with the way to enable one.
+- **Judges' setup says** when a route's account isn't enabled in the workspace shown, as it says when there's no key. You can
+  still set it up, as judge setup is for the whole Mac.
+- **Judging on your own Claude or ChatGPT plan.** In a workspace's AI part, judging's Which account? now lists Claude and
+  Codex beside the keys, signed in or with Sign in, and says one line when chosen ("Every message judged uses your
+  Claude plan."). The event service runs the signed-in `claude` or `codex` for each judgement, with no tools, MCP servers
+  or hooks, and reads back only the probability; anything else is a failed judgement. Each judgement counts against your
+  plan; the judge budget is unchanged. Turning it on is an approval of its own: one given before for hosted decision
+  models does not cover your plan. It runs only on the versions it was checked with, Claude Code 2.1.311 and Codex
+  0.157.0, and says so otherwise. At a terminal: `agent-events judge setup decision-model --route subscription-claude`
+  (or `subscription-codex`). A program in a folder others may write, by its mode or an access-control entry, is refused.
+- **Codex installed by Homebrew runs without changing Homebrew's folders,** when you and root are the only members of
+  their group (`admin`) on this Mac. With another admin account, judging, Analyse and Sign in… still refuse it, and Sign
+  in… says why, with the `chmod g-w` that fixes it.
+- **Analyse can run on your own Claude or ChatGPT plan too.** What should suggest changes? lists Claude and Codex first,
+  then OpenRouter and Anthropic, and Suggestions' Run on offers your Local Claude and Local Codex accounts when they're
+  signed in and allowed in the workspace. Each part is sent to the signed-in `claude` or `codex` exactly as a judgement
+  is, with the same brief and data a key's model gets, and only while that account is enabled in the workspace. When one
+  can't run or doesn't answer, Suggestions says so in a line, with Check the sign-in in AI accounts where that is the fix.
+  Neither Analyse's nor Describe it's choice picks Claude or Codex for you any more: you pick them. At a terminal:
+  `agent-events workflow analyse <id> --provider claude` (or `codex`).
+- **A `claude` or `codex` left running by a crash is stopped.** Each run's process group is written down while it runs
+  (`<state>/events/run-groups`, no prompt or answer in it). When the event service starts again after it, or the CLI
+  running Describe it, was killed mid-run, it stops each group still running, but only one whose program is still the
+  process that was written down: the same process id, started at the same moment, under its name. Anything else is left
+  alone.
+- **Adoption runs in two halves in the app:** core's, then the event service's, which enables each AI account where a
+  workflow already uses it, fills in jobs, and offers what your workflows don't say. If the second half can't run, the first
+  stands, and it says so.
+
+**Linear in each workspace.** A workspace can have no Linear connection, one or several, each with its own key, and Linear
+leaves Settings for a page of its own, reached from the workspace.
+
+- **Add a connection:** paste a key, press Check key to see which Linear workspace it sees, tick the teams workflows may use,
+  and save. Nothing is stored until you do.
+- **One Linear workspace belongs to one workspace.** Connecting it again is refused, and says where it is, with Go to acme.
+- **A workflow's Add an issue step** uses the only connection in its workspace, asks you to choose among several, and offers
+  to connect one when there are none. A stored step that names none keeps working, by its team, until you change it.
+- **A workflow's text says the connection** on a line of its own under the step: `connection lnc_…, in Linear workspace …`. They
+  are the two ids the workflow already holds. A step that names none prints as it did.
+- **Taking a team out or disconnecting lists the workflows that stop,** then applies at once.
+- **A profile's suggestion draws a row and connects nothing.** A key that sees another Linear workspace than it suggests gets
+  a warning, and you decide.
+- **`agent-events linear list --teams`** also gives each connection's Linear id and URL key, for you and the app. The list
+  over MCP doesn't change.
+- **Which account each one is, for you alone.** A Linear connection now says whose key it holds, the email and name Linear
+  gives for it, read in the same check as before with no new permission: `linear add --check`, `linear key` and `linear list
+  --teams` say it. `agent-events ai list --check`, run by you at your terminal or in the app, says which account each
+  subscription is signed in as: Claude's email, with its organisation and plan, and whether Codex uses a ChatGPT account or
+  an API key. An agent's list and the MCP tools never carry either, and a subscription's account is never written down. A
+  connection made before this says whose key it is from your next `linear list --teams`.
+- Until the old slot goes in a later step, `provider key set linear` still works as it did.
+
+**Safeguards at the hand-off and at send.** A session keeps access to everything, so these are about saying which workspace
+the work is in, and asking you before a send crosses from one to another.
+
+- **Every hand-off says its workspace.** A session's prompt says "This is about the workspace acme.", a lane's pointer says it
+  too, and `events_lane_item` returns `workspace`. It is the workspace's word, never its label or anything a sender wrote, and
+  no approved workflow needs approving again.
+- **A send from another workspace asks you first.** When a session is working on a message of one workspace and prepares a send
+  from an account of another, the preview's first line says so, and it needs your yes at your terminal, on Gmail, Slack and
+  Resend: "This session is working on a message in acme. This would send from northwind/gmail, in northwind." The approval
+  carries the flag `other-workspace`, and Approvals in the app leads with that line. When they match, not one byte changes.
+- **Approvals in the app shows what that send says.** Its card has a What it says part, marked as from outside: the first 500
+  characters of the message you can see, as its preview shows them, with invisible characters taken out first. Your terminal
+  still shows the whole message before you approve. Only the app gets it: `agentcomms approvals list` gives it as
+  `bodyExcerpt`, inside the untrusted-content envelope, only when the Agent Comms app itself started it (on a Mac, checked as
+  the app's own approvals are), and `comms_approvals_list` and `comms_approval_wait` never do, since every agent can list
+  approvals. Only a send that crosses workspaces keeps any of what it says, and only while it can still be sent: once it is
+  revoked, expires or is sent, its record keeps none of it.
+- **Approvals in the app says which session prepared that send.** Its card's first row, The session, shows that session's
+  folder, such as `~/work/acme/site`, or "Not known" when Agent Comms can't tell which session it was or where it ran. It
+  reaches the app the same way, and only the same way, as What it says: `agentcomms approvals list` gives it as
+  `sessionFolder` only when the Agent Comms app itself started it, and no agent ever sees it.
+- **What counts as working on a message:** taken, offered or handed. A hand-off lasts until the item is done or dismissed, or the
+  take ends, and 24 hours at most. It refuses nobody.
+- **What can't be known asks you too.** A record that can't be read, an agent caller that can't be told from the session a
+  message of another workspace was handed to, and an account whose workspace nobody can name each go up to you, with a line that
+  says which. A reply or a reaction on a record that can't be read stays refused with `TAKE_UNREADABLE`, and the doctor names the
+  record.
+- **A crossing that appears after the prepare** refuses the send at the claim, and the session prepares it again. A Slack standing
+  approval doesn't cover a crossing: it is refused before any count is spent, and the agent stops and asks you.
+- **Requiring a take stays a switch,** off by default, and each account's page now says what it gives.
+- **To use it:** start new sessions, so they load the new Gmail, Slack and Resend servers.
+
+**A workflow can only use what is in its own workspace.** A workflow's workspace is the one its trigger accounts are in. A
+project, a target, a subscriber, a lane and a Linear connection each belong to one workspace, and an AI account is enabled in
+some. A workflow that reaches outside its own is refused when you approve it, and stops if what it uses leaves its workspace.
+A session you open yourself is not limited: it keeps access to everything.
+
+- **Refused at approval, with the fix right there.** Review and approve… first asks the workflow's own check, and lists what
+  reaches outside, step by step, with what fixes it: Enable OpenRouter in acme, or Use TypeSafe instead; Connect one here…;
+  Create a project from this folder; and for a worktree whose Which project? step can choose a plain folder, Take scratch out
+  of Which project? or Work in the project's folder instead. `agent-events workflow check` says the same at your terminal;
+  over MCP it names only the kind and the step.
+- **What stops, and how it comes back.** A workflow that runs and then reaches outside its workspace, because an AI account was
+  taken out or a project moved, stops: a message that arrives meanwhile is let go, a run ends at its next step, and a delivery
+  waiting to go out is cancelled. Nothing is retried, and nothing is revoked. Workflows says Stopped and why, with the fix where
+  the app can make it (Enable it here), and once it is fixed it is "Back on. It picks up the next message." Until this Mac has
+  moved over to workspaces, a workflow that only waits for that says Waiting: nothing goes out, and it starts again by itself.
+- **A project is a GitHub repository or any folder.** Add a project asks which workspace it is in, and offers A folder on this
+  Mac, chosen or typed, beside a repository found here. In a plain folder a workflow can't make a worktree, and a session there
+  asks before acting. A project can't be `/`, a folder above your home folder, a system folder or one of Agent Comms' own,
+  and can't hold or sit inside another workspace's project, your home folder aside (below). `project scan` still finds
+  GitHub checkouts only.
+- **Make the project on the spot.** A session step whose folder isn't in a project says so, and offers Create a project from
+  this folder, or from the checkout it sits in, or Allow this folder when a session may not work there yet. The workflow's
+  draft stays open behind it. A folder in another workspace's project, or one that can't be a project, says why and offers
+  nothing to make.
+- **Move a project:** its ⋯ menu lists the workflows in the old workspace that stop, then moves it at once, with its worktrees
+  and hints. Workflows don't move: Copy to another workspace… makes a draft there, and says what it left out for you to fill in.
+- **Projects** shows the workspace in view, or each one's under its name, says A folder where a repository would be, No longer
+  allowed for a folder a session may no longer work in, and what is wrong with a folder that moved, is gone, or meets another
+  workspace's project.
+- **Discover projects…** in Projects lists the folders agent sessions worked in that are no project yet, one row per folder or
+  repository with its worktrees folded in, each with the workspace and name it proposes. It reads the activity record a few days
+  at a time, with Stop, and only folders, counts and account and Slack conversation names, never a message's text. Add N
+  projects adds the ticked ones as Add a project does, with Routing empty; nothing is ticked at first, and nothing is kept about
+  the folders left unticked. A folder outside the allowed ones is listed as Not allowed, with Allow….
+- **Discover lists your home folder,** as `~`. `/`, folders above it, system and temporary folders, Agent Comms' own, the
+  folder your downloads are saved to, and `~/.claude` (or `CLAUDE_CONFIG_DIR`) and `~/.codex` stay out.
+- **`activity folders` gives each folder a `title`:** its newest Claude Code session's name, as outside text, or null.
+- **Discover allows folders from the row and in bulk.** A folder outside the folders sessions may work in shows a warning
+  triangle named Allow and the folder, and can be ticked; Select all ticks every row. With rows ticked, the bar shows Allow N
+  folders while any of them is outside, and Add N projects counts only the ticked rows that are allowed. Allow asks once,
+  naming every folder, then adds each to the folders sessions may work in and reads it again; only a folder that is now a
+  checkout, a folder inside one or a plain folder is ticked.
+- **A link that asks Claude Stream to add working folders is built, and unused while Claude Stream is off** (below):
+  `integration folders-ticket agent-sessions` and the app's `open_working_folders_link` refuse or never run.
+- **Discover lists your home folder,** named Home, for a project that groups what no other project holds; no workflow works
+  there. It comes allowed, with no triangle, and is never allowed from Discover nor sent to Claude Stream. A folder with no
+  repository, the home folder too, keeps its folder's name; its newest session's title is offered beside it and fills the
+  name only when you press it, as a project's name reaches a judge's prompt as it is. A title is cleaned first: letters,
+  digits, spaces and `-_.`, at most 40 characters, nothing invisible.
+- **The nearest project wins in the app:** Activity, a project's Working now and Settings → Integrations put a folder in the
+  project whose folder holds it nearest, its worktrees included where they go by default (`<checkout>-wt`), so a project at
+  the home folder holds only what no other project does. Tools for agents still names a connection by a project only for that
+  project's own folder.
+- **Your home folder can be a project, for grouping only.** It holds every folder under it that no nearer project holds, never
+  the folders no session works in (below), and it is the one folder that may hold another workspace's projects, whichever
+  came first. No session is ever started in it or sent to it, so `project folder` and
+  `project add` don't ask whether a session may work there, and a workflow's session target or step that names it is refused
+  in plain words. It gives workflows nothing: a folder it holds that no nearer project does is as loose as before, and
+  `project folder` answers what that folder is, with `heldBy: "home"`, so Discover and Add a project still offer it. The
+  wall still stops a workflow at your home folder itself, or at any folder that is or holds another workspace's project,
+  worktree root or a run's worktree.
+- **Whose a folder is goes by the nearest project that holds it:** its folders, where its checkouts make worktrees, and the
+  worktrees runs made of it, alike in `project folder`, the wall, `project uses` and adoption. A folder in your own checkout's
+  worktree root now reads as that project's.
+- **A root that confines nothing is read where it leads.** A relay root, or a folder you allow, that is `/`, your home folder,
+  a folder that holds it, or a link to one of them is ignored (the relay's: then none of its roots is used, and
+  `relay.rootsIgnored` says `too-wide`) or refused (yours).
+- **Folders no session works in.** No session is started in, or sent to, your home folder itself, or a folder that is or
+  holds one of Agent Comms' own, your Downloads folder (and the one you set, and Agent Comms' downloads folder), Claude's or
+  Codex's folders (`~/.claude`, `~/.codex`, or where `CLAUDE_CONFIG_DIR` and `CODEX_HOME` say), or the relay's home: checked
+  by the folder's words and its real path when a workflow is approved, and again where the session is started or sent to,
+  whatever found it, a lane's window too. `lane bind` refuses a window working in your home folder itself, and a lane whose
+  window works there gets nothing, even one bound before this release: its watch, wait and item reads are refused, the
+  items it already had wait in your queue, and each new delivery ends, saying why. No file part is read from those
+  folders, and no project's folder, worktree root, scan or folder you allow is one of them. A setting that names `/` or
+  your home folder keeps nothing out, rather than every session.
+- **Adding a target, a subscriber or a project says its workspace.** With several workspaces the event service refuses an add
+  that says none, unless the target only writes to the dry-run log. In the app a workflow's new targets take its accounts'
+  workspace, and a new subscriber asks which in All. One from before workspaces is refused until this Mac has moved over, in
+  plain words.
+- **Adoption's second half** places each project, target and subscriber by its name, else by the workflows that use it. What it
+  can't place goes in Personal and is listed as Unplaced, and any workflow that crosses is listed, by name and step, and stops.
+- **Settings → Integrations** lists the folders a session may work in, each "In acme" through its projects. One that holds
+  several workspaces' folders is in none of its own, and a workflow still needs a project there.
+
+**No Claude Stream, for now.** The event service no longer uses Claude Stream at all: it doesn't read its relay, its
+token, its sessions or its Working folders. Work goes only to the sessions you run, through their lanes. Nothing in the
+app or at a terminal turns Claude Stream back on in this release. The design is
+`docs/superpowers/specs/2026-11-19-no-claude-stream-for-now-design.md`.
+
+- **The folders a session may work in are your own list,** in Settings → Integrations → Agent sessions, or
+  `agent-events integration set agent-sessions --allow-folder`. Claude Stream's Working folders no longer count.
+  Adding a project, Discover's Allow and a workflow's checks all use your list, and `project folder` answers a folder
+  outside it with `relayRoots: false`. The rules on that list stay: never `/`, your home folder or a folder holding it,
+  and never a folder no session works in.
+- **A lane hands its work to its session at once.** A delivery to a lane wakes the session bound to it through the
+  lane, as 0.31.0 did, with no try through Claude Stream first, so it never waits, retries or fails over Claude Stream.
+  A session working in your home folder is still handed nothing.
+- **What only Claude Stream could do stops, once, saying why** (`CLAUDE_STREAM_OFF`):
+  - a workflow with Start a session, Find a session, or a Wait for a session's turn to end or for it to be free is
+    refused when you approve it or turn it on. One already on stops at that step, once, and Active work says why;
+  - a workflow whose delivery finds its session by its folder, or by the session the flow found, is refused the same
+    way; one that finds it by lane is not. A delivery like that already on its way isn't made, and a match that was
+    waiting for a busy session when you update goes to its lane if it has one, and otherwise ends, once;
+  - Describe it doesn't draft these steps, and hands work to a lane instead.
+  Narrowing a workflow that is already on (fewer accounts, a lower cap) still applies at once.
+- **`agent-events integration show agent-sessions` keeps its shape:** the relay is not found and not ready, its folders
+  and link are null, its problem is `CLAUDE_STREAM_OFF`, and nothing waits. `sessions list` says the same problem, and a
+  session's snapshot and events are refused with it. `integration folders-ticket` is refused too.
+- **In the app,** the workflow editor no longer offers Find a session, Start a session, Deliver to a session, or a Wait
+  for a session's turn or for a free one; a workflow that has one marks it Needs Claude Stream and can't be approved.
+  Settings → Integrations → Agent sessions says Claude Stream: not used, beside the folders sessions may work in. A
+  dead letter, a failed step or a run's session part says Claude Stream isn't used; a refused approval shows the event
+  service's own words.
+- **What you may want to change:** the folders Claude Stream allowed no longer count, so add the ones sessions work in
+  to your own list (Discover's Allow, or `integration set agent-sessions --allow-folder`); a folder you had added only so
+  a file part could be read from it now counts as one sessions may work in too. Workflows that send to lanes work as before. One that starts, finds or waits on a
+  session does nothing useful now: change it to send to a lane, and approve it again.
+
+**Native sessions, the event service's half (not switched on yet).** A workflow will start Claude Code itself, on this
+Mac, on your own sign-in, in a fresh worktree of a project, with no Claude Stream
+(`docs/superpowers/specs/2026-11-21-native-sessions-design.md`). This build has the parts behind it and the commands;
+the screens are still to come, and nothing runs until you turn Start sessions on.
+- **Off until you turn it on.** Start sessions is a new switch, off. Until it is on, no session starts.
+- **Claude Code only, on 2.1.311 and 2.1.332 only.** Codex isn't offered yet. Any other Claude Code version is refused
+  until it has been checked.
+- **In the designer and the review.** The session steps are in the palette again. Start a session says where it works,
+  that it runs Claude Code, which AI account it runs on, and what it may do: Plan only, Ask first or Edit files. Edit
+  files without a worktree the run makes is marked, and the workflow can't be saved until it's fixed. Find a session
+  can go on when the session it finds is one you run. Review and approve shows Claude Code in What leaves this Mac and
+  what the session may do under The session it starts. If a version is refused, for example because this version of
+  Claude Code isn't checked yet, the refusal and its fix show where Approve would be.
+- **A fresh worktree every time.** Plan only and Ask first work in a worktree made from your project's last commit:
+  committed files only, so nothing you keep beside the code, such as a `.env`, is there. Edit files works in the
+  worktree the workflow makes.
+- **No commands, no web, none of your setup.** A session can read, and in Ask first or Edit files write, files in its
+  worktree. It runs no commands, reaches no web page, and gets none of your hooks, plugins, MCP servers or
+  `~/.claude` instructions. It reads no instruction files at all, the project's own CLAUDE.md and AGENTS.md neither.
+- **Every turn is checked.** If a file it must not change does change (CLAUDE.md, package.json, CI files and the
+  like), or anything changes in Plan only or Ask first, the session stops and comes to you. The files each turn
+  changed are listed.
+- **Limits:** at most 6 turns an hour per workflow, 20 an hour on this Mac, 3 at once, 3 an hour from one sender,
+  5 messages waiting for one session, and 20 minutes a turn.
+- **A summary that looks like a password or key waits for you** before it's sent on, for example as a Linear comment.
+  You release it or drop it. This works already.
+- **Who steers it is kept, not who they are.** A session remembers a hashed form of the sender, never the sender. A
+  Gmail sender counts as verified only when Google says DMARC passed.
+- **Migration 45** adds the sessions' own records and the new switch and limits. As with the others, an older release
+  then refuses the database.
+- **Your commands.** `agent-events sessions started` lists the sessions Agent Comms started, and `session show <id>`
+  shows one: its turns, the files the last one changed and what it wanted and was refused, its summary and the last
+  lines of its conversation. `session stop <id>` stops a turn, `session summary release|drop <run> <step>` answers a
+  held summary, and `integration set agent-sessions --start-sessions on|off` with `--turn-minutes` and the other limits
+  sets the switch. Turning sessions on, raising a limit or releasing a summary is refused where nothing can tell it's
+  you. `sessions list`, `session events` and `session show` of a `sess_…` id still read Claude Stream's sessions, and
+  say it isn't used.
+- **Handing a session over keeps its work.** `session hand-over <id>` gives you a session between turns: anything still
+  waiting for it goes to Waiting for you, it gets no more work from Agent Comms, and it's noted as yours to work on in
+  its workspace, so a send from it in another workspace asks you first. A session someone opened since its last turn
+  counts as handed over too.
+- **Find a session finds the one that took the thread.** In this conversation, Find also finds the session that took
+  an earlier message of the same thread, where it worked, as one you run.
+- **Settings › Integrations › Agent sessions** has the Start sessions switch (turning it on asks macOS it's you),
+  Claude Code's version and sign-in, the sessions running now with Stop, the limits, and the folders a session may
+  work in; `integration show agent-sessions` says the same.
+- **Active work shows them.** A started session's work says how it stands, with Claude Code's latest line; open it to
+  follow its turn, Stop it, see what it changed and wrote, release or drop a held summary, and Open session in
+  Terminal, in Plan mode, after a card that says what you're taking over.
+- **Rules that send to a session in a folder work again, with Claude Code.** When no session it started takes the
+  message, one starts in a fresh worktree of that folder's project, as Start a session does. Approve them again.
+- **What a held summary shows is what Release sends**, and only on its own run's work; Open session checks it can open
+  the session before handing it over; on a Mac, Start sessions on, Try again and Release go only through macOS's
+  prompt (off a Mac, Release can be done in Terminal); and Settings says when Claude Code is on this Mac but in a folder
+  Agent Comms won't run it from.
+- `verify:skills` now reads its secret patterns from core, the same list the summary check uses.
+- **After a security review of the code** (not yet safe to turn Start sessions on before it):
+  - **Switching off stops sessions.** `disable-all` turns Start sessions off as well, ends every turn still waiting
+    and drops what it held, and stops a running one at once. Turning a workflow off, removing it or cancelling its run
+    does the same for its sessions' turns. Before every turn the event service must be on, the run that sent the work
+    still going and the workflow still on the version the session was started under.
+  - **A session's instructions are approved only by your yes.** Preparing a workflow for approval, as an agent can,
+    no longer records its project's CLAUDE.md and AGENTS.md as approved; your approval does, and only if they haven't
+    changed since you were shown them. Nested `.claude/rules` files count as instructions too, and an instruction file
+    that is a link is refused.
+  - **The approval says what the session may do.** Review and approve, and `approval view` at a terminal, list for
+    each session the workflow starts who runs it, who steers it, where, what it may change, what it reads, its limits
+    and what opening it means.
+  - **The wall holds between turns.** Each turn reads its project again: one moved to another workspace, or no longer
+    holding the session's folder, gets no further turn. Find only returns a session of the same workflow version.
+  - **No way out through a link.** A session's file tools won't read through a committed link that leads outside its
+    worktree, and a link to a secret is refused (links, as you decided on 28 Nov, below).
+  - **Tighter edges.** The sessions' own files live in a folder of yours alone, checked each time. `.npmrc`,
+    `.yarnrc.yml`, `.pnpmfile.cjs`, `bunfig.toml` and `.gitmodules` may not be edited. Summaries that hold an
+    Anthropic, Slack, AWS or Stripe key, or a `KEY=value` line, wait for you. Messages with no readable sender share
+    one sender's limit. A turn's time limit is the one set when it starts. A turn with no transcript after it, or that
+    grows the worktree too large to check, hands the session to you. A message for a session you run goes to its lane.
+- **After a confirming review of those fixes:**
+  - **A Stop is never lost.** One given while a turn is still getting ready stops it before Claude Code starts, and that
+    turn doesn't count as one of the session's. A turn still running a second after its Stop is ended through the
+    processes it started.
+  - **No instructions through a link.** A committed link at a `.claude` folder, or anywhere inside one, is refused at
+    approval, at start and before every turn, even when it leads somewhere inside the worktree.
+  - **The sessions' own files are never in `/tmp`,** where another user of the Mac could get there first: they go in
+    your own temporary folder, or `~/Library/Caches`.
+  - **An approval never leaves out what a session may do.** If the details of a session a workflow starts can't be
+    read, Review and approve and `approval view` say so, and that version can't be approved until you prepare it again.
+- **After live checks on this Mac, and a second security review:**
+  - **It starts on the Claude Code you have.** 2.1.332, which this Mac updated itself to, is checked too, and Claude
+    Code's start-up is read as it really is: its own built-in plugins for each version, its `claude` agent, and the
+    report tool it adds when a step asks for a report. Before, every turn would have been refused.
+  - **A turn that breaks a rule reports nothing.** When a turn fails or is stopped — it changed a file it may not, say —
+    the word it reported and its summary go nowhere: a Wait for its end says failed, and nothing sends the summary on.
+  - **Your Claude Code memory is left alone.** A turn no longer puts back Claude Code's memory folder for the
+    repository when it changed meanwhile, which deleted notes your own sessions had just written and ended the session.
+    The session's own memory goes elsewhere and its files stay in its worktree, so what changes there is yours: the
+    turn names it with its work and goes on.
+  - **Look-alike names count as the names they open.** On a Mac's disk `confteſt.py`, with a long s, opens
+    `conftest.py`. Names are folded the way the disk folds them, the rules name the look-alike letters too, and any
+    file name outside plain ASCII that a turn makes or changes is treated as one it may not change.
+  - **No git repository made of ordinary names.** A folder holding `HEAD` beside `objects` and `refs` is one to git,
+    which runs what its config names when you use git there. A session may not edit a `HEAD` file, and anything in such
+    a folder counts as a file it may not change.
+  - **Every `@` import counts,** in code blocks too, so a block Agent Comms took for code and Claude Code doesn't can't
+    hide an instruction file.
+  - **More files a session may not change or read.** lefthook's configs, mise's, code configs for ESLint and Prettier,
+    `*.config.mts` and `.cts`, gulp and Grunt files may not be edited; Terraform variables, service-account keys and
+    `.git-credentials` may not be read. The folder your git config names for hooks (`core.hooksPath`), when it's
+    inside the project, counts as one it may not change. A committed link to any of these, under another name, gets no
+    session.
+  - **A moved checkout makes no worktree.** Start a session checks the project's checkout is still a real folder where
+    it was before git runs there, as Make a worktree does.
+  - **No `@` file in your own words to a session.** Claude Code attaches the file an `@` names, so a workflow whose
+    words to a session it starts have an `@` before a name, such as `@notes.md` or an address, is refused at review,
+    with how to fix it. An `@` with a space after it is fine.
+  - **The review says the session reads no instruction files.** Claude Code loads none under the settings a session
+    runs with, the project's CLAUDE.md and AGENTS.md neither, and the review said it read them. They are still kept
+    as you approved them, since your own sessions in that project read them: a change still needs your approval again.
+  - **The review says only where a summary can go.** It no longer says a session's summary goes to an event the
+    workflow raises, which can't carry one: only a Linear comment can, and that is where a summary that looks like it
+    holds a secret waits for you. It's a match against the shapes of keys and passwords, no more.
+- **Links in a project, as you decided on 28 Nov:**
+  - **Skills installed as links start.** A project whose `.claude/skills` holds links, as the skills tool makes them,
+    no longer refuses every session: a link to your original checkout, to an `.agents/skills` folder that isn't
+    committed, or to one that is. A session can never open `.claude` or `.git`, so links inside them aren't checked
+    for where they lead. Your own Claude Code does read through them once you take a session over, so a file a turn
+    changes or makes behind one counts as a file it may not change, and the session comes to you.
+  - **Still refused:** a `.claude` folder that is a link, a link at `.claude/rules` or inside it, or a `.md` link
+    directly in `.claude`, since Claude Code reads instructions through those. A link in `.codex`, which a session can
+    open, is checked like any other.
+  - **A link to a plain file is allowed.** `CONTRIBUTING.md` or `SECURITY.md` linking into `.github` now starts. A
+    change made through such a link is still caught after the turn, as a change to the file it leads to.
+  - **A link to a secret or to something that runs is still refused:** `.env`, keys, anything in `.claude` or `.codex`,
+    `package.json`, a `Makefile`, a script, a hook, a workflow or action in `.github`, build and CI files.
+- **Links that lead outside the project, or nowhere, as you decided later on 28 Nov:**
+  - **A link that leads outside the project starts.** Full paths to your original checkout, as one of your projects
+    has, are allowed. A session's file tools won't read through such a link, and nothing it does can change what's
+    out there.
+  - **Unless it leads to a secret.** A link out to a `.env`, a key (`id_rsa`, `*.pem`, `*.key`), `credentials`,
+    `.npmrc`, `.mcp.json`, or anything in a `.ssh`, `.claude` or `.git` folder is refused, by the same names a session
+    is never let read, plus `.ssh`. It says "A link in the project leads to a file it may not use".
+  - **A link that leads nowhere is judged by where it would lead.** `skills/<name>` linking to
+    `../.agents/skills/<name>`, which isn't committed, as another of your projects has, now starts. Where it would lead
+    is checked like any link inside the project, and a file a turn makes there counts as a file it may not change, so
+    the session comes to you. Where it would lead outside the project, it's a link out, as above.
+
+**Discover people.** People finds who you talk with in a workspace, joins each person across mail, Slack and Linear,
+and asks an agent which of the rest are the same person (`docs/superpowers/specs/2026-11-20-discover-people-design.md`):
+people become profiles, four sources can be read for who you talk with, Slack can say people's addresses, and an agent
+can propose who is the same person. Each new command
+is yours alone, from the app or your terminal: an agent is refused, and none has an MCP tool.
+
+- **A person is a profile.** Search's store moves to schema 3, keeping every person, handle, name and join. A person
+  has identities by provider (mail, Slack, and now Linear), names they also go by, and the pairs you kept apart.
+  `search add --workspace <word>` keeps a person you only know from Linear or a conversation, with no kept message, in
+  that workspace: an identity another workspace's account or Linear workspace saw is refused; `search aka` adds or
+  hides a name; `search apart` keeps two apart, or forgets that. `search unlink` remembers the two it separated, and
+  `search link` forgets them. `search person` and `search people` say identities, also-known-as names and where each
+  was seen.
+- **Who you talk with, from four sources:** `gmail people` (the people in threads you wrote in, from their headers, at
+  most 500 threads), `slack conversation-people` (who your conversations hold, with their addresses where the
+  workspace allows it), `activity people` (whom sessions read from and wrote to), and `agent-events linear people`
+  (a Linear workspace's members and the people on its issues). Names and addresses come as outside text; never a
+  subject, a message or an item id.
+- **Slack can say people's addresses.** Both manifests ask for `users:read.email`. A workspace signed in before it keeps
+  working as it was, and says Emails off until you sign in again (`slack workspace reauth`); doctor says the same. An
+  own app has its manifest updated first. `slack people` and `slack_people` still never say an address.
+- **Who is the same person:** `agent-events people match` asks the workspace's Analyse account, with no tools, which
+  people are the same. It is sent names, handle words and counts, never what anyone wrote, and answers only groups of
+  rows with a reason and a confidence; anything else is refused whole, and a pair you kept apart is never proposed.
+- **In the app, People has Discover people:** an icon at the end of its title row. Choose this workspace's mailboxes,
+  Slack, Linear and past sessions and how far back; it reads them with Stop, joins the same address at once, and asks
+  Same person? for the rest, with Join them and Not them; Add puts each in People. A person's page is their profile:
+  identities by provider, the names they also go by, Join with…, Separate on each identity, and who is kept apart. A
+  Slack workspace without emails says so, with Sign in again… (an own app is updated first). Discover projects moves
+  into the Projects title row the same way, as an icon beside + Add.
+- **Activity keeps a Slack poster's user id**, beside the name, so past sessions can say who they read in Slack.
+
+**Discover workflows.** Workflows finds what you do again and again, and offers to make each a workflow
+(`docs/superpowers/specs/2026-11-22-discover-workflows-design.md`). It reads the messages you wrote and what each
+answered, and what your sessions did with a workspace's messages; an AI account you pick finds what came at least three
+times and what you did each time. Each new command is yours alone, from the app or your terminal: an agent is refused,
+and none has an MCP tool.
+
+- **What you wrote, from three sources:** `slack your-threads` (your messages in a span, at most 300, each with the
+  message it answered: the thread's parent or the reply before yours, else the message before it; it spaces its reads
+  under Slack's limits), `gmail your-threads` (the threads you wrote in, at most 200, each message of yours with the one
+  before it, its HTML through the sanitiser; mailing lists left out), and `activity writes` (what sessions posted,
+  replied, drafted, sent or asked approval for, and what they read, by conversation; never a subject or a text). Texts
+  come as outside text, cut to 600 characters.
+- **What repeats:** `agent-events workflow discover -` asks the workspace's Analyse account, or the one you pick, with no
+  tools, about one conversation or correspondent at a time, within the limits every ask already has. It answers at most
+  three findings, each with its messages, the steps a workflow would take and the words to start from; anything else is
+  refused whole. `workflow discover dismiss` and `undismiss` remember Not useful by a fingerprint that holds the next
+  time, and keep nothing else.
+- **In the app, Workflows has Discover workflows:** an icon beside + New, and the first button when a workspace has no
+  workflows. Choose this workspace's Slack, mailboxes and past sessions and how far back; it reads them with Stop, then
+  looks at the busiest twelve conversations one after another. Each finding says how often and when, the steps it would
+  take and its messages; one a workflow does already, and one that needs a set time, show apart. **Make it a workflow…**
+  opens Describe it with the words written, marked From Discover until you edit them (sent as someone else's words until
+  then), and its messages waiting as real examples once the first draft is there. What it found stays until the app
+  quits; no copy of a message is kept.
+- **Find real examples** finishes its look in a dev build too (StrictMode mounted it twice and it gave up).
+- **A judge set-up refused to an agent** now sends the person to Workspace settings, AI, Judging, where judging is set
+  up, rather than to Judges.
+- **Find real examples says a draft that doesn't read once, plainly**, rather than the event service's refusal twice and
+  "Nothing found"; and Describe it's grammar now says what an `if` step reads (a kept field, a step's output, a chained
+  run's trigger), so its drafts stop checking a message field a run doesn't hold.
+
+**Discover → Describe it.** Make it a workflow… now writes up what was seen before Describe it starts, and keeps the
+finding's messages with the workflow as test cases
+(`docs/superpowers/specs/2026-11-22-discover-handover-design.md`).
+
+- **What was seen:** `agent-events workflow discover writeup -` asks the AI that found it, once more and with no tools,
+  about that finding's own messages and past sessions: what starts it, who and where, how often, what you did each time
+  (counted from the messages, never the AI's own number), what was different, what it would need and what isn't
+  settled. An answer cut short is asked again with the newest half. Yours alone, from the app or your terminal.
+- **You read it first:** What was seen opens before Describe it, to read and change. Start makes it Describe it's first
+  message, folded; the parts you changed are your words, the rest are marked as the AI's, and Describe it asks only
+  what isn't settled. When no write-up could be made, the start page says why, with Try again.
+- **The messages become test cases:** up to 50, each read again in full from Slack or Gmail (never the cut copy Discover
+  had), kept on this Mac with where it came from, and what it should do proposed from what you did until you confirm
+  it. Test cases shows them as From Discover; one the draft doesn't start on is flagged, not given an expectation; a
+  message deleted at its source shows Gone. The same message is never kept twice.
+- **Test runs go in small batches**, halved when one is too large for the event service's frame, which now says so
+  rather than failing as malformed.
+
+**You already have this.** When you press Start in Describe it, it first checks the workflows you already have in that
+workspace (`docs/prototypes/2026-11-16-screens/describe-already.html`).
+
+- **When one is close,** your words are shown beside that workflow's steps. **Use this one** drops your words and opens
+  the workflow, with Undo for 8 seconds. **Build a new one** goes on with Start. **Make a variation** opens an unsaved
+  copy in the designer, with your words ready under Describe it; the original isn't touched. **Back** returns to your
+  words.
+- **Matched by meaning** through the local model. Without it, a workflow, or something Discover found, is matched
+  only when at least 4 of your words, and 8 in 10 of them, are in its name and steps.
+- **A workflow saved in the designer** now shows in the Workflows list when you go back, without opening another page
+  first.
+
+**The main button reads first, everywhere.** Next to another button, the main one is purple words in a thin purple
+edge, and the others are grey words with no edge; neither is filled. Before, the other buttons' grey box made them
+look heavier than the main one, such as Start from scratch beside Start.
+
+**Describe it, with Linear.** Describe it now connects Linear when it needs it, reads the teams you tick, and drafts
+issues that carry what you'd fill in by hand (`docs/superpowers/specs/2026-11-22-describe-linear-design.md`).
+
+- **Connect from the question:** when Describe it asks where issues go, the question offers Connect Linear… — the same
+  three steps as Workspace settings, over the conversation — and, once one is connected, Connect another Linear
+  account…, as often as you like. A Linear workspace already connected on this Mac is still refused a second key.
+- **Teams you tick, read for real:** several connections and teams (at most 8); a team is read when you tick it — its
+  statuses, projects and people (`integration show linear --team`, yours alone, no MCP tool) — and only what you
+  ticked reaches Describe it, as outside text. Describe it reads no Linear on its own.
+- **One issue in the team that fits:** with several teams, a Which team? step asks a judge about your own description
+  of each team (never a Linear name) and sends the message to that team's issue step.
+- **The issue, filled in:** a Linear issue step now sets project, starting status, priority (fixed, or by up to four
+  rules over the message's kept fields), labels, assignee (by name) and due date, all checked against the team when the
+  workflow is switched on; the step shows the issue a real example would make. Update the issue gains priority and a
+  status menu grouped by Linear's kinds. A status or label gone from Linear is marked on the step.
+- **A later message moves the issue on:** each issue a workflow makes is remembered by its conversation (a keyed hash,
+  sealed, kept 90 days), so Find the thread's issue lets a later message — "fixed" in the thread — update it. The
+  approval says which issue a change acts on.
+- **Fixed on the way:** the events export list and the rule-text fixtures are current again, and a retained try's
+  test expects the sender a session flow now keeps.
+
+**Linear through your organisation's app.** An organisation profile can now name its Linear app, and Connect Linear then
+approves that app in your browser instead of asking for a key
+(`docs/superpowers/specs/2026-11-26-linear-app-connect-design.md`).
+
+- **Approve in Linear:** Continue in Linear opens Linear's own approval page; you approve there, choosing the teams, and
+  come back. Issues the agents make show as your agent (via Agent Comms). Use a key instead stays as the other way, and
+  is the only way when the profile names no app, or off a Mac. At a terminal, `agent-events linear connect` does the
+  same, and is yours alone.
+- **Offered where Linear is needed:** Describe it's question, a workflow's Linear step, the designer, Discover's finding
+  and a kept finding, and Workspace settings › Linear all open the same sheet, in the workflow's own workspace.
+- **In the profile:** `extensions.linear-app` names the app's Client ID, the port its approval comes back to, and its
+  client secret, which Linear requires for an app's approval. `org update` keeps the secret in this Mac's secret store;
+  the profile's private copy and `org show` never hold it (`hasSecret`). A release before this one skips the extension.
+- **Kept fresh:** the approval lasts a day and is renewed with its 30-day refresh. One Linear refuses to renew says
+  Needs approving again, with Approve again in Linear… in its place.
+- **Why one failed, said:** a refusal carries Linear's own word, for example "Linear refused the approval
+  (invalid_client)".
+- **Teams, easier to pick:** the teams step and Change teams list the teams by name with each one's key, under one bar
+  with Select all (part ticked when some are), how many are ticked, and Find a team from nine teams on. The list scrolls
+  inside the sheet, so its buttons stay in view.
+- **Migration 49:** a Linear connection records how it connects and who you are in that Linear workspace.
+
+**Describe it, as an agent at work.** New workflow now opens on one large box, Describe your workflow: say what should
+happen in your own words and press Start. Your Claude works on it in front of you and looks things up in your accounts
+rather than asking you for ids. Once its first draft reads, the page splits: the conversation on the left, the graph in
+the middle, and the selected step's properties on the right. The panes can be resized, and their widths are kept. Start
+from scratch instead opens the empty designer.
+
+- **What you see:** your words, then its turn as it happens: a Thinking row you can open, a card for each look-up in
+  plain words ("Searched Slack (rgc) for 'deploy' from David"), and its words. A turn still running ends in a Working
+  row with the time. What a look-up found is shown as outside text, never as a link or formatting. Questions come one at a
+  time, as choices.
+- **What it may look up:** 31 read-only look-ups, through your own Agent Comms connection started for the turn as
+  `agentcomms mcp --describe`: Slack's and Gmail's searches and reads, your workflows, examples, judges and targets, and
+  checking or trying a draft. It looks only in the accounts left ticked under the box ("It can look things up in: …"),
+  and says once that what it reads goes to your Claude and stays in this conversation's history on this Mac.
+- **What it can't do:** send, prepare, draft, react, change, take or approve anything. It has no shell, files or web, and
+  none of your own skills, settings or MCP servers. Each turn checks how Claude started and stops it at once if it was
+  given more: "Claude started with more than Describe it allows, so it was stopped." A `CLAUDE.md` or Claude settings in
+  a folder above its own stop it too, and the app names the file.
+- **What it knows:** the Describe skills, shipped with the event service and given to it as text. They cover writing a
+  workflow, finding what a description refers to, making test cases, and how each channel's messages arrive.
+- **A conversation is a Claude session,** kept in Claude's history on this Mac, in one folder of Agent Comms' own, so the
+  next message carries on from it. Open in Claude copies the command that opens it to read, with no tools. **Forget this
+  conversation**, and `agent-events workflow describe --forget`, remove it from that history.
+- **No two-minute limit.** A turn ends when the answer is complete or you press Stop. It also ends after 2 minutes with
+  nothing from Claude, or 15 minutes in all: "Claude stopped answering for 2 minutes. Your conversation is kept: send a
+  message to carry on."
+- **It fixes its own mistakes.** A draft that doesn't read or pass the check goes back to it, at most twice a turn, and
+  the conversation says what it fixed. Anything it couldn't fix is said in plain words, with the step it concerns.
+- **Talk about one step:** pick a step on the draft and your next message is about it. A question about a case plays the
+  case out on the draft, and keeps your answer as a test case.
+- **On a saved workflow,** Describe it in the toolbar opens the conversation beside it, with the saved version as the
+  draft. Compare with saved shows the two side by side. Each step is marked in words as new, changed, still being decided
+  or asked about.
+- **With an OpenRouter or Anthropic key,** Describe it drafts as before, without looking anything up. The start page
+  says it "Looks things up only with your Claude".
+- **A draft stays a draft.** Nothing is saved until you save it, and nothing runs until you approve it.
+
+**Test cases.** A workflow now keeps test cases: a message it might get, and what it should do with it. In the app, Test
+replaces Try it in a workflow's toolbar and opens the cases in the right panel, each with ✓ or ✗. Run all runs every case
+on the draft, and the toolbar says "8 of 9 cases pass". Nothing is sent, started or written in a test.
+
+- **A case** is one message, built on an example from Agent Comms' own catalogue with the fields you set (from, where, a
+  subject for mail, the text, attachment names); the answer each step that looks outside gives; and what should happen:
+  it shouldn't start, or it should end at a step, passing others on the way. New case starts from the example, so a quick
+  try is one press.
+- **A run plays it out on the draft.** The trigger and the conditions are checked for real. A judge answers as the case
+  says, or yes; the steps that look outside answer as it says, or with their first outcome, and never run; a notice or a
+  raise says what it would do. Pressing a case opens its page, Run plays its steps out one at a time as the canvas lights
+  them, and each step has a page of its own. A case that didn't start says what the trigger looks for, and a failed one
+  says where it went another way, with **Ask Describe it to fix the draft**.
+- **A test never asks a judge in this release.** Asking for real is refused: "A test answers for the judges in this
+  release; it doesn't ask them."
+- **Describe it suggests cases** once the workflow is finished, each saying what it should do, and keeps the ones you take.
+  A Slack case writes its sender as `Name <U…>`, as a trigger picks people out by id, and the panel shows the name, with the
+  id on hover.
+- **A case made from a real message keeps a copy of it,** sealed, on this Mac, for as long as the case exists, and says
+  "real message". **Forget real messages** removes every one of the workflow's.
+- **The review before approval** says how many cases pass on that version, or "No test cases". It isn't part of what you
+  approve.
+- At a terminal, `agent-events workflow cases list`, `show`, `add`, `update`, `remove` and `forget-real` keep them, at most
+  200 a workflow, and `workflow cases run` runs them. They are yours: a case can hold a real message, so no MCP tool reaches
+  them.
+
+**Real examples.** In a workflow's Test panel, **Find real examples** looks for messages the workflow might be for, in
+its trigger's accounts. It searches your mail or Slack first, read-only, over the last 90 days, using the channel's own
+search and any words you add. Then it looks at what the event service saw itself. The messages come one at a time, as
+outside text, with the ones that might start it first. Each offers **Yes, it's one of those** (run on the draft, then
+"Is that right?"), **No, it shouldn't start it** and **Skip**. Each answer becomes a test case that keeps a sealed copy
+of the message.
+
+- **These messages stay on this Mac.** Describe it reads only the ones you said yes to, and only once you let it. It asks
+  first, names who will read them (your Claude, OpenRouter or Anthropic), and says a copy stays there, so Forget real
+  messages doesn't remove it there.
+- At a terminal, `agent-events workflow examples <workflow>` lists what the event service saw in the trigger's accounts.
+  No MCP tool reaches it.
+
+**A simpler version.** **Simplify…** in a workflow's toolbar shows A simpler version beside yours (Yours | Simpler). Each
+change is numbered on both sides, with a line saying why. It finds four kinds:
+- a step nothing reaches;
+- a condition or judge whose outcomes all go to the same step;
+- the same step twice in a row;
+- a split with one branch.
+
+A change is offered only when every test case gives the same result on both versions. With no cases, it offers only a
+change that can't alter what the workflow does, and says so. **Keep mine**, **Use ① only** and **Use the simpler
+version** put your choice in the draft; nothing is saved until you save. You can also ask Describe it for a simpler
+version, which is offered once you have test cases. `agent-events workflow simplify -` and `events_rule_simplify` over
+MCP find the same changes.
+
+**Analyse in the workflow designer.** **Analyse…**, beside Simplify… in a workflow's toolbar, suggests changes to its
+judge's question, its condition, what a session is told and a Linear title, as the old editor's Analyse did. It runs
+only when you press Analyse: the pane first says what it sends (the workflow's own text and counts of its last 30 days,
+never a message) and to which AI account, this workspace's choice for Analyse when it has one. Apply puts the
+suggestions you keep in the draft, and Undo takes them out again; nothing is saved until you save, and nothing runs
+until you approve it.
+
+- **It looks inside a workflow's steps too:** each judge step's question and bar, and how each judge, route and
+  condition step answered in the last 30 days, and it says when a step gave the same answer every time. A suggestion
+  about a step names it; press the name to see the step on the canvas. `agent-events workflow analyse` gives each one's
+  step as `step`.
+
+**One layout for every page.**
+- **The sidebar is grouped** under the workspace switcher: Today, Conversations, Automations, Agents and This Mac.
+- **Workflows, Judges and Deliveries are pages of their own,** no longer tabs of Events. Deliveries shows who gets events,
+  then what was delivered. The event service's own controls moved to Settings → Event service.
+- **One banner when the event service isn't running.** It reads "The event service is stopped, so …", ends with what that
+  means on that page, and offers **Start it** and **Details**. The raw `EVENTS_NOT_RUNNING` text no longer shows.
+- **The event service comes back after any stop you didn't ask for.** While its switch is on, the app restarts it after a
+  signal, an exit that isn't 0, or a process that vanished, with the usual waits (1 s, 5 s, 30 s), and gives up after 5 in
+  10 minutes. That now includes a service started at a terminal: stopped there with Ctrl-C while the switch is on, the app
+  starts its own. Only a stop you asked for (the switch, `agent-events stop`, the events_stop tool) turns the switch off.
+  After a window restart on a busy Mac, the app no longer takes its own service for one started elsewhere. Each decision
+  is a line in `service.log`.
+- **Discover people offers Start the event service** where the event service being off is why it couldn't read Linear or
+  past sessions, or ask an AI account. Once it runs, Try again goes on from what was already read.
+- **Every page fills the window and is left-aligned.** Text and forms keep a readable width.
+- **Page help is an info button** beside each page's title. About this page opens what the page is for, how to use it and
+  where to learn more. The paragraphs that used to sit at the top of pages moved there.
+- **The workflow designer is three panes under one toolbar:**
+  - the steps to add, on the left;
+  - the canvas, filling the rest;
+  - the selected step's properties on the right, or the workflow's settings when nothing is selected.
+
+  Each pane can be resized. The toolbar holds the view switch, Describe it…, Test, Simplify…, Analyse…, undo, the
+  problems, and Save and Review and approve…. Each outcome's Goes to choice connects an arrow without dragging.
+- **Dropping a step on the canvas works in the app.** Before, the window's own drop handling caught the drop, so nothing
+  happened.
+
+**Removing a workflow.** Remove… in the app, and `agent-events workflow remove`, now take a workflow off the list. On
+0.37.0 they only switched it off, and it stayed in the list.
+
+- **What goes:** it stops at once, anything it had waiting to be passed on is cancelled, and its test cases are deleted.
+  What it already did stays in Messages and Deliveries, and so do its versions: `workflow show` still reads every one, with
+  when it was removed.
+- **`workflows list --removed`**, and `removed: true` on `events_rules_list`, list removed workflows too, each row saying
+  whether its workflow was removed.
+- **A removed workflow stays removed.** Its name can't be used again ("A removed workflow had this name. Choose
+  another."), it can't be switched back on ("This workflow was removed."), `workflow check` says so before a save, and no
+  case can be added to it.
+- A workflow that is off, or was never switched on, is removed the same way, and removing one again changes nothing. Turn
+  off (`workflow disable`) still keeps a workflow in the list.
+
+**Decision models as judges.** A judge can now use a decision model other than Jev, and reach Jev another way.
+`agent-events judge routes`, and `events_judge_routes`, list every model and route, with where the fields go and what the
+provider keeps.
+
+- **The new routes:** Jev 1.14 straight from TypeSafe or through Vercel AI Gateway; Perplexity's Decider V1.2 27B and
+  Decider Flash V1.2 4B through Vercel AI Gateway; Upstage's Solar Decide through OpenRouter; and GPT-6 Luna through
+  OpenAI's Decisions API. Jev 1.13 from TypeSafe and Jev 1.14 through OpenRouter stay.
+- **In the app,** Judges has **Set up a decision model**: a model, then a route whose provider has a key, saying where a
+  message goes and what is kept. AI accounts takes a Vercel AI Gateway or OpenAI key, as `agent-events provider key set
+  vercel` or `openai` does at your terminal. There, `agent-events judge setup decision-model --route <id>` sets one up, and
+  `judge setup typesafe --route <id>` sets up Jev on a route.
+- **An approval of its own.** The models other than Jev are a new judge kind, `decision-model`, turned on by its own
+  approval, whose preview lists the hosts a workflow may then send to. Jev stays the `typesafe` kind on every route.
+- **A route through a gateway is held to one company.** OpenRouter and Vercel AI Gateway are told, by a field fixed in the
+  routes table, to pass the fields only to the company the preview names, and an answer that names another company or
+  model is refused. No route is an alias, a router model or a fallback chain.
+- **A workflow's approval names every judge it asks,** in its flow as well as its gate, with where its fields go and what
+  is kept. It says nothing leaves this Mac only when no hosted judge is asked.
+- **A judge version keeps its route.** Changing the route or the model makes a new version, and a workflow keeps the
+  version it names until you update it.
+- **A judge step made in the app** starts with an output limit of 64, as Jev can take about 20 tokens to answer one
+  question. A stored judge keeps the limit it was approved with.
+- **A local judge** is any System One server at a loopback address on this Mac. It never names a cloud model (`…:cloud`
+  or `…-cloud`, with any tag after it). A model the server says it runs elsewhere is refused at `judge setup`, at `judge
+  add` and `judge update`, at a workflow's approval, and again before each message's fields go to it, which believes a
+  ready answer for ten minutes. A server that can't be asked stops nothing, and the approval says nothing checked it.
+
+**A message's text on Messages.** A card that said only "A Slack message. No workflow kept its sender or subject" now
+shows who sent it, its first three lines and "Read from Slack just now · not saved". Opening it shows all of it.
+
+- **Read on your screen, kept by the app nowhere.** Once its card is on screen, the app reads the message through the
+  channel's own read: `agent-gmail read`, or `agent-slack thread` for a Slack message, one page wide for a reply. The
+  app keeps the text in memory while it is open, and writes it nowhere. No agent, workflow or judge is given it. Where
+  you turned on Search on this Mac for that account, Search keeps what the read had in hand, as it does for any read.
+- **What the sender wrote stays marked From outside,** as it comes from the channel's sanitiser and its
+  untrusted-content envelope.
+- **Gentle on Gmail and Slack.** Each message is read once while the app is open, at most three at a time, and only
+  while its card is on screen. A read that fails keeps the old line, says why in plain words, and isn't tried again.
+- **Never an agent's read.** The channel records the app's read in the activity log, as it does any command's.
+  `agentcomms activity items` now names the processes above a command as `ancestors`, so Messages leaves out what the
+  app read itself, and the status stays what agents did. This also leaves out a workflow's Test panel searching for
+  real examples, which until now could count as an agent's read. It needs this release's core.
+- **A step in your home folder says so:** "Taken by the agent in your home folder", not "in ~".
+
+**Less through Terminal, underneath.** What the app needs to do on a Mac what sent you to a terminal before. The screens that
+use it come in their own change; each of these asks you first exactly as it did, now in the app.
+
+- **Sign in to Gmail and Slack from the app.** The app runs the channel's own two-step sign-in (`inbox add|reauth … --start`,
+  `workspace add|reauth … --start`), opens the link, and finishes by itself. The token goes from Google or Slack to the
+  channel on this Mac, never through the app. The app opens only Google's consent page and Slack's authorize page, and only
+  when they return to this Mac.
+- **More approved in the app.** On a Mac, the app's own approval (`--app-approval`) now also covers: Disconnect; an account's
+  send policy, change policy and mode (Gmail, Slack and Resend); signing in again with more access; the update level, the
+  background update job and a rollback; and keeping activity longer. Each is checked as core's are: only the change the app
+  prepared, only from the app itself, and never from an agent or where nothing can check the app (Windows and Linux).
+  Tightening still applies at once.
+- **Doctor's fixes the app can carry out say so.** A check whose fix is installing an update, setting up or removing the
+  background job, or signing an account in again now lists it under `actions`, for a button beside the words.
+- **`agentcomms doctor` leaves the keychain alone when you don't use it.** It writes and deletes a test item in the
+  system keychain only where secrets are kept there, or would be by default, as `agent-gmail doctor` already did. With
+  secrets in files its keychain check says "not used: secrets are kept in files"; with a configuration it can't read,
+  "not checked".
+- **`agent-slack channels --ids`** (and `ids` on `slack_channels`) names Slack conversations by their ids, so the app can
+  show names instead of `C…` ids.
+- **`agent-events judge local-pull`** gets a local model onto this Mac, as `ollama pull` does, and reports each step. It is
+  yours, at a terminal or in the app, and no MCP tool. Only a model from Ollama's library: a name that starts with a
+  registry's host (`registry.example.net/…`, `localhost:5000/…`) is refused, there and wherever a local model is named.
+- **A webhook target with a plain URL** can be added from the app. Its signing secret, and a secret URL, are still made at a
+  terminal. An address whose path is its secret — Slack's incoming webhooks, Discord's, Microsoft Teams', Zapier's,
+  IFTTT's, Telegram's — is now refused as a plain URL, for a target or a subscriber, from anywhere: add it with
+  `target url set` (or `subscriber url set`).
+- **Claude's and Codex's sign-in can run in the background,** with no terminal, on a Mac: the app runs `claude auth login`
+  or `codex login`, which opens the browser, and waits. It runs the program only from a folder nobody else can write, and
+  never as its own child, so the program can't approve anything as the app.
+- **On a Mac only.** These sign-ins, and opening a sign-in page, are refused on Windows and Linux, which keep Terminal. A
+  sign-in page opens only when a sign-in the app just ran printed it, once.
+
+**Approve in the app what an agent prepared.** On a Mac, what waited for you to type a code at a terminal is approved in the
+app: a send (Gmail; Slack's post, reaction, edit, deletion and files; Resend), where a download's files are saved, a change
+an agent prepared, and a standing approval. Approve reads it again and shows its preview, open; for a download you choose
+the folder. Approve again, and macOS asks for your Touch ID, or your login password where there is none, saying what you
+approve: "approve sending to jo@example.com", or for Slack "approve a Slack message or reaction in “#general”", by the
+name Slack gives the channel and never its id. Once it's you, it is approved; cancel the prompt and nothing is, and the card
+says so. Approving still sends nothing: the agent waiting on it sends it, as after a terminal's approval.
+
+- **The same approval, in two steps.** Each is the channel's (or core's) own `approve <id>`: `--app-show` reads it back and
+  issues the code, as the terminal does; the app keeps that code to itself and never puts it on screen. After macOS has
+  confirmed it's you, `--app-answer <digest>` takes the code on stdin and approves it with the terminal's own checks — the
+  draft read again, the rules as they are now. It is recorded as approved in the app.
+- **macOS proves it's you, not the window.** As first built, the window was handed the code and you typed it back, so a
+  script in the window, or a program reading the screen, could have approved anything waiting. Now the window never has
+  the code, and the words macOS shows are the app's own, from what it read back: a name an agent or a sender chose is
+  kept to one line of plain characters there. The command checks who called before it reads its input, so an agent is
+  refused and logged whatever it sends.
+- **What you read is what you approve.** The app answers only an approval it showed, with the digest core gave for it; a
+  window that names another, or an approval whose draft or record changed since, approves nothing, and core voids it.
+- **Only you, only from the app.** Both steps run only when the Agent Comms app started them, checked by its signature, and
+  are refused, and logged, for an agent, inside an MCP server's process, and where nothing can check the app. No tool
+  reaches either: an agent can't approve its own send. A standing approval approved in the app is in force as one approved
+  at a terminal; a client's form still never approves one.
+- **Approvals say who and where.** A message keeps its address, beside the name you gave that person in People, never a
+  name the sender gave themselves; a Slack act says what it does where — Post, React, Edit or Delete in #channel — by the
+  name Slack gives the channel, boxed as from outside, never its id. Recent says which send it was, and
+  ends in the board's words: Turned down, Not known if sent.
+- **A Slack app's client secret and a Resend key can come from the app.** `agent-slack workspace add|reauth …
+  --with-client-secret --secret-stdin` and `agent-resend account add <name> --key-stdin` read it on stdin, and only when
+  the Agent Comms app started them: an agent, an MCP server or any other program is refused before anything is read, and
+  told the terminal command instead. The secret is never echoed or logged, and the field it's typed into keeps no copy of
+  it. On a Mac, Add an account takes a Resend key that way: type it, Check key, then approve the add with the key typed
+  once more, since nothing keeps it in between. No screen asks for a Slack app's client secret yet.
+- **A mistyped Slack client secret no longer replaces the one that works.** `agent-slack workspace reauth <name>
+  --with-client-secret` keeps the secret you type apart until Slack accepts it, and a sign-in that is refused, cancelled
+  or runs out of time leaves the kept one as it was and the typed one nowhere. Slack refusing it now says to check the
+  secret and type it again, not to look at PKCE.
+- **Windows and Linux keep Approve in Terminal** for every one of these, until their builds are signed. An older install
+  keeps it too. The rules that changed are in the desktop design (DA5, DA10, DA11, DA16, §4, and the new DA18), 0.34.0's
+  design, the standing approvals design (S8), the send gate (2026-09-18 design §8.3), and `SECURITY.md`.
+
+**Secrets, lanes, Laya and Try again, in the app.** On a Mac, four things a rule kept at a terminal are now done in the
+app, as your own act. macOS asks it's you first; the command the app runs checks that the signed Agent Comms app started
+it, and the event service trusts that check. An agent's shell, an MCP server and the app on Windows and Linux are
+refused, and no tool does any of them. As before, these are checks against agents using this project's tools: a program
+that can read the event service's control token, or change what the app runs, already runs as you.
+
+- **Try again** on a webhook delivery that gave up sends it once more, now (`agent-events delivery resend`). It is one
+  try, once: a delivery that fails again gives up again at once, what it kept still goes at its first dead-letter
+  deadline, and a second Try again says Already sent again. At a terminal you type the delivery's short id to send it.
+  A subscriber's delivery and the installation-reset notice can't be sent again this way.
+- **A subscriber's or a target's secret:** a token or signing secret is copied for you, never shown: the app puts it on
+  the clipboard, marked so clipboard managers skip it, and clears it after a minute if it's still there, so paste it
+  straight away (lost, Rotate makes a new one); a secret address is typed into a password field and goes to the event service on stdin, never in a
+  command's words. A hosted judge's key and `secrets migrate` stay at the terminal.
+- **Binding a lane:** Settings → Your agents → Sessions' Bind binds it; nothing to type.
+- **Laya** is turned on with Turn on, through judge setup's path (`agent-events judge setup laya`).
+- **macOS asks it's you first,** for each of the four, as for an approval: Touch ID, or your login password, saying what
+  you do — "bind the lane billing to an agent session", "send a webhook delivery again". Cancel it and nothing happens,
+  and the screen says so. As first built, a lane's name typed in the window was the only proof it was you, and a script
+  in the window could have done any of the four; now the window proves nothing, and each is its own command the window
+  can't reach any other way.
+- **Windows and Linux** keep the terminal for all four; the app offers Do it in Terminal.
+
+**What the agent label shows, by default and per account.** The label has three parts: your name, the word, and the
+icon. Each one can now be switched off for every account, or for one: `agentcomms label show word off --account
+acme/gmail`. With the word off the label is `🤖 Jo Example`; with the name off it is `🤖 (agent)`. Each account can also
+have its own name, word and icon, in place of the defaults: `label word twin --account acme/slack`, `label name "Jo
+Ops" --account acme/gmail`, `label --icon 👻 --account acme/gmail`. `label show reset --account acme/gmail` puts an
+account back to the defaults. Over MCP, `comms_label` takes `show`, `values` and `reset`.
+
+- **A label keeps the word or an icon.** An account left with neither sends as you, with no label. Its previews say so,
+  and a message there that asks to be labelled is refused.
+- **What waits for your yes:** the word or the icon switched off; an account's own name or word; an account's icon
+  changed or taken away; any change to an icon that is a Slack emoji by its name, since it is the app post's picture;
+  your name off in a Slack workspace whose agent posts as the app; and a reset that leaves an account showing less or
+  something else. A part switched on, the name off elsewhere, and an icon where there was none apply at once, even beside
+  a part that waits.
+- **An icon must show as an emoji.** A symbol that can read as text, such as ™ or ✔, is refused from now on; a stored
+  one keeps working while the word is on. With the word off, only such an emoji marks the label: a Slack emoji by its
+  name doesn't, and that account sends as you. With the word off the icon always leads, even before a name that starts
+  with it. A name can't hold a tab or a line break.
+- **An account's own name comes first.** It is used there before the name the channel has for you.
+- **Changed:** a Slack workspace that left your name out before this release now leaves it out of the app's own posts
+  too. A Slack
+  workspace's agent emoji now counts as its icon, so what an agent posts there as you is led by that emoji. Mail can now
+  leave the name out with `label show name off`.
+- **Kept:** nothing on disk is moved.
+- **Read safely:** anything about an account that this release can't read makes that account show every part, with the
+  defaults. The report lists it.
+
+- **In the app,** Settings → Your agents → How agents sign shows Default first: the tag every account uses, a row for
+  each part — its switch at the left, its value, Change… — and one preview. Below it, Custom lists only the accounts with
+  a tag of their own. It starts empty: Add custom picks an account, adds it and opens it beside the list, with its own
+  rows, how it posts in Slack, what goes as you there, its preview and Remove custom. An account's Agents part says Uses
+  the default with Make custom, or has its rows and Remove custom. Change… edits a row in place: type the name, or pick
+  the word or the icon from one sideways strip, then ✓ (Enter) or ✕ (Esc). A custom account's row says Default while it
+  follows the default. The preview beside the list is core's own label for that account: `agentcomms label`'s report now
+  says each account's look, and whether it is custom.
+- **Changes wait until you apply them, together.** A switch, ✓, Add custom, Remove custom and Posts change a draft only:
+  the rows and previews show it, marked Changed, and a banner at the top counts the changes not applied, with Discard and
+  Review and approve. Leaving — the sidebar, Settings' parts, the Sessions switch, the workspace switcher, an account's
+  tabs or another account — asks first: Stay, or Discard and leave. Review and approve lists every change under Default
+  or its account, Now → After, marks those that need your approval, and shows core's own words under Exact change.
+  Approve applies the set: on a Mac macOS asks for you once, naming every part that waits in core's words ("change how
+  agents sign: what the agent label shows on acme/gmail: name off; the agent label on acme/gmail: the name Jo Ops"). If
+  what core prepared is not what you reviewed, nothing is approved and the review is read again. If a change is
+  refused, the review names it and the rest of the draft stays.
+- **A Slack workspace moved back to posting as the app while its name is off** now waits for your approval: its posts
+  would carry no word of whose agent it is.
+- **The same draft on an account's page, Updates and Search on this Mac.** An account's What agents may do, Goes as you,
+  Look and Taking share one draft across its tabs, its tag with them; Updates' level and background job, and Search's
+  switch and the accounts it keeps, each keep one too. The switch that runs the event service still acts at once. Moving
+  between an account's tabs keeps the draft; leaving asks first. Approve prepares each change as before — what only takes
+  away applies there and then — and answers every one that waits together: on a Mac macOS asks for you once ("apply 3
+  changes: …"), naming each in core's words, every part of a label change that waits among them. A set with nothing
+  that waits asks nobody. Elsewhere, each change that waits is approved in Terminal.
+- **Switching on a workflow, watching or a subscriber's events in the app now asks macOS that it's you first,** on a
+  Mac, as every other approval there does ("apply 1 change: switch on the workflow invoices, version 3"). Declined,
+  nothing is switched on and Approve stays; a name too long for the prompt is approved in Terminal.
+- **Your signed-in Claude and Codex read as your own accounts.** Where a job picks what runs it, they are "Local Claude
+  account" and "Local Codex account", with the email they are signed in as under the name.
+- **Fill from the past 30 days shows its progress in a banner.** Over the People list (and under Search's controls) a
+  banner pinned to the top shows a spinner, how far it is as a percentage and a bar, how many messages are read again,
+  and Stop; once it ends it says Done or Stopped with what it came to, until you put it away.
+- **`agentcomms label apply <change>…`** (`comms_label` with `apply`) takes several label changes as one, each one word —
+  `show.word=off`, `word=twin`, `acme/slack:icon=🦉`, `acme/slack:custom`, `acme/gmail:reset`,
+  `acme/slack:style=labelled`. What only adds applies at once; the rest is one preview and one approval, bound to the
+  exact set, so a claim for another set is refused and writes nothing. `--dry-run` (`dryRun`) says what each would do and
+  writes nothing.
+- **`agentcomms label custom <account>`** (`comms_label` with `custom`) gives an account a tag of its own that follows the
+  default until you change it. It applies at once, since nothing that goes out changes. `label show reset --account`
+  takes it away. An account keeps its tag of its own when you set its parts back to the default's values.
+- **Every change to how agents sign approved in the app** — these, the word, the name, the icon, the name once, an
+  exception and a Slack workspace's style — now asks macOS for the device's owner first, in words the app's native side
+  builds for that one change ("stop showing the agent word for acme/gmail"), and only for the approval the app prepared
+  for it.
+- **What goes as you** names each Slack conversation as Activity does — `#channel`, `DM with <name>`, else a Slack DM or
+  a Slack channel — never by its id.
+- **Removed:** a Slack account's Look tab no longer has its own Repeat my name switch: the Name row of the account's tag
+  is the one place for it.
+
+The design is L9 in `docs/superpowers/specs/2026-10-15-agent-label-design.md`.
+
+**Backups before updates.** `agentcomms update`, the background update job and the app's own updater now back up
+Agent Comms' data before they change anything, and stop if the backup fails. A failed backup is never silent:
+`update --status` and the doctor say so until one is made.
+
+- **What a backup holds:** all of it — your settings and the app's own, the secrets folder file for file, and the whole
+  state folder: approvals, the audit log, standing approvals, takes, activity, Search, and the event service's
+  database and secrets. Databases are copied whole while they run. Only what is in flight is left out: locks, temporary
+  files, the running service's own files, sign-ins in progress. Keys in the macOS Keychain are never read or copied.
+- **Where:** `~/.local/share/agent-communications/backups/`, private to you and left out of Time Machine. The last 3 are
+  kept; the oldest goes only after the new one is complete.
+- **A key change no longer leaves your backups' event data unreadable.** Changing a judge key, a subscriber's token, a
+  target's secret, an AI provider's key or a Linear key starts a new event master key, and the old one used to be
+  deleted at once — the event data in every earlier backup could then never be opened again. Now the old key is kept,
+  never used to seal anything again, while a backup you keep was taken under it, and deleted once none is: when that
+  backup is pruned, or Delete everything removes it. `backup list` shows nothing new.
+- **At a terminal:** `agentcomms backup list` and `backup create [--reason <words>]`. Putting a backup back is not in
+  this release: `backup restore` says so and changes nothing, and Settings › Updates shows no Restore. Your backups are
+  kept for when it ships (design 2026-11-20, "Restore: held after 0.37's reviews").
+- **Only you:** these, and `update --no-backup` to go on without one, are refused to an agent and inside an MCP server, and
+  no tool reaches them; a restore and `update --no-backup` also need your own terminal or the app.
+- **Search's Delete everything deletes every backup too,** since each holds a copy of what Search kept.
+
+The design is `docs/superpowers/specs/2026-11-20-backups-before-updates-design.md`.
+
+**Stopping without a signal.** Two things Agent Comms used to stop by sending a signal to a process number it had
+written down now ask instead. A number written down can belong to another program by the time it is used.
+
+- **The Gmail and Slack sign-in helper ends itself.** The small process that waits for your browser after
+  `inbox add|reauth … --start` or `workspace add|reauth … --start` now stops on its own when the sign-in finishes, is
+  refused or is thrown away, and after its ten minutes. Its port is free within a second, as before.
+- **Switching the event service off asks it to stop, twice at most.** The app asks through the service's own control
+  connection, waits, and asks once more. If the service is still running after that, Settings → Event service says "The
+  event service didn't stop when asked." with Try again, and `service.log` has a line about it. The app no longer stops
+  it by force. The same goes for Restart to use it, a new version and Quit's Stop it.
+
+**Security fixes, from code scanning.**
+
+- **A crafted message no longer stalls whatever reads it.** Finding addresses in its text, a host in a link's text, a
+  style rule's selector, the end of each statement in a stylesheet whose rules leave a bracket open, and the text above
+  a quoted reply each took time growing with the square of a long run of some characters: 40,000 took half a minute.
+  Each is read in one pass now, and so is a Gmail draft's own text with a long run of spaces. A hiding rule naming a
+  class or id past ASCII (`.café`) is now applied, where it was counted as one that could not be read.
+- **A Gmail or Resend attachment is the file the folder check admitted.** A link put in its place, or a folder above it
+  swapped for one, after the check was followed, and what it led to was attached under the file's name. Now the draft,
+  or the send, is refused: the file moved while it was being read.
+- **Two libraries that read and write email addresses take their security releases.** postal-mime 4.2.1, which reads
+  every sender's address and the send gate's recipients, no longer slows down on deeply nested mail and reads a domain
+  with a space or a comment beside a dot the safe way. Nodemailer 10.6.1, which builds every Gmail message you send,
+  includes 10.4.1's fix for mail that could go to a different domain than the one checked. Installing core now takes
+  postal-mime 4.2.1 at least.
+
 ## 0.37.0
 
 **Security fix.** On 0.36.0, a coding-agent session that a workflow started in a worktree could make the event service
@@ -70,7 +1108,7 @@ announces it at once.
   it. A worktree still on disk keeps its record, for you to remove, and one whose checkout can't be read is looked at
   again next time. The worktree itself is never touched.
 - **Describe it's questions say your own values (§5):** a question or a choice the model writes about your draft shows
-  your folder, address or template, never `/redacted/folder-1`. When you answer, your answers go back through the same
+  your folder, address or template, never a placeholder such as `/redacted/folder-4821390712`. When you answer, your answers go back through the same
   placeholders as that round's draft, so a choice that names your folder reaches the model as its placeholder.
 - **An approval names the limits (§6):** a workflow's approval ends with one numbered line of its limits, every one,
   defaults included, in the app's Approve view and the terminal preview alike: "At most 6 runs an hour, 2 at a time; at

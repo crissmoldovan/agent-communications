@@ -78,6 +78,19 @@ export function storeIdentity(path: string, isDefault: boolean): { workspace: st
   return { workspace: `file:${createHash('sha256').update(path).digest('hex').slice(0, 16)}` };
 }
 
+/** Which WhatsApp an account reads, for the person's screens (account names design §3). */
+export type WhatsAppApp = 'mac' | 'business';
+
+/**
+ * Which WhatsApp an account's store belongs to, from its record: `mac` for WhatsApp for Mac's container, `business` for
+ * WhatsApp Business's, and undefined for a store anywhere else, whose app nothing here can tell.
+ */
+export function appOf(account: Pick<AccountConfig, 'workspace'>): WhatsAppApp | undefined {
+  if (account.workspace === WHATSAPP_GROUP_CONTAINER) return 'mac';
+  if (account.workspace === WHATSAPP_BUSINESS_CONTAINER) return 'business';
+  return undefined;
+}
+
 /** A new account record: its id minted here unless one is given (the spike's, carried over). */
 export function newWhatsAppAccount(options: {
   now: Date;

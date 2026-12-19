@@ -62,6 +62,18 @@ in between. Gmail's `pnpm test` runs through `packages/gmail/test/run.mjs`, whic
 with the test that started it and fails the suite if one is still alive at the end: a test that starts a listener
 stops it, or finishes or discards its flow. A listener counts as alive while its PID still runs `oauth-listen` for its
 flow, since Windows soon gives a finished process's PID to another, and nothing else is ever stopped in its name.
+A test stops a listener through its flow's stop file, as the product does (core's `askToStop`), never by a signal.
+
+**A test that sends a real signal as what it tests runs only on a throwaway VM.** A group kill, a kill by a pid read
+from a file, from `ps` or from `/proc`, a real shell's `kill`, a mutant of kill code: each skips with `REAL_SIGNALS_SKIP`
+(`test/helpers/throwaway-vm.mjs`, the check `throwawayVm` in `packages/core/src/kill.ts`) unless
+`AGENTCOMMS_THROWAWAY_VM=1` is set and `/etc/agentcomms-throwaway-vm` exists, a root-owned file only a VM image made for
+it has. The release workflow marks its hosted runners so; never mark a machine a person uses. Where the logic can be
+proved with a stand-in that records the kill instead of sending it, a test does that too, so it still runs everywhere.
+Every signal goes through core's `signalProcess`, `signalGroupOf` or `signalChildGroup` (the desktop app's
+`kill_guard.rs`), which refuse anything but a plain pid, 0, 1, this process and its own group, and `pnpm verify:kills`
+(`scripts/check-kills.mjs`) fails on any site that `scripts/kill-sites.json` does not list with its reason. Never stop
+a process by name or pattern.
 
 **A change to `packages/events` runs `pnpm verify:browser` too.** It runs the event library's vectors in real Chromium
 and WebKit, the engines of the desktop app's webviews, under the app's production CSP. `pnpm verify` does not run it,

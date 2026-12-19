@@ -1,0 +1,293 @@
+{
+  "condition": {
+    "op": "exists",
+    "path": "/text"
+  },
+  "deliveryRateCap": 60,
+  "event": {
+    "type": "slack.message.posted",
+    "version": 1
+  },
+  "flow": {
+    "flowVersion": 1,
+    "limits": {
+      "concurrentRuns": 2,
+      "eventsPerHour": 120,
+      "linearWritesPerHour": 30,
+      "runMs": 259200000,
+      "runsPerHour": 10,
+      "sessionsPerHour": 2,
+      "worktreesPerDay": 5
+    },
+    "start": "find",
+    "steps": {
+      "close": {
+        "kind": "deliver",
+        "next": {
+          "otherwise": "end"
+        },
+        "target": {
+          "targetId": "client-done",
+          "version": 1
+        },
+        "to": {
+          "issue": "find"
+        }
+      },
+      "find": {
+        "in": {
+          "connection": {
+            "id": "lnc_acmeACMEacmeACME",
+            "organization": "8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21"
+          },
+          "team": {
+            "id": "0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11",
+            "key": "ACME"
+          }
+        },
+        "kind": "find-issue",
+        "next": {
+          "found": "close",
+          "otherwise": "pick"
+        },
+        "withinDays": 30
+      },
+      "issue-acme": {
+        "kind": "deliver",
+        "next": {
+          "otherwise": "end"
+        },
+        "target": {
+          "targetId": "client-acme",
+          "version": 1
+        }
+      },
+      "issue-cli": {
+        "kind": "deliver",
+        "next": {
+          "otherwise": "end"
+        },
+        "target": {
+          "targetId": "client-cli",
+          "version": 1
+        }
+      },
+      "pick": {
+        "candidates": [
+          {
+            "about": "Bugs in the website and the app",
+            "connection": {
+              "id": "lnc_acmeACMEacmeACME",
+              "organization": "8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21"
+            },
+            "outcome": "acme",
+            "team": {
+              "id": "0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11",
+              "key": "ACME"
+            }
+          },
+          {
+            "about": "Requests from clients",
+            "connection": {
+              "id": "lnc_clientCLIclientC",
+              "organization": "9a25f56a-dfeb-4b1f-8e3e-4c2d0eaf8b32"
+            },
+            "outcome": "cli",
+            "team": {
+              "id": "1c7b7f1f-9b9f-4d66-8e8d-7b2d1f9c9d22",
+              "key": "CLI"
+            }
+          }
+        ],
+        "inputs": ["/text", "/author/name"],
+        "judge": {
+          "callsPerRollingHour": 60,
+          "concurrency": 1,
+          "inputTokensPerRolling30Days": 1000000,
+          "inputs": ["/text"],
+          "judge": {
+            "endpoint": "https://api.typesafe.ai/v1/systemone",
+            "judgeId": "jev",
+            "kind": "typesafe",
+            "model": "jev-1.13.0",
+            "promptTemplate": "typesafe-jev-noul-v1",
+            "protocol": "noul",
+            "provider": "typesafe",
+            "version": 2
+          },
+          "maxInputTokens": 2000,
+          "maxOutputTokens": 16,
+          "onUncertain": "no-match",
+          "question": "Is this message for this team?",
+          "threshold": 0.7
+        },
+        "kind": "team",
+        "next": {
+          "acme": "issue-acme",
+          "cli": "issue-cli",
+          "otherwise": "tell"
+        }
+      },
+      "tell": {
+        "kind": "notify",
+        "next": {},
+        "text": "A message in acme/slack needs a team"
+      }
+    }
+  },
+  "judges": [],
+  "mapping": {
+    "author": {
+      "name": {
+        "$path": "/author/name"
+      }
+    },
+    "text": {
+      "$path": "/text"
+    }
+  },
+  "retention": {
+    "deadLetterMs": 604800000,
+    "decisionMetadataMs": 7776000000,
+    "deliveryMs": 604800000,
+    "dryrunMs": 86400000,
+    "holdMs": 604800000,
+    "ingestMs": 604800000,
+    "sseReplayMs": 604800000
+  },
+  "ruleId": "client-linear",
+  "source": {
+    "accountIds": ["acme/slack"],
+    "channel": "slack",
+    "options": {
+      "channel": "slack",
+      "conversations": ["C0123"]
+    }
+  },
+  "subscribers": [],
+  "targets": [
+    {
+      "assignee": {
+        "id": "4d3c2b1a-0f9e-4d8c-8b7a-6a5f4e3d2c1b",
+        "name": "Sam"
+      },
+      "comment": {
+        "text": "{{text}}"
+      },
+      "connection": {
+        "id": "lnc_acmeACMEacmeACME",
+        "organization": "8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21"
+      },
+      "kind": "linear-change",
+      "priority": 2,
+      "targetId": "client-done",
+      "team": {
+        "id": "0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11",
+        "key": "ACME"
+      },
+      "version": 1
+    },
+    {
+      "assignee": {
+        "id": "4d3c2b1a-0f9e-4d8c-8b7a-6a5f4e3d2c1b",
+        "name": "Sam"
+      },
+      "connection": {
+        "id": "lnc_acmeACMEacmeACME",
+        "organization": "8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21"
+      },
+      "description": {
+        "text": "{{text}}"
+      },
+      "due": {
+        "afterDays": 2
+      },
+      "kind": "linear",
+      "labels": [
+        {
+          "id": "3e1f8a52-7c1d-4a8e-9f00-2b6c1d4e5f60",
+          "name": "Bug"
+        }
+      ],
+      "priority": {
+        "otherwise": 3,
+        "rules": [
+          {
+            "value": 1,
+            "when": {
+              "caseSensitive": false,
+              "op": "contains",
+              "path": "/fields/text",
+              "value": "urgent"
+            }
+          },
+          {
+            "value": 2,
+            "when": {
+              "caseSensitive": false,
+              "op": "contains",
+              "path": "/fields/text",
+              "value": "broken"
+            }
+          }
+        ]
+      },
+      "project": {
+        "id": "5d2c7e1a-3b4f-4c5d-9e6f-7a8b9c0d1e2f",
+        "name": "Website"
+      },
+      "state": {
+        "id": "7e3a9b4c-5d6e-4f7a-9b8c-9c0d1e2f3a4b",
+        "name": "Triage",
+        "type": "triage"
+      },
+      "targetId": "client-acme",
+      "team": {
+        "id": "0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11",
+        "key": "ACME"
+      },
+      "title": {
+        "text": "{{author.name}} reports a bug"
+      },
+      "version": 1
+    },
+    {
+      "assignee": null,
+      "connection": {
+        "id": "lnc_clientCLIclientC",
+        "organization": "9a25f56a-dfeb-4b1f-8e3e-4c2d0eaf8b32"
+      },
+      "description": {
+        "text": "{{text}}"
+      },
+      "due": {
+        "afterDays": 1
+      },
+      "kind": "linear",
+      "labels": [],
+      "priority": {
+        "otherwise": 4,
+        "rules": []
+      },
+      "project": {
+        "id": "6e3d8f2b-4c5a-4d6e-8f7a-8b9c0d1e2f3a",
+        "name": "Client requests"
+      },
+      "state": {
+        "id": "8f4b0c5d-6e7f-4a8b-8c9d-0d1e2f3a4b5c",
+        "name": "Backlog",
+        "type": "backlog"
+      },
+      "targetId": "client-cli",
+      "team": {
+        "id": "1c7b7f1f-9b9f-4d66-8e8d-7b2d1f9c9d22",
+        "key": "CLI"
+      },
+      "title": {
+        "text": "{{author.name}} asks for something"
+      },
+      "version": 1
+    }
+  ],
+  "version": 1
+}

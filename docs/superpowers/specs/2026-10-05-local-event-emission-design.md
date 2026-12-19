@@ -561,6 +561,54 @@ above and D13/DA10's "the app never approves" and "the app never handles a token
   for every control client, the origin is a caller's label, not a capability: a same-user process holding the control
   token stays inside the owner's trust boundary, exactly as before.
 
+**Note, 2026-11-16 (screens rework §8: Laya turned on in the app).** The judge setup note above left Laya's enablement
+at the terminal (DA16). On a Mac it now takes judge setup's path: `judge setup laya` approves the `laya` judge-kind
+enablement as the person's own act — prepared, approved on the channel the person was on (`approvedVia: "app"` for the
+attested app) and claimed by this section's protocol, exactly as Jev's kind is — from an interactive terminal or the
+Agent Comms app core's `desktopAppOrigin` finds started the CLI. It takes no option, makes no judge version and no
+budget, and authorises no disclosure by itself: a workflow that asks Laya still needs its own approved activation naming
+its judge. Where Laya is not offered (D11's platform, sandbox or reviewed-runtime checks), its closed reason refuses it
+before anything is written. The CLI refuses an agent's shell and the event service's MCP server; the owner takes it only
+on the person's setup origins (its own `laya-setup` wire), labels the CLI declares once it has checked the app, which
+the owner trusts (M3 of phase 7b's security review), and audits it as `events.judgeSetup`, kind `laya`. It has
+its own CLI-only `exception` row; `judge kind enable laya` and `approve` stay as they were at the terminal, and no tool
+turns Laya on. D11's runtime installation and model download then start from the claim, as after a terminal approval.
+In the app the CLI runs only once macOS has confirmed the device's owner (desktop design DA18 part 2, after the
+security review of phase 7b): the app's own `laya_setup` command asks first, with the words "turn on Laya on this Mac".
+
+**Note, 2026-11-16 (screens rework §8: a subscriber's or target's secret in the app).** The owner asked that nothing on
+a Mac be done in Terminal. This loosens the human-only secret table above for eight of its operations — `target secret
+create|rotate`, `target url set`, `subscriber token create|rotate`, `subscriber secret create|rotate` and `subscriber url
+set` — and for those only; `judge key set|rotate` and `secrets migrate` stay the terminal's:
+
+- **Where the person is.** Each is taken from an interactive terminal exactly as before — the TTY and agent-marker
+  checks, `--json` refused, hidden input read there, a generated value shown there once — or on macOS from the Agent
+  Comms app core's `desktopAppOrigin` finds started the CLI (the release, or the test build in its own test profile), as
+  `judge setup` is (the note above). The CLI refuses the event service's MCP server and an agent's shell first. Windows
+  and Linux attest nothing, so there each stays the terminal's. The app's `event_secret` runs the CLI only once macOS
+  has confirmed the device's owner, with words built from the operation's kind and action alone (desktop design DA18
+  part 2, after the security review of phase 7b).
+- **The owner** takes these from the terminal's label or the person's attested-app origin (`person-setup:desktop-app`,
+  and `person-setup:desktop-app-test-build` only when its own state folder is a test profile), and refuses every other
+  label with `APP_SECRET_CAPABILITY_UNAVAILABLE` before it reads an argument, as before. The label is what the control
+  client declares in its hello, so the owner trusts the CLI's check of the app's origin; it attests nothing itself
+  (security review of phase 7b, M3). A process that can read the control token runs as the person and can declare it:
+  outside the boundary, as for every control client (the judge setup note above). Its audit line adds the surface
+  `app` for the app, and still holds only the operation, ids, version and outcome.
+- **A generated value** is written once to the pipe the app opened, as one JSON line beside its receipt (`shownOnce`).
+  It is copied once, and never shown in the window (after the security review of phase 7b, H1): the app's
+  `event_secret` command takes it out of that line in Rust, puts it on the Mac's pasteboard marked
+  `org.nspasteboard.ConcealedType`, clears the pasteboard a minute later if it still holds it, overwrites its own copy,
+  and answers the window with the receipt alone and that it was copied. No log, app state, setting, file or screen
+  keeps it; one lost before it is pasted is replaced with `rotate`.
+- **A secret address** is typed into a password field in the app and read once. The app hands it to the CLI on stdin —
+  one line, at most 8 KiB — never argv, the environment or a log, and overwrites its own copy when the call ends. The
+  answer is the address's authority and fingerprint, never the address.
+- **Still refused:** every MCP tool (none registers these), the app's `cli` command (no call names one) and the app on
+  Windows and Linux. "Hidden-input operations never accept a value on argv or stdin when it is not a TTY" and
+  "reveal-once values are written only to the controlling TTY" hold everywhere else; D13's dedicated `secrets` window is
+  the app's `event_secret` command.
+
 ### D3. The event catalogue: typed, versioned, and explicit about trust
 
 Every event type is a definition in `@agentcomms/events`:
@@ -1135,6 +1183,12 @@ Deterministic conditions work from the start: they need no judge, no judge-kind 
   the same durable state machine and crash settlement as production usage. No active
   singleton, an exhausted global ceiling or the eleventh per-version test refuses before network I/O.
 
+**Note, 2026-11-06 (0.37; `2026-11-06-system-one-judges-design.md`, J4).** A judge's answer is a probability on either
+wire. System One gives it as `answers.<name>.noul`, and Decisions as `answers[0].probability`. Both are read as the same
+untrusted number, finite and from 0 to 1, and labelled `probability`. A Decisions `refusal`, a missing or out-of-range
+probability, or a field the route's provider record does not list, is malformed: no-match, the judge degraded, the
+reason recorded.
+
 ### D6. Mapping and the external wire contract
 
 The output of a rule is a JSON template whose leaves are constants or path references:
@@ -1352,9 +1406,41 @@ revoked, unrevoked target/subscriber/judge versions, live account and the delive
 moves only `nextAt` to now. A bound `superseded` rule version passes this fence. It
 does not decrement or reset `attempts`, extend any deadline, remap content, re-run a judge, change a bound version or
 move work across a disable/enable generation. Attempt 20, an expired deadline, a revoked version, a stale switch
-generation and every terminal state are refused without mutation. In particular, `dead-lettered` is terminal and
-cannot be redriven; only `delivery drop` can remove its retained payload. `disable-all` purges encrypted payloads for
-dead-lettered deliveries as well as queued, retryable and already-disclosing work.
+generation and every terminal state are refused without mutation. In particular, `dead-lettered` is terminal for
+`delivery retry` and every automatic path; only the person's `delivery resend` (the note below) sends one again, and only
+`delivery drop` can remove its retained payload. `disable-all` purges encrypted payloads for dead-lettered deliveries as
+well as queued, retryable and already-disclosing work.
+
+**Note, 2026-11-16 (screens rework §8: sending again what gave up).** The owner asked for Try again on a delivery the
+event service gave up on, in the app. Before, a dead letter could only be dropped. This loosens that for one
+operation, which is the person's own act and lengthens nothing:
+
+- **`delivery resend <delivery-id>`** takes a webhook target's delivery in `dead-lettered` whose payload is still
+  retained and whose delivery and dead-letter deadlines have not passed. In the one fenced transaction `delivery retry`
+  uses — the bound rule version not revoked, unrevoked target, subscriber and judge versions, the validated lineage, the
+  live account and the delivery's own switch generation — it moves it to `retryable`, due now, with `expiresAt` the
+  earlier of its two deadlines.
+- **One more try, nothing more, once.** It keeps `attempts`, so a failure gives up again at once, and a second dead
+  letter keeps the first dead-letter deadline. The same transaction records when it was sent again (`resent_at`,
+  migration 43), and a second `delivery resend` of the same delivery is refused with the closed reason
+  `DELIVERY_ALREADY_RESENT` (the app says Already sent again), so its attempts pass its retry limit by one at most
+  (after the security review of phase 7b, M4: each resend had given one more try, outside the rate cap, until the
+  dead-letter deadline). It never lengthens a deadline, resets attempts, remaps content, re-runs a judge,
+  changes a bound version, charges the rate cap again or crosses a disable/enable generation. A dead-letter tightening
+  shortens a resent delivery's kept deadline and its try's deadline too (invariant 5). It can arrive after later
+  deliveries to the same target; its CloudEvent id and time say which event it is.
+- **The person's, from where the person is.** An interactive terminal, or on macOS the attested desktop app, as
+  `judge setup` is (D2's note of 2026-10-26); the app's `delivery_resend` runs the CLI only once macOS has confirmed the
+  device's owner (desktop design DA18 part 2). At a terminal the person types the delivery's short id (its first 8
+  characters) when asked, as binding a lane asks for its name, and anything else sends nothing (after the security
+  review of phase 7b, L6: the app's Do it in Terminal opens these words there, and nothing stood between that and a
+  send). The CLI refuses an agent's shell and the event service's MCP server. The
+  owner takes it only on the person's setup origins — labels the CLI declares once it has checked the app, which the
+  owner trusts and does not check again (M3) — sends an unattested one (Windows, Linux) to the terminal, and
+  audits each answer as `events.deliveryResend` with the delivery's id alone. It has its own CLI-only `exception` row;
+  `events_delivery_retry` still refuses a dead letter, and no tool sends one again.
+- **Not in this note:** a subscriber's event delivery (W29–W32), the installation-reset notice (still `target resume`)
+  and every other target kind.
 
 **Installation-reset barrier.** A reset creates one durable barrier for each exact target version referenced by an
 active rule. The reset notice is the fixed, content-free target-level control delivery in D6, not work owned by any
@@ -1464,6 +1550,12 @@ resolution admits exactly these two URLs — for OpenRouter, host `openrouter.ai
 else at either host: every other hostname, subdomain, port, path or scheme is refused before DNS, as before, and the
 resolved addresses must still all be globally reachable.
 
+**Note, 2026-11-06 (0.37; `2026-11-06-system-one-judges-design.md`, J1 and J5).** Global-only pinned resolution admits
+exactly the hosted endpoints in the judge routes table (`domain/judge-routes.ts`), and nothing else at any of those
+hosts: scheme `https`, the host, port 443 and the path, each. The table replaces the two URLs above. Everything else is
+still refused before DNS, and the resolved addresses must still all be globally reachable. A hosted call carries
+`Authorization` and `Content-Type` and no other header, and no redirect is followed.
+
 `target test` runs only for a target version referenced by an active rule, or from the terminal/app against a pending
 version from the approval screen of a rule activation that references it. It sends exactly the catalogue's fixed
 `io.agentcomms.test.v1` synthetic CloudEvent defined in D3, accepts no caller-supplied
@@ -1503,7 +1595,11 @@ One SQLite database, `<stateDir>/events/events.sqlite`, is owned only by `agent-
   `judge_kind_versions`, each holding its full canonical document and digest. `rule_versions` additionally has
   nullable lifecycle columns `state`, `approval_id`, `authorization_activation_id`, `activated_at`, `superseded_at` and
   `revoked_at`: `state`, when present, is constrained to the exact enum `active | superseded | revoked`; an inert
-  never-activated version has all six null and therefore no lifecycle state. Activation fixes the approval and
+  never-activated version has all six null and therefore no lifecycle state. (Note of 2026-11-16, screens rework board
+  `workflows.html`, "saved Mon".) `rule_versions` also has a nullable `created_at` (migration 44), not a lifecycle
+  column: when `rule create` or `rule update` saved the version, in ms on the owner's clock, written with the row and
+  never changed, and null for a version saved before migration 44; `rule show` gives it as each entry's `savedAt`,
+  additively. Activation fixes the approval and
   authorisation-activation ids on that version permanently, so superseded workers can validate its lineage without an
   active-pointer lookup. Exactly the version named by a rule row in
   `active_versions(kind, objectId, version, currentCutoverId?, activatedAt)` is `active`; an exact replacement's swap changes its predecessor to
@@ -2145,7 +2241,7 @@ exceptions identified below:
 | Targets | `targets list`, `target add|update|remove`, `target test`, `target resume` |
 | Subscribers | `subscribers list`, `subscriber add|update|remove` |
 | Judges | `judges list`, `judge add|update|remove`, `judge test`, `budget show|update`, `judge kinds list`, `judge kind enable|disable <kind>`, `judge model status|remove` |
-| Deliveries | `deliveries list`, `delivery retry|drop`, `held list|decide` |
+| Deliveries | `deliveries list`, `delivery retry|drop`, `delivery resend` (the person's; D7's note of 2026-11-16), `held list|decide` |
 | Dry-run log | `dryrun list|show` |
 | Secrets | `target secret create|rotate <targetId>`, `target url set <targetId>`, `subscriber token create|rotate`, `judge key set|rotate <judgeId>`, `secrets migrate --to keychain|file` |
 | Daemon | `status`, `run`, `stop`, `pause|resume`, `disable-all|enable-all`, `approve <id>`, `doctor` |
@@ -2262,6 +2358,18 @@ rule that names it a new rule approval, whose preview says where the fields go: 
 which passes them to TypeSafe's Jev". The kind's enablement document is unchanged and still names TypeSafe's endpoint:
 it enables Jev, whichever provider serves it, and authorises no disclosure by itself. A budget needs a ceiling for the
 `openrouter` provider before an OpenRouter judge is called; `judge setup` adds one (D2's note).
+
+**Note, 2026-11-06 (0.37; `2026-11-06-system-one-judges-design.md`, J1 to J11; provider record
+`docs/superpowers/plans/2026-11-06-system-one-judges-provider-record.md`).** A judge's model and route come from one
+frozen table, `domain/judge-routes.ts`: a hosted judge document is valid only as one row's provider, model and endpoint.
+`typesafe` stays the kind for Jev whichever route serves it, so every existing Jev document is unchanged. A new kind,
+`decision-model`, covers the hosted decision models that are not Jev. Enabling it is this section's separate disclosure
+approval, and its preview lists the hosts a rule may then send to; its enablement document carries no endpoint, because
+each judge version binds its route, as a `local-endpoint` judge binds its address. Changing the route or the model is a
+new judge version, and the rule that names it a new rule approval whose preview says where the fields go. A route
+through a gateway ships only if its fields reach the one company its preview names, by a documented request field that
+is part of the route's fixed request. The `local-endpoint` kind's transport accepts any System One server on the
+approved loopback address, not only one labelled Ollama.
 
 Every judge is immutable and versioned. No hosted or local judge may first acquire work until its kind is enabled and
 an active rule activation references that exact judge version, except for one terminal/app call made inside that

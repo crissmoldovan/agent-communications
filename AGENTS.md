@@ -8,6 +8,10 @@
   declared by the `"agentcomms"` field of its `package.json`, and the core and the tooling derive it from there.
 - Before changing `packages/events`, read `docs/superpowers/specs/2026-10-05-local-event-emission-design.md`; its
   Appendix A is normative.
+- Before writing or changing any words a desktop screen shows — a row, a chip, a note, a board, a test that pins copy —
+  read `docs/superpowers/specs/2026-11-13-screen-text-design.md`. It is the later word over every earlier spec and board
+  on screen text: a row is its name, a short subtitle, a status chip and its actions; explanations live in the page's
+  info sheet.
 - Run `pnpm verify` before claiming anything works, and report its result.
 - **Never send email while developing.** Tests use the fake transport in `packages/gmail/test`. Nothing in this
   repository's tests talks to Gmail.
@@ -30,3 +34,7 @@
 - Keep CLI and MCP in parity: both call the same function in `packages/*/src/operations`, and every command and
   tool has a row in `capabilities.json` naming that function as its `operation` — see "Adding a capability" in
   `CONTRIBUTING.md`. `pnpm verify:parity` runs both sides of every row against stand-ins to check it.
+- **Hard rule: never a left highlight on a rounded container.** No coloured stripe, thick left border or inset-shadow
+  stripe down the left edge of a card, panel, callout, row or dialog — in the app, in prototypes and boards, anywhere
+  (the owner, 2026-11-16: "This is very AI sloppish. Make this a project hard rule."). Show a state with a dot and a
+  word, or the container's own tint. `apps/desktop/src/test/no-left-highlight.test.ts` refuses it in the app's source.

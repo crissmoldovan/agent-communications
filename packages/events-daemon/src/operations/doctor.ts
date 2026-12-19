@@ -1,6 +1,7 @@
 import { EventControlClient } from '../control/client.ts';
 import { ACTIVATION_FAILURE_CODES, type ActivationFailureCode } from '../domain/activation-failure-codes.ts';
 import {
+  type JUDGE_KIND_DECISION_MODEL,
   JUDGE_KIND_LAYA,
   type JUDGE_KIND_LOCAL_ENDPOINT,
   type JUDGE_KIND_TYPESAFE,
@@ -167,7 +168,10 @@ export interface DoctorReportV2 extends Omit<DoctorReportV1, 'schemaVersion'> {
   readonly judge: {
     readonly kinds: readonly (
       | {
-          readonly kind: typeof JUDGE_KIND_TYPESAFE | typeof JUDGE_KIND_LOCAL_ENDPOINT;
+          readonly kind:
+            | typeof JUDGE_KIND_TYPESAFE
+            | typeof JUDGE_KIND_LOCAL_ENDPOINT
+            | typeof JUDGE_KIND_DECISION_MODEL;
           readonly state: 'disabled' | 'enabled';
           readonly version: number | null;
         }
@@ -256,7 +260,10 @@ export interface DoctorReportV3 extends Omit<DoctorReportV2, 'schemaVersion' | '
   readonly judge: Omit<DoctorReportV2['judge'], 'kinds'> & {
     readonly kinds: readonly (
       | {
-          readonly kind: typeof JUDGE_KIND_TYPESAFE | typeof JUDGE_KIND_LOCAL_ENDPOINT;
+          readonly kind:
+            | typeof JUDGE_KIND_TYPESAFE
+            | typeof JUDGE_KIND_LOCAL_ENDPOINT
+            | typeof JUDGE_KIND_DECISION_MODEL;
           readonly state: 'disabled' | 'enabled';
           readonly version: number | null;
         }

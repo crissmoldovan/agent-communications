@@ -51,6 +51,8 @@ test('E9 operator control creates immutable subscriber and judge versions while 
           address: null,
           backlog: 0,
           lastDeliveredAt: null,
+          // Added with no workspace, so it is in none, and says so.
+          tenant: null,
         },
       ]);
 
@@ -159,6 +161,45 @@ test('E9 operator control creates immutable subscriber and judge versions while 
         'MCP kind enable never leaves an active pointer before the approval finaliser',
       );
       assert.deepEqual(await control.handle({ operation: 'heldList', args: {} }), { kind: 'held-list', decisions: [] });
+    } finally {
+      store.close();
+    }
+  } finally {
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('subscribers list says the workspace each subscriber is in, from where it was placed, and null where none', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const stateDir = await shortTempDir('aev-b3-operator-tenant-');
+  try {
+    const store = await openEventDatabase({ stateDir });
+    try {
+      const control = new B3OperatorControl({ store, ports: { quiescer: new WriterQuiescer() } });
+      await control.handle({
+        operation: 'addSubscriber',
+        args: { document: { ...subscriber, subscriberId: 'subscriber-acme' }, tenant: 'acme' },
+      });
+      await control.handle({
+        operation: 'updateSubscriber',
+        args: { document: { ...subscriber, subscriberId: 'subscriber-acme', version: 2 } },
+      });
+      await control.handle({ operation: 'addSubscriber', args: { document: subscriber } });
+      const listed = (await control.handle({ operation: 'subscribersList', args: {} })) as readonly {
+        readonly subscriberId: string;
+        readonly version: number;
+        readonly tenant: unknown;
+      }[];
+      // Every version of a placed one says its workspace; one placed nowhere says null.
+      assert.deepEqual(
+        listed.map(({ subscriberId, version, tenant }) => ({ subscriberId, version, tenant })),
+        [
+          { subscriberId: 'subscriber-acme', version: 1, tenant: 'acme' },
+          { subscriberId: 'subscriber-acme', version: 2, tenant: 'acme' },
+          { subscriberId: 'subscriber-control', version: 1, tenant: null },
+        ],
+      );
     } finally {
       store.close();
     }

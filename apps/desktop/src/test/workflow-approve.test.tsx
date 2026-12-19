@@ -1,18 +1,18 @@
 /*
- * Approve… and Try it (0.36.0, plan E5, spec §7.7, §10.2, §11.3, W18, W20). Approve… lists describeFlow's numbered
- * effects — the event service's own words for the document the activation binds — beside the graph laid out afresh,
- * every kept position ignored, with what changed since the version that runs; the person types the workflow's id to
- * approve. Try it makes each box's outcomes a picker, runs `workflow test` with the ones chosen, and lights the path
- * it returns. Every answer is a fixture; nothing is sent.
+ * Approve… (0.36.0, plan E5, spec §7.7, §10.2, §11.3, W18, W20; 0.37 round 3 §2.5). Approve… lists describeFlow's
+ * numbered effects — the event service's own words for the document the activation binds — beside the graph laid out
+ * afresh, every kept position ignored, with what changed since the version that runs, and a line saying how many test
+ * cases pass on that version; the person types the workflow's id to approve. A case's run lights the wires it took.
+ * Every answer is a fixture; nothing is sent.
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { BridgeProvider } from '../bridge-context.tsx';
-import type { Call } from '../ipc.ts';
 import type { JsonObject } from '../rule-editor/model.ts';
 import { FlowApproval } from '../screens/workflows/Approve.tsx';
 import { approvalLines, flowChanges } from '../workflows/approve.ts';
 import { applyDelete, applyEmit, applyNodeDrop, toGraph } from '../workflows/canvas.ts';
+import { casesService, ran, written } from './cases-bridge.ts';
 import { createFakeBridge } from './fake-bridge.ts';
 import { renderApp } from './render.tsx';
 import { APPROVAL, DIGEST } from './rule-editor-bridge.ts';
@@ -21,6 +21,7 @@ import {
   DESIGNER_SLOW,
   OWNER,
   openDesigner,
+  openEvents,
   polyfillCanvas,
   REMINDERS,
   select,
@@ -40,26 +41,27 @@ beforeAll(polyfillCanvas);
 const placeOf = (within: HTMLElement, id: string) =>
   within.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)?.style.transform ?? '';
 
-/** client-asks with one change — find raises busy — reviewed: the dialog. */
+/** client-asks with one change — find raises busy — reviewed: the page in the editor's frame (L7). */
 async function review(service: ReturnType<typeof workflowService>, open?: HTMLElement): Promise<HTMLElement> {
-  if (open === undefined) renderApp(service.bridge, { screen: 'events' });
+  if (open === undefined) renderApp(service.bridge, { screen: 'workflows' });
   const editor = open ?? (await openDesigner('client-asks'));
   const settings = await select(editor, 'find');
+  openEvents(settings);
   fireEvent.click(settings.querySelector('[data-event="busy"]') as HTMLElement);
   const approve = within(editor).getByRole('button', { name: 'Review and approve…' }) as HTMLButtonElement;
   await waitFor(() => expect(approve.disabled).toBe(false));
   fireEvent.click(approve);
-  return screen.findByRole('dialog', { name: 'Approve version 6 of client-asks' }, { timeout: 15_000 });
+  return screen.findByRole('region', { name: 'Approve version 6 of client-asks' }, { timeout: 15_000 });
 }
 
-describe('Approve… and Try it', () => {
+describe('Approve…', () => {
   it(
-    "Approve… shows describeFlow's numbered lines beside a fresh layout, ignoring kept positions",
+    "Approve… shows describeFlow's numbered lines, folded, beside a fresh layout, ignoring kept positions",
     DESIGNER_SLOW,
     async () => {
       const service = workflowService();
-      await service.bridge.setWorkflowPositions('client-asks', { route: { x: 4321, y: 7 } });
-      renderApp(service.bridge, { screen: 'events' });
+      await service.bridge.setWorkflowPositions('client-asks', 'down', { route: { x: 4321, y: 7 } });
+      renderApp(service.bridge, { screen: 'workflows' });
       const editor = await openDesigner('client-asks');
       await box(editor, 'route');
       // In the designer, route is where the person kept it.
@@ -67,16 +69,18 @@ describe('Approve… and Try it', () => {
       const dialog = await review(service, editor);
       const saved = service.stored.filter((each) => each.kind === 'eventsRuleUpdate').at(-1)?.document as JsonObject;
       const expected = approvalLines(saved);
-      const effects = await within(dialog).findByRole('region', { name: 'What it does, step by step' });
+      // Everything it does is folded under what changed (J2), and numbered when opened.
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Everything it does' }));
+      const effects = dialog.querySelector<HTMLElement>('[data-slot="review-everything"]') as HTMLElement;
       const lines = [...effects.querySelectorAll<HTMLElement>('li[data-line]')];
       expect(lines).toHaveLength(expected.length);
-      expect(lines[0]?.textContent?.startsWith('1.')).toBe(true);
-      // The start line names where the find before it looked.
+      expect(effects.tagName).toBe('OL');
+      // The start line names where the find before it looked, by the step's title (W1).
       expect(effects.textContent).toContain(
-        'If no session is idle in the project route chose, start a Claude Code session',
+        'If no session is idle in the project Which project? chose, start a Claude Code session',
       );
       // Laid out afresh: the kept place is not used.
-      const drawn = within(dialog).getByRole('region', { name: 'The workflow, laid out afresh' });
+      const drawn = within(dialog).getByRole('region', { name: 'The workflow, as it would switch on' });
       await waitFor(() => expect(drawn.querySelector('[data-step="route"]')).not.toBeNull(), { timeout: 15_000 });
       expect(placeOf(drawn, 'route')).not.toContain('4321');
     },
@@ -84,8 +88,11 @@ describe('Approve… and Try it', () => {
 
   it('it shows what changed since the last version', DESIGNER_SLOW, async () => {
     const dialog = await review(workflowService());
-    const changed = await within(dialog).findByRole('region', { name: 'What changed since version 5' });
-    expect(changed.textContent).toContain('Changes the events find raises');
+    // What changed comes first, down the left: each step by its title, and what about it.
+    const changed = dialog.querySelector<HTMLElement>('[data-changed="find"]') as HTMLElement;
+    expect(changed.textContent).toContain('Find a session');
+    expect(changed.textContent).toContain('The events it raises');
+    expect(within(dialog).getByRole('heading', { name: 'What changed since version 5' })).toBeTruthy();
     // Pure: a step added and one removed, by id.
     const before = OWNER as JsonObject;
     const after = applyEmit(before, 'find', 'busy', true);
@@ -99,6 +106,37 @@ describe('Approve… and Try it', () => {
     // A new workflow has no version before it to compare with.
     expect(flowChanges(null, before)).toEqual([]);
   });
+
+  it(
+    'a version that starts a session shows the approval view’s own lines for it before Approve',
+    DESIGNER_SLOW,
+    async () => {
+      // The event service's view of the activation, as Rust hands it to the window, with the session part it adds (M3).
+      const lines = [
+        'Claude Code, on your Claude subscription. Runs unattended on your subscription.',
+        'It reads no instruction files: not the project’s, not yours in ~/.claude. A change to the project’s (CLAUDE.md) needs this approval again, as your own sessions there read them.',
+      ];
+      const service: ReturnType<typeof workflowService> = workflowService(undefined, {
+        eventsApprovalView: () => ({
+          kind: 'READY',
+          approvalId: APPROVAL,
+          digest: DIGEST,
+          preview: {
+            documentVersion: 1,
+            kind: 'rule',
+            rule: service.stored.filter((each) => each.kind === 'eventsRuleUpdate').at(-1)?.document,
+          },
+          nativeSessions: { steps: [{ step: 'start', lines }] },
+          pendingTargetSelectors: [],
+          challenge: { approvalId: APPROVAL, digest: DIGEST, expiresAt: 1793001434137 },
+        }),
+      });
+      const dialog = await review(service);
+      const part = dialog.querySelector<HTMLElement>('[data-slot="review-session"]') as HTMLElement;
+      expect(within(part).getByRole('heading', { name: 'The session it starts' })).toBeTruthy();
+      expect([...part.querySelectorAll('li')].map((line) => line.textContent)).toEqual(lines);
+    },
+  );
 
   it('approving types the workflow id; a mistyped id keeps the button off', DESIGNER_SLOW, async () => {
     const service = workflowService();
@@ -119,36 +157,124 @@ describe('Approve… and Try it', () => {
     );
   });
 
-  it("Try it sets each node's outcome and lights the path workflow test returns", DESIGNER_SLOW, async () => {
-    const service = workflowService();
-    renderApp(service.bridge, { screen: 'events' });
-    const editor = await openDesigner('client-asks');
-    await box(editor, 'find');
-    fireEvent.click(within(editor).getByRole('button', { name: 'Try it' }));
-    const trying = await within(editor).findByRole('region', { name: 'Try it' });
-    const busy = await waitFor(() => {
-      const found = trying.querySelector<HTMLElement>('[data-step="find"] [data-choose="busy"]');
-      if (found === null) throw new Error('no picker yet');
+  it('the review says how many test cases pass on the version it would switch on', DESIGNER_SLOW, async () => {
+    const service = casesService(
+      [
+        { ...written('Asks for a change', 'tell'), ruleId: 'client-asks' },
+        { ...written('Not for us', null), ruleId: 'client-asks' },
+      ],
+      { run: (input) => ran(input.name, [], { passed: input.expect.kind === 'not-started' }) },
+    );
+    const dialog = await review(service);
+    expect(dialog.querySelector('[data-slot="review-cases"]')?.textContent).toBe(
+      '1 of 2 test cases pass on this version',
+    );
+    // Run on the version saved for the review, every kept case, no judge asked for real.
+    const saved = service.stored.filter((each) => each.kind === 'eventsRuleUpdate').at(-1)?.document as JsonObject;
+    expect(service.runs).toHaveLength(1);
+    expect(service.runs[0]).toMatchObject({
+      ruleId: 'client-asks',
+      request: { caseIds: null, cases: null, realJudges: false, keep: true, document: { version: saved.version } },
+    });
+  });
+
+  it(
+    'a workflow with no test cases is reviewed saying so, and Add one › opens the test cases',
+    DESIGNER_SLOW,
+    async () => {
+      const service = casesService();
+      const dialog = await review(service);
+      const line = dialog.querySelector<HTMLElement>('[data-slot="review-cases"]') as HTMLElement;
+      expect(line.firstChild?.textContent).toBe('No test cases');
+      // "Add one ›" (board `workflow-review.html`): the review is left as Back leaves it, the approval revoked, and the
+      // editor shows its test cases beside the canvas.
+      fireEvent.click(within(line).getByRole('button', { name: 'Add one ›' }));
+      await waitFor(() =>
+        expect(
+          service.bridge.calls.filter((each) => each.command === 'revokePreview').map((each) => each.args),
+        ).toEqual([APPROVAL]),
+      );
+      const editor = await screen.findByRole('region', { name: 'Edit client-asks' });
+      expect(await within(editor).findByRole('region', { name: 'Test cases' })).toBeTruthy();
+      expect(screen.queryByRole('region', { name: 'Approve version 6 of client-asks' })).toBeNull();
+      expect(service.calls('eventsRuleApprove')).toEqual([]);
+    },
+  );
+
+  it('opens on the change: the step that changed is marked and ringed on the canvas', DESIGNER_SLOW, async () => {
+    const page = await review(workflowService());
+    const canvas = within(page).getByRole('region', { name: 'The workflow, as it would switch on' });
+    const find = await waitFor(() => {
+      const found = canvas.querySelector<HTMLElement>('[data-step="find"]');
+      if (found === null) throw new Error('no box yet');
       return found;
     });
-    fireEvent.click(busy);
-    expect(busy.getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(within(trying).getByRole('button', { name: 'Try it' }));
-    await waitFor(() => expect(service.calls('eventsRuleTestFlow')).toHaveLength(1));
-    const call = service.calls('eventsRuleTestFlow')[0] as Extract<Call, { kind: 'eventsRuleTestFlow' }>;
-    expect(call.outcomes).toEqual({ find: 'busy' });
-    expect(call.example).toBe('slack.message.posted@1:0');
-    // The fixture's path: route, then issue, lit; every other box is not.
-    await waitFor(() => expect(trying.querySelector('[data-step="route"]')?.getAttribute('data-lit')).toBe('true'));
-    expect(trying.querySelector('[data-step="issue"]')?.getAttribute('data-lit')).toBe('true');
-    expect(trying.querySelector('[data-step="find"]')?.getAttribute('data-lit')).toBeNull();
-    const path = within(trying).getByRole('region', { name: 'The path it took' });
-    expect(path.textContent).toContain("would choose acme-site, by its sender's domain");
-    expect(path.textContent).toContain('acme.client-asks.issue.created');
-    // Nothing was stored, enabled or sent to try it.
-    for (const kind of ['eventsRuleUpdate', 'eventsRuleEnable', 'eventsTargetUpdate'] as const)
-      expect(service.calls(kind), kind).toEqual([]);
-    // On the canvas, the wires a try took are live: from the gate into route, and none route never took.
+    // The change the page shows first is the one ringed, all round (H1: never a stripe down one edge).
+    expect(find.dataset.change).toBe('changed');
+    expect(find.dataset.picked).toBe('true');
+    expect(find.className).toContain('outline-dashed');
+    expect(find.className).not.toMatch(/border-l-|shadow-\[inset/);
+    expect(canvas.querySelectorAll('[data-picked="true"]')).toHaveLength(1);
+    const marks = find.parentElement?.querySelector('[data-slot="step-marks"]');
+    expect(marks?.textContent).toContain('Changed');
+  });
+
+  it(
+    'the review is a page in the editor’s frame: what changed, the canvas, what leaves; the exact change folded',
+    DESIGNER_SLOW,
+    async () => {
+      const page = await review(workflowService());
+      expect(page.dataset.slot).toBe('frame-review');
+      expect(within(page).getByRole('complementary', { name: 'What changes' })).toBeTruthy();
+      const leaves = within(page).getByRole('complementary', { name: 'What leaves this Mac' });
+      const exact = leaves.querySelector('details[data-slot="exact-change"]') as HTMLDetailsElement;
+      expect(exact.open).toBe(false);
+      // The fingerprint is behind ⋯, never on the page (W1); no challenge reaches the window.
+      expect(page.textContent).not.toContain(DIGEST);
+      expect(page.textContent?.toLowerCase()).not.toContain('challenge');
+      expect(within(page).getByRole('button', { name: 'More for this approval' })).toBeTruthy();
+    },
+  );
+
+  it(
+    'Back revokes the approval and returns to the editor as it was; nothing is switched on',
+    DESIGNER_SLOW,
+    async () => {
+      const service = workflowService();
+      const page = await review(service);
+      fireEvent.click(within(page).getByRole('button', { name: 'Back to editing' }));
+      await waitFor(() =>
+        expect(
+          service.bridge.calls.filter((each) => each.command === 'revokePreview').map((each) => each.args),
+        ).toEqual([APPROVAL]),
+      );
+      expect(await screen.findByRole('region', { name: 'Edit client-asks' })).toBeTruthy();
+      expect(screen.queryByRole('region', { name: 'Approve version 6 of client-asks' })).toBeNull();
+      expect(service.calls('eventsRuleApprove')).toEqual([]);
+    },
+  );
+
+  it(
+    'off macOS the page offers Approve in Terminal: the terminal takes the challenge, the app none',
+    DESIGNER_SLOW,
+    async () => {
+      platform.mac = false;
+      const service = workflowService();
+      const page = await review(service);
+      expect(within(page).queryByRole('textbox', { name: 'Type client-asks to approve' })).toBeNull();
+      expect(within(page).queryByRole('button', { name: 'Approve and switch on' })).toBeNull();
+      fireEvent.click(within(page).getByRole('button', { name: 'Approve in Terminal' }));
+      await waitFor(() =>
+        expect(
+          service.bridge.calls.filter((each) => each.command === 'openInTerminal').map((each) => each.args),
+        ).toEqual([{ kind: 'ruleApprove', approvalId: APPROVAL }]),
+      );
+      expect(service.calls('eventsRuleApprove')).toEqual([]);
+    },
+  );
+
+  it("a case's run is lit on the canvas: the wires it took are live", () => {
+    // On the canvas, the wires a run took are live: from the gate into route, and none route never took.
     const { edges } = toGraph(
       OWNER as JsonObject,
       {},

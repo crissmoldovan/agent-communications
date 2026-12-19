@@ -4,6 +4,7 @@ import { access, mkdir, open } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  askToStop,
   CommsError,
   childEnvironment,
   findById,
@@ -16,7 +17,7 @@ import {
   wholeNumber,
 } from '@agentcomms/core';
 import type { OAuthFlow, RegistrationIntent } from '../auth/flows.ts';
-import { aboutFlow, FLOW_TTL_MS } from '../auth/flows.ts';
+import { aboutFlow, FLOW_TTL_MS, listenerStopFile } from '../auth/flows.ts';
 import { startLoopback } from '../auth/loopback.ts';
 import { buildAuthUrl, newPkce, newState, oauthError } from '../auth/oauth.ts';
 import { capabilitiesOf, scopesFor, TIERS, type Tier, tierOf } from '../auth/scopes.ts';
@@ -648,7 +649,7 @@ export async function finishSignIn(context: GmailContext, options: FinishOptions
     // Read off the flow before it is discarded below: nothing else remembers what `setup` was asked for.
     return claimed.registerWith ? { ...connected, registerWith: claimed.registerWith } : connected;
   } finally {
-    stopListener(claimed);
+    await askListenerToStop(context, flow.flowId);
     await context.flows.discard(flow.flowId);
   }
 }
@@ -731,17 +732,12 @@ function codeFromUrl(pasted: string, flow: OAuthFlow, context: GmailContext): st
   return code;
 }
 
-/** Best effort: the detached listener has done its job and would otherwise sit until the flow expires. */
-function stopListener(flow: OAuthFlow): void {
-  if (!flow.listenerPid || flow.listenerPid === process.pid) return;
-  // A flow lives ten minutes. If the listener died early and the operating system reused its number, this would
-  // signal an unrelated process of the user's — so the number is only trusted while the flow that recorded it is
-  // still within its own window. It times out on its own regardless, which is the real backstop.
-  const expiresAt = new Date(flow.expiresAt).getTime();
-  if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) return;
-  try {
-    process.kill(flow.listenerPid, 'SIGTERM');
-  } catch {
-    // Already gone, or owned by another user: nothing to do.
-  }
+/**
+ * The detached listener has done its job and would otherwise hold its port until the flow expires: asked to end through
+ * its flow's stop file, which it watches, and it ends itself within a look or two. Never a signal (the owner's decision,
+ * 2026-11-28): the pid the flow file holds may be another process's by now. One already gone reads nothing, and the
+ * discard that follows takes the file.
+ */
+async function askListenerToStop(context: GmailContext, flowId: string): Promise<void> {
+  await askToStop(listenerStopFile(context.core.paths.stateDir, flowId));
 }

@@ -2,6 +2,7 @@ import { CommsError } from '@agentcomms/core';
 import type { EventDatabase } from '../store/database.ts';
 import { cancelEventDeliveriesInTransaction } from './events/event-ledger.ts';
 import { JudgePurgeParticipant } from './judge-purge.ts';
+import { endNativeTurnsInTransaction } from './native-session-ending.ts';
 import { purgeAllB2StreamRecords } from './phase-d-b2-retention.ts';
 import { purgeAllQueueItems } from './queue-retention.ts';
 import { purgeUnreferencedSystemTargets, removeRetainedDeliveryTargetReference } from './target-version-references.ts';
@@ -95,6 +96,12 @@ export class EventLifecycle {
         .run(now);
       // Every workflow run ends with collection (workflows design W10): cancelled, its record purged.
       cancelRunsInTransaction(database, { all: true }, 'DISABLED_ALL', now);
+      // Native sessions (design 2026-11-21 §7.9; review H1): Start sessions goes off with it, every waiting turn ends
+      // and its sealed item goes, and every running turn's token is spent and its stop asked (the owner stops it now).
+      database
+        .prepare('UPDATE workflow_settings SET native_sessions_on = 0, updated_at = ? WHERE singleton = 1')
+        .run(now);
+      endNativeTurnsInTransaction(database, { all: true }, 'DISABLED_ALL', now);
       database
         .prepare(
           'UPDATE event_settings SET enabled = 0, switch_generation = switch_generation + 1, changed_at = ? WHERE singleton = 1',

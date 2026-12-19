@@ -205,6 +205,35 @@ test('lines from two windows about one Gmail message are listed under its id, ol
   assert.equal(reply?.subject, undefined);
 });
 
+test('a command’s line names the processes above it, nearest first, so the app can tell its own reads from an agent’s', async () => {
+  const { core } = machine();
+  // The desktop app's own read, to show the person a message: a command the app started, no window, no client.
+  const app: ActivitySession = {
+    key: 'cccccccccccccccc',
+    process: 'p-app',
+    pid: 5151,
+    folder: '/',
+    grouped: false,
+    surface: 'cli',
+    ancestors: ['Agent Comms', 'launchd'],
+  };
+  await record(core, [
+    { at: ago(10), operation: 'gmail.message.read', kind: 'read', session: app, items: [{ id: 'm9' }] },
+    { at: ago(5), operation: 'gmail.message.read', kind: 'read', session: ACME, items: [{ id: 'm9' }] },
+  ]);
+  const { items } = await activityItems(core, { ids: ['m9'] }, { env: {} });
+  const [byApp, byWindow] = items.m9 ?? [];
+  assert.deepEqual(byApp?.session, {
+    key: 'cccccccccccccccc',
+    folder: '/',
+    client: null,
+    ancestors: ['Agent Comms', 'launchd'],
+  });
+  // An MCP server's line records none: its session says nothing of them.
+  assert.equal(byWindow?.session.ancestors, undefined);
+  assert.equal('ancestors' in (byWindow?.session ?? {}), false);
+});
+
 test('a reply’s send is found from the message through its draft: the draft lists the reply and the send', async () => {
   const { core } = machine();
   await gmailStory(core);

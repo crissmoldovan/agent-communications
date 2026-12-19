@@ -34,6 +34,7 @@ import type { ActiveDisclosableRequest } from './disclosure-fence.ts';
 import { assertDisclosable } from './disclosure-fence.ts';
 import type { DeliveryDispatchHandler, DispatchResult } from './dispatcher.ts';
 import { purgeUnreferencedSystemTargets, removeRetainedDeliveryTargetReference } from './target-version-references.ts';
+import { endWallStoppedDelivery, isWallStopped } from './wall.ts';
 import { signStandardWebhook } from './webhook-signing.ts';
 import type { WhatsAppVisibilityFence } from './whatsapp-visibility.ts';
 
@@ -296,6 +297,10 @@ export class WebhookDispatcher implements DeliveryDispatchHandler {
             this.#now(),
           ),
         );
+        return { state: 'terminal', deliveryId };
+      }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, deliveryId, this.#now()));
         return { state: 'terminal', deliveryId };
       }
       throw error;
@@ -582,6 +587,10 @@ export class WebhookDispatcher implements DeliveryDispatchHandler {
             this.#now(),
           ),
         );
+        return { state: 'terminal', deliveryId: claim.id };
+      }
+      if (isWallStopped(error)) {
+        this.#store.immediate(() => endWallStoppedDelivery(this.#store.database, claim.id, this.#now()));
         return { state: 'terminal', deliveryId: claim.id };
       }
       const stable = this.#store.immediate(() => this.#gateState(claim, target));

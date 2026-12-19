@@ -36,6 +36,11 @@ export interface SubscriberEntryV2 {
   /** Undelivered events: queued, waiting for a retry, or being sent. */
   readonly backlog: number;
   readonly lastDeliveredAt: number | null;
+  /**
+   * The workspace the subscriber is in (workspaces design WS19), the same for each of its versions, or null when it is
+   * in none: one from before workspaces that adoption has not placed, or added where there was none to say.
+   */
+  readonly tenant: string | null;
 }
 
 /** One subscriber's delivery of one raised event, in `deliveries list` beside the target deliveries. */
@@ -80,7 +85,9 @@ export function subscriberEntries(
                   AND delivery.state IN ('queued', 'retryable', 'disclosing')) AS backlog,
               (SELECT MAX(delivered_at) FROM event_deliveries AS delivery
                 WHERE delivery.subscriber_id = subscriber.subscriber_id
-                  AND delivery.subscriber_version = subscriber.version) AS last_delivered_at
+                  AND delivery.subscriber_version = subscriber.version) AS last_delivered_at,
+              (SELECT item.tenant FROM tenant_items AS item
+                WHERE item.kind = 'subscriber' AND item.id = subscriber.subscriber_id) AS tenant
          FROM subscriber_versions AS subscriber
         ORDER BY subscriber.subscriber_id, subscriber.version`,
     )
@@ -93,6 +100,7 @@ export function subscriberEntries(
     state: 'inert' | 'active' | 'superseded' | null;
     backlog: number;
     last_delivered_at: number | null;
+    tenant: string | null;
   }>;
   return rows.map((row) => {
     let kind: 'sse' | 'webhook' = 'sse';
@@ -120,6 +128,7 @@ export function subscriberEntries(
       address,
       backlog: row.backlog,
       lastDeliveredAt: row.last_delivered_at,
+      tenant: row.tenant,
     };
   });
 }
@@ -308,7 +317,7 @@ export function assertAgentMayStopEventDelivery(database: DatabaseSync, delivery
     'APPROVAL_REQUIRED',
     'stopping an event delivery that will be tried again is for a person, at a terminal or in the app',
     {
-      hint: 'The person stops it in the app (Events → Deliveries) or at their terminal.',
+      hint: 'The person stops it in the app (Deliveries) or at their terminal.',
       details: { reason: 'PERSON_ONLY_STOP' },
     },
   );

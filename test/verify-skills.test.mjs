@@ -11,6 +11,12 @@ const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 async function fixture() {
   const root = await tempDir('verify-skills-');
   await cp(path.join(repository, 'scripts'), path.join(root, 'scripts'), { recursive: true });
+  // The verifier reads the secret shapes from core's source, the one list core's own checks use.
+  await mkdir(path.join(root, 'packages', 'core', 'src'), { recursive: true });
+  await cp(
+    path.join(repository, 'packages', 'core', 'src', 'secret-patterns.ts'),
+    path.join(root, 'packages', 'core', 'src', 'secret-patterns.ts'),
+  );
   // The scripts read which channels there are from their manifests (`scripts/channels.mjs`), so those come too, with
   // every package they name.
   for (const entry of await readdir(path.join(repository, 'packages'), { withFileTypes: true })) {
@@ -509,4 +515,112 @@ test('verifier passes a channel skill’s own accounts, and any platform in the 
     const result = await verify(root);
     assert.equal(result.status, 0, `${label}: ${result.stderr}`);
   }
+});
+
+/*
+ * Describe it's skills (0.37.0 round 4, design 2026-10-30-describe-agent §3.3): the plugin the event service's CLI
+ * writes for the person's own Claude is checked as skills are — its manifest, each skill's name and frontmatter, its
+ * body's cap and its carried files — but needs no README row and no fit.json, since no client installs it.
+ */
+test('verifier checks the Describe plugin’s skills as skills, without the catalogue’s README row or fit.json', async () => {
+  const plugin = (root) => path.join(root, 'packages', 'events-daemon', 'describe-plugin');
+  const write = async (root, name, source, manifest = { name: 'agentcomms-describe' }) => {
+    await mkdir(path.join(plugin(root), '.claude-plugin'), { recursive: true });
+    await writeFile(path.join(plugin(root), '.claude-plugin', 'plugin.json'), `${JSON.stringify(manifest)}\n`);
+    await mkdir(path.join(plugin(root), 'skills', name), { recursive: true });
+    await writeFile(path.join(plugin(root), 'skills', name, 'SKILL.md'), source);
+  };
+
+  const good = await fixture();
+  await write(good, 'workflow-discovery', '---\nname: workflow-discovery\ndescription: Finds ids\n---\n# Body\n');
+  const admitted = await verify(good);
+  assert.equal(admitted.status, 0, admitted.stderr);
+  assert.match(admitted.stdout, /and 1 Describe skill\./);
+
+  const misnamed = await fixture();
+  await write(misnamed, 'workflow-discovery', '---\nname: discovery\ndescription: Finds ids\n---\n');
+  const named = await verify(misnamed);
+  assert.equal(named.status, 1);
+  assert.match(named.stderr, /describe-plugin\/skills\/workflow-discovery\/SKILL\.md: frontmatter name must match/);
+
+  const long = await fixture();
+  await write(
+    long,
+    'workflow-authoring',
+    `---\nname: workflow-authoring\ndescription: Writes\n---\n${'line\n'.repeat(485)}`,
+  );
+  const capped = await verify(long);
+  assert.equal(capped.status, 1);
+  assert.match(capped.stderr, /workflow-authoring\/SKILL\.md: body is 485 lines; the cap is 484/);
+
+  const carried = await fixture();
+  await write(
+    carried,
+    'comms-observing',
+    '---\nname: comms-observing\ndescription: Observes\n---\nSee references/missing.md.\n',
+  );
+  const missing = await verify(carried);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /comms-observing\/SKILL\.md: names a carried file the skill does not carry/);
+
+  const unnamed = await fixture();
+  await write(unnamed, 'workflow-discovery', '---\nname: workflow-discovery\ndescription: Finds ids\n---\n', {
+    name: 'other',
+  });
+  const manifest = await verify(unnamed);
+  assert.equal(manifest.status, 1);
+  assert.match(manifest.stderr, /the Describe plugin's manifest must name it agentcomms-describe/);
+});
+
+/*
+ * Since the round-4 security review (M1) the Describe skills are read as text, never run by Claude Code's Skill tool,
+ * and nothing in them may ask Claude Code to act as it reads them: no inline shell, `allowed-tools`, `hooks` or forked
+ * `context` in a skill, and no hooks, MCP servers, agents or commands in the plugin.
+ */
+test('verifier refuses inline shell, allowed-tools, hooks and a forked context in a Describe skill, and plugin extras', async () => {
+  const plugin = (root) => path.join(root, 'packages', 'events-daemon', 'describe-plugin');
+  const write = async (root, source, manifest = { name: 'agentcomms-describe' }) => {
+    await mkdir(path.join(plugin(root), '.claude-plugin'), { recursive: true });
+    await writeFile(path.join(plugin(root), '.claude-plugin', 'plugin.json'), `${JSON.stringify(manifest)}\n`);
+    await mkdir(path.join(plugin(root), 'skills', 'workflow-discovery'), { recursive: true });
+    await writeFile(path.join(plugin(root), 'skills', 'workflow-discovery', 'SKILL.md'), source);
+  };
+  const skill = (frontmatter, body = '# Body\n') =>
+    `---\nname: workflow-discovery\ndescription: Finds ids\n${frontmatter}---\n${body}`;
+  for (const [label, source, expected] of [
+    ['inline shell', skill('', 'Status: !`git status`\n'), /holds no inline shell/],
+    ['allowed-tools', skill('allowed-tools: Bash(git diff:*)\n'), /may not set allowed-tools/],
+    ['hooks', skill('hooks:\n  PreToolUse: []\n'), /may not set hooks/],
+    ['a forked context', skill('context: fork\n'), /may not set context/],
+  ]) {
+    const root = await fixture();
+    await write(root, source);
+    const result = await verify(root);
+    assert.equal(result.status, 1, label);
+    assert.match(result.stderr, expected, label);
+  }
+  for (const [label, entry, expected] of [
+    ['a hooks folder', 'hooks', /the Describe plugin carries no hooks/],
+    ['an MCP server', '.mcp.json', /the Describe plugin carries no \.mcp\.json/],
+    ['agents', 'agents', /the Describe plugin carries no agents/],
+    ['commands', 'commands', /the Describe plugin carries no commands/],
+  ]) {
+    const root = await fixture();
+    await write(root, skill(''));
+    if (entry.includes('.')) await writeFile(path.join(plugin(root), entry), '{}\n');
+    else await mkdir(path.join(plugin(root), entry), { recursive: true });
+    const result = await verify(root);
+    assert.equal(result.status, 1, label);
+    assert.match(result.stderr, expected, label);
+  }
+  const declared = await fixture();
+  await write(declared, skill(''), { name: 'agentcomms-describe', hooks: './hooks.json' });
+  const manifest = await verify(declared);
+  assert.equal(manifest.status, 1);
+  assert.match(manifest.stderr, /manifest may declare no hooks/);
+  // Inline code that is not shell — a `!` in prose, a code span — is fine.
+  const fine = await fixture();
+  await write(fine, skill('', 'Not this! `code` is fine, and so is `!important`.\n'));
+  const passed = await verify(fine);
+  assert.equal(passed.status, 0, passed.stderr);
 });

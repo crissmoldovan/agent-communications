@@ -4,29 +4,35 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ALIAS_PATTERN } from '../../../../packages/core/src/config.ts';
 import { APPROVAL_ID_PATTERN } from '../../../../packages/core/src/ids.ts';
-import { NAME_PATTERN } from '../../../../packages/core/src/name-grammar.ts';
+import { NAME_PATTERN, ORGANISATION_PATTERN } from '../../../../packages/core/src/name-grammar.ts';
 import * as label from '../../../../packages/core/src/operations/label.ts';
 import { searchQueryText } from '../../../../packages/core/src/operations/search.ts';
 import { SEARCH_HANDLE } from '../../../../packages/core/src/search/capture.ts';
 import { searchEndpoint } from '../../../../packages/core/src/search/endpoint-rule.ts';
 import { PERSON_ID } from '../../../../packages/core/src/search/store.ts';
+import { isCloudModelName } from '../../../../packages/events-daemon/src/domain/judge-routes.ts';
 import grammar from '../../grammar.json';
 import {
   isAccountName,
   isActs,
   isApprovalId,
+  isCloudModel,
   isConversation,
   isDeliveryId,
   isLaneName,
+  isLocalModel,
   isPersonId,
   isPersonLabel,
   isPlainValue,
   isQueueItemId,
+  isRelaySessionId,
   isRuleId,
   isSearchHandle,
   isSearchModelAddress,
   isSearchQuery,
   isSessionKey,
+  isSlackUser,
+  isTenantWord,
   isWindowId,
   refusedInSearchText,
 } from '../grammar.ts';
@@ -115,6 +121,22 @@ describe('the grammars', () => {
       expect(isConversation(value), `conversation ${JSON.stringify(value)}`).toBe(
         slack.test(value) || mail.test(value),
       );
+      expect(isTenantWord(value), `workspace ${JSON.stringify(value)}`).toBe(ORGANISATION_PATTERN.test(value));
+    }
+    // A name's first half, the reserved words refused, in both.
+    for (const value of [
+      'acme',
+      'con',
+      'cons',
+      'lpt9',
+      'a-b',
+      'a-',
+      '-a',
+      `${'a'.repeat(32)}`,
+      `${'a'.repeat(33)}`,
+      'ACME',
+    ]) {
+      expect(isTenantWord(value), `workspace ${JSON.stringify(value)}`).toBe(ORGANISATION_PATTERN.test(value));
     }
   });
 
@@ -166,6 +188,29 @@ describe('the grammars', () => {
     ];
     for (const key of keys) expect(isSessionKey(key), JSON.stringify(key)).toBe(core.test(key));
     expect(isSessionKey('3f9a1c2e7b4d5a60')).toBe(true);
+  });
+
+  it("a relay session's id is the event service's own: sess_ and a lowercase UUID, and nothing a path could be read past", () => {
+    // The relay client keeps the pattern to itself (`relay-client.ts`), so it is read from the source.
+    const source = readFileSync(
+      fileURLToPath(new URL('../../../../packages/events-daemon/src/runtime/relay-client.ts', import.meta.url)),
+      'utf8',
+    );
+    const match = /const SESSION_ID = \/(.+)\/([a-z]*);/.exec(source);
+    if (!match?.[1]) throw new Error('the relay client no longer declares SESSION_ID');
+    expect(new RegExp(grammar.relaySessionId, 'u').source).toBe(new RegExp(match[1], match[2]).source);
+    for (const good of ['sess_0f8fad5b-d9cb-469f-a165-70867728950e', 'sess_00000000-0000-4000-8000-000000000000'])
+      expect(isRelaySessionId(good), good).toBe(true);
+    for (const bad of [
+      'sess_0F8FAD5B-D9CB-469F-A165-70867728950E',
+      'sess_0f8fad5b-d9cb-469f-a165-70867728950',
+      'sess_0f8fad5b-d9cb-469f-a165-70867728950e/../x',
+      '../../v1/relay',
+      '0f8fad5b-d9cb-469f-a165-70867728950e',
+      '',
+      ...CORPUS,
+    ])
+      expect(isRelaySessionId(bad), JSON.stringify(bad)).toBe(false);
   });
 
   it("a queue item's id is qi_ and 26 of Crockford's letters: core's approval-id alphabet, the event service's prefix", () => {
@@ -357,6 +402,17 @@ describe('the grammars', () => {
       'slack:t0acme/u0david',
       'slack:T0ACME/U0DAVID/x',
       'david@example.com',
+      // A Linear handle (0.37.0, discover people design §8): two lowercase UUIDs, the organization's and the user's.
+      'linear:0f8fad5b-d9cb-469f-a165-70867728950e/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed',
+      'linear:00000000-0000-0000-0000-000000000000/ffffffff-ffff-ffff-ffff-ffffffffffff',
+      'linear:0F8FAD5B-D9CB-469F-A165-70867728950E/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed',
+      'linear:0f8fad5b-d9cb-469f-a165-70867728950e',
+      'linear:/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed',
+      'linear:0f8fad5b-d9cb-469f-a165-70867728950e/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed/6ecd8c99-4036-403d-bf84-cf8400f67836',
+      'linear:0f8fad5bd9cb469fa16570867728950e/1b9d6bcdbbfd4b2d9b5dab8dfbbd4bed',
+      'linear:dana-reyes/mira-okafor',
+      '-linear:0f8fad5b-d9cb-469f-a165-70867728950e/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed',
+      'linear:0f8fad5b-d9cb-469f-a165-70867728950e/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed ',
       ...CORPUS,
     ];
     for (const value of handles) expect(isSearchHandle(value), JSON.stringify(value)).toBe(SEARCH_HANDLE.test(value));
@@ -422,6 +478,90 @@ describe('the grammars', () => {
     for (const bad of ['', ' David', 'David ', 'Da\nvid', 'Da\u202evid', 'd'.repeat(81)]) {
       expect(isPersonLabel(bad), JSON.stringify(bad)).toBe(false);
     }
+  });
+
+  it("a Slack conversation id is the Slack CLI's own, as `channels --ids` takes it (screens rework §9)", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL('../../../../packages/slack/src/operations/read.ts', import.meta.url)),
+      'utf8',
+    );
+    const declared = /export const CONVERSATION_ID: RegExp = \/(.+)\/;/u.exec(source)?.[1];
+    expect(declared, "the Slack CLI's read.ts declares CONVERSATION_ID").toBe(grammar.slackChannel);
+  });
+
+  it("a Slack user id is the Slack CLI's own, as `people --ids` takes it (0.37.0, owner feedback 2026-11-06)", () => {
+    const source = readFileSync(
+      fileURLToPath(new URL('../../../../packages/slack/src/operations/read.ts', import.meta.url)),
+      'utf8',
+    );
+    const declared = /export const PERSON_ID: RegExp = \/(.+)\/;/u.exec(source)?.[1];
+    expect(declared, "the Slack CLI's read.ts declares PERSON_ID").toBe(grammar.slackUser);
+    const slack = new RegExp(declared ?? '$^', 'u');
+    for (const value of [
+      'U0EXAMPLE1',
+      'W0EXAMPLE2',
+      'U00',
+      `U${'0'.repeat(20)}`,
+      `U${'0'.repeat(21)}`,
+      'U0',
+      'u0example1',
+      'C0EXAMPLE1',
+      'D0EXAMPLE1',
+      'U0EXAMPLE1,U0EXAMPLE2',
+      ' U0EXAMPLE1',
+      '-U0EXAMPLE1',
+      '',
+    ]) {
+      expect(isSlackUser(value), JSON.stringify(value)).toBe(slack.test(value));
+    }
+  });
+
+  it("a cloud model is the event service's own test, and Rust's: `…-cloud:latest` and any case included", () => {
+    for (const value of [
+      'nimble',
+      'llama3.2:3b',
+      'cloudburst:7b',
+      'nimble-cloud/v1',
+      'nimble:cloud:7b:x',
+      'nimble:cloud',
+      'tev1-cloud',
+      'NIMBLE:CLOUD',
+      'x-cloud:latest',
+      'Nimble-CLOUD:7b',
+      'nimble:cloud:',
+      ' x-cloud ',
+    ]) {
+      expect(isCloudModel(value), JSON.stringify(value)).toBe(isCloudModelName(value));
+    }
+    for (const good of ['nimble', 'llama3.2:3b', 'cloudburst:7b', 'nimble-cloud/v1', 'org/model.v1:7b']) {
+      expect(isLocalModel(good), good).toBe(true);
+    }
+    // A registry's host before the name (security review L4), as Rust and the event service refuse it.
+    for (const bad of ['registry.example.net/ns/m:tag', 'localhost:5000/m', 'localhost/m', 'host:1/m']) {
+      expect(isLocalModel(bad), bad).toBe(false);
+    }
+    for (const bad of [
+      'nimble:cloud',
+      'tev1-cloud',
+      'NIMBLE:CLOUD',
+      'x-cloud:latest',
+      'Nimble-CLOUD:7b',
+      'nimble:cloud:',
+    ]) {
+      expect(isLocalModel(bad), bad).toBe(false);
+    }
+    // The three write the same pattern: the app's, the event service's, and Rust's (`grammar.rs`, `CLOUD_MODEL`, which
+    // `a_local_model_server_is_on_this_machine_with_a_port` tries on the same names).
+    const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), 'utf8');
+    const app = /\/(\S+)\/iu\.test\(value\.trim\(\)\)/u.exec(read('../grammar.ts'))?.[1];
+    const service = /\/(\S+)\/iu\.test\(name\.trim\(\)\)/u.exec(
+      read('../../../../packages/events-daemon/src/domain/judge-routes.ts'),
+    )?.[1];
+    const rust = /Regex::new\(r"\(\?i\)([^"]+)"\)/u.exec(read('../../src-tauri/src/grammar.rs'))?.[1];
+    expect(app).toBe('cloud(?::[^:/]*)?$');
+    expect(service).toBe(app);
+    expect(rust).toBe(app);
+    expect(read('../../src-tauri/src/grammar.rs')).toContain('CLOUD_MODEL.is_match(value.trim())');
   });
 
   it('the Rust side reads the same file', () => {

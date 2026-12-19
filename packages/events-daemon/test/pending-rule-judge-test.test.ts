@@ -183,6 +183,7 @@ test('E9 pending-rule judge test is terminal/app-only and binds one live pending
     });
     assert.deepEqual(verified, {
       activationId: selector.activationId,
+      accountIds: [ACCOUNT],
       ruleId: selector.ruleId,
       ruleVersion: selector.ruleVersion,
       judge,
@@ -209,6 +210,7 @@ test('E9 pending-rule judge test is terminal/app-only and binds one live pending
       activations: { issueApprovalViewChallenge: async () => null },
       cipher: { encrypt: async () => Buffer.alloc(0) },
       judgeTest: new JudgeTestControl({
+        judgeAccount: async () => undefined,
         store,
         now: () => NOW,
         newId: () => 'pending-rule-judge-reservation',
@@ -257,6 +259,7 @@ test('E9 pending-rule judge test is terminal/app-only and binds one live pending
     });
     let deadlineReads = 0;
     const deadlineResult = await new JudgeTestControl({
+      judgeAccount: async () => undefined,
       store,
       now: () => (deadlineReads++ === 0 ? NOW : NOW + 1),
       newId: () => 'pending-rule-deadline-before-gate',
@@ -316,6 +319,7 @@ test('E9 pending-rule judge test is terminal/app-only and binds one live pending
       activations: { issueApprovalViewChallenge: async () => null },
       cipher: { encrypt: async () => Buffer.alloc(0) },
       judgeTest: new JudgeTestControl({
+        judgeAccount: async () => undefined,
         store,
         now: () => NOW,
         newId: () => 'pending-rule-judge-revoked-during-tcp',
@@ -373,6 +377,7 @@ test('E9 pending-rule judge test is terminal/app-only and binds one live pending
       activations: { issueApprovalViewChallenge: async () => null },
       cipher: { encrypt: async () => Buffer.alloc(0) },
       judgeTest: new JudgeTestControl({
+        judgeAccount: async () => undefined,
         store,
         now: () => NOW,
         newId: () => 'pending-rule-judge-revoked-authority-during-tcp',

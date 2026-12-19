@@ -22,6 +22,7 @@ import {
   CHANGE_POLICIES,
   changePolicyIn,
   checkNewName,
+  domainsOf,
   type KeyPermission,
   keyPermissionOf,
   MODES,
@@ -35,6 +36,7 @@ import {
   SEND_POLICIES,
   secretRefFor,
   sendPolicyIn,
+  verifiedDomains,
   withAccount,
   withoutAccount,
 } from '../accounts.ts';
@@ -57,6 +59,32 @@ export interface KeyInspection {
   permission: KeyPermission;
   /** The team's domains, when the key could read them. */
   domains: { name: string; status: string }[];
+  /**
+   * The ones it sends from: verified, with sending not switched off, as names (`verifiedDomains`). Kept on the account as
+   * who it is (account names design §3). Empty for a sending-only key, which cannot list them.
+   */
+  sendingDomains: string[];
+}
+
+/** A domain as `GET /domains` lists it: only the fields read here. */
+export interface ListedDomain {
+  name?: unknown;
+  status?: unknown;
+  capabilities?: { sending?: unknown } | undefined;
+}
+
+/**
+ * The verified sending domains in what `GET /domains` listed, as an account keeps them (`verifiedDomains`): what `account
+ * add` keeps, and what `doctor` keeps again for an account added before they were kept.
+ */
+export function sendingDomainsIn(listed: readonly ListedDomain[]): string[] {
+  return verifiedDomains(
+    listed.map((domain) => ({
+      name: String(domain.name ?? ''),
+      status: String(domain.status),
+      sending: domain.capabilities?.sending,
+    })),
+  );
 }
 
 /**
@@ -68,14 +96,12 @@ export interface KeyInspection {
  */
 export async function inspectKey(context: ResendContext, key: string): Promise<KeyInspection> {
   try {
-    const page = await resendRequest<{ data?: { name?: unknown; status?: unknown }[] }>(
-      context.transportForKey(key),
-      'GET',
-      '/domains',
-    );
+    const page = await resendRequest<{ data?: ListedDomain[] }>(context.transportForKey(key), 'GET', '/domains');
+    const listed = page.data ?? [];
     return {
       permission: 'full_access',
-      domains: (page.data ?? []).map((domain) => ({ name: String(domain.name ?? ''), status: String(domain.status) })),
+      domains: listed.map((domain) => ({ name: String(domain.name ?? ''), status: String(domain.status) })),
+      sendingDomains: sendingDomainsIn(listed),
     };
   } catch (error) {
     if (
@@ -83,7 +109,7 @@ export async function inspectKey(context: ResendContext, key: string): Promise<K
       error.details?.resendError === 'restricted_api_key' &&
       error.code === 'SCOPE_MISSING'
     ) {
-      return { permission: 'sending_access', domains: [] };
+      return { permission: 'sending_access', domains: [], sendingDomains: [] };
     }
     throw error;
   }
@@ -99,6 +125,14 @@ export interface AccountView {
   id: string;
   /** What the key itself can do, as Resend detected it. */
   key: KeyPermission;
+  /** The same, in the words the app's account screens use (account names design §4): `full` or `sending`. */
+  keyAccess?: 'full' | 'sending';
+  /**
+   * The team's verified sending domains, kept when the account was added with a full-access key and again by `doctor`
+   * (§3, A5): an account's identity. Absent for a sending-only key, which cannot list them, and for an account added
+   * before they were kept until its next `doctor`.
+   */
+  domains?: string[];
   mode: Mode;
   sendPolicy: SendPolicy;
   sendPolicyFrom: 'account' | 'default';
@@ -128,11 +162,14 @@ export function guaranteeOf(account: ResendAccount): string {
 
 export function viewOf(named: NamedAccount, config: Config): AccountView {
   const { account } = named;
+  const domains = domainsOf(account);
   const sendPolicy = sendPolicyIn(config, account);
   return {
     name: named.name,
     id: account.id,
     key: keyPermissionOf(account),
+    keyAccess: keyPermissionOf(account) === 'full_access' ? 'full' : 'sending',
+    ...(domains === undefined ? {} : { domains }),
     mode: account.mode,
     sendPolicy,
     sendPolicyFrom: account.sendPolicy === undefined ? 'default' : 'account',
@@ -200,7 +237,11 @@ export interface AddRequest {
   domain?: string | undefined;
 }
 
-export interface AddedAccount extends AccountView {
+/**
+ * What `account add` says: the account, and every domain of the team the key could see with its status, verified or
+ * not — where the account's own view lists only the verified ones it keeps, as names.
+ */
+export interface AddedAccount extends Omit<AccountView, 'domains'> {
   /** The team's domains the key could see, when it could see them. */
   domains: { name: string; status: string }[];
 }
@@ -250,6 +291,8 @@ export function addAccountChange(
     ...(request.sendPolicy === undefined ? {} : { sendPolicy: request.sendPolicy }),
     createdAt: context.now().toISOString(),
     ...(domainLock ? { domainLock } : {}),
+    // Who this key sends as, for the person's screens (account names design §3): only a full-access key can list them.
+    ...(inspection.permission === 'full_access' ? { domains: inspection.sendingDomains } : {}),
   };
   const connect = (config: Config): Config => {
     checkNewName(config, request.name, context.handoffs);

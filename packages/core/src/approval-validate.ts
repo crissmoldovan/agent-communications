@@ -8,6 +8,7 @@ import {
   standingUseProblem,
 } from './approval-binding.ts';
 import { type ApprovalRecord, type ApprovalState, changeDigest, DIGEST_VERSION, downloadDigest } from './approvals.ts';
+import { stripInvisible } from './chars.ts';
 import { CONNECTION_ID_PATTERN } from './connections.ts';
 import { canonicalJson, sha256Hex } from './digest.ts';
 import { APPROVAL_ID_PATTERN } from './ids.ts';
@@ -132,6 +133,40 @@ const TIMESTAMPS = [
 ] as const;
 type Stamp = (typeof TIMESTAMPS)[number];
 
+/** The preflight's line as a record keeps it (WS36): one line, of the characters our words and a name are made of. */
+export const OTHER_WORKSPACE_LINE_PATTERN: RegExp = /^[A-Za-z0-9 .,'/-]{1,2000}$/;
+/** Who prepared a send (F10), as the take store knows a session: a lowercase UUID, and a window's sixteen hex digits. */
+const PREPARED_SESSION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const PREPARED_SESSION_KEY_PATTERN = /^[0-9a-f]{16}$/;
+
+/**
+ * The most characters of what a send says that its record keeps (WS36, board `SendPreflight`'s "What it says"):
+ * enough to see what crosses, never the message. The person's terminal shows it whole, read again from the draft.
+ */
+export const BODY_EXCERPT_MAX = 500;
+
+/**
+ * The start of what a send says, as its record keeps it: its line ends made one, its invisible and control characters
+ * gone (`stripInvisible`), trimmed, and cut by characters — never through one — at `BODY_EXCERPT_MAX`, the last of them
+ * an ellipsis when anything was cut. Stripped before it is cut, so zero-width characters can neither fill the excerpt
+ * and show nothing, nor push the words out of it (the security review of feat/0.37-left2, finding 2). Nothing for a
+ * message with no visible words. A sender may be quoted in it, so it is shown only inside the untrusted-content envelope.
+ */
+export function bodyExcerptOf(text: string | undefined): string | undefined {
+  const trimmed = stripInvisible((text ?? '').replace(/\r\n?/gu, '\n')).text.trim();
+  if (trimmed === '') return undefined;
+  const chars = [...trimmed];
+  return chars.length <= BODY_EXCERPT_MAX ? trimmed : `${chars.slice(0, BODY_EXCERPT_MAX - 1).join('')}…`;
+}
+
+/**
+ * Whether a record's excerpt is one `bodyExcerptOf` could have made: text it leaves as it is — visible words, nothing
+ * invisible, trimmed, no longer than the limit.
+ */
+function isBodyExcerpt(value: unknown): boolean {
+  return typeof value === 'string' && bodyExcerptOf(value) === value;
+}
+
 /**
  * Whether `record`, read from the file named `fileId`, is a valid version-2 record — and if not, why, and whether its
  * owner can still be trusted.
@@ -165,6 +200,24 @@ function checkVerified(record: ApprovalRecord, raw: Record<string, unknown>): Fa
   if (
     raw.preparedBy !== undefined &&
     (typeof raw.preparedBy !== 'string' || !CONNECTION_ID_PATTERN.test(raw.preparedBy))
+  ) {
+    return fail('wrong-shape');
+  }
+  // Unbound, and shown first on every surface: only ever words of ours and a name the grammar closes (WS36).
+  if (
+    raw.otherWorkspaceLine !== undefined &&
+    (typeof raw.otherWorkspaceLine !== 'string' || !OTHER_WORKSPACE_LINE_PATTERN.test(raw.otherWorkspaceLine))
+  ) {
+    return fail('wrong-shape');
+  }
+  // Unbound, and shown only enveloped: the start of what a send says, no longer than its record keeps (WS36).
+  if (raw.bodyExcerpt !== undefined && !isBodyExcerpt(raw.bodyExcerpt)) return fail('wrong-shape');
+  // Unbound, and never shown: it decides only whether a refused claim also voids (F10), and is only ever such an id.
+  if (
+    (raw.preparedSessionId !== undefined &&
+      (typeof raw.preparedSessionId !== 'string' || !PREPARED_SESSION_ID_PATTERN.test(raw.preparedSessionId))) ||
+    (raw.preparedSessionKey !== undefined &&
+      (typeof raw.preparedSessionKey !== 'string' || !PREPARED_SESSION_KEY_PATTERN.test(raw.preparedSessionKey)))
   ) {
     return fail('wrong-shape');
   }
@@ -462,8 +515,11 @@ function checkEvidence(
   if (via !== undefined && via !== 'terminal' && via !== 'elicitation' && via !== 'standing' && via !== 'app') {
     return fail('evidence-invalid');
   }
-  // `app` is a change's evidence, and only a change's: the person approved it in the desktop app (0.32.0).
-  if (via === 'app' && kind !== 'change') return fail('evidence-invalid');
+  // `app` is a change's evidence (0.32.0), and from 0.37.0 a send's, a download answer's and a standing approval's (DA18):
+  // the person approved it in the desktop app, with its code. Never a disclosure's here, nor a child's.
+  if (via === 'app' && kind !== 'change' && kind !== 'send' && kind !== 'download' && kind !== 'standing') {
+    return fail('evidence-invalid');
+  }
   // `standing` evidence is a child's, and only a child's: the person approved it in advance, at a terminal.
   if ((via === 'standing') !== (isChild(raw) && via !== undefined)) return fail('evidence-invalid');
   // The change policy a standing approval was approved under is its evidence, and only an approved one's (S8).
@@ -491,9 +547,9 @@ function checkEvidence(
     return fail('evidence-missing');
   }
   // A change's `confirm` means a person at a terminal, or in the desktop app (0.32.0): a form is not what that policy
-  // asked for. Nor does anything but the code at a terminal approve a standing approval, whatever the change policy (S8).
+  // asked for. Nor does anything but its code, at a terminal or in the app (DA18), approve a standing approval (S8).
   if (kind === 'change' && via !== 'terminal' && via !== 'app') return fail('evidence-invalid');
-  if (kind === 'standing' && via !== 'terminal') return fail('evidence-invalid');
+  if (kind === 'standing' && via !== 'terminal' && via !== 'app') return fail('evidence-invalid');
   if (isChild(raw) && via !== 'standing') return fail('evidence-invalid');
   if (raw.approvedBindingDigest !== record.bindingDigest) return fail('evidence-contradictory');
   return null;

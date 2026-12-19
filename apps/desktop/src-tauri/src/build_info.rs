@@ -4,6 +4,10 @@
 //!
 //! The commit and the build time are compiled in from `AGENTCOMMS_BUILD_COMMIT` and `AGENTCOMMS_BUILD_TIME`, which the
 //! script exports before it builds; any other build has neither.
+//!
+//! A dev build (0.37.0, round 4) is the third kind: built under the release's own identifier — so it runs on the real
+//! installation, its accounts and its profile — but from a commit the build compiled in, which a release never does.
+//! It marks itself too, in its own tone, so a build of the release's identifier that is not one is never taken for one.
 
 use serde::Serialize;
 
@@ -27,6 +31,8 @@ pub struct AppBuild {
     pub identifier: String,
     /// Whether the identifier ends in `.test`.
     pub is_test: bool,
+    /// Whether it is a dev build: no test build's identifier, and a commit compiled in, which release builds never have.
+    pub is_dev: bool,
     pub commit: Option<String>,
     pub built_at: Option<String>,
 }
@@ -52,10 +58,12 @@ fn shown(word: Option<&str>) -> Option<String> {
 
 /// The build `identifier` names, with `commit` and `built_at`.
 pub fn describe(identifier: &str, commit: Option<&str>, built_at: Option<&str>) -> AppBuild {
+    let commit = shown(commit);
     AppBuild {
         identifier: identifier.to_string(),
         is_test: is_test(identifier),
-        commit: shown(commit),
+        is_dev: !is_test(identifier) && commit.is_some(),
+        commit,
         built_at: shown(built_at),
     }
 }
@@ -103,6 +111,7 @@ mod tests {
             json!({
                 "identifier": "com.cueplusplus.agentcomms.test",
                 "isTest": true,
+                "isDev": false,
                 "commit": "a1b2c3d feat/0.32",
                 "builtAt": "2026-10-26T14:05:00Z"
             })
@@ -113,10 +122,38 @@ mod tests {
             json!({
                 "identifier": "com.cueplusplus.agentcomms",
                 "isTest": false,
+                "isDev": false,
                 "commit": null,
                 "builtAt": null
             })
         );
+    }
+
+    #[test]
+    fn a_dev_build_is_the_releases_identifier_with_a_commit_compiled_in() {
+        // A release: the release's identifier, nothing compiled in.
+        let release = describe("com.cueplusplus.agentcomms", None, None);
+        assert!(!release.is_test && !release.is_dev);
+        // A test build: a test identifier, whatever was compiled in.
+        let test = describe(
+            "com.cueplusplus.agentcomms.test",
+            Some("a1b2c3d feat/0.37"),
+            Some("2026-10-30T09:00:00Z"),
+        );
+        assert!(test.is_test && !test.is_dev);
+        // A dev build: the release's identifier, with a commit compiled in.
+        let dev = describe(
+            "com.cueplusplus.agentcomms",
+            Some("a1b2c3d feat/0.37"),
+            Some("2026-10-30T09:00:00Z"),
+        );
+        assert!(dev.is_dev && !dev.is_test);
+        assert_eq!(
+            serde_json::to_value(&dev).expect("json")["isDev"],
+            json!(true)
+        );
+        // A commit that is only blanks or control characters is none: not a dev build.
+        assert!(!describe("com.cueplusplus.agentcomms", Some(" \n"), None).is_dev);
     }
 
     #[test]

@@ -139,3 +139,42 @@ test('0.33 E3: migration 31 lets a delivery add a Linear issue and record which,
     database.close();
   }
 });
+
+test('0.37 migration 41 adds whose key each connection holds, both or neither, and keeps every row as it was', () => {
+  const database = migratedTo('linear-connection-viewer-v1');
+  try {
+    const row = `INSERT INTO linear_connections
+      (id, tenant, name, organization_id, organization_name, organization_url_key, teams, created_at, updated_at)
+      VALUES ('lnc_AAAAAAAAAAAAAAAA', 'acme', 'example-north', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'example-north',
+              'example-north', '[]', 1, 2)`;
+    database.exec(row);
+    const before = { ...(database.prepare('SELECT * FROM linear_connections').get() as object) };
+    assert.throws(() => database.exec('SELECT viewer_email FROM linear_connections'), /no such column/u);
+
+    applyMigrations(
+      database,
+      EVENT_MIGRATIONS.filter((migration) => migration.version <= 41),
+    );
+    assert.deepEqual(
+      { ...(database.prepare('SELECT * FROM linear_connections').get() as object) },
+      { ...before, viewer_email: null, viewer_name: null },
+      'the row is as it was, and says whose key it is nowhere',
+    );
+    const set = database.prepare('UPDATE linear_connections SET viewer_email = ?, viewer_name = ?');
+    set.run('mira@northwind.example', 'Mira Lane');
+    for (const [what, email, name] of [
+      ['an email without a name', 'mira@northwind.example', null],
+      ['a name without an email', null, 'Mira Lane'],
+      ['an empty name', 'mira@northwind.example', ''],
+      ['an email too long to be one', `${'m'.repeat(250)}@n.example`, 'Mira Lane'],
+    ] as const)
+      assert.throws(() => set.run(email, name), /CHECK constraint failed/u, what);
+    set.run(null, null);
+    assert.equal(
+      (database.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string }).value,
+      '41',
+    );
+  } finally {
+    database.close();
+  }
+});

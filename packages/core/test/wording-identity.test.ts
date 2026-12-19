@@ -8,6 +8,7 @@ import { serverFacts } from '../src/channel-servers.ts';
 import { type Config, parseConfig } from '../src/config.ts';
 import { type Core, openCore } from '../src/core.ts';
 import { CORE_CALLER } from '../src/handoffs.ts';
+import { switchPointer } from '../src/launcher.ts';
 import { createCoreMcpServer } from '../src/mcp/server.ts';
 import { managedRuntimeDir, managedRuntimeEntry } from '../src/mcp-install.ts';
 import { resolveName } from '../src/names.ts';
@@ -494,4 +495,24 @@ test('every sentence the core builds about a channel is byte for byte what it wa
       `the fixture has no sentence with "${fragment}"`,
     );
   }
+});
+
+test('an install of the release a local build the launcher starts is of says the launcher stays there', async () => {
+  // 2026-11-17: the launcher was pointed on purpose at a local build of this release; the install keeps it there, and
+  // its preview, which the person approves, says so rather than that it points the launcher at the packaged copy.
+  const m = machine(ACCOUNTS);
+  runtime(m, '@agentcomms/slack', VERSION);
+  runtime(m, '@agentcomms/slack', `${VERSION}+live`);
+  await switchPointer(m.dataDir, 'slack', managedRuntimeDir(m.dataDir, '@agentcomms/slack', `${VERSION}+live`));
+  const plan = await posixServerInstallChange(m.core, m.env, { client: 'cursor', channel: 'slack' }).plan(
+    await m.core.config.load(),
+  );
+  const effects = normalise(m, (plan.effects ?? []).join('\n'));
+  assert.ok(
+    effects.includes(
+      'keeps the stable launcher <home>/data/launch/slack at <home>/data/runtime/<version>+live-slack, a local build of <version>',
+    ),
+    effects,
+  );
+  assert.doesNotMatch(effects, /points the stable launcher/);
 });

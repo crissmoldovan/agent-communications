@@ -150,8 +150,16 @@ interface GrantedToken {
 export interface FakeGoogle {
   readonly url: string;
   readonly server: Server;
-  /** Every request the server saw: method, path and parsed body or query. */
-  readonly requests: Array<{ method: string; path: string; params: Record<string, string> }>;
+  /**
+   * Every request the server saw: method, path and parsed body or query — and every value of each query parameter,
+   * for one that repeats (`metadataHeaders`), where `params` keeps the last.
+   */
+  readonly requests: Array<{
+    method: string;
+    path: string;
+    params: Record<string, string>;
+    all?: Record<string, string[]>;
+  }>;
   accounts: Map<string, FakeAccount>;
   tokens: Map<string, GrantedToken>;
   /** Makes the next N calls to a path fail with this status (and optional Google error `reason`). */
@@ -185,11 +193,17 @@ export interface FakeGoogle {
   close(): Promise<void>;
 }
 
+/** An `after:` or `before:` value, in milliseconds: epoch seconds, or a day as `YYYY/MM/DD` (read as UTC midnight). */
+function dayOrSeconds(value: string): number {
+  const day = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(value);
+  return day === null ? Number(value) * 1000 : Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]));
+}
+
 /**
  * The part of Gmail's query language the fake understands: `from:`, `to:`, `subject:`, `in:`, `rfc822msgid:`,
- * `has:attachment`, `is:unread`, `after:`/`before:` as epoch seconds, `older_than:`/`newer_than:` in days, `OR` and
- * `{a b}` groups, `-` negation, and bare words against the subject and snippet. Enough that a test proves the compiled
- * query does what it claims, rather than proving the fake agrees with itself.
+ * `has:attachment`, `is:unread`, `after:`/`before:` as epoch seconds or a `YYYY/MM/DD` day, `older_than:`/`newer_than:`
+ * in days, `OR` and `{a b}` groups, `-` negation, and bare words against the subject and snippet. Enough that a test
+ * proves the compiled query does what it claims, rather than proving the fake agrees with itself.
  */
 function matchesQuery(
   message: { internalDate?: string; snippet?: string; labelIds?: string[]; payload?: unknown },
@@ -227,9 +241,9 @@ function matchesQuery(
       case 'label':
         return labels.includes(value);
       case 'after':
-        return at >= Number(value) * 1000;
+        return at >= dayOrSeconds(value);
       case 'before':
-        return at < Number(value) * 1000;
+        return at < dayOrSeconds(value);
       case 'older_than':
         return at <= now - Number.parseInt(value, 10) * 86_400_000;
       case 'newer_than':
@@ -434,6 +448,15 @@ function splitParts(body: string, boundary: string, parentPartId: string): Array
   return parts;
 }
 
+/** The draft stored under `id`, and only one stored there: an id such as `__proto__` names no draft, as at Gmail. */
+function ownDraft(
+  account: FakeAccount | undefined,
+  id: string | undefined,
+): NonNullable<FakeAccount['drafts']>[string] | undefined {
+  const drafts = account?.drafts;
+  return id !== undefined && drafts !== undefined && Object.hasOwn(drafts, id) ? drafts[id] : undefined;
+}
+
 /** An account's labels: whatever the test gave it, or the two every mailbox has. */
 function labelsOf(account: FakeAccount | undefined): NonNullable<FakeAccount['labels']> {
   return (
@@ -442,6 +465,64 @@ function labelsOf(account: FakeAccount | undefined): NonNullable<FakeAccount['la
       { id: 'Label_1', name: 'Clients', type: 'user', messagesTotal: 4, messagesUnread: 0 },
     ]
   );
+}
+
+/** A partial-response selection (`fields`), parsed: each field kept, whole (`true`) or by its own selection. */
+type Selection = Map<string, Selection | true>;
+
+/**
+ * Google's `fields` syntax, as much of it as this package sends: `a,b` several fields, `a/b` one inside another, `a(b,c)`
+ * several inside one. A selection it cannot read is a test's mistake, so it throws rather than answering everything.
+ */
+function parseFields(text: string): Selection {
+  let at = 0;
+  const unreadable = () => new Error(`the fake cannot read the fields selection ${JSON.stringify(text)}`);
+  // One field and what is kept inside it: `a`, `a/b…` or `a(…)`.
+  const one = (into: Selection): void => {
+    const start = at;
+    while (at < text.length && !',/()'.includes(text[at] as string)) at++;
+    const name = text.slice(start, at);
+    if (name === '') throw unreadable();
+    if (text[at] === '/') {
+      at++;
+      const inner: Selection = new Map();
+      one(inner);
+      into.set(name, inner);
+    } else if (text[at] === '(') {
+      at++;
+      const inner = list();
+      if (text[at] !== ')') throw unreadable();
+      at++;
+      into.set(name, inner);
+    } else {
+      into.set(name, true);
+    }
+  };
+  const list = (): Selection => {
+    const selection: Selection = new Map();
+    one(selection);
+    while (text[at] === ',') {
+      at++;
+      one(selection);
+    }
+    return selection;
+  };
+  const parsed = list();
+  if (at !== text.length) throw unreadable();
+  return parsed;
+}
+
+/** What a partial response leaves of a value: only the fields selected, at every depth, in arrays alike. */
+function selectFields(value: unknown, selection: Selection): unknown {
+  if (Array.isArray(value)) return value.map((item) => selectFields(item, selection));
+  if (typeof value !== 'object' || value === null) return value;
+  const object = value as Record<string, unknown>;
+  const kept: Record<string, unknown> = {};
+  for (const [name, inner] of selection) {
+    if (!(name in object)) continue;
+    kept[name] = inner === true ? object[name] : selectFields(object[name], inner);
+  }
+  return kept;
 }
 
 function withoutMetadataBodyBytes(value: unknown): unknown {
@@ -527,12 +608,17 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
       // PUT carries a body too — drafts are updated with one — and a route that never reads it silently stores an
       // empty message, which reads back as a draft the author never wrote.
       const body = request.method === 'POST' || request.method === 'PUT' ? await readBody(request) : '';
-      const params: Record<string, string> = {};
-      for (const [key, value] of url.searchParams) params[key] = value;
-      if (body && (request.headers['content-type'] ?? '').includes('x-www-form-urlencoded')) {
-        for (const [key, value] of new URLSearchParams(body)) params[key] = value;
-      }
-      requests.push({ method: request.method ?? 'GET', path: url.pathname, params });
+      // Built as entries, so a name a client sends — `__proto__` among them — is only ever a key of its own, never a
+      // write through to what the record inherits. The last value of a name wins in `params`, as it always has.
+      const form =
+        body && (request.headers['content-type'] ?? '').includes('x-www-form-urlencoded')
+          ? [...new URLSearchParams(body)]
+          : [];
+      const params: Record<string, string> = Object.fromEntries([...url.searchParams, ...form]);
+      const repeated = new Map<string, string[]>();
+      for (const [key, value] of url.searchParams) repeated.set(key, [...(repeated.get(key) ?? []), value]);
+      const all: Record<string, string[]> = Object.fromEntries(repeated);
+      requests.push({ method: request.method ?? 'GET', path: url.pathname, params, all });
 
       const hold = holds.get(url.pathname)?.shift();
       if (hold) {
@@ -733,6 +819,30 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
           });
           return;
         }
+        /*
+         * `format=metadata`, as Gmail answers it: no body and no parts, only the headers named — but each message's
+         * labels and its `snippet`, its first words, all the same. A `fields` selection leaves only what it names.
+         */
+        if ((params.format ?? '') === 'metadata') {
+          const named = new Set((all.metadataHeaders ?? []).map((name) => name.toLowerCase()));
+          const answer = {
+            id,
+            messages: messages.map(({ id: messageId, threadId, labelIds, snippet, internalDate, payload }) => ({
+              id: messageId,
+              threadId,
+              labelIds,
+              snippet,
+              internalDate,
+              payload: {
+                headers: (
+                  (payload as { headers?: Array<{ name?: string; value?: string }> } | undefined)?.headers ?? []
+                ).filter((header) => named.has((header.name ?? '').toLowerCase())),
+              },
+            })),
+          };
+          json(response, 200, params.fields === undefined ? answer : selectFields(answer, parseFields(params.fields)));
+          return;
+        }
         json(response, 200, { id, messages });
         return;
       }
@@ -855,7 +965,7 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
       // Sending a draft: it leaves Drafts, gains SENT, and Gmail files it in the thread it was replying to.
       if (url.pathname === DRAFT_SEND_PATH && request.method === 'POST') {
         const parsed = JSON.parse(body || '{}') as { id?: string };
-        const draft = parsed.id ? account?.drafts?.[parsed.id] : undefined;
+        const draft = ownDraft(account, parsed.id);
         if (!draft) {
           json(response, 404, { error: { code: 404, message: 'Not Found', errors: [{ reason: 'notFound' }] } });
           return;
@@ -873,7 +983,7 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
         message.id = messageId;
         if (account) {
           account.messages = { ...(account.messages ?? {}), [messageId]: message };
-          delete account.drafts?.[parsed.id ?? ''];
+          delete account.drafts?.[draft.id];
         }
         const answer = afterSend?.(message);
         if (answer?.drop) {
@@ -891,7 +1001,7 @@ export async function startFakeGoogle(options: FakeGoogleOptions = {}): Promise<
       const draftPath = /^\/gmail\/v1\/users\/me\/drafts\/([^/]+)$/.exec(url.pathname);
       if (draftPath) {
         const draftId = decodeURIComponent(draftPath[1] ?? '');
-        const existing = account?.drafts?.[draftId];
+        const existing = ownDraft(account, draftId);
         if (!existing) {
           json(response, 404, { error: { code: 404, message: 'Not Found', errors: [{ reason: 'notFound' }] } });
           return;

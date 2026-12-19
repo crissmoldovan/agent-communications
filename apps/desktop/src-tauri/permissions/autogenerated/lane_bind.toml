@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-lane-bind"
+description = "Enables the lane_bind command without any pre-configured scope."
+commands.allow = ["lane_bind"]
+
+[[permission]]
+identifier = "deny-lane-bind"
+description = "Denies the lane_bind command without any pre-configured scope."
+commands.deny = ["lane_bind"]

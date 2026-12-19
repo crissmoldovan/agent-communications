@@ -22,6 +22,8 @@ export interface PendingRuleJudgeTestAuthority {
   readonly activationId: string;
   readonly ruleId: string;
   readonly ruleVersion: number;
+  /** The pending rule's trigger accounts: a judge test has no run, so these say which workspace it is in. */
+  readonly accountIds: readonly string[];
   readonly judge: CanonicalJudgeDocument;
   readonly question: string;
   readonly maxInputTokens: number;
@@ -127,6 +129,7 @@ function pendingAuthority(
       activationId: selector.activationId,
       ruleId: document.rule.ruleId,
       ruleVersion: document.rule.version,
+      accountIds: document.rule.source.accountIds,
       judge: canonicalJudge(agentic.judge),
       question: agentic.question,
       maxInputTokens: agentic.maxInputTokens,

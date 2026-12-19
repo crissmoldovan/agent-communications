@@ -21,6 +21,7 @@ import { eventsFor, RUN_EVENTS, type RunEvent, STANDARD_STEP_EVENTS, schemaOf } 
 import { isEventSegment, RESERVED_NAMESPACES } from '../workflow-events/names.ts';
 import { cycleStep, outcomesOf, reachableFrom, splitMeeting, stepOrder } from './graph.ts';
 import {
+  FIND_ISSUE_WITHIN_DAYS_MAX,
   FLOW_BOUNDS,
   FLOW_LIMIT_CEILINGS,
   type FlowDocumentV1,
@@ -30,11 +31,18 @@ import {
   type FlowProblem,
   type FlowProblemCode,
   type FlowStep,
+  type LinearTeamPlace,
   type Place,
   RESERVED_STEP_IDS,
   type RouteCandidate,
   STEP_KINDS,
   type StepId,
+  TEAM_ABOUT_MAX,
+  TEAM_CANDIDATES_MAX,
+  TEAM_CANDIDATES_MIN,
+  TEAM_OUTCOME,
+  TEAM_RESERVED_OUTCOMES,
+  type TeamCandidate,
 } from './types.ts';
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -70,6 +78,10 @@ const CANDIDATES_MAX = 8;
 const FOLDER_BYTES = 1024;
 const SESSION_STEPS_MAX = 8;
 const BRANCH_TEMPLATE_MAX = 200;
+/** Linear's ids are lowercase UUIDs; a connection's is `lnc_` and 16 more; a team's key is Linear's own (linear-target). */
+const LINEAR_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+const LINEAR_CONNECTION_ID = /^lnc_[A-Za-z0-9_-]{16}$/u;
+const LINEAR_TEAM_KEY = /^[A-Za-z0-9_]{1,32}$/u;
 
 /** Where the checks of one step or part report. */
 class Report {
@@ -347,7 +359,9 @@ const KIND_KEYS: Readonly<Record<string, readonly string[]>> = {
   condition: ['when', 'next'],
   judge: ['ask', 'next'],
   route: ['candidates', 'by', 'judge', 'inputs', 'next'],
+  team: ['candidates', 'judge', 'inputs', 'next'],
   'find-session': ['in', 'provider', 'only', 'next'],
+  'find-issue': ['in', 'withinDays', 'next'],
   'start-session': ['in', 'provider', 'mode', 'next'],
   worktree: ['project', 'base', 'branch', 'cleanup', 'next'],
   deliver: ['target', 'to', 'report', 'next'],
@@ -460,6 +474,68 @@ function candidates(value: unknown, scope: StepScope): readonly RouteCandidate[]
   return found;
 }
 
+/**
+ * One Linear connection and team, exactly `{ connection: { id, organization }, team: { id, key } }`, or a message saying
+ * what is wrong (design 2026-11-22-describe-linear §6). Whether the team is one the connection may use is activation's.
+ */
+function linearTeamPlace(value: unknown): LinearTeamPlace | string {
+  const exactly = 'is exactly { connection: { id, organization }, team: { id, key } }';
+  if (!isRecord(value) || Object.keys(value).length !== 2) return exactly;
+  const { connection, team } = value;
+  if (
+    !isRecord(connection) ||
+    Object.keys(connection).length !== 2 ||
+    !isRecord(team) ||
+    Object.keys(team).length !== 2
+  )
+    return exactly;
+  if (typeof connection.id !== 'string' || !LINEAR_CONNECTION_ID.test(connection.id))
+    return "a connection's id is lnc_ and 16 letters, digits, _ or -";
+  if (typeof connection.organization !== 'string' || !LINEAR_ID.test(connection.organization))
+    return "a connection's organization is its Linear workspace's id";
+  if (typeof team.id !== 'string' || !LINEAR_ID.test(team.id)) return "a team's id is Linear's";
+  if (typeof team.key !== 'string' || !LINEAR_TEAM_KEY.test(team.key))
+    return "a team's key is 1 to 32 letters, digits and _";
+  return {
+    connection: { id: connection.id, organization: connection.organization },
+    team: { id: team.id, key: team.key },
+  };
+}
+
+/** A Which team? step's candidates, in their order: 2 to 8 teams, each its own outcome word and the person's about words. */
+function teamCandidates(value: unknown, scope: StepScope): readonly TeamCandidate[] | undefined {
+  const at = pointerOf('steps', scope.id, 'candidates');
+  const shape = (message: string) => scope.report.add('FLOW_SHAPE', message, scope.id, at);
+  if (!Array.isArray(value) || value.length < TEAM_CANDIDATES_MIN || value.length > TEAM_CANDIDATES_MAX)
+    return shape(`a Which team? step chooses among ${TEAM_CANDIDATES_MIN} to ${TEAM_CANDIDATES_MAX} teams`);
+  const outcomes = new Set<string>();
+  const teams = new Set<string>();
+  const found: TeamCandidate[] = [];
+  for (const candidate of value) {
+    if (
+      !isRecord(candidate) ||
+      Object.keys(candidate).some((key) => !['outcome', 'connection', 'team', 'about'].includes(key))
+    )
+      return shape('a team is exactly { outcome, connection, team, about }');
+    const outcome = candidate.outcome;
+    if (typeof outcome !== 'string' || !TEAM_OUTCOME.test(outcome))
+      return shape("a team's outcome is a lowercase letter, then up to 31 lowercase letters, digits and -");
+    if (TEAM_RESERVED_OUTCOMES.includes(outcome))
+      return shape(`${outcome} is not a team's outcome: it is the step's own`);
+    if (outcomes.has(outcome)) return shape(`a Which team? step names the outcome ${outcome} once`);
+    outcomes.add(outcome);
+    const place = linearTeamPlace({ connection: candidate.connection, team: candidate.team });
+    if (typeof place === 'string') return shape(`a team ${place}`);
+    if (teams.has(place.team.id)) return shape(`a Which team? step names the team ${place.team.key} once`);
+    teams.add(place.team.id);
+    const about = authorText(candidate.about, TEAM_ABOUT_MAX * 2);
+    if (about === undefined || /[\r\n]/u.test(about) || codePointLength(about) > TEAM_ABOUT_MAX)
+      return shape(`a team's about words are one line of 1 to ${TEAM_ABOUT_MAX} characters`);
+    found.push({ outcome, ...place, about });
+  }
+  return found;
+}
+
 /** The kind-specific fields of one step, canonical, or undefined when they are not. */
 function kindFields(kind: string, step: Fields, scope: StepScope): Record<string, unknown> | undefined {
   const { id, report } = scope;
@@ -501,6 +577,24 @@ function kindFields(kind: string, step: Fields, scope: StepScope): Record<string
         ...(judge === undefined ? {} : { judge }),
         inputs,
       };
+    }
+    case 'team': {
+      const chosen = teamCandidates(step.candidates, scope);
+      const judge = agentic(step.judge);
+      if (typeof judge === 'string') return shape(judge, at('judge'));
+      const inputs = pointers(step.inputs, 0);
+      if (inputs === undefined)
+        return shape("a team step's inputs are JSON Pointers into the run's mapped fields, each once", at('inputs'));
+      if (chosen === undefined) return undefined;
+      return { candidates: chosen, judge, inputs };
+    }
+    case 'find-issue': {
+      const where = linearTeamPlace(step.in);
+      if (typeof where === 'string') return shape(`where a find looks ${where}`, at('in'));
+      const days = step.withinDays;
+      if (!Number.isSafeInteger(days) || (days as number) < 1 || (days as number) > FIND_ISSUE_WITHIN_DAYS_MAX)
+        return shape(`a find looks back 1 to ${FIND_ISSUE_WITHIN_DAYS_MAX} days`, at('withinDays'));
+      return { in: where, withinDays: days };
     }
     case 'find-session': {
       const where = place(step.in, kind, scope);

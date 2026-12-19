@@ -628,12 +628,28 @@ export function renderUpdateStatus(status: UpdateStatus): string {
     ['job.lastRun', status.job.lastRun],
     ['job.working', status.job.working],
     ...(status.job.reason === undefined ? [] : ([['job.reason', status.job.reason]] as [string, string][])),
+    ['backups.latest', status.backups.latest],
+    [
+      'backups.failed',
+      status.backups.lastFailure === null
+        ? null
+        : `${status.backups.lastFailure.at}: ${status.backups.lastFailure.reason}`,
+    ],
   ];
   return rows.map(([key, value]) => `${key.padEnd(15)} ${shown(value)}`).join('\n');
 }
 
 export function renderUpdate(result: UpdateResult, color: boolean): string {
   const lines: string[] = [];
+  if (result.backup === null) lines.push(paint(color, 'yellow', 'Not backed up first: --no-backup.'));
+  else if (result.backup !== undefined) {
+    lines.push(`Backed up first, into ${result.backup.path}.`);
+    if (result.backup.timeMachine === 'not-excluded') {
+      lines.push(
+        paint(color, 'yellow', 'Time Machine could not be told to leave the backups out; it is asked again next time.'),
+      );
+    }
+  }
   for (const step of result.steps) {
     if (step.kind === 'runtime') {
       lines.push(

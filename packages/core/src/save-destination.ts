@@ -802,7 +802,7 @@ export interface SaveDestination {
    * Where the answer came from: the conversation (`chat`), the person's own terminal, a trusted client's form, or a
    * flag a person gave at their terminal.
    */
-  answeredVia: 'chat' | 'terminal' | 'elicitation' | 'flag';
+  answeredVia: 'chat' | 'terminal' | 'elicitation' | 'app' | 'flag';
 }
 
 export interface SettleInput {
@@ -969,8 +969,10 @@ export async function settleDestination(core: Core, input: SettleInput): Promise
    */
   const opened = await openFolderWithIdentity(folder);
   await checkSaveFolder(opened.path, deny, spent);
-  // A question is answered at a terminal or in a form; `standing` is a standing approval's child's, never a download's.
-  const recorded = claimed.approvedVia === 'elicitation' ? 'elicitation' : 'terminal';
+  // A question is answered at a terminal, in a form or, from 0.37.0, in the app (DA18); `standing` is a standing
+  // approval's child's, never a download's.
+  const recorded =
+    claimed.approvedVia === 'elicitation' ? 'elicitation' : claimed.approvedVia === 'app' ? 'app' : 'terminal';
   const via = claimed.download.answer === undefined ? 'chat' : recorded;
   return {
     folder: opened.path,
@@ -1384,6 +1386,8 @@ export async function answerDownloadInForm(
   content: { choice?: unknown; folder?: unknown },
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
+  // `app`: chosen in the desktop app, in a process it started (0.37.0, DA18; `app-approve.ts` checks that first).
+  via: 'elicitation' | 'app' = 'elicitation',
 ): Promise<RecordedSaveAnswer> {
   const asked = await storedQuestion(core, choiceId, env, false);
   let answer: SaveAnswer;
@@ -1409,6 +1413,21 @@ export async function answerDownloadInForm(
     });
   }
   const recorded = recordedAnswer(answer, env);
-  await core.approvals.answerDownload(choiceId, 'elicitation', recorded, platform);
+  await core.approvals.answerDownload(choiceId, via, recorded, platform);
   return recorded;
+}
+
+/**
+ * A download's question as the desktop app shows it (0.37.0, DA18): the question's text, as `approve` shows it at a
+ * terminal, and the places it offers — each folder as the question recorded it, with why one is not offered — read
+ * back from the stored record, never from anything the window said. The record's digest binds it.
+ */
+export async function downloadQuestionForApp(
+  core: Core,
+  choiceId: string,
+  env: NodeJS.ProcessEnv,
+): Promise<{ text: string; places: SaveOption[]; digest: string }> {
+  const asked = await storedQuestion(core, choiceId, env, false);
+  const record = await intactQuestion(core, choiceId);
+  return { text: asked.text, places: asked.options, digest: record.contentDigest };
 }

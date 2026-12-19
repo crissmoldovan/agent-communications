@@ -1,16 +1,29 @@
 import { Button, Chip, InfoTip, Panel, SectionHeader, SegmentedControl } from '@cueplusplus/ui';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, type RefObject, useMemo, useRef, useState } from 'react';
+import { useAppBuild } from '../app-build.ts';
 import type { UpdateStatus } from '../cli-types.ts';
 import { ChangePreview } from '../components/ChangePreview.tsx';
+import { setupsAtTerminal } from '../components/DoInTerminal.tsx';
+import { DraftBar, DraftKit, DraftMark, type DraftOp, useDraftPart } from '../components/DraftKit.tsx';
 import { Fact, Facts } from '../components/Facts.tsx';
+import { LoadingSections } from '../components/Loading.tsx';
 import { Gated } from '../components/NeedsNewerCli.tsx';
+import type { PageHelpContent } from '../components/PageHelp.tsx';
+import { StatusTip } from '../components/PartHeading.tsx';
+import type { ScreenPart } from '../components/ScreenParts.tsx';
 import { ScreenState } from '../components/ScreenState.tsx';
 import { UntrustedText } from '../components/UntrustedText.tsx';
 import { When } from '../components/When.tsx';
-import { useAppData } from '../data.tsx';
+import { readUpdateCheck, type UpdateCheckView } from '../connections.ts';
+import { type Loadable, useAppData } from '../data.tsx';
+import { supports } from '../gates.ts';
+import { useCall } from '../hooks/use-call.ts';
 import { type ChangeOutcome, useChange } from '../hooks/use-change.ts';
 import type { Call, TerminalOutcome, UpdateLevel } from '../ipc.ts';
+import { UpToDate } from './Connections.tsx';
 import { ScreenFrame } from './Screen.tsx';
+import { Backups, type UpdateSteps, useBackups, useUpdateSteps } from './updates/Backups.tsx';
+import { RESTORE_SHOWN } from './updates/restore-shown.ts';
 
 /** The three levels, in the order the control shows them, each with what it means (core `update-settings.ts`). */
 const LEVELS: readonly { value: UpdateLevel; label: string; means: string }[] = [
@@ -23,19 +36,50 @@ const LEVELS: readonly { value: UpdateLevel; label: string; means: string }[] = 
   { value: 'never', label: 'Never', means: 'Never checks: updates only by hand.' },
 ];
 
+/** The page's help (0.37 design §1): what this page looks after, and how. */
+export const UPDATES_HELP: PageHelpContent = {
+  what: ['Which version of Agent Comms is on this Mac, and how it keeps itself up to date.'],
+  steps: [
+    'Versions: once a newer release is known, Bring everything up to date installs it, as Tools for agents does. On a Mac you approve it in the app.',
+    RESTORE_SHOWN
+      ? 'Backups: one is taken before every update, and the last 3 are kept. Back up now takes one; Restore… puts a backup’s data back, keeping your current data aside first.'
+      : 'Backups: one is taken before every update, and the last 3 are kept. Back up now takes one.',
+    'Level: choose how often it checks for an update. Auto installs in the background once that is set up.',
+    'Pause holds update notices for 1, 7 or 14 days. A security fix is never held.',
+    'Background updates: set up the job that installs updates on its own, or remove it.',
+    'Rollback puts back the release this Mac ran before its last update.',
+    'Level and Background updates wait under a banner until Review and approve: checking less often and setting the job up ask for your yes there. Rolling back shows what changes first, and you approve it in Terminal. The rest applies at once.',
+  ],
+};
+
 /** What rolling back does: said on hover or focus beside its heading, since its button says the rest. */
 export const ROLLBACK_HINT = 'Puts back the release this machine ran before its last update.';
 
+/** What each level means, on hover or focus beside its heading (screen text design 2026-11-13, T1). */
+export const LEVEL_HINT = LEVELS.map(({ label, means }) => `${label}: ${means}`).join(' ');
+
+/** What the background job needs, on hover or focus beside its heading. */
+export const AUTO_ONLY_HINT = 'Background updates install at the level Auto only.';
+
+export const UPDATES_JOB_COPY = { needsAuto: 'Needs Auto' } as const;
+
 const levelOf = (value: string) => LEVELS.find((level) => level.value === value);
 
-/** Each of the background job's states, as a chip says it (core `update-job.ts`, `UpdateJobState`). */
-const JOB_STATES: Readonly<Record<string, { label: string; tone: 'ok' | 'neutral' | 'warn' }>> = {
+/**
+ * Each of the background job's states, as a chip says it (core `update-job.ts`, `UpdateJobState`), and what a state
+ * that is not plain means, on the chip's hover.
+ */
+const JOB_STATES: Readonly<Record<string, { label: string; tone: 'ok' | 'neutral' | 'warn'; say?: string }>> = {
   installed: { label: 'set up', tone: 'ok' },
   'not-set-up': { label: 'not set up', tone: 'neutral' },
   missing: { label: 'missing', tone: 'warn' },
   stale: { label: 'out of date', tone: 'warn' },
-  foreign: { label: "someone else's", tone: 'warn' },
-  unsupported: { label: 'not offered', tone: 'neutral' },
+  foreign: {
+    label: "someone else's",
+    tone: 'warn',
+    say: "Something this installation did not write is in the job's place.",
+  },
+  unsupported: { label: 'not offered', tone: 'neutral', say: "Background updates aren't offered on this system." },
   unreadable: { label: 'could not be read', tone: 'warn' },
 };
 
@@ -141,7 +185,8 @@ function ChangeResult({
 
 /**
  * One part of the screen (D3): a quiet heading over a soft panel, as a region its heading names. `hint` is the
- * sentence that only explains it, on hover or focus beside the heading; `action` sits at the heading's far end.
+ * sentence that only explains it, on hover or focus beside the heading; `action` sits at the heading's far end. A part
+ * with nothing more to show than its heading has no panel.
  */
 function Part({
   title,
@@ -150,7 +195,7 @@ function Part({
   children,
 }: {
   title: string;
-  hint?: string;
+  hint?: string | undefined;
   action?: ReactNode;
   children: ReactNode;
 }) {
@@ -169,7 +214,9 @@ function Part({
         }
         action={action}
       >
-        <Panel className="flex flex-col gap-(--cue-space-4) p-(--cue-space-5)">{children}</Panel>
+        {children == null ? null : (
+          <Panel className="flex flex-col gap-(--cue-space-4) p-(--cue-space-5)">{children}</Panel>
+        )}
       </SectionHeader>
     </section>
   );
@@ -180,8 +227,55 @@ function Version({ children }: { children: string }) {
   return <span className="font-mono">{children}</span>;
 }
 
-/** What this machine runs, and what the last check found. */
-function Versions({ status }: { status: UpdateStatus }) {
+/**
+ * Bring everything up to date, where a newer release is known (screen audit 2026-11-16: Latest showed with no way to
+ * install it): the update Tools for agents runs (`UpToDate`, 0.34.0), approved in the app on a Mac and in Terminal
+ * elsewhere. It shows once `update --check` finds something behind. That check asks the registry, so it is made only
+ * when the status knows of a newer release.
+ */
+function UpdateNow({ status, steps }: { status: UpdateStatus; steps?: UpdateSteps | undefined }) {
+  const { installation, refresh } = useAppData();
+  const version = installation.state === 'ready' ? installation.value.version : null;
+  const newer = status.latest !== null && status.latest !== status.running;
+  const offered = newer && supports(version, 'bringUpToDate');
+  const checked = useCall<unknown>(offered ? { kind: 'updateCheck' } : null);
+  const readOnly = useAppBuild()?.isTest === true;
+  const check = useMemo((): Loadable<UpdateCheckView> | null => {
+    if (!offered) return null;
+    if (checked.result.state !== 'ready') return checked.result;
+    const read = readUpdateCheck(checked.result.value);
+    return read === null
+      ? { state: 'error', message: 'its answer could not be read' }
+      : { state: 'ready', value: read };
+  }, [offered, checked.result]);
+  if (check === null) return null;
+  return (
+    <UpToDate
+      check={check}
+      readOnly={readOnly}
+      here={!setupsAtTerminal()}
+      onChanged={async () => {
+        await Promise.all([checked.reload(), refresh('updateStatus')]);
+      }}
+      {...(steps === undefined ? {} : { steps, backupFailure: status.backups?.lastFailure ?? null })}
+    />
+  );
+}
+
+/**
+ * What this machine runs, and what the last check found; and the way to the latest, when it is newer. With backups
+ * (0.37.0), the update says Backing up, then Installing, and a backup that failed before it stops it there.
+ */
+function Versions({
+  status,
+  steps,
+  place,
+}: {
+  status: UpdateStatus;
+  steps?: UpdateSteps | undefined;
+  /** Where the update's button is, for Update… from a backup a newer version made. */
+  place?: RefObject<HTMLDivElement | null> | undefined;
+}) {
   return (
     <Part title="Versions">
       <Facts>
@@ -210,33 +304,42 @@ function Versions({ status }: { status: UpdateStatus }) {
           </Fact>
         )}
       </Facts>
+      <div ref={place} data-slot="update-now" className="contents">
+        <UpdateNow status={status} steps={steps} />
+      </div>
     </Part>
   );
 }
 
-/** The level: picking one runs `updateLevel`. Updating more applies at once; updating less goes to Terminal. */
-function Level({ status }: { status: UpdateStatus }) {
-  const change = usePartChange();
-  const set = levelOf(status.set);
+/**
+ * The level: picking one changes the page's draft (the owner's decision of 2026-11-18). Applied with its Review and
+ * approve: updating more applies at once; updating less waits for the person's yes. What each level means is the hint
+ * beside its heading.
+ */
+function Level({
+  status,
+  level,
+  pick,
+}: {
+  status: UpdateStatus;
+  level: UpdateLevel;
+  pick: (level: UpdateLevel) => void;
+}) {
   const inForce = levelOf(status.level)?.label ?? status.level;
   return (
-    <Part title="Level">
+    <Part title="Level" hint={LEVEL_HINT} action={level === status.set ? undefined : <DraftMark />}>
       <div className="flex flex-col gap-(--cue-space-2)">
         <SegmentedControl
           indicator
           aria-label="Update level"
           className="self-start"
           items={LEVELS.map(({ value, label }) => ({ value, label }))}
-          value={status.set}
-          disabled={change.busy}
+          value={level}
           onValueChange={(value) => {
             const picked = levelOf(value);
-            if (picked !== undefined && picked.value !== status.set) {
-              void change.start({ kind: 'updateLevel', level: picked.value });
-            }
+            if (picked !== undefined) pick(picked.value);
           }}
         />
-        {set === undefined ? null : <p className="text-(length:--cue-text-ui) text-fg-muted">{set.means}</p>}
       </div>
       {status.by === 'setting' ? null : (
         <p className="text-fg">
@@ -250,7 +353,6 @@ function Level({ status }: { status: UpdateStatus }) {
           />
         </p>
       )}
-      <ChangeResult outcome={change.outcome} onDone={change.done} />
     </Part>
   );
 }
@@ -308,27 +410,45 @@ function Pause({ status }: { status: UpdateStatus }) {
   );
 }
 
-/** The background job: where it stands, and setting it up (approved in Terminal) or removing it (at once). */
-function BackgroundJob({ status }: { status: UpdateStatus }) {
-  const change = usePartChange();
+/**
+ * The background job: where it stands, in its chip, and setting it up or removing it — each a change of the page's draft,
+ * set up with the person's yes, removed at once — with what it needs as a hint beside the heading. Not offered, or
+ * unreadable for no reason given, its chip is all there is to say.
+ */
+function BackgroundJob({
+  status,
+  drafted,
+  pick,
+}: {
+  status: UpdateStatus;
+  drafted: boolean | undefined;
+  pick: (on: boolean | undefined) => void;
+}) {
   const { job } = status;
   const shown = JOB_STATES[job.state] ?? { label: job.state, tone: 'warn' as const };
   const canSetUp = job.state === 'not-set-up' || job.state === 'missing' || job.state === 'stale';
   const canRemove = job.state === 'installed' || job.state === 'missing' || job.state === 'stale';
+  const chip = (
+    <Chip tone={shown.tone} variant="tag">
+      {shown.label}
+    </Chip>
+  );
+  const reason = job.reason ?? '';
+  const quiet = job.state === 'unsupported' || (job.state === 'unreadable' && reason === '');
   return (
     <Part
       title="Background updates"
+      hint={canSetUp || canRemove ? AUTO_ONLY_HINT : undefined}
       action={
-        <Chip tone={shown.tone} variant="tag">
-          {shown.label}
-        </Chip>
+        <span className="flex items-center gap-(--cue-space-2)">
+          {drafted === undefined ? null : <DraftMark />}
+          {shown.say === undefined ? chip : <StatusTip say={shown.say}>{chip}</StatusTip>}
+        </span>
       }
     >
-      {job.state === 'unsupported' ? (
-        <p className="text-fg-muted">Background updates aren't offered on this system.</p>
-      ) : job.state === 'unreadable' ? (
+      {quiet ? null : job.state === 'unreadable' ? (
         <p className="text-warn">
-          <UntrustedText text={job.reason ?? 'The background job could not be read.'} />
+          <UntrustedText text={reason} />
         </p>
       ) : (
         <>
@@ -354,20 +474,22 @@ function BackgroundJob({ status }: { status: UpdateStatus }) {
             </Fact>
             {job.working === null ? null : <Fact name="Working">{job.working ? 'yes' : 'no'}</Fact>}
           </Facts>
-          {job.state === 'foreign' ? (
-            <p className="text-fg-muted">Something this installation did not write is in the job's place.</p>
-          ) : null}
-          {canSetUp && status.level !== 'auto' ? (
-            <p className="text-fg-muted">Background updates install at the level Auto only.</p>
-          ) : null}
           {canSetUp || canRemove ? (
-            <div className="flex flex-wrap gap-(--cue-space-2)">
+            <div className="flex flex-wrap items-center gap-(--cue-space-2)">
+              {/* A job set up at another level would install nothing: said where it matters (screen text T6). */}
+              {canSetUp && status.level !== 'auto' ? (
+                <StatusTip say={AUTO_ONLY_HINT}>
+                  <Chip tone="warn" variant="tag" data-slot="auto-only">
+                    {UPDATES_JOB_COPY.needsAuto}
+                  </Chip>
+                </StatusTip>
+              ) : null}
               {canSetUp ? (
                 <Button
                   size="sm"
-                  variant="primary"
-                  disabled={change.busy}
-                  onClick={() => void change.start({ kind: 'updateBackgroundJob', on: true })}
+                  variant={drafted === true ? 'primary' : 'secondary'}
+                  aria-pressed={drafted === true}
+                  onClick={() => pick(drafted === true ? undefined : true)}
                 >
                   Set up background updates
                 </Button>
@@ -375,9 +497,9 @@ function BackgroundJob({ status }: { status: UpdateStatus }) {
               {canRemove ? (
                 <Button
                   size="sm"
-                  variant="danger-outline"
-                  disabled={change.busy}
-                  onClick={() => void change.start({ kind: 'updateBackgroundJob', on: false })}
+                  variant={drafted === false ? 'danger' : 'danger-outline'}
+                  aria-pressed={drafted === false}
+                  onClick={() => pick(drafted === false ? undefined : false)}
                 >
                   Remove
                 </Button>
@@ -386,7 +508,6 @@ function BackgroundJob({ status }: { status: UpdateStatus }) {
           ) : null}
         </>
       )}
-      <ChangeResult outcome={change.outcome} onDone={change.done} />
     </Part>
   );
 }
@@ -415,6 +536,20 @@ function Rollback() {
 }
 
 /**
+ * How Updates stands, as Settings' rail says it: one to install, once the status knows of a newer release than this Mac
+ * runs (the rule `UpdateNow` offers it by).
+ */
+export function updatesStanding(
+  status: Loadable<UpdateStatus> | 'unsupported',
+): Pick<ScreenPart, 'count' | 'countTone'> {
+  if (status === 'unsupported' || status.state !== 'ready') return {};
+  const { latest, running, backups } = status.value;
+  // A backup that failed is one to look at too (board `updates-backups.html`): updates wait for one.
+  const due = (latest !== null && latest !== running) || (backups?.lastFailure ?? null) !== null;
+  return due ? { count: 1, countTone: 'warn' } : {};
+}
+
+/**
  * The update level, pauses, the background job and rollback (DA5.5), from `update --status` (0.24.0, DA13), which
  * the shared data polls. Pauses, resuming, a more frequent level and removing the job apply at once; a less frequent
  * level, setting the job up and rolling back show their preview, and are approved in Terminal (DA10).
@@ -422,22 +557,133 @@ function Rollback() {
 export function Updates() {
   const { updateStatus } = useAppData();
   return (
-    <ScreenFrame title="Updates">
+    <ScreenFrame title="Updates" help={UPDATES_HELP} width="reading">
       <Gated feature="updateStatus">
         {updateStatus === 'unsupported' ? null : (
-          <ScreenState value={updateStatus}>
+          // Its sections, each a heading over its panel, while the status is read.
+          <ScreenState value={updateStatus} loading={<LoadingSections sections={4} />}>
             {(status) => (
-              <div className="flex flex-col gap-(--cue-space-6)">
-                <Versions status={status} />
-                <Level status={status} />
-                <Pause status={status} />
-                <BackgroundJob status={status} />
-                <Rollback />
-              </div>
+              // Level and the background job are the page's one draft (the owner's decision of 2026-11-18).
+              <DraftKit what={UPDATES_DRAFT_COPY.what}>
+                <UpdatesParts status={status} />
+              </DraftKit>
             )}
           </ScreenState>
         )}
       </Gated>
     </ScreenFrame>
+  );
+}
+
+export const UPDATES_DRAFT_COPY = {
+  what: (count: number) => `${count} ${count === 1 ? 'change' : 'changes'} to updates`,
+  group: 'Updates',
+  level: 'Level',
+  job: 'Background updates',
+  setUp: 'set up',
+  removed: 'removed',
+} as const;
+
+/** The levels from the most often to the least: a later one checks less, and waits for the person's yes. */
+const LEVEL_ORDER: readonly UpdateLevel[] = ['auto', 'every-14-days', 'never'];
+
+/**
+ * What the draft comes to: the level, then the background job — each core's `update` change, the level checking less
+ * often and the job set up approved with the set, the rest at once.
+ */
+function updatesOps(status: UpdateStatus, level: UpdateLevel | undefined, job: boolean | undefined): DraftOp[] {
+  const ops: DraftOp[] = [];
+  const label = (value: string) => levelOf(value)?.label ?? value;
+  if (level !== undefined && level !== status.set) {
+    const less = LEVEL_ORDER.indexOf(level) > LEVEL_ORDER.indexOf(status.set);
+    ops.push({
+      id: 'level',
+      rows: [
+        {
+          id: 'level',
+          group: 'updates',
+          groupTitle: UPDATES_DRAFT_COPY.group,
+          title: UPDATES_DRAFT_COPY.level,
+          now: label(status.set),
+          after: label(level),
+          waits: less,
+        },
+      ],
+      prepare: { kind: 'updateLevel', level },
+      answer: (approvalId) => ({ kind: 'updateLevelApproved', level, approvalId }),
+    });
+  }
+  if (job !== undefined) {
+    const now = JOB_STATES[status.job.state]?.label ?? status.job.state;
+    ops.push({
+      id: 'job',
+      rows: [
+        {
+          id: 'job',
+          group: 'updates',
+          groupTitle: UPDATES_DRAFT_COPY.group,
+          title: UPDATES_DRAFT_COPY.job,
+          now,
+          after: job ? UPDATES_DRAFT_COPY.setUp : UPDATES_DRAFT_COPY.removed,
+          waits: job,
+        },
+      ],
+      prepare: { kind: 'updateBackgroundJob', on: job },
+      answer: job ? (approvalId) => ({ kind: 'updateBackgroundJobApproved', approvalId }) : undefined,
+    });
+  }
+  return ops;
+}
+
+/**
+ * The page's parts, its draft held here: the banner, Versions, Backups (core 0.37.0 or later), Level, Pause, Background
+ * updates and Rollback.
+ */
+function UpdatesParts({ status }: { status: UpdateStatus }) {
+  const { refresh, installation } = useAppData();
+  const version = installation.state === 'ready' ? installation.value.version : null;
+  const backupsHere = supports(version, 'backups');
+  const backups = useBackups(backupsHere);
+  const steps = useUpdateSteps(backups);
+  const place = useRef<HTMLDivElement | null>(null);
+  // An update waits where Versions offers it (`UpdateNow`): a backup that failed is said there, with the ways on.
+  const updatePending =
+    status.latest !== null && status.latest !== status.running && supports(version, 'bringUpToDate');
+  const [level, setLevel] = useState<UpdateLevel | undefined>(undefined);
+  const [job, setJob] = useState<boolean | undefined>(undefined);
+  useDraftPart('updates', {
+    order: 0,
+    ops: updatesOps(status, level, job),
+    discard: () => {
+      setLevel(undefined);
+      setJob(undefined);
+    },
+    reload: () => refresh('updateStatus'),
+  });
+  return (
+    <div className="flex flex-col gap-(--cue-space-6)">
+      <DraftBar />
+      <Versions status={status} steps={backupsHere ? steps : undefined} place={place} />
+      {backupsHere ? (
+        <Backups
+          status={status}
+          backups={backups}
+          updatePending={updatePending}
+          onUpdate={() => {
+            const box = place.current?.parentElement ?? null;
+            box?.scrollIntoView?.({ block: 'nearest' });
+            box?.querySelector<HTMLButtonElement>('[data-slot="update-now"] button')?.focus();
+          }}
+        />
+      ) : null}
+      <Level
+        status={status}
+        level={level ?? status.set}
+        pick={(picked) => setLevel(picked === status.set ? undefined : picked)}
+      />
+      <Pause status={status} />
+      <BackgroundJob status={status} drafted={job} pick={setJob} />
+      <Rollback />
+    </div>
   );
 }

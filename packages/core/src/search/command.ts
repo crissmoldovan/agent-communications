@@ -2,16 +2,28 @@ import { type AppOriginCheck, gatedChangeAtTerminal } from '../change-flow.ts';
 import type { OutputOptions } from '../cli-runtime.ts';
 import { writeResult } from '../cli-runtime.ts';
 import type { Core } from '../core.ts';
-import type { CommsError } from '../errors.ts';
+import { CommsError } from '../errors.ts';
 import { wholeNumber } from '../numbers.ts';
 import {
+  refuseSearchToAgents,
+  type SearchAddResult,
+  type SearchAkaName,
+  type SearchAkaRequest,
+  type SearchApartPair,
+  type SearchApartRequest,
   type SearchDeleteResult,
+  type SearchFillResult,
   type SearchPersonView,
+  type SearchProfileView,
   type SearchQueryResult,
   type SearchSettingsRequest,
   type SearchSettingsResult,
   type SearchStatus,
+  searchAdd,
+  searchAka,
+  searchApart,
   searchDeleteEverything,
+  searchFill,
   searchIndex,
   searchLabel,
   searchLink,
@@ -24,6 +36,7 @@ import {
   searchStatus,
   searchUnlink,
 } from '../operations/search.ts';
+import { FILL_GIVE_UP_AFTER, FILL_MAX_MESSAGES } from './fill.ts';
 import type { IndexRunResult, SearchDeps } from './indexer.ts';
 
 /**
@@ -33,18 +46,13 @@ import type { IndexRunResult, SearchDeps } from './indexer.ts';
  * the operations' own, so no surface can forget them.
  */
 
-/** The options only `search` reads. `--account`, `--since`, `--limit` and `--channel` are shared with others. */
-export const SEARCH_OPTIONS: readonly ['person', 'until', 'budget', 'direction', 'all', 'confirm'] = Object.freeze([
-  'person',
-  'until',
-  'budget',
-  'direction',
-  'all',
-  'confirm',
-] as const);
+export { SEARCH_OPTIONS } from './options.ts';
 
 export const SEARCH_USAGE: string =
-  'usage: search status|query|people|person|show|index|rebuild|link|unlink|label|on|off|accounts add|remove|model set|none|delete';
+  'usage: search status|query|people|person|show|index|rebuild|link|unlink|label|add|aka|apart|on|off|accounts add|remove|model set|none|fill|delete';
+
+/** The longest `search add` request read from stdin: twenty identities are far shorter. */
+const ADD_REQUEST_MAX_BYTES = 64 * 1024;
 
 export interface SearchCommandValues {
   readonly person?: string | undefined;
@@ -57,6 +65,15 @@ export interface SearchCommandValues {
   readonly limit?: string | undefined;
   readonly channel?: string | undefined;
   readonly account?: string | undefined;
+  readonly workspace?: string | undefined;
+  readonly add?: string | undefined;
+  readonly remove?: string | undefined;
+  readonly hide?: string | undefined;
+  readonly show?: string | undefined;
+  readonly why?: string | undefined;
+  readonly forget?: boolean | undefined;
+  readonly list?: boolean | undefined;
+  readonly 'forget-apart'?: boolean | undefined;
 }
 
 export interface SearchCommandContext {
@@ -78,6 +95,30 @@ export interface SearchCommandContext {
   readonly appApproval: string | undefined;
   readonly usage: (message: string) => CommsError;
   readonly deps?: SearchDeps | undefined;
+  /** `search fill --confirm`'s check that a person is at this terminal or the app started it (`assertPersonOrigin`). */
+  readonly attest?: ((what: string) => Promise<void>) | undefined;
+  /** Where `search add -` reads its request: the process's own unless a test brings one. */
+  readonly stdin?: NodeJS.ReadableStream | undefined;
+}
+
+/** A `search add` request from stdin, as JSON: at most 64 KiB, and something there. */
+async function addRequestFrom(stdin: NodeJS.ReadableStream): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of stdin) {
+    const bytes = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk as Uint8Array);
+    total += bytes.byteLength;
+    if (total > ADD_REQUEST_MAX_BYTES) throw new CommsError('USAGE', 'a search add request on stdin is at most 64 KiB');
+    chunks.push(bytes);
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  if (text.trim() === '')
+    throw new CommsError('USAGE', 'search add - reads its request on stdin, as JSON, and none came');
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    throw new CommsError('USAGE', 'the search add request on stdin is not JSON');
+  }
 }
 
 /** Runs one `search` command and writes its result. */
@@ -97,6 +138,15 @@ export async function runSearchCommand(context: SearchCommandContext): Promise<v
       ['limit', values.limit],
       ['channel', values.channel],
       ['account', context.accounts.length > 0 ? context.accounts : undefined],
+      ['workspace', values.workspace],
+      ['add', values.add],
+      ['remove', values.remove],
+      ['hide', values.hide],
+      ['show', values.show],
+      ['why', values.why],
+      ['forget', values.forget === true ? true : undefined],
+      ['list', values.list === true ? true : undefined],
+      ['forget-apart', values['forget-apart'] === true ? true : undefined],
     ] as const
   )
     .filter(([, value]) => value !== undefined)
@@ -171,6 +221,7 @@ export async function runSearchCommand(context: SearchCommandContext): Promise<v
       writeResult(result, output, (shown) =>
         [
           renderPeople([shown.person]),
+          ...renderProfile(shown.person),
           '',
           ...shown.messages.map(
             (message) =>
@@ -212,9 +263,12 @@ export async function runSearchCommand(context: SearchCommandContext): Promise<v
       return;
     }
     case 'link': {
-      if (words.length !== 2) throw usage('usage: search link <person> <person>');
-      taking([]);
-      const result = await searchLink(core, words[0] as string, words[1] as string, options);
+      if (words.length !== 2) throw usage('usage: search link <person> <person> [--forget-apart]');
+      taking(['forget-apart']);
+      const result = await searchLink(core, words[0] as string, words[1] as string, {
+        ...options,
+        ...(values['forget-apart'] === true ? { forgetApart: true } : {}),
+      });
       writeResult(result, output, (linked) => `${linked.joined} is now ${linked.person}: ${linked.handles.join(', ')}`);
       return;
     }
@@ -236,6 +290,63 @@ export async function runSearchCommand(context: SearchCommandContext): Promise<v
       writeResult(result, output, (labelled) => `${labelled.person} is ${labelled.label}`);
       return;
     }
+    case 'add': {
+      const addUsage = 'usage: search add - --workspace <word> (the request on stdin, as JSON)';
+      if (words.length !== 1 || words[0] !== '-' || values.workspace === undefined) throw usage(addUsage);
+      taking(['workspace']);
+      // Refused before stdin is read: an agent's request is never taken in.
+      refuseSearchToAgents(env, 'keep a person in Search on this machine');
+      const request = await addRequestFrom(context.stdin ?? process.stdin);
+      // The workspace is named once, here: a request that names one too is refused rather than chosen between.
+      if (request !== null && typeof request === 'object' && Object.hasOwn(request, 'workspace')) {
+        throw usage('the workspace is named with --workspace, not in the request');
+      }
+      const whole =
+        request !== null && typeof request === 'object' && !Array.isArray(request)
+          ? { ...request, workspace: values.workspace }
+          : request;
+      const result = await searchAdd(core, whole as Parameters<typeof searchAdd>[1], options);
+      writeResult(result, output, renderAdd);
+      return;
+    }
+    case 'aka': {
+      if (words.length !== 1) {
+        throw usage('usage: search aka <person> [--add <name> | --remove <name> | --hide <name> | --show <name>]');
+      }
+      taking(['add', 'remove', 'hide', 'show']);
+      const person = words[0] as string;
+      const changes = (['add', 'remove', 'hide', 'show'] as const).filter((key) => values[key] !== undefined);
+      if (changes.length > 1) throw usage('one change at a time: --add, --remove, --hide or --show');
+      const change = changes[0];
+      const request: SearchAkaRequest =
+        change === undefined ? { person } : ({ person, [change]: values[change] as string } as SearchAkaRequest);
+      writeResult(await searchAka(core, request, options), output, (result) => renderAka(result.aka));
+      return;
+    }
+    case 'apart': {
+      const usageLine =
+        'usage: search apart <handle> <handle> [--why not-them|separated] | search apart --forget <handle> <handle> | search apart --list [--person <id>]';
+      let request: SearchApartRequest;
+      if (values.list === true) {
+        if (words.length > 0) throw usage(usageLine);
+        taking(['list', 'person']);
+        request = values.person === undefined ? { list: true } : { list: true, person: values.person };
+      } else {
+        if (words.length !== 2) throw usage(usageLine);
+        const [a, b] = words as [string, string];
+        if (values.forget === true) {
+          taking(['forget']);
+          request = { a, b, forget: true };
+        } else {
+          taking(['why']);
+          const why = values.why ?? 'not-them';
+          if (why !== 'not-them' && why !== 'separated') throw usage('--why is not-them or separated');
+          request = { a, b, why };
+        }
+      }
+      writeResult(await searchApart(core, request, options), output, (result) => renderPairs(result.pairs));
+      return;
+    }
     case 'on':
     case 'off': {
       if (words.length > 0) throw usage(`usage: search ${sub}`);
@@ -244,12 +355,22 @@ export async function runSearchCommand(context: SearchCommandContext): Promise<v
       return;
     }
     case 'accounts': {
-      const [action, alias, ...extra] = words;
-      if ((action !== 'add' && action !== 'remove') || alias === undefined || extra.length > 0) {
-        throw usage('usage: search accounts add|remove <account>');
+      // `add` takes one account or several (0.37.0): several are one change, with one approval for all of them.
+      const [action, ...aliases] = words;
+      const [alias] = aliases;
+      if (
+        (action !== 'add' && action !== 'remove') ||
+        alias === undefined ||
+        (action === 'remove' && aliases.length > 1)
+      ) {
+        throw usage('usage: search accounts add <account>… | search accounts remove <account>');
       }
       taking([]);
-      await change({ account: alias, include: action === 'add' }, ['accounts', action, alias]);
+      await change({ account: aliases.length === 1 ? alias : aliases, include: action === 'add' }, [
+        'accounts',
+        action,
+        ...aliases,
+      ]);
       return;
     }
     case 'model': {
@@ -268,6 +389,25 @@ export async function runSearchCommand(context: SearchCommandContext): Promise<v
         address,
         ...(name === undefined ? [] : [name]),
       ]);
+      return;
+    }
+    case 'fill': {
+      if (words.length > 0) throw usage('usage: search fill [--since <when>] [--confirm [--limit <n>]]');
+      taking(['since', 'confirm', 'limit']);
+      if (values.limit !== undefined && values.confirm !== true) {
+        throw usage('--limit says how many reads a fill makes, so it goes with --confirm');
+      }
+      const result = await searchFill(
+        core,
+        {
+          ...(values.since === undefined ? {} : { since: values.since }),
+          ...(values.confirm === true ? { confirm: true } : {}),
+          ...(values.limit === undefined ? {} : { limit: limit(50) }),
+        },
+        'cli',
+        { ...options, ...(context.attest === undefined ? {} : { attest: context.attest }) },
+      );
+      writeResult(result, output, renderFill);
       return;
     }
     case 'delete': {
@@ -323,7 +463,7 @@ function renderQuery(result: SearchQueryResult): string {
   ].join('\n');
 }
 
-function renderPeople(people: readonly SearchPersonView[]): string {
+function renderPeople(people: readonly Omit<SearchPersonView, 'aka'>[]): string {
   if (people.length === 0) return 'no one yet';
   return people
     .map((person) =>
@@ -333,6 +473,44 @@ function renderPeople(people: readonly SearchPersonView[]): string {
       ].join('\n'),
     )
     .join('\n\n');
+}
+
+const PROVIDERS: Readonly<Record<string, string>> = { mail: 'Mail', slack: 'Slack', linear: 'Linear', you: 'you' };
+
+/** A profile's parts after `search people`'s lines: identities, where each was seen, Also known as, pairs kept apart. */
+function renderProfile(person: SearchProfileView): string[] {
+  return [
+    ...(person.identities.length === 0 ? [] : ['', 'identities']),
+    ...person.identities.map(
+      (identity) =>
+        `  ${PROVIDERS[identity.provider] ?? identity.provider}  ${identity.handle}${identity.seenIn.length === 0 ? '' : `  seen in ${identity.seenIn.map((place) => `${place.place} ${place.count}`).join(', ')}`}`,
+    ),
+    ...(person.aka.length === 0 ? [] : ['', 'also known as', renderAka(person.aka)]),
+    ...(person.apart.length === 0 ? [] : ['', 'kept apart', renderPairs(person.apart)]),
+  ];
+}
+
+function renderAka(aka: readonly SearchAkaName[]): string {
+  if (aka.length === 0) return 'no other name';
+  return aka
+    .map((entry) => `  ${PROVIDERS[entry.from] ?? entry.from}${entry.hidden ? ' (hidden)' : ''}\n${entry.name}`)
+    .join('\n');
+}
+
+function renderPairs(pairs: readonly SearchApartPair[]): string {
+  if (pairs.length === 0) return 'nothing is kept apart';
+  return pairs
+    .map(
+      (pair) =>
+        `  ${pair.a}  ${pair.b}  ${pair.why === 'not-them' ? 'not them' : 'separated'}, ${new Date(pair.at).toISOString()}`,
+    )
+    .join('\n');
+}
+
+function renderAdd(result: SearchAddResult): string {
+  const added = result.added.length === 0 ? '' : ` ${result.added.join(', ')}`;
+  const already = result.already.length === 0 ? '' : `; already theirs: ${result.already.join(', ')}`;
+  return `${result.created ? 'Kept a new person' : 'Added to'} ${result.person}:${added || ' nothing new'}${already}`;
 }
 
 function renderIndexRun(run: IndexRunResult): string {
@@ -353,6 +531,60 @@ function renderSettingsChange(result: SearchSettingsResult): string {
   return result.changed ? `${now}${deleted}${next}` : `Already so: nothing was changed. ${now}`;
 }
 
+const WAITS: Readonly<Record<string, string>> = {
+  'sign-in': 'needs signing in again',
+  busy: 'asked to wait',
+  unavailable: 'could not be reached',
+  'not-installed': 'is not installed here',
+  'not-kept': 'was read, but Search could not keep it',
+  failed: 'could not be read',
+};
+
+function renderFill(result: SearchFillResult): string {
+  const days = counted(result.days, 'day');
+  const accounts = result.accounts.map((account) => `${account.alias} ${account.messages}`).join(', ');
+  const run = result.run;
+  const did =
+    run === null
+      ? []
+      : [
+          `Read again ${counted(run.read, 'message')}${run.gone > 0 ? `; ${run.gone} no longer there` : ''}${run.failed > 0 ? `; ${run.failed} given up after ${FILL_GIVE_UP_AFTER} tries` : ''}.`,
+          ...run.waiting.map(
+            (wait) => `${wait.alias} ${WAITS[wait.reason] ?? 'waits'}: its messages wait for the next run.`,
+          ),
+        ];
+  const capped = result.capped ? [`Only the newest ${FILL_MAX_MESSAGES} messages agents read are read again.`] : [];
+  const problems = result.problems.map((problem) => `Note: ${problem}.`);
+  const said = (() => {
+    switch (result.state) {
+      case 'off':
+        return ['Search on this machine is off, so there is nothing to fill.'];
+      case 'nothing':
+        return run === null || run.read + run.gone + run.failed === 0
+          ? [`Agents read no message in the past ${days} that Search does not keep already: there is nothing to fill.`]
+          : [
+              ...did,
+              `Nothing is left from the past ${days}. Only a fill of the whole 30 days is the one fill, and marks it done.`,
+            ];
+      case 'filled':
+        return run === null ? ['Already filled from the past 30 days.'] : [`Filled from the past ${days}.`, ...did];
+      default:
+        return run === null
+          ? [
+              `Fill from the past ${days}: each message agents read, read again from Gmail or Slack and kept — ${counted(result.messages, 'message')} (${accounts}).`,
+              'Nothing is read until you add --confirm.',
+            ]
+          : [
+              ...did,
+              `${counted(result.messages, 'message')} still to read (${accounts}): add --confirm again to go on.`,
+            ];
+    }
+  })();
+  return [...said, ...capped, ...problems].join('\n');
+}
+
 function renderDelete(result: SearchDeleteResult): string {
-  return `Deleted everything Search kept: ${counted(result.files, 'file')} in ${result.folder}${result.keyDeleted ? ', and its key' : ''}. Nothing in Slack or Gmail was touched.`;
+  const backups =
+    result.backupsDeleted > 0 ? ` ${counted(result.backupsDeleted, 'backup')} taken before updates went too.` : '';
+  return `Deleted everything Search kept: ${counted(result.files, 'file')} in ${result.folder}${result.keyDeleted ? ', and its key' : ''}.${backups} Nothing in Slack or Gmail was touched.`;
 }

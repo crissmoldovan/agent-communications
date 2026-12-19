@@ -4,7 +4,8 @@
  *
  * - **No external binary and no resources** in the bundle: the app drives what is already installed, and ships nothing
  *   else (DA2, "no bundled daemon").
- * - **`dist/` holds only `index.html` and `assets/`:** nothing the bundler did not make.
+ * - **`dist/` holds only `index.html`, `assets/` and the profile drop window's two files:** nothing the bundler did not
+ *   make but that one page, which runs no script at all.
  * - **Exactly one inline script,** the pre-paint script, and its hash is in the content policy's `script-src`. Any
  *   other inline script would be refused by the policy at run time, and so would this one if its hash drifted.
  * - **No `http(s)://` in the HTML or the CSS:** nothing remote is loaded. Two kinds of text are not loads and are
@@ -132,6 +133,9 @@ function settings(value, prefix = []) {
 
 /** An icon the app may bundle or embed: one of its own images under `icons/`. */
 const ICON = /^icons\/[\w@.-]+\.(?:png|icns|ico)$/;
+
+/** The page of the small window a profile is dropped on, from `public/`: the one thing here the bundler did not make. */
+const PROFILE_DROP_FILES = ['profile-drop.html', 'profile-drop.css'];
 
 /** What tauri.conf.json, and the folder it is in, route into the bundle beyond the app's own files. */
 function configProblems(app, config) {
@@ -302,7 +306,14 @@ export function bundleProblems({ app = APP } = {}) {
     return problems;
   }
   for (const entry of readdirSync(dist)) {
-    if (entry !== 'index.html' && entry !== 'assets') problems.push(`dist/${entry} is neither index.html nor assets/`);
+    if (entry !== 'index.html' && entry !== 'assets' && !PROFILE_DROP_FILES.includes(entry)) {
+      problems.push(`dist/${entry} is neither index.html nor assets/`);
+    }
+  }
+  // The small window a profile is dropped on (workspaces design WS37): it holds words, and runs nothing.
+  const dropPage = join(dist, 'profile-drop.html');
+  if (existsSync(dropPage) && /<script|on[a-z]+\s*=/i.test(readFileSync(dropPage, 'utf8'))) {
+    problems.push('dist/profile-drop.html holds a script; the window to drop a profile in runs none');
   }
   const assets = join(dist, 'assets');
   const files = existsSync(assets) ? readdirSync(assets) : [];

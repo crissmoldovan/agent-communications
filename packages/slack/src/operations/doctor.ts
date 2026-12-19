@@ -1,7 +1,9 @@
 import {
   type CliHandoffs,
   type Config,
+  type DoctorAction,
   describeOtherSlackServer,
+  findById,
   findOtherSlackServers,
   handoffSentence,
   handoffSentenceToFill,
@@ -18,6 +20,7 @@ import {
   remedy,
   type SecretStore,
   shownText,
+  signInAgainAction,
   slackStyleOf,
   toCommsError,
 } from '@agentcomms/core';
@@ -25,7 +28,7 @@ import { scopeMismatch } from '../auth/authorize.ts';
 import { isDue, isExpired, parseBundle, REFRESH_EXPIRY_WARNING_MS, type TokenBundle } from '../auth/bundle.ts';
 import type { SlackContext } from '../context.ts';
 import { handoffsSentence } from '../handoffs.ts';
-import type { InstallMode } from '../manifest.ts';
+import { EMAIL_SCOPE, type InstallMode } from '../manifest.ts';
 import { SLACK_MCP } from '../mcp/install.ts';
 import { VERSION } from '../version.ts';
 import { appTokenRevokedOf } from './app-token.ts';
@@ -35,6 +38,7 @@ import { labelSettingsOf } from './label.ts';
 import { type PendingRevocationResult, pendingRevocationResult, retryPendingRevocations } from './revocations.ts';
 import { openWorkspace, type SessionDeps } from './session.ts';
 import { botSecretRefFor, clientSecretRefOf, listWorkspaces, requireWorkspace } from './workspaces.ts';
+import { SIGNED_IN_NAME_TIMEOUT_MS, signedInNameOf } from './you.ts';
 
 /**
  * What has to be true for this to work, and the commands or actions that fix each thing that is not.
@@ -60,6 +64,11 @@ export interface Check {
    * there is none here — and the words around them (`remedy`). Null when there is nothing to do.
    */
   readonly fix: Remedy | null;
+  /**
+   * The desktop app's calls that carry `fix` out (core's `DoctorAction`, screens rework §9): signing the workspace in
+   * again, where that is the fix. Absent where the fix is words only.
+   */
+  readonly actions?: readonly DoctorAction[] | undefined;
   readonly workspace: string | null;
 }
 
@@ -167,6 +176,14 @@ export function doctor(input: DoctorInput): DoctorResult {
   const checks: Check[] = [];
   const { handoffs } = input;
   const command = (...words: string[]): Remedy => remedy(handoffs.own(words));
+  // Signing in again: the command's words, and the app's call that does the same (`DoctorAction`).
+  const signInAgain = (alias: string, mode?: InstallMode): { fix: Remedy; actions: readonly DoctorAction[] } => ({
+    fix:
+      mode === undefined
+        ? command('workspace', 'reauth', alias)
+        : command('workspace', 'reauth', alias, '--mode', mode),
+    actions: [signInAgainAction('slack', alias, mode)],
+  });
   // A workspace removed and connected again: the command, or with none here, the tools that do it and why not.
   const removeThenAdd = (alias: string): Remedy => {
     const remove = handoffs.own(['workspace', 'remove', alias]);
@@ -241,7 +258,7 @@ export function doctor(input: DoctorInput): DoctorResult {
           bundle === 'unreadable'
             ? 'the stored credential cannot be read; it is corrupt or from a newer version'
             : 'the configuration names a workspace with no stored token',
-        fix: command('workspace', 'reauth', workspace.alias),
+        ...signInAgain(workspace.alias),
         workspace: workspace.alias,
       });
       continue;
@@ -280,7 +297,7 @@ export function doctor(input: DoctorInput): DoctorResult {
         title: `Sign-in for ${workspace.alias}`,
         status: 'fail',
         detail: reason?.at ? `${why}; at ${reason.at}` : why,
-        fix: command('workspace', 'reauth', workspace.alias),
+        ...signInAgain(workspace.alias),
         workspace: workspace.alias,
       });
     } else if (bundle.state === 'refreshing') {
@@ -309,7 +326,7 @@ export function doctor(input: DoctorInput): DoctorResult {
           : expiresAt > input.now.getTime()
             ? `access token valid until ${bundle.accessExpiresAt}`
             : `the access token expired ${bundle.accessExpiresAt}; it is renewed on the next call`,
-        fix: Number.isFinite(expiresAt) ? null : command('workspace', 'reauth', workspace.alias),
+        ...(Number.isFinite(expiresAt) ? { fix: null } : signInAgain(workspace.alias)),
         workspace: workspace.alias,
       });
     }
@@ -341,7 +358,7 @@ export function doctor(input: DoctorInput): DoctorResult {
         title: `Slack's view of ${workspace.alias}`,
         status: 'fail',
         detail: `Slack refused the stored token: ${identity.error}`,
-        fix: command('workspace', 'reauth', workspace.alias),
+        ...signInAgain(workspace.alias),
         workspace: workspace.alias,
       });
     } else if (identity.workspaceId !== workspace.workspaceId || identity.userId !== workspace.userId) {
@@ -385,7 +402,7 @@ export function doctor(input: DoctorInput): DoctorResult {
           title: `Re-authorisation for ${workspace.alias}`,
           status: 'fail',
           detail: 'the refresh token expired; Slack expires them 30 days after they are issued',
-          fix: command('workspace', 'reauth', workspace.alias),
+          ...signInAgain(workspace.alias),
           workspace: workspace.alias,
         });
       } else if (remaining <= REFRESH_EXPIRY_WARNING_MS) {
@@ -394,7 +411,7 @@ export function doctor(input: DoctorInput): DoctorResult {
           title: `Re-authorisation for ${workspace.alias}`,
           status: 'warn',
           detail: `the refresh token expires ${bundle.refreshExpiresAt}`,
-          fix: command('workspace', 'reauth', workspace.alias),
+          ...signInAgain(workspace.alias),
           workspace: workspace.alias,
         });
       }
@@ -451,7 +468,7 @@ export function doctor(input: DoctorInput): DoctorResult {
         ]
           .filter(Boolean)
           .join('; '),
-        fix: command('workspace', 'reauth', workspace.alias, '--mode', mode),
+        ...signInAgain(workspace.alias, mode),
         workspace: workspace.alias,
       });
     } else {
@@ -475,6 +492,33 @@ export function doctor(input: DoctorInput): DoctorResult {
      * A send install without `files:write` can post words but not files, and only a sign-in brings the scope back.
      */
     const scopes = observed ?? workspace.grantedScopes;
+
+    /*
+     * People's emails (Discover people design 2026-11-20 §4), from the same scopes. `users:read.email` is optional, so
+     * the `scopes` check above never counts it, missing or extra: a grant without it reads and posts as before, and only
+     * people's emails are missing. So it is a warning of its own, never a failure, and its fix is signing in again —
+     * after the app's manifest is saved with the scope, for a person's own app, which that sign-in's finish says.
+     */
+    checks.push(
+      scopes.includes(EMAIL_SCOPE)
+        ? {
+            id: 'emails',
+            title: `Emails for ${workspace.alias}`,
+            status: 'ok',
+            detail: 'on',
+            fix: null,
+            workspace: workspace.alias,
+          }
+        : {
+            id: 'emails',
+            title: `Emails for ${workspace.alias}`,
+            status: 'warn',
+            detail: 'off',
+            ...signInAgain(workspace.alias, mode),
+            workspace: workspace.alias,
+          },
+    );
+
     checks.push(
       mode === 'read'
         ? {
@@ -499,7 +543,7 @@ export function doctor(input: DoctorInput): DoctorResult {
               title: `Sending files from ${workspace.alias}`,
               status: 'fail',
               detail: 'send mode, but files:write is not granted: it can post words and cannot send files',
-              fix: command('workspace', 'reauth', workspace.alias, '--mode', 'send'),
+              ...signInAgain(workspace.alias, 'send'),
               workspace: workspace.alias,
             },
     );
@@ -925,6 +969,8 @@ export async function runDoctor(context: SlackContext, options: DoctorRun = {}):
    * reported as not having asked, never as a problem with the install.
    */
   const identities = new Map<string, IdentityProbe>();
+  /** The token each identity was asked about with, for the name read after it. */
+  const probedWith = new Map<string, string>();
   if (options.offline !== true && secrets !== null) {
     for (const [alias, bundle] of bundles) {
       if (bundle === null || typeof bundle !== 'object' || 'storeUnavailable' in bundle) continue;
@@ -960,12 +1006,14 @@ export async function runDoctor(context: SlackContext, options: DoctorRun = {}):
         }
         if (identities.has(alias)) continue;
       }
+      probedWith.set(alias, token);
       identities.set(
         alias,
         await probeIdentity({ ...bundle, accessToken: token }, options.probe ? { fetch: options.probe } : {}),
       );
     }
   }
+  if (options.offline !== true) await refreshSignedInNames(context, config, identities, probedWith);
   /*
    * A stored bot token against the agent app its organisation's profile names (CUE-493), asked as the paste asks: one
    * pasted before the profile named the app was checked against nothing. Online only, and only where there is
@@ -1018,6 +1066,42 @@ export async function runDoctor(context: SlackContext, options: DoctorRun = {}):
     cleanup,
     ...(only === undefined ? {} : { workspace: only }),
   });
+}
+
+/**
+ * Who signed in to each workspace, by their Slack name, read again (account names design §3): only where Slack has just
+ * said the token is the person the workspace records, and written only when the name changed — by the account's id, and
+ * only while it is still that person in that workspace. Slack not saying, or a write that fails, changes nothing and
+ * reports nothing: the name is for the person's screens, and no check depends on it.
+ */
+async function refreshSignedInNames(
+  context: SlackContext,
+  config: Config,
+  identities: ReadonlyMap<string, IdentityProbe>,
+  probedWith: ReadonlyMap<string, string>,
+): Promise<void> {
+  const read = context.signedInName;
+  if (read === undefined) return;
+  for (const [alias, probe] of identities) {
+    const token = probedWith.get(alias);
+    const account = lookupName(config, 'account', alias);
+    if (probe.kind !== 'ok' || token === undefined || !account) continue;
+    if (probe.userId !== account.userId || probe.workspaceId !== account.workspace) continue;
+    const name = await read({
+      token,
+      userId: account.userId,
+      scopes: probe.scopes ?? account.grantedScopes,
+      signal: AbortSignal.timeout(SIGNED_IN_NAME_TIMEOUT_MS),
+    }).catch(() => undefined);
+    if (name === undefined || name === signedInNameOf(account)) continue;
+    await context.core.config
+      .update((current) => {
+        const held = findById(current, 'account', account.id);
+        if (held?.account.userId !== account.userId || held.account.workspace !== account.workspace) return current;
+        return { ...current, accounts: { ...current.accounts, [held.alias]: { ...held.account, you: name } } };
+      })
+      .catch(() => undefined);
+  }
 }
 
 /**

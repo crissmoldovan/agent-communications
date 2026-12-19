@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { asV2 } from '../src/approval-stored.ts';
@@ -20,12 +29,13 @@ import {
   type OrgOptions,
   type OrgUpdateRequest,
   orgAddChange,
+  orgCheck,
   orgList,
   orgRemoveChange,
   orgShow,
   orgUpdateChange,
 } from '../src/operations/organisations.ts';
-import { readProfileFile, shownPath } from '../src/organisations.ts';
+import { agentAppPathFor, readProfileFile, shownPath, updatesPathFor } from '../src/organisations.ts';
 import { readV1Record, v1ChangeRecord, writeV1Record } from './fixtures/approval-v1-0.13.0.ts';
 import { writeManaged } from './fixtures/cli-command/trees.ts';
 import {
@@ -1993,7 +2003,18 @@ test('an earlier client’s unmarked row that is not the generation’s own is n
 
 test('other addresses off is written before anything is read or planned: an unreadable, invalid or unopenable profile still narrows', async () => {
   const cases: [string, (m: Machine, path: string) => void, string][] = [
-    ['an unreadable profile', (_m, path) => rmSync(path), 'NOT_FOUND'],
+    // With no private copy to stand in for it (workspaces design WS37): as a profile added before there was one.
+    [
+      'an unreadable profile',
+      (m, path) => {
+        rmSync(path);
+        const file = join(m.configDir, 'config.json');
+        const raw = JSON.parse(readFileSync(file, 'utf8')) as ConfigV2;
+        delete raw.organisations?.acme?.kept;
+        writeFileSync(file, JSON.stringify(raw));
+      },
+      'NOT_FOUND',
+    ],
     [
       'an invalid profile',
       (_m, path) => writeFileSync(path, '{"agentcomms": "organisation-profile", "version": 1}'),
@@ -2672,4 +2693,231 @@ test('a refusal in one file beside the profile names that file, never the other'
     assert.match(error.message, /not UTF-8 text/);
     return true;
   });
+});
+
+// ── org check (design 2026-11-06-workspaces §11) ─────────────────────────────────────────────────────────────────
+
+/** A machine with the profile at its file, added and approved. */
+async function addedProfile(document: Record<string, unknown> = profile()): Promise<{ m: Machine; path: string }> {
+  const m = machine();
+  const path = writeProfile(m, document);
+  await add(m, { file: path });
+  return { m, path };
+}
+
+test('org check: the same bytes are up-to-date, with nothing before or after', async () => {
+  const { m } = await addedProfile();
+  const check = await orgCheck(m.core, 'acme', 'darwin');
+  assert.equal(check.state, 'up-to-date');
+  assert.deepEqual([check.before, check.after, check.drift], [[], [], []]);
+  assert.equal(check.sha256, (await record(m))?.sha256);
+});
+
+test('org check: changed bytes say file-changed, with effect lines before and after', async () => {
+  const { m, path } = await addedProfile();
+  writeFileSync(path, `${JSON.stringify(profile({ gmail: gmail({ clientId: CLIENT_B, clientSecret: SECRET_B }) }))}\n`);
+  const check = await orgCheck(m.core, 'acme', 'darwin');
+  assert.equal(check.state, 'file-changed');
+  assert.ok(check.before.some((line) => line.includes(CLIENT_A)));
+  assert.ok(check.after.some((line) => line.includes(CLIENT_B)));
+  assert.equal(
+    check.after.some((line) => line.includes(CLIENT_A)),
+    false,
+  );
+  // What did not change reads the same on both sides, so a person sees only what differs.
+  const same = check.before.filter((line) => check.after.includes(line));
+  assert.ok(same.some((line) => line.startsWith('Slack workspace')));
+  // Its digest, which is not the one approved.
+  assert.notEqual(check.sha256, (await record(m))?.sha256);
+  assert.match(check.sha256 ?? '', /^[0-9a-f]{64}$/);
+});
+
+test('org check: no file says file-gone', async () => {
+  const { m, path } = await addedProfile();
+  rmSync(path);
+  const check = await orgCheck(m.core, 'acme', 'darwin');
+  assert.equal(check.state, 'file-gone');
+  assert.deepEqual([check.before, check.after, check.sha256], [[], [], null]);
+});
+
+const asRoot = process.getuid?.() === 0;
+const noModes = { skip: process.platform === 'win32' || asRoot };
+
+/** What `org update` asks with no approval, as `comms_org_update` does: approval, or applied. */
+const updateStatus = async (m: Machine): Promise<string> =>
+  (
+    await gatedChange(m.core, orgUpdateChange(m.core, { organisation: 'acme' }, options(m)), {
+      channel: 'core',
+      surface: 'mcp',
+    })
+  ).status;
+
+test('org check: a caps file removed is a changed file, as org update says', async () => {
+  const { m, path } = await addedProfile();
+  const side = updatesPathFor(path);
+  writeFileSync(side, JSON.stringify({ organisation: 'acme', max: 'never' }));
+  await update(m, { organisation: 'acme' });
+  assert.equal((await orgCheck(m.core, 'acme', 'darwin')).state, 'up-to-date');
+  rmSync(side);
+  const check = await orgCheck(m.core, 'acme', 'darwin');
+  assert.equal(check.state, 'file-changed');
+  assert.ok(check.before.some((line) => line.startsWith('updates:')));
+  assert.ok(!check.after.some((line) => line.startsWith('updates:')));
+  assert.equal(await updateStatus(m), 'approval-required');
+});
+
+test('org check: a caps file changed or new is a changed file', async () => {
+  const { m, path } = await addedProfile();
+  const side = updatesPathFor(path);
+  writeFileSync(side, JSON.stringify({ organisation: 'acme', max: 'every-14-days' }));
+  assert.equal((await orgCheck(m.core, 'acme', 'darwin')).state, 'file-changed', 'new');
+  await update(m, { organisation: 'acme' });
+  writeFileSync(side, JSON.stringify({ organisation: 'acme', max: 'never' }));
+  assert.equal((await orgCheck(m.core, 'acme', 'darwin')).state, 'file-changed', 'changed');
+});
+
+test('org check: an agent app file removed is a changed file', async () => {
+  const { m, path } = await addedProfile();
+  const side = agentAppPathFor(path);
+  writeFileSync(
+    side,
+    JSON.stringify({
+      agentcomms: 'organisation-agent-app',
+      version: 1,
+      organisation: 'acme',
+      slack: { workspace: 'TACME0001', appId: 'A0AGENT0001' },
+    }),
+  );
+  assert.equal((await orgCheck(m.core, 'acme', 'darwin')).state, 'file-changed', 'new');
+  await update(m, { organisation: 'acme' });
+  assert.equal((await orgCheck(m.core, 'acme', 'darwin')).state, 'up-to-date');
+  rmSync(side);
+  assert.equal((await orgCheck(m.core, 'acme', 'darwin')).state, 'file-changed', 'gone');
+  assert.equal(await updateStatus(m), 'approval-required');
+});
+
+test('org check: an extension value the record doesn’t hold isn’t up to date, as org update says', async () => {
+  const suggests = { required: false, since: '0.37.0', linear: [{ urlKey: 'acme', label: 'Acme', teams: [] }] };
+  const { m } = await addedProfile(profile({ extensions: { suggests } }));
+  assert.equal((await orgCheck(m.core, 'acme', 'darwin')).state, 'up-to-date');
+  await edit(m, (held) => {
+    const acme = held.organisations?.acme as { suggests?: unknown } | undefined;
+    if (acme !== undefined) delete acme.suggests;
+  });
+  assert.equal((await orgCheck(m.core, 'acme', 'darwin')).state, 'file-changed');
+  assert.equal(await updateStatus(m), 'approval-required');
+});
+
+test('org check: a profile that can’t be read says so, not that it has gone', noModes, async () => {
+  const { m, path } = await addedProfile();
+  chmodSync(path, 0o000);
+  try {
+    const check = await orgCheck(m.core, 'acme', 'darwin');
+    assert.equal(check.state, 'cannot-read');
+    assert.match(check.problem ?? '', /could not be opened/);
+    assert.deepEqual([check.before, check.after, check.sha256], [[], [], null]);
+  } finally {
+    chmodSync(path, 0o600);
+  }
+});
+
+test('org check: a file beside it that can’t be read says so too, and names it', noModes, async () => {
+  const { m, path } = await addedProfile();
+  const side = updatesPathFor(path);
+  writeFileSync(side, JSON.stringify({ organisation: 'acme', max: 'never' }));
+  await update(m, { organisation: 'acme' });
+  chmodSync(side, 0o000);
+  try {
+    const check = await orgCheck(m.core, 'acme', 'darwin');
+    assert.equal(check.state, 'cannot-read');
+    assert.match(check.problem ?? '', /updates file/);
+    // And an update reads the copy, and says why in those words, not that the file has gone.
+    const outcome = await gatedChange(m.core, orgUpdateChange(m.core, { organisation: 'acme' }, options(m)), {
+      channel: 'core',
+      surface: 'mcp',
+    });
+    assert.equal(outcome.status, 'applied');
+    const { reported } = (outcome as { result: { reported: readonly string[] } }).result;
+    assert.ok(
+      reported.some((line) => /updates file .* could not be opened, so this was read from the private copy/.test(line)),
+    );
+    assert.ok(!reported.some((line) => line.includes('isn’t there')));
+  } finally {
+    chmodSync(side, 0o600);
+  }
+});
+
+test('org check: drift is reported beside any state', async () => {
+  const { m, path } = await addedProfile();
+  const config = JSON.parse(readFileSync(join(m.configDir, 'config.json'), 'utf8'));
+  const [row] = Object.keys(config.clients);
+  assert.ok(row);
+  delete config.clients[row];
+  writeFileSync(join(m.configDir, 'config.json'), JSON.stringify(config));
+  assert.equal((await orgCheck(m.core, 'acme', 'darwin')).drift.length, 1);
+  rmSync(path);
+  const gone = await orgCheck(m.core, 'acme', 'darwin');
+  assert.equal(gone.state, 'file-gone');
+  assert.equal(gone.drift.length, 1);
+});
+
+test('org check: no secret in any field, on either side', async () => {
+  const { m, path } = await addedProfile();
+  writeFileSync(path, `${JSON.stringify(profile({ gmail: gmail({ clientId: CLIENT_B, clientSecret: SECRET_B }) }))}\n`);
+  const text = JSON.stringify(await orgCheck(m.core, 'acme', 'darwin'));
+  for (const secret of SECRETS) assert.equal(text.includes(secret), false, secret);
+});
+
+/** Every file under a folder, by path, with its bytes and when it was written: what "writes nothing" has to hold to. */
+function filesWritten(folder: string): Record<string, { bytes: string; written: number }> {
+  const files: Record<string, { bytes: string; written: number }> = {};
+  for (const entry of readdirSync(folder, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    files[path] = { bytes: readFileSync(path).toString('base64'), written: statSync(path).mtimeMs };
+  }
+  return files;
+}
+
+test('org check: it writes nothing, and opens no secret store, in every state', async () => {
+  const { m, path } = await addedProfile();
+  const original = readFileSync(path);
+  // Opening a store is itself the failure, whatever it would have read.
+  const opened: unknown[] = [];
+  const openStore = m.core.secrets;
+  m.core.secrets = (kind) => {
+    opened.push(kind);
+    return openStore(kind);
+  };
+  const before = filesWritten(m.configDir);
+  assert.ok(
+    Object.keys(before).some((file) => file.endsWith(join('profiles', 'acme.json'))),
+    'it looks where the copy is',
+  );
+  const states: string[] = [];
+  const check = async () => states.push((await orgCheck(m.core, 'acme', 'darwin')).state);
+  await check();
+  writeFileSync(path, `${JSON.stringify(profile({ gmail: gmail({ clientId: CLIENT_B, clientSecret: SECRET_B }) }))}\n`);
+  await check();
+  rmSync(path);
+  await check();
+  writeFileSync(path, original);
+  writeFileSync(updatesPathFor(path), JSON.stringify({ organisation: 'acme', max: 'never' }));
+  await check();
+  if (process.platform !== 'win32' && !asRoot) {
+    chmodSync(path, 0o000);
+    await check().finally(() => chmodSync(path, 0o600));
+  }
+  m.core.secrets = openStore;
+  assert.deepEqual(states.slice(0, 4), ['up-to-date', 'file-changed', 'file-gone', 'file-changed']);
+  assert.deepEqual(opened, [], 'no secret store opened');
+  assert.deepEqual(filesWritten(m.configDir), before, 'nothing under the configuration written');
+});
+
+test('org check: a file that is no profile is refused, and an unknown organisation too', async () => {
+  const { m, path } = await addedProfile();
+  writeFileSync(path, 'not json');
+  await assert.rejects(orgCheck(m.core, 'acme', 'darwin'), { code: 'BAD_DATA' });
+  await assert.rejects(orgCheck(m.core, 'nobody', 'darwin'), { code: 'NOT_FOUND' });
+  await assert.rejects(orgCheck(m.core, 'NOT A WORD', 'darwin'), { code: 'USAGE' });
 });

@@ -1,13 +1,24 @@
 import { EventControlClient } from '../control/client.ts';
 import { B3_SECRET_TERMINAL_ORIGIN } from './b3-contract.ts';
 
-type Options = { readonly stateDir?: string | undefined };
+type Options = {
+  readonly stateDir?: string | undefined;
+  /**
+   * Where the person is (screens rework §8): left out, the terminal's label; for a subscriber's or target's token,
+   * signing secret or secret address, the attested app's person-setup origin, which the CLI sends only once core's
+   * `desktopAppOrigin` found the app started it. The owner refuses every other label.
+   */
+  readonly origin?: string | undefined;
+};
 type HiddenOptions = Options & { readonly hidden: string };
 
 function terminalClient(options: Options): EventControlClient {
   // The owner still treats this as a self-declared label and rejects every other label. C replaces this narrow B3
   // bridge only after it presents its own verified capability.
-  return new EventControlClient({ stateDir: options.stateDir, clientName: B3_SECRET_TERMINAL_ORIGIN });
+  return new EventControlClient({
+    stateDir: options.stateDir,
+    clientName: options.origin ?? B3_SECRET_TERMINAL_ORIGIN,
+  });
 }
 
 /** Terminal-only operations name immutable owners; Commander reads hidden bytes before calling the input-bearing rows. */

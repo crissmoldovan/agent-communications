@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import {
   clockTime,
   type Notifier,
+  TAKE_HANDOFF_MS,
   TAKE_OFFER_MS,
   type TakeHolder,
   type TakeMessage,
@@ -15,12 +17,18 @@ import {
 import { targetQueues } from '@agentcomms/events';
 import { EventControlClient } from '../src/control/client.ts';
 import type { EventOwnerOptions } from '../src/runtime/owner.ts';
-import { TAKEABLE_EVENT_TYPES, takeMessageOfEvent, unclaimedNoticeText } from '../src/runtime/take-offers.ts';
+import {
+  HANDOFF_UNWRITTEN,
+  TAKEABLE_EVENT_TYPES,
+  takeMessageOfEvent,
+  unclaimedNoticeText,
+} from '../src/runtime/take-offers.ts';
 import { FakeRelay } from './support/fake-relay.ts';
 import {
   ACCOUNT,
   ALIAS,
   bindDavid,
+  cli,
   DAVID,
   DAY,
   deliver,
@@ -172,14 +180,16 @@ test('TAKE-O1: a lane delivery offers the message to the bound window — exclus
       const plain = await deliver(harness, 'Before taking is on');
       assert.equal(await recordOf(harness, plain), null);
 
-      // Taking on, but the take store cannot be written: the delivery is delivered all the same.
+      // Taking on, but an offer cannot be written: the delivery is delivered all the same. A hand-off is another matter
+      // (F4, below), so only the account's take records are read-only here.
       await setTaking(harness, { required: true });
-      const takes = join(harness.stateDir, 'takes');
-      await writeFile(takes, 'not a folder\n');
+      const takes = join(harness.stateDir, 'takes', ACCOUNT);
+      await mkdir(takes, { recursive: true });
+      await chmod(takes, 0o500);
       const unwritten = await deliver(harness, 'While the store is broken');
       assert.equal(deliveryOf(harness, unwritten).state, 'delivered', 'a failed offer never fails the delivery');
       assert.equal(await harness.openCount(), 2);
-      await rm(takes, { force: true });
+      await chmod(takes, 0o700);
       assert.equal(await recordOf(harness, unwritten), null, 'nothing was offered');
 
       // Now an offer: to the binding's session id and key, while the item waits for the window.
@@ -222,7 +232,7 @@ test('TAKE-O1: a lane delivery offers the message to the bound window — exclus
       assert.ok(said !== undefined, pointer.text);
       assert.match(
         pointer.text,
-        /^1 new item in lane david \(Gmail, workflow david-by-mail\): read it with events_lane_item, item qi_[0-9A-HJKMNP-TV-Z]{26}\. It is offered to this session until \d\d:\d\d: take it before acting, or hand it back\. Then call events_watch for lane david again to keep watching\.$/u,
+        /^1 new item in lane david \(Gmail, workflow david-by-mail, workspace events\): read it with events_lane_item, item qi_[0-9A-HJKMNP-TV-Z]{26}\. It is offered to this session until \d\d:\d\d: take it before acting, or hand it back\. Then call events_watch for lane david again to keep watching\.$/u,
       );
       // The fifteen minutes start at the wake, and the pointer named that time.
       const handed = await eventually(
@@ -381,7 +391,7 @@ test('TAKE-O2: a session target offers the message to the relay session its prom
           find: { folder },
           context: [{ fields: ['/subject'] }],
         };
-        await harness.control.request('target-add', { document: target });
+        await harness.control.request('target-add', { document: target, tenant: 'events' });
         await harness.control.request('rule-create', {
           document: {
             ...rule(1, [target]),
@@ -462,7 +472,627 @@ test('TAKE-O2: a session target offers the message to the relay session its prom
         assert.equal((await recordOf(harness, third, () => at))?.state, 'open');
       },
       {
-        agentSessions: { homeDirectory: join(root, 'no-home'), reconcileMs: 60_000 },
+        agentSessions: { homeDirectory: `${root}-no-home`, reconcileMs: 60_000 },
+        takes: { notify: null },
+      },
+    );
+  } finally {
+    await relay.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// ── Hand-offs (workspaces WS36) ───────────────────────────────────────────────────────────────────────────────
+
+test('WS36: a lane delivery writes a hand-off with taking off: no offer, and it refuses nobody', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withLaneOwner(
+    async (harness) => {
+      await setUp(harness, [lane(1)]);
+      const david = await harness.window(DAVID);
+      await bindDavid(harness, david);
+      const session = holderOf(DAVID, 'a1a1a1a1a1a1');
+      const other = holderOf(OTHER, 'e5e5e5e5e5e5');
+
+      const handed = await deliver(harness, 'Please call me back');
+      assert.equal(deliveryOf(harness, handed).state, 'delivered');
+      assert.equal(await recordOf(harness, handed), null, 'no offer: taking is off, and it never writes taken');
+      assert.deepEqual(await takesOf(harness).workingOn(session), [{ accountId: ACCOUNT, id: handed, how: 'handed' }]);
+      assert.deepEqual(await takesOf(harness).workingOn(other), [], 'only the window it went to');
+      // It refuses nobody: another session's gate passes, and it may take the message.
+      const message = gmailMessage(handed);
+      const act = { account: ALIAS, shown: handed, act: 'gmail.send.prepare', takeWith: 'gmail_take' };
+      assert.deepEqual(await takesOf(harness).gate(message, other, act, { required: false }), {
+        held: false,
+        line: null,
+      });
+      assert.equal((await takesOf(harness).take(message, other)).record.state, 'taken');
+    },
+    { takes: { notify: null } },
+  );
+});
+
+test('WS36: it ends when the lane item is done or dismissed; reopened, the item gets it back, with a fresh 24 hours', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withLaneOwner(
+    async (harness) => {
+      await setUp(harness, [lane(1)]);
+      const david = await harness.window(DAVID);
+      await bindDavid(harness, david);
+      const session = holderOf(DAVID, 'a1a1a1a1a1a1');
+      const item = async (subject: string) => {
+        const id = await deliver(harness, subject);
+        const row = readDatabase(harness.stateDir, (database) =>
+          database.prepare('SELECT id FROM queue_items ORDER BY appended_at DESC, id DESC LIMIT 1').get(),
+        ) as { id: string };
+        return { message: id, item: row.id };
+      };
+      const count = async () => (await takesOf(harness).workingOn(session)).length;
+
+      const done = await item('One to finish');
+      assert.equal(await count(), 1);
+      await harness.control.request('queue-done', { itemId: done.item });
+      await eventually(count, (left) => left === 0, 'done to end the hand-off');
+
+      const dismissed = await item('One to dismiss');
+      assert.equal(await count(), 1);
+      await harness.control.request('queue-dismiss', { itemId: dismissed.item });
+      await eventually(count, (left) => left === 0, 'dismissed to end the hand-off');
+
+      // Reopened, the work on it is not over: the hand-off is written again.
+      await harness.control.request('queue-reopen', { itemId: dismissed.item });
+      await eventually(count, (left) => left === 1, 'the reopen to write it again');
+      assert.deepEqual(await takesOf(harness).workingOn(session), [
+        { accountId: ACCOUNT, id: dismissed.message, how: 'handed' },
+      ]);
+      // A fresh 24 hours: all but a minute from now it still counts, and past them it doesn't.
+      const later = (ms: number) => takesOf(harness, () => Date.now() + ms).workingOn(session);
+      assert.equal((await later(TAKE_HANDOFF_MS - 60_000)).length, 1);
+      assert.equal((await later(TAKE_HANDOFF_MS + 1)).length, 0);
+      // Asked for the state it has already, nothing happens: and closing it again ends it again.
+      await harness.control.request('queue-reopen', { itemId: dismissed.item });
+      assert.equal(await count(), 1);
+      await harness.control.request('queue-done', { itemId: dismissed.item });
+      await eventually(count, (left) => left === 0, 'closing it again');
+    },
+    { takes: { notify: null } },
+  );
+});
+
+const queueTarget = (targetId: string, name: string): Record<string, unknown> => ({
+  targetId,
+  version: 1,
+  kind: 'queue',
+  retentionMs: 7 * DAY,
+  show: 'summary',
+  lane: { name },
+});
+
+/** Each open item of the fake mailbox's newest message, by its lane. */
+function itemsByLane(harness: LaneHarness): ReadonlyMap<string, string> {
+  const rows = readDatabase(harness.stateDir, (database) =>
+    database.prepare('SELECT id, target_id FROM queue_items ORDER BY appended_at, id').all(),
+  ) as Array<{ id: string; target_id: string }>;
+  return new Map(rows.map((row) => [row.target_id, row.id]));
+}
+
+test('F3: one message in two lanes: closing one lane’s item ends that lane’s session’s hand-off, and not the other’s', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withLaneOwner(
+    async (harness) => {
+      await setUp(harness, [queueTarget('lane-david', 'david'), queueTarget('lane-billing', 'billing')]);
+      const david = await harness.window(DAVID);
+      await bindDavid(harness, david);
+      const other = await harness.window(OTHER);
+      structured(await tool(other, 'events_lane_whoami'));
+      const bound = await cli(harness.stateDir, ['lane', 'bind', 'billing', '--window', OTHER.sessionId as string]);
+      assert.equal(bound.code, 0, bound.err);
+      const handed = harness.mailbox.send('To both lanes');
+      await eventually(
+        async () => {
+          await harness.tick();
+          return itemsByLane(harness).size;
+        },
+        (count) => count === 2,
+        'an item in each lane',
+      );
+      const atDavid = holderOf(DAVID, 'a1a1a1a1a1a1');
+      const atOther = holderOf(OTHER, 'e5e5e5e5e5e5');
+      const working = [{ accountId: ACCOUNT, id: handed, how: 'handed' }];
+      // Each lane's hand-off is its own write: the second can land a moment after both items show.
+      for (const [holder, whose] of [
+        [atDavid, 'David’s'],
+        [atOther, 'the other lane’s'],
+      ] as const)
+        await eventually(
+          () => takesOf(harness).workingOn(holder),
+          (on) => isDeepStrictEqual(on, working),
+          `${whose} session to be handed it`,
+        );
+      await harness.control.request('queue-done', { itemId: itemsByLane(harness).get('lane-david') });
+      await eventually(
+        () => takesOf(harness).workingOn(atDavid),
+        (left) => left.length === 0,
+        'David’s hand-off to end',
+      );
+      assert.deepEqual(
+        await takesOf(harness).workingOn(atOther),
+        working,
+        'the other lane’s session still works on it',
+      );
+    },
+    { takes: { notify: null } },
+  );
+});
+
+test('WS36: an item in no lane says nothing of a session the same message went to', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withLaneOwner(
+    async (harness) => {
+      const queue = { targetId: 'queue-all', version: 1, kind: 'queue', retentionMs: 7 * DAY, show: 'summary' };
+      await setUp(harness, [queue]);
+      const session = holderOf(DAVID, 'a1a1a1a1a1a1');
+      const handed = await deliver(harness, 'To the Queue, and to a session');
+      assert.deepEqual(await takesOf(harness).workingOn(session), [], 'a plain Queue item hands nobody anything');
+      await takesOf(harness).recordHandOff({
+        message: gmailMessage(handed),
+        to: { sessionId: DAVID.sessionId, key: null, parent: null, folder: null, client: null },
+        at: Date.now(),
+      });
+      const row = readDatabase(harness.stateDir, (database) =>
+        database.prepare('SELECT id FROM queue_items ORDER BY appended_at DESC, id DESC LIMIT 1').get(),
+      ) as { id: string };
+      await harness.control.request('queue-done', { itemId: row.id });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      assert.deepEqual(await takesOf(harness).workingOn(session), [{ accountId: ACCOUNT, id: handed, how: 'handed' }]);
+    },
+    { takes: { notify: null } },
+  );
+});
+
+test('WS36: woken for an item that waited, the window’s 24 hours count from the wake', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withLaneOwner(
+    async (harness) => {
+      await setUp(harness, [lane(1)]);
+      const david = await harness.window(DAVID);
+      await bindDavid(harness, david);
+      const handed = await deliver(harness, 'It waits for its window');
+      const when = async (): Promise<readonly string[]> => {
+        const folder = join(harness.stateDir, 'takes', 'handoffs', ACCOUNT);
+        const [file] = (await readdir(folder)).filter((name) => name.endsWith('.json'));
+        const record = JSON.parse(await readFile(join(folder, file as string), 'utf8')) as {
+          handed: { to: { key: string | null; sessionId: string | null }; at: string }[];
+        };
+        for (const entry of record.handed) assert.equal(entry.to.sessionId, DAVID.sessionId);
+        return record.handed.map((entry) => entry.at);
+      };
+      const delivered = await when();
+      assert.equal(delivered.length, 1);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const woken = structured(await tool(david, 'events_wait', { lane: 'david', seconds: 1 })) as { item: string };
+      assert.ok(woken.item);
+      const after = await eventually(when, (read) => read[0] !== delivered[0], 'the wake to move it');
+      assert.equal(after.length, 1, 'the same window, so one entry');
+      assert.ok(Date.parse(after[0] as string) > Date.parse(delivered[0] as string));
+      assert.deepEqual(await takesOf(harness).workingOn(holderOf(DAVID, 'a1a1a1a1a1a1')), [
+        { accountId: ACCOUNT, id: handed, how: 'handed' },
+      ]);
+    },
+    { takes: { notify: null } },
+  );
+});
+
+/** The hand-offs' folder for this account made read-only: what is in it can still be read, and nothing can be written. */
+async function handOffsReadOnly(harness: LaneHarness): Promise<() => Promise<void>> {
+  const folder = join(harness.stateDir, 'takes', 'handoffs', ACCOUNT);
+  await mkdir(folder, { recursive: true });
+  await chmod(folder, 0o500);
+  return () => chmod(folder, 0o700);
+}
+
+function deliveryRow(harness: LaneHarness, messageId: string): { state: string; last_error_code: string | null } {
+  return readDatabase(harness.stateDir, (database) =>
+    database
+      .prepare(
+        `SELECT d.state, d.last_error_code FROM deliveries d
+           JOIN decisions decision ON decision.id = d.decision_id
+           JOIN ingest i ON i.event_id = decision.event_id
+          WHERE json_extract(i.dedupe_key, '$[1]') = ?`,
+      )
+      .get(messageId),
+  ) as { state: string; last_error_code: string | null };
+}
+
+async function auditLines(harness: LaneHarness): Promise<readonly Record<string, unknown>[]> {
+  const folder = join(harness.stateDir, 'audit');
+  const lines: Record<string, unknown>[] = [];
+  for (const name of await readdir(folder))
+    for (const line of (await readFile(join(folder, name), 'utf8')).split('\n'))
+      if (line !== '') lines.push(JSON.parse(line) as Record<string, unknown>);
+  return lines;
+}
+
+test('F4: a hand-off that cannot be written holds a lane’s delivery back: no item, no wake, an audit line; it goes once it can', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withLaneOwner(
+    async (harness) => {
+      await setUp(harness, [lane(1)]);
+      const david = await harness.window(DAVID);
+      await bindDavid(harness, david);
+      const session = holderOf(DAVID, 'a1a1a1a1a1a1');
+      const restore = await handOffsReadOnly(harness);
+      const held = harness.mailbox.send('While hand-offs cannot be written');
+      await eventually(
+        async () => {
+          await harness.tick();
+          return deliveryRow(harness, held).last_error_code;
+        },
+        (code) => code === HANDOFF_UNWRITTEN,
+        'the delivery to wait',
+      );
+      assert.equal(deliveryRow(harness, held).state, 'retryable');
+      assert.equal(await harness.openCount(), 0, 'no item, so nothing to wake the window for');
+      const waited = structured(await tool(david, 'events_wait', { lane: 'david', seconds: 1 }));
+      assert.equal(waited.waiting, true, 'the window is told nothing');
+      // Reading still works: this is no store that cannot be read, so nothing else says anything is wrong.
+      assert.deepEqual(await takesOf(harness).workingOn(session), []);
+      const said = (await auditLines(harness)).filter((line) => line.operation === 'takes.hand-off');
+      assert.ok(said.length >= 1, 'an audit line says so');
+      assert.equal(said[0]?.outcome, 'failed');
+      assert.equal(said[0]?.inboxId, ACCOUNT);
+      assert.doesNotMatch(JSON.stringify(said), /While hand-offs/u, 'and nothing a sender wrote');
+
+      await restore();
+      await eventually(
+        async () => {
+          await harness.tick();
+          return deliveryRow(harness, held).state;
+        },
+        (state) => state === 'delivered',
+        'the retry to deliver it',
+      );
+      assert.equal(await harness.openCount(), 1);
+      assert.deepEqual(await takesOf(harness).workingOn(session), [{ accountId: ACCOUNT, id: held, how: 'handed' }]);
+      const woken = structured(await tool(david, 'events_wait', { lane: 'david', seconds: 1 }));
+      assert.ok(woken.item, 'and now the window is woken');
+    },
+    { takes: { notify: null } },
+  );
+});
+
+test('F4: an offer that cannot be written still goes as it did: only the hand-off holds a delivery back', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withLaneOwner(
+    async (harness) => {
+      await setUp(harness, [lane(1)]);
+      const david = await harness.window(DAVID);
+      await bindDavid(harness, david);
+      await setTaking(harness, { required: true });
+      const folder = join(harness.stateDir, 'takes', ACCOUNT);
+      await mkdir(folder, { recursive: true });
+      await chmod(folder, 0o500);
+      const offered = await deliver(harness, 'While takes cannot be written');
+      assert.equal(deliveryOf(harness, offered).state, 'delivered', 'a failed offer never fails the delivery');
+      assert.equal(await recordOf(harness, offered), null, 'nothing was offered');
+      assert.deepEqual(await takesOf(harness).workingOn(holderOf(DAVID, 'a1a1a1a1a1a1')), [
+        { accountId: ACCOUNT, id: offered, how: 'handed' },
+      ]);
+      await chmod(folder, 0o700);
+    },
+    { takes: { notify: null } },
+  );
+});
+
+test('F4: a hand-off that cannot be written holds a session’s delivery back: no prompt until it can', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const root = await realpath(await shortTempDir('aev-take-handoff-'));
+  const folder = join(root, 'acme');
+  await mkdir(folder);
+  const relay = await new FakeRelay({ allowedRoots: [root] }).start();
+  const home = await relay.writeHome(root);
+  const native = '7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+  try {
+    await withLaneOwner(
+      async (harness) => {
+        const person = new EventControlClient({ stateDir: harness.stateDir, clientName: PERSON });
+        await person.request('integration-set', { integration: 'agent-sessions', relayHome: home });
+        const target = {
+          targetId: 'acme-session',
+          version: 1,
+          kind: 'session',
+          ifNone: 'queue-only',
+          provider: 'claude',
+          find: { folder },
+          context: [{ fields: ['/subject'] }],
+        };
+        await harness.control.request('target-add', { document: target, tenant: 'events' });
+        await harness.control.request('rule-create', {
+          document: {
+            ...rule(1, [target]),
+            retention: targetQueues(target as never) ? { ...SESSION_RETENTION, queueMs: 7 * DAY } : SESSION_RETENTION,
+          },
+        });
+        await harness.approve(1);
+        const enabled = (await harness.control.request('enable-all')) as { approvalId: string };
+        const challenge = (await harness.control.request('approve-challenge', {
+          approvalId: enabled.approvalId,
+        })) as string;
+        await harness.control.request('approve', { approvalId: enabled.approvalId, answer: challenge });
+        relay.addSession({ cwd: folder, nativeSessionId: native });
+        const restore = await handOffsReadOnly(harness);
+        const held = harness.mailbox.send('To a session, while hand-offs cannot be written');
+        await eventually(
+          async () => {
+            await harness.tick();
+            return deliveryRow(harness, held).last_error_code;
+          },
+          (code) => code === HANDOFF_UNWRITTEN,
+          'the delivery to wait',
+        );
+        assert.equal(relay.runs.length, 0, 'the session is told nothing');
+        assert.ok((await auditLines(harness)).some((line) => line.operation === 'takes.hand-off'));
+        await restore();
+        await eventually(
+          async () => {
+            await harness.tick();
+            return relay.runs.length;
+          },
+          (runs) => runs === 1,
+          'the retry to post it',
+        );
+        const mine = { ...holderOf(OTHER, 'f6f6f6f6f6f6'), key: 'abababababababab', sessionId: native };
+        assert.deepEqual(await takesOf(harness).workingOn(mine), [{ accountId: ACCOUNT, id: held, how: 'handed' }]);
+      },
+      {
+        agentSessions: { homeDirectory: `${root}-no-home`, reconcileMs: 60_000 },
+        takes: { notify: null },
+      },
+    );
+  } finally {
+    await relay.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+/** A session target on the fake relay, approved and on: a session in `folder`, started when there is none. */
+async function withStartedSession(
+  work: (input: {
+    readonly harness: LaneHarness;
+    readonly relay: FakeRelay;
+    readonly restart: () => Promise<void>;
+  }) => Promise<void>,
+): Promise<void> {
+  const root = await realpath(await shortTempDir('aev-take-handoff-'));
+  const folder = join(root, 'acme');
+  await mkdir(folder);
+  const relay = await new FakeRelay({ allowedRoots: [root] }).start();
+  const home = await relay.writeHome(root);
+  const options: Partial<EventOwnerOptions> = {
+    agentSessions: { homeDirectory: `${root}-no-home`, reconcileMs: 60_000 },
+    takes: { notify: null },
+  };
+  try {
+    await withLaneOwner(async (harness) => {
+      const person = new EventControlClient({ stateDir: harness.stateDir, clientName: PERSON });
+      await person.request('integration-set', { integration: 'agent-sessions', relayHome: home });
+      const target = {
+        targetId: 'acme-session',
+        version: 1,
+        kind: 'session',
+        ifNone: 'start',
+        provider: 'claude',
+        find: { folder },
+        context: [{ fields: ['/subject'] }],
+      };
+      await harness.control.request('target-add', { document: target, tenant: 'events' });
+      await harness.control.request('rule-create', {
+        document: {
+          ...rule(1, [target]),
+          retention: targetQueues(target as never) ? { ...SESSION_RETENTION, queueMs: 7 * DAY } : SESSION_RETENTION,
+        },
+      });
+      await harness.approve(1);
+      const enabled = (await harness.control.request('enable-all')) as { approvalId: string };
+      const challenge = (await harness.control.request('approve-challenge', {
+        approvalId: enabled.approvalId,
+      })) as string;
+      await harness.control.request('approve', { approvalId: enabled.approvalId, answer: challenge });
+      await work({ harness, relay, restart: () => harness.restart(options) });
+    }, options);
+  } finally {
+    await relay.stop();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const STARTED_NATIVE = '7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+
+test('F1: a session the workflow starts: its hand-off lands once its provider reports its id, with nothing else asking', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withStartedSession(async ({ harness, relay }) => {
+    const handed = harness.mailbox.send('To a session not started yet');
+    await eventually(
+      async () => {
+        await harness.tick();
+        return relay.runs.length;
+      },
+      (runs) => runs === 1,
+      'the prompt',
+    );
+    const [session] = relay.sessions;
+    assert.equal(session?.nativeSessionId, undefined, 'the relay has no id for it yet: the provider has not reported');
+    const mine = { ...holderOf(OTHER, 'f6f6f6f6f6f6'), key: 'abababababababab', sessionId: STARTED_NATIVE };
+    assert.deepEqual(await takesOf(harness).workingOn(mine), [], 'nobody can be matched to it yet');
+    assert.deepEqual(await takesOf(harness).handOffRelaySessions(), [session?.id], 'and it is written down');
+
+    (session as { nativeSessionId?: string }).nativeSessionId = STARTED_NATIVE;
+    // Nothing here asks: the dispatcher looks again on its own.
+    assert.deepEqual(
+      await eventually(
+        () => takesOf(harness).workingOn(mine),
+        (found) => found.length === 1,
+        'the hand-off to land',
+      ),
+      [{ accountId: ACCOUNT, id: handed, how: 'handed' }],
+    );
+    assert.deepEqual(
+      await takesOf(harness).workingOn(holderOf(DAVID, 'a1a1a1a1a1a1')),
+      [],
+      'and only for that session',
+    );
+  });
+});
+
+test('F1: a restart loses no hand-off still waiting for its session’s id', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withStartedSession(async ({ harness, relay, restart }) => {
+    const handed = harness.mailbox.send('To a session, across a restart');
+    await eventually(
+      async () => {
+        await harness.tick();
+        return relay.runs.length;
+      },
+      (runs) => runs === 1,
+      'the prompt',
+    );
+    await restart();
+    const mine = { ...holderOf(OTHER, 'f6f6f6f6f6f6'), key: 'abababababababab', sessionId: STARTED_NATIVE };
+    assert.deepEqual(await takesOf(harness).workingOn(mine), []);
+    (relay.sessions[0] as { nativeSessionId?: string }).nativeSessionId = STARTED_NATIVE;
+    await harness.sweepTakes();
+    assert.deepEqual(await takesOf(harness).workingOn(mine), [{ accountId: ACCOUNT, id: handed, how: 'handed' }]);
+  });
+});
+
+test('F1: a started session whose id is known already at a restart is named as the owner starts', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withStartedSession(async ({ harness, relay, restart }) => {
+    const handed = harness.mailbox.send('Named while nobody was looking');
+    await eventually(
+      async () => {
+        await harness.tick();
+        return relay.runs.length;
+      },
+      (runs) => runs === 1,
+      'the prompt',
+    );
+    (relay.sessions[0] as { nativeSessionId?: string }).nativeSessionId = STARTED_NATIVE;
+    await restart();
+    const mine = { ...holderOf(OTHER, 'f6f6f6f6f6f6'), key: 'abababababababab', sessionId: STARTED_NATIVE };
+    assert.deepEqual(await takesOf(harness).workingOn(mine), [{ accountId: ACCOUNT, id: handed, how: 'handed' }]);
+  });
+});
+
+test('F1: the pending record is what is written first: unwritable, a started session is told nothing', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withStartedSession(async ({ harness, relay }) => {
+    const restore = await handOffsReadOnly(harness);
+    const held = harness.mailbox.send('To a session not identified, while hand-offs cannot be written');
+    await eventually(
+      async () => {
+        await harness.tick();
+        return deliveryRow(harness, held).last_error_code;
+      },
+      (code) => code === HANDOFF_UNWRITTEN,
+      'the delivery to wait',
+    );
+    assert.equal(relay.runs.length, 0, 'no prompt');
+    await restore();
+    await eventually(
+      async () => {
+        await harness.tick();
+        return relay.runs.length;
+      },
+      (runs) => runs === 1,
+      'the retry to post it',
+    );
+    assert.equal(relay.sessions.length, 1, 'the one session it started, found again, and no second');
+    assert.deepEqual(await takesOf(harness).handOffRelaySessions(), [relay.sessions[0]?.id]);
+  });
+});
+
+test('WS36: a session target writes a hand-off with taking off, by nativeSessionId; one it cannot name yet matches nobody until it can', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const root = await realpath(await shortTempDir('aev-take-handoff-'));
+  const folder = join(root, 'acme');
+  await mkdir(folder);
+  const relay = await new FakeRelay({ allowedRoots: [root] }).start();
+  const home = await relay.writeHome(root);
+  const native = '7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+  try {
+    await withLaneOwner(
+      async (harness) => {
+        const person = new EventControlClient({ stateDir: harness.stateDir, clientName: PERSON });
+        await person.request('integration-set', { integration: 'agent-sessions', relayHome: home });
+        const target = {
+          targetId: 'acme-session',
+          version: 1,
+          kind: 'session',
+          ifNone: 'queue-only',
+          provider: 'claude',
+          find: { folder },
+          context: [{ fields: ['/subject'] }],
+        };
+        await harness.control.request('target-add', { document: target, tenant: 'events' });
+        await harness.control.request('rule-create', {
+          document: {
+            ...rule(1, [target]),
+            retention: targetQueues(target as never) ? { ...SESSION_RETENTION, queueMs: 7 * DAY } : SESSION_RETENTION,
+          },
+        });
+        await harness.approve(1);
+        const enabled = (await harness.control.request('enable-all')) as { approvalId: string };
+        const challenge = (await harness.control.request('approve-challenge', {
+          approvalId: enabled.approvalId,
+        })) as string;
+        await harness.control.request('approve', { approvalId: enabled.approvalId, answer: challenge });
+        const runs = async (count: number) => {
+          const deadline = Date.now() + 10_000;
+          while (relay.runs.length < count) {
+            if (Date.now() > deadline) assert.fail(`timed out waiting for run ${count}`);
+            await harness.tick();
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+        };
+        const mine = { ...holderOf(OTHER, 'f6f6f6f6f6f6'), key: 'abababababababab', sessionId: native };
+        const session = relay.addSession({ cwd: folder });
+        const nameless = harness.mailbox.send('To a session with no native id');
+        await runs(1);
+        assert.deepEqual(await takesOf(harness).workingOn(mine), []);
+        relay.endRun(session.id);
+
+        session.nativeSessionId = native;
+        const named = harness.mailbox.send('To a session it can name');
+        await runs(2);
+        // The one it could not name lands as well, now that it can (F1): each of the two, by its own look or by the name.
+        const found = await eventually(
+          () => takesOf(harness).workingOn(mine),
+          (held) => held.length === 2,
+          'both hand-offs',
+        );
+        assert.deepEqual(found.map((entry) => entry.id).sort(), [nameless, named].sort());
+        assert.ok(found.every((entry) => entry.how === 'handed' && entry.accountId === ACCOUNT));
+        assert.equal(await recordOf(harness, named), null, 'taking is off: no offer, and no take');
+        // A session target's delivery has no item to mark: 24 hours end it.
+        const later = takesOf(harness, () => Date.now() + TAKE_HANDOFF_MS + 1);
+        assert.deepEqual(await later.workingOn(mine), []);
+      },
+      {
+        agentSessions: { homeDirectory: `${root}-no-home`, reconcileMs: 60_000 },
         takes: { notify: null },
       },
     );

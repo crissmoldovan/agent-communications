@@ -25,6 +25,16 @@ const DISPLAY = {
 export const APP_NAME: string = DISPLAY.name;
 
 /**
+ * People's email addresses, beside their names (Discover people design 2026-11-20, §4: the owner said yes to asking
+ * every workspace for it).
+ *
+ * Slack says it "must be requested at the same time as users:read", and that it adds `email` to `users.info` and
+ * `users.list` and nothing else: it reads, and posts nothing. Only the person-only read of who a workspace's
+ * conversations hold copies it into a result; `slack people` and `slack_people` keep answering without it.
+ */
+export const EMAIL_SCOPE = 'users:read.email';
+
+/**
  * Reading, and nothing else.
  *
  * Every one of these is a **user** scope. §1.3 of the research settles why: only a user token reaches the
@@ -33,6 +43,10 @@ export const APP_NAME: string = DISPLAY.name;
  *
  * `search:read` is legacy and kept knowingly — see D14. Changing it later forces every workspace to
  * re-authorise, which is why it is settled now rather than in S3.
+ *
+ * {@link EMAIL_SCOPE} came later, so a workspace signed in before it has a grant without it until it signs in again,
+ * and an own app whose manifest predates it is granted none until that manifest is saved. It is in
+ * {@link OPTIONAL_SCOPES} for that reason.
  */
 export const READ_SCOPES: readonly string[] = [
   'channels:history',
@@ -44,9 +58,20 @@ export const READ_SCOPES: readonly string[] = [
   'im:read',
   'mpim:read',
   'users:read',
+  EMAIL_SCOPE,
   'files:read',
   'search:read',
 ];
+
+/**
+ * Scopes a mode asks for whose absence breaks nothing, and whose presence loosens nothing: never counted as drift,
+ * in either direction (`scopeMismatch`). A grant without one is reported by its own check in `doctor`, and a sign-in
+ * that comes back without one is saved and says so, rather than being refused.
+ *
+ * Only reads belong here. A scope that could post is never optional: what a `read` workspace cannot do is only true
+ * while every outward scope is counted.
+ */
+export const OPTIONAL_SCOPES: readonly string[] = [EMAIL_SCOPE];
 
 /**
  * Never requested, in either manifest.

@@ -427,6 +427,27 @@ member must have it to use the profile at all. The two files beside the profile,
 `<profile>.updates.json`, stay exactly as they are, and no new file of that kind is added: new fields go in
 `extensions`.
 
+
+### `suggests`: a profile can suggest a Linear workspace
+
+From this release a profile may name the Linear workspaces your organisation uses, under `extensions`:
+
+```json
+"extensions": {
+  "suggests": {
+    "required": false,
+    "since": "0.37.0",
+    "linear": [{ "urlKey": "acme", "label": "Acme", "teams": ["Product"] }]
+  }
+}
+```
+
+It draws a row and connects nothing: each member still gives their own key. It is ignorable: a release that doesn't know
+it skips it, every other field means the same, and that Mac is no looser. Members on 0.20.0 or older refuse any profile
+that carries `extensions`, this one too, so add it only once your members run 0.21.0 or later. Added or changed, it is shown
+first and waits for a member's yes; removed, it goes. A string in it that looks like a key (`lin_api_`, `ghp_`,
+`github_pat_`, `ntn_`, `sk-`, `xox`) refuses the profile.
+
 ## 0.14.0: the configuration moves to version 3
 
 0.14.0 adds a send epoch to the shared configuration — the counter that makes turning sending off (`never`) final for

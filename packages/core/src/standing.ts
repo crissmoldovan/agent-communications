@@ -104,7 +104,8 @@ export type StandingRefusal =
   | 'app-not-member'
   | 'content-not-held'
   | 'clock-behind'
-  | 'unreadable';
+  | 'unreadable'
+  | 'other-workspace';
 
 /** How long a message stays fresh enough to acknowledge (S4). */
 export const STANDING_FRESH_MS: number = 15 * 60 * 1000;
@@ -670,6 +671,8 @@ const REFUSAL_WORDS: Readonly<Record<StandingRefusal, string>> = Object.freeze({
   'content-not-held': 'this standing approval holds no such content',
   'clock-behind': "the clock is earlier than this account's last standing act",
   unreadable: 'the message or its thread could not be read',
+  'other-workspace':
+    'this session is working on another workspace’s message, and a standing approval does not cover that',
 });
 
 /**

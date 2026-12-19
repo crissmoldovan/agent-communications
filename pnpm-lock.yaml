@@ -46,22 +46,22 @@ importers:
         version: 1.9.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@cueplusplus/theme-base':
         specifier: 1.4.0
-        version: 1.4.0(@cueplusplus/tokens@0.34.0)
+        version: 1.4.0(@cueplusplus/tokens@0.34.2)
       '@cueplusplus/theme-cue':
         specifier: 1.1.2
-        version: 1.1.2(@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.0))
+        version: 1.1.2(@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.2))
       '@cueplusplus/theme-soft':
         specifier: 1.0.0
-        version: 1.0.0(@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.0))
+        version: 1.0.0(@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.2))
       '@cueplusplus/theme-terminal':
         specifier: 1.1.2
-        version: 1.1.2(@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.0))
+        version: 1.1.2(@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.2))
       '@cueplusplus/tokens':
-        specifier: 0.34.0
-        version: 0.34.0
+        specifier: 0.34.2
+        version: 0.34.2
       '@cueplusplus/ui':
-        specifier: 0.34.0
-        version: 0.34.0(@base-ui/react@1.9.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@xyflow/react@12.12.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(lucide-react@1.61.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.3)
+        specifier: 0.34.2
+        version: 0.34.2(@base-ui/react@1.9.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@xyflow/react@12.12.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(lucide-react@1.61.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.3)
       '@fontsource-variable/inter':
         specifier: 5.3.0
         version: 5.3.0
@@ -157,8 +157,8 @@ importers:
         specifier: ^12.0.0
         version: 12.0.0
       postal-mime:
-        specifier: ^4.0.11
-        version: 4.1.4
+        specifier: ^4.2.1
+        version: 4.2.1
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -285,8 +285,8 @@ importers:
         specifier: ^11.3.1
         version: 11.3.1
       nodemailer:
-        specifier: 10.1.7
-        version: 10.1.7
+        specifier: 10.6.1
+        version: 10.6.1
       p-retry:
         specifier: ^8.0.1
         version: 8.0.1
@@ -563,12 +563,12 @@ packages:
     peerDependencies:
       '@cueplusplus/theme-base': ^1
 
-  '@cueplusplus/tokens@0.34.0':
-    resolution: {integrity: sha512-XaZmY3KVUjjZPrpNR1ITdVwOdJyXFMrUHVo9Qb+h8n09IZFy6zEiJnCwrJT6ttmY+2kk/0QgF/rc7RUpZqu7AQ==}
+  '@cueplusplus/tokens@0.34.2':
+    resolution: {integrity: sha512-rvCCF4A582PFGcrO+LQoMtV2Nkh1iPhi2YtXgFMPh4kN7cdJ0Vou9Prce6ZWDzZ2GWWzlXCXF/pivhGC5s9y5w==}
     engines: {node: '>=22'}
 
-  '@cueplusplus/ui@0.34.0':
-    resolution: {integrity: sha512-Tl9kchMGjYwc4/rK00OAhSquT0RKYI9hI9NJVlAyC01EHG7cfNJGLC2ciCBq8cM4eUNq9KOOyX8OgcXFfTOvYA==}
+  '@cueplusplus/ui@0.34.2':
+    resolution: {integrity: sha512-rtKzYEIVYBaYuOLT5pI2NKrdQX38PTaPkhY5/JvbHig33QUyodsm8edIvO0YMYiV9i03PADIUC3nt9iBEcAluw==}
     engines: {node: '>=22'}
     peerDependencies:
       '@assistant-ui/react': ^0.15.16
@@ -2146,8 +2146,8 @@ packages:
     resolution: {integrity: sha512-dRB78srN/l6gqWulah9SrxeYnxeddIG30+GOqK/9OlLVyLg3HPnr6SqOWTWOXKRwC2eGYCkZ59NNuSgvSrpgOA==}
     engines: {node: ^12.20.0 || ^14.13.1 || >=16.0.0}
 
-  nodemailer@10.1.7:
-    resolution: {integrity: sha512-OQa6FDln5fLttmqSbjDiRYvFDOFNrBqfiOwHPlEbURil3b+vPB1v8xpi+Sp46drzNDlsTnNsS502vthmz56r4w==}
+  nodemailer@10.6.1:
+    resolution: {integrity: sha512-d7kfFfS/tR4Aca+SBvRaQ+MXKNv7d2JiRe5TxaRcFT/kYMh4GGPnW9aKksTIEvyEbA7d/7HYWE4YPDEHxzJj/g==}
     engines: {node: '>=20.0.0'}
 
   object-inspect@1.13.4:
@@ -2219,8 +2219,8 @@ packages:
     resolution: {integrity: sha512-LKWqWJRhstyYo9pGvgor/ivk2w94eSjE3RGVuzLGlr3NmD8bf7RcYGze1mNdEHRP6TRP6rMuDHk5t44hnTRyow==}
     engines: {node: '>=14.19.0'}
 
-  postal-mime@4.1.4:
-    resolution: {integrity: sha512-+6Qsn7Q2TSLMScfN4X2VQIclPRKgDAtKhytQex3fVSV/+HgVaawtsQGzKYDQLQIBR7b4Vfg+88WRGvuF/kwLSw==}
+  postal-mime@4.2.1:
+    resolution: {integrity: sha512-uFQnu6TPJe5IGzj3ZIjzAYCk7qnVYM3KFvo0JpRFftJKtxJcUSMgTaWsIXDakTKfN71fUULhjNNVbNonim5f0Q==}
     engines: {node: '>=20'}
 
   postcss@8.5.30:
@@ -2607,18 +2607,22 @@ packages:
   yuku-ast@0.19.0:
     resolution: {integrity: sha512-PyCsiScaelhxBGzL8dyeJkLqvRZycoh78R31Vrt/WqYrm0hMFoKwIw/X7Dx5mBKLWAMlV9I9HEyBOHnj2gZVyw==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku-codegen@0.19.0:
     resolution: {integrity: sha512-uymAKHjDuaP4BEpkXC/BSLz4DUEF5oArZ5AuD3888nb2miChjWSgpPdojEJxm3pjpXkgUaCRJQyNAbnMN33wHg==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku-core@0.19.0:
     resolution: {integrity: sha512-kYK9e1XdfirNhkipzW0wmMcSWcVF/CWnuugodfVYRCUwvoBefweL9HzB96OiKEhsx78V5WbUxbJqlizMX869Qg==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku-parser@0.19.0:
     resolution: {integrity: sha512-XrBh9ZiQK5mJVRxZBAvD6LwRyAYrK3MFtH3+onyuxFL5hFD44EC3QOmIC1FjTj6H2MMwq46/NAI+NZxLZPZgxg==}
     engines: {node: '>=14.18.0'}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   zod@4.6.7:
     resolution: {integrity: sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==}
@@ -2765,30 +2769,30 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.2': {}
 
-  '@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.0)':
+  '@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.2)':
     dependencies:
-      '@cueplusplus/tokens': 0.34.0
+      '@cueplusplus/tokens': 0.34.2
       culori: 4.0.2
 
-  '@cueplusplus/theme-cue@1.1.2(@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.0))':
+  '@cueplusplus/theme-cue@1.1.2(@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.2))':
     dependencies:
-      '@cueplusplus/theme-base': 1.4.0(@cueplusplus/tokens@0.34.0)
+      '@cueplusplus/theme-base': 1.4.0(@cueplusplus/tokens@0.34.2)
 
-  '@cueplusplus/theme-soft@1.0.0(@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.0))':
+  '@cueplusplus/theme-soft@1.0.0(@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.2))':
     dependencies:
-      '@cueplusplus/theme-base': 1.4.0(@cueplusplus/tokens@0.34.0)
+      '@cueplusplus/theme-base': 1.4.0(@cueplusplus/tokens@0.34.2)
 
-  '@cueplusplus/theme-terminal@1.1.2(@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.0))':
+  '@cueplusplus/theme-terminal@1.1.2(@cueplusplus/theme-base@1.4.0(@cueplusplus/tokens@0.34.2))':
     dependencies:
-      '@cueplusplus/theme-base': 1.4.0(@cueplusplus/tokens@0.34.0)
+      '@cueplusplus/theme-base': 1.4.0(@cueplusplus/tokens@0.34.2)
 
-  '@cueplusplus/tokens@0.34.0': {}
+  '@cueplusplus/tokens@0.34.2': {}
 
-  '@cueplusplus/ui@0.34.0(@base-ui/react@1.9.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@xyflow/react@12.12.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(lucide-react@1.61.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.3)':
+  '@cueplusplus/ui@0.34.2(@base-ui/react@1.9.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@xyflow/react@12.12.0(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(lucide-react@1.61.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tailwindcss@4.3.3)':
     dependencies:
       '@base-ui/react': 1.9.0(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@cueplusplus/theme-base': 1.4.0(@cueplusplus/tokens@0.34.0)
-      '@cueplusplus/tokens': 0.34.0
+      '@cueplusplus/theme-base': 1.4.0(@cueplusplus/tokens@0.34.2)
+      '@cueplusplus/tokens': 0.34.2
       clsx: 2.1.1
       culori: 4.0.2
       react: 19.3.1
@@ -4064,7 +4068,7 @@ snapshots:
       fetch-blob: 3.2.0
       formdata-polyfill: 4.0.10
 
-  nodemailer@10.1.7: {}
+  nodemailer@10.6.1: {}
 
   object-inspect@1.13.4: {}
 
@@ -4118,7 +4122,7 @@ snapshots:
 
   pngjs@7.0.0: {}
 
-  postal-mime@4.1.4: {}
+  postal-mime@4.2.1: {}
 
   postcss@8.5.30:
     dependencies:

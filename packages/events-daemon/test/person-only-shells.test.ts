@@ -108,7 +108,7 @@ test('PERSON-SHELL: rule analyse is taken only from the app, attested on macOS, 
         ran.stderr,
         /only a person can analyse a workflow: in the Agent Comms app, or at an interactive terminal/u,
       );
-      assert.match(ran.stderr, /Do it in the app: Events → Workflows, Analyse; or run this at your own terminal\./u);
+      assert.match(ran.stderr, /Do it in the app: Workflows, Analyse; or run this at your own terminal\./u);
     }
     const marked = await cli(stateDir, args, { env: { CLAUDECODE: '1' } });
     assert.equal(marked.code, APPROVAL_EXIT, marked.stderr);
@@ -139,6 +139,31 @@ test('PERSON-SHELL: rule analyse is taken only from the app, attested on macOS, 
       desktopOrigin: origin({ ok: false, reason: 'not-agent-comms' }),
     });
     assert.equal(piped.code, APPROVAL_EXIT, 'a draft piped in by a process the app did not start is refused');
+  } finally {
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('PERSON-SHELL: an app origin whose check ran out of time is a busy Mac, not a stranger: Describe it says so, and does nothing', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  // 2026-11-02: on a Mac short of memory codesign took 20 to 27 seconds; cut off at 10, the person's own Describe it in
+  // the app was refused as "only a person can describe a workflow". Still refused, before anything is read or run.
+  const stateDir = await shortTempDir('aev-person-slow-');
+  try {
+    for (const args of [
+      ['rule', 'describe', '--json'],
+      ['rule', 'analyse', 'invoices', '--json'],
+    ]) {
+      const ran = await cli(stateDir, args, {
+        stdin: '{"words":"file invoices"}',
+        desktopOrigin: async () => ({ ok: false, reason: 'check-timed-out' }),
+      });
+      assert.equal(ran.code, new CommsError('TRANSIENT', 'x').exitCode, `${args[1]}: ${ran.stderr}`);
+      assert.match(ran.stderr, /this Mac was too busy to check in time that the Agent Comms app started this/u);
+      assert.match(ran.stderr, /Try again in a moment\./u);
+      assert.doesNotMatch(ran.stderr, /only a person can/u);
+    }
   } finally {
     await rm(stateDir, { recursive: true, force: true });
   }

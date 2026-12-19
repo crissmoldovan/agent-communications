@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workspace settings</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Prototype only, nothing here is built. Names and addresses are made up. The owner, 2026-11-16: the workspace page
+   is configuration, so it moves behind a cog beside the workspace switcher; its accounts get a page of their own; and
+   setting judging up becomes a journey that asks only what is not set up yet. */
+:root{--bg:#F7F7F8;--side:#EFEFF1;--s1:#FFFFFF;--s2:#F3F3F5;--s3:#E8E8EC;--text:#18181B;--text2:#52525B;--text3:#686871;--accent:#4C52D3;--accentSoft:rgba(76,82,211,.10);--accentText:#FFFFFF;--ok:#15803D;--okSoft:rgba(21,128,61,.09);--warn:#9A5806;--warnSoft:rgba(161,92,7,.10);--shadow:0 1px 2px rgba(0,0,0,.06);--ring:rgba(76,82,211,.45);--scrim:rgba(24,24,27,.32);--line:rgba(0,0,0,.07)}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0E0E10;--side:#121214;--s1:#18181B;--s2:#1F1F23;--s3:#28282D;--text:#EDEDF0;--text2:#A1A1AA;--text3:#8B8B94;--accent:#8A90F8;--accentSoft:rgba(138,144,248,.16);--accentText:#0E0E10;--ok:#4ADE80;--okSoft:rgba(74,222,128,.12);--warn:#F5B454;--warnSoft:rgba(245,180,84,.12);--shadow:0 1px 2px rgba(0,0,0,.4);--ring:rgba(138,144,248,.55);--scrim:rgba(0,0,0,.55);--line:rgba(255,255,255,.07)}}
+:root[data-theme="dark"]{--bg:#0E0E10;--side:#121214;--s1:#18181B;--s2:#1F1F23;--s3:#28282D;--text:#EDEDF0;--text2:#A1A1AA;--text3:#8B8B94;--accent:#8A90F8;--accentSoft:rgba(138,144,248,.16);--accentText:#0E0E10;--ok:#4ADE80;--okSoft:rgba(74,222,128,.12);--warn:#F5B454;--warnSoft:rgba(245,180,84,.12);--shadow:0 1px 2px rgba(0,0,0,.4);--ring:rgba(138,144,248,.55);--scrim:rgba(0,0,0,.55);--line:rgba(255,255,255,.07)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.top{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--s1)}
+.top b{font-weight:600}
+.top .seg{display:flex;gap:4px;flex-wrap:wrap}
+.seg button{border:1px solid var(--line);background:var(--s2);border-radius:8px;padding:5px 10px}
+.seg button[aria-pressed="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+.app{display:flex;min-height:calc(100vh - 54px)}
+.nav{width:232px;flex:0 0 232px;background:var(--side);padding:14px 10px;display:flex;flex-direction:column;gap:12px}
+.swrow{display:flex;gap:6px;align-items:center}
+.sw{flex:1;min-width:0;height:40px;display:flex;align-items:center;gap:9px;padding:0 10px;border-radius:10px;border:0;background:var(--s1);box-shadow:var(--shadow);text-align:left;font-weight:500}
+.sw .mk{width:22px;height:22px;border-radius:7px;background:var(--ok);color:#fff;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex:0 0 22px}
+.sw .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sw .ch{margin-left:auto;color:var(--text3)}
+.cog{width:40px;height:40px;border-radius:10px;border:0;background:var(--s1);box-shadow:var(--shadow);display:flex;align-items:center;justify-content:center;color:var(--text2);position:relative}
+.cog[aria-current="page"]{background:var(--accentSoft);color:var(--accent)}
+.cog .dot{position:absolute;top:8px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--warn)}
+.grp{display:flex;flex-direction:column;gap:2px}
+.grp h3{margin:6px 8px 2px;font-size:11.5px;font-weight:500;color:var(--text3)}
+.it{display:flex;align-items:center;gap:9px;height:32px;padding:0 9px;border-radius:8px;border:0;background:transparent;text-align:left;color:var(--text2)}
+.it:hover{background:var(--s3)}
+.it[aria-current="page"]{background:var(--s1);color:var(--text);box-shadow:var(--shadow)}
+.main{flex:1;min-width:0;display:flex}
+.rail{width:210px;flex:0 0 210px;border-right:1px solid var(--line);padding:16px 10px;display:flex;flex-direction:column;gap:2px;background:var(--bg)}
+.rail .it .st{margin-left:auto;width:7px;height:7px;border-radius:50%}
+.st.ok{background:var(--ok)}.st.warn{background:var(--warn)}
+.list{width:300px;flex:0 0 300px;border-right:1px solid var(--line);display:flex;flex-direction:column}
+.lhead{padding:16px 14px 10px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--line)}
+.lhead h1,.page h1{margin:0;font-size:17px;font-weight:600}
+.info{width:20px;height:20px;border-radius:50%;border:1px solid var(--line);background:transparent;color:var(--text3);font-size:11px;display:inline-flex;align-items:center;justify-content:center;padding:0}
+.btn{border:0;border-radius:8px;padding:6px 12px;background:var(--s2);font-weight:500}
+.btn:hover{background:var(--s3)}
+.btn.pri{background:var(--accent);color:var(--accentText)}
+.btn.sm{padding:4px 10px;font-size:12.5px}
+.row{display:flex;align-items:center;gap:10px;padding:9px 12px;margin:2px 6px;border-radius:8px;border:0;background:transparent;text-align:left;width:calc(100% - 12px)}
+.row:hover{background:var(--s2)}
+.row[aria-current="true"]{background:var(--accentSoft)}
+.tile{width:28px;height:28px;border-radius:8px;background:var(--s3);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12px;flex:0 0 28px}
+.two{display:flex;flex-direction:column;min-width:0}
+.two .a{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.two .b{color:var(--text3);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mark{margin-left:auto;display:flex;align-items:center;gap:6px;color:var(--text2);font-size:12px;white-space:nowrap}
+.mark .st{width:7px;height:7px;border-radius:50%}
+.page{flex:1;min-width:0;padding:16px 24px;display:flex;flex-direction:column;gap:16px}
+.ph{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ph .sub{color:var(--text3)}
+.ph .act{margin-left:auto;display:flex;gap:8px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;background:transparent;padding:8px 10px;color:var(--text2);border-bottom:2px solid transparent}
+.tabs button[aria-selected="true"]{color:var(--text);border-color:var(--accent)}
+.card{background:var(--s1);border-radius:12px;box-shadow:var(--shadow);padding:4px 0}
+.line{display:flex;align-items:center;gap:12px;padding:10px 14px;flex-wrap:wrap}
+.line+.line{border-top:1px solid var(--line)}
+.line .nm{font-weight:500;min-width:120px}
+.line .val{color:var(--text2)}
+.line .end{margin-left:auto;display:flex;align-items:center;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text2)}
+.chip .st{width:7px;height:7px;border-radius:50%}
+.sec{font-size:12px;font-weight:500;color:var(--text3);margin:4px 2px -8px}
+.setup{display:flex;align-items:center;gap:12px;background:var(--s1);border-radius:12px;box-shadow:var(--shadow);padding:12px 14px;flex-wrap:wrap}
+.setup .bar{flex:0 0 120px;height:6px;border-radius:3px;background:var(--s3);overflow:hidden}
+.setup .bar i{display:block;height:100%;background:var(--accent)}
+.note{position:fixed;right:16px;bottom:16px;max-width:340px;background:var(--s1);box-shadow:0 10px 30px rgba(0,0,0,.18);border-radius:12px;padding:12px 14px;font-size:12.5px;color:var(--text2);z-index:5}
+.note b{color:var(--text)}
+.scrim{position:fixed;inset:0;background:var(--scrim);display:flex;align-items:flex-start;justify-content:center;padding:48px 16px;z-index:10;overflow:auto}
+.jr{width:min(560px,100%);background:var(--s1);border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,.25);display:flex;flex-direction:column}
+.jh{padding:16px 18px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+.jh h2{margin:0;font-size:15px;font-weight:600}
+.jh .x{margin-left:auto;border:0;background:transparent;color:var(--text3);font-size:18px;line-height:1}
+.prog{display:flex;gap:4px;padding:10px 18px 0}
+.prog i{flex:1;height:4px;border-radius:2px;background:var(--s3)}
+.prog i.on{background:var(--accent)}
+.stepn{padding:6px 18px 0;color:var(--text3);font-size:12px}
+.done{padding:6px 18px 0;display:flex;flex-direction:column;gap:2px}
+.done div{display:flex;align-items:center;gap:8px;color:var(--text2);padding:4px 0}
+.done .ck{width:16px;height:16px;border-radius:50%;background:var(--okSoft);color:var(--ok);display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700}
+.done button{margin-left:auto;border:0;background:transparent;color:var(--accent);font-size:12px}
+.q{padding:14px 18px 6px}
+.q h3{margin:0 0 12px;font-size:16px;font-weight:600}
+.opts{display:flex;flex-direction:column;gap:8px}
+.opt{display:flex;align-items:center;gap:12px;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);text-align:left;width:100%}
+.opt:hover{border-color:var(--accent)}
+.opt[aria-checked="true"]{border-color:var(--accent);background:var(--accentSoft)}
+.opt .rad{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--text3);flex:0 0 16px}
+.opt[aria-checked="true"] .rad{border:5px solid var(--accent)}
+.opt .tag{margin-left:auto;font-size:11.5px;padding:2px 8px;border-radius:999px;background:var(--s3);color:var(--text2);white-space:nowrap}
+.opt .tag.ok{background:var(--okSoft);color:var(--ok)}
+.opt .tag.rec{background:var(--accentSoft);color:var(--accent)}
+.field{display:flex;flex-direction:column;gap:6px}
+.field label{font-weight:500}
+.field input{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg)}
+.try{background:var(--bg);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;border:1px solid var(--line)}
+.try .k{font-size:12px;color:var(--text3)}
+.ans{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:10px;background:var(--okSoft);color:var(--ok);font-weight:500}
+.ans span{color:var(--text2);font-weight:400}
+.jf{display:flex;gap:8px;justify-content:flex-end;padding:14px 18px 16px}
+.muted{color:var(--text3)}
+@media (max-width: 900px){.rail{width:160px;flex-basis:160px}.list{width:240px;flex-basis:240px}.nav{width:200px;flex-basis:200px}}
+</style>
+</head>
+<body>
+<div class="top">
+  <b>Prototype — workspace settings</b>
+  <span class="muted">Click through: the cog, Accounts, AI, then Set up judging.</span>
+  <span class="seg" role="group" aria-label="What is set up already">
+    <button data-scn="none" aria-pressed="true">Nothing set up yet</button>
+    <button data-scn="key" aria-pressed="false">OpenRouter key already added</button>
+  </span>
+  <span class="seg" role="group" aria-label="Theme">
+    <button data-th="light" aria-pressed="false">Light</button>
+    <button data-th="dark" aria-pressed="false">Dark</button>
+  </span>
+</div>
+<div class="app">
+  <nav class="nav" aria-label="Sections">
+    <div class="swrow">
+      <button class="sw" title="Switch workspace"><span class="mk">A</span><span class="nm">Acme Studio</span><span class="ch">▾</span></button>
+      <button class="cog" id="cog" title="Acme Studio's settings" aria-label="Acme Studio's settings"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><span class="dot" id="cogdot"></span></button>
+    </div>
+    <div class="grp"><h3>Today</h3>
+      <button class="it" data-go="overview">Overview</button>
+      <button class="it" data-go="x">Queue</button>
+      <button class="it" data-go="x">Approvals</button>
+    </div>
+    <div class="grp"><h3>Conversations</h3>
+      <button class="it" data-go="x">Messages</button>
+      <button class="it" data-go="x">People</button>
+    </div>
+    <div class="grp"><h3>Automations</h3>
+      <button class="it" data-go="x">Workflows</button>
+      <button class="it" data-go="x">Judges</button>
+      <button class="it" data-go="x">Deliveries</button>
+    </div>
+    <div class="grp"><h3>Agents</h3>
+      <button class="it" data-go="x">Your agents</button>
+      <button class="it" data-go="x">Projects</button>
+      <button class="it" data-go="x">Tools for agents</button>
+    </div>
+    <div class="grp"><h3>This Mac</h3>
+      <button class="it" data-go="x">AI accounts</button>
+      <button class="it" data-go="x">Settings</button>
+    </div>
+  </nav>
+  <main class="main" id="main"></main>
+</div>
+<div class="note" id="note"></div>
+<div id="journey"></div>
+
+<script>
+// What the board knows; the switch at the top changes what is set up already.
+const S = { screen: 'overview', part: 'accounts', account: 0, scn: 'none', judging: null };
+const ACCOUNTS = [
+  { tile: 'G', a: 'ana@acme.example', b: 'Gmail', st: 'ok', w: 'Connected', tabs: ['Overview', 'What agents may do', 'Sending'] },
+  { tile: 'S', a: 'Acme', b: 'Slack · as Acme agent', st: 'ok', w: 'Connected', tabs: ['Overview', 'What agents may do', 'Style'] },
+  { tile: 'R', a: 'hello@acme.example', b: 'Resend', st: 'warn', w: 'Needs a check', tabs: ['Overview', 'Sending'] },
+];
+const NOTES = {
+  overview: '<b>Overview</b> keeps a small "Set up" strip while anything is left, and opens the exact part. The main sidebar no longer has a Workspace item.',
+  accounts: '<b>The cog</b> beside the switcher opens this workspace\'s settings. Accounts is now a page of its own: the list beside the open account, its parts as tabs.',
+  linear: '<b>Linear</b>: the connections this workspace uses.',
+  ai: '<b>AI</b>: one row per job, each with its state. Set up opens a journey that asks only what isn\'t done.',
+  profile: '<b>Profile</b>: the organisation profile this workspace follows.',
+};
+const $ = (sel) => document.querySelector(sel);
+const leftCount = () => (S.judging ? 0 : 1) + 1; // judging + Resend's check
+function nav() {
+  document.querySelectorAll('.it').forEach((b) => b.toggleAttribute('aria-current', false));
+  if (S.screen === 'overview') document.querySelector('[data-go="overview"]').setAttribute('aria-current', 'page');
+  const cog = $('#cog');
+  if (S.screen === 'settings') cog.setAttribute('aria-current', 'page'); else cog.removeAttribute('aria-current');
+  $('#cogdot').style.display = leftCount() > 0 ? 'block' : 'none';
+}
+function overview() {
+  const left = leftCount();
+  return `<div class="page"><div class="ph"><h1>Overview</h1><button class="info" title="What this page is for">i</button></div>
+  ${left > 0 ? `<div class="setup"><span class="chip"><span class="st" style="background:var(--warn)"></span>Acme Studio · ${left} to set up</span>
+    <span class="bar" aria-hidden="true"><i style="width:${left === 2 ? 60 : 80}%"></i></span>
+    ${S.judging ? '' : '<button class="btn sm pri" data-act="judge">Set up judging</button>'}
+    <button class="btn sm" data-act="settings">Open settings</button></div>` : ''}
+  <div class="card"><div class="line"><span class="nm">Waiting for you</span><span class="val">3 approvals</span></div>
+  <div class="line"><span class="nm">Queue</span><span class="val">5 open</span></div>
+  <div class="line"><span class="nm">Event service</span><span class="chip"><span class="st" style="background:var(--ok)"></span>Running</span></div></div></div>`;
+}
+function rail() {
+  const parts = [['accounts', 'Accounts', ACCOUNTS.some((a) => a.st === 'warn') ? 'warn' : 'ok'], ['linear', 'Linear', 'ok'], ['ai', 'AI', S.judging ? 'ok' : 'warn'], ['profile', 'Profile', 'ok']];
+  return `<nav class="rail" aria-label="Acme Studio's settings"><div class="ph" style="padding:0 8px 10px"><h1 style="font-size:15px">Acme Studio</h1><button class="info" title="What this page is for">i</button></div>
+    ${parts.map(([k, n, st]) => `<button class="it" data-part="${k}" ${S.part === k ? 'aria-current="page"' : ''}>${n}<span class="st ${st}"></span></button>`).join('')}</nav>`;
+}
+function accounts() {
+  const a = ACCOUNTS[S.account];
+  return `<section class="list" aria-label="Accounts"><div class="lhead"><h1>Accounts</h1><button class="btn sm" style="margin-left:auto">+ Add</button></div>
+    <div style="padding:6px 0">${ACCOUNTS.map((x, i) => `<button class="row" data-acc="${i}" ${i === S.account ? 'aria-current="true"' : ''}><span class="tile">${x.tile}</span><span class="two"><span class="a">${x.a}</span><span class="b">${x.b}</span></span><span class="mark"><span class="st ${x.st}"></span></span></button>`).join('')}</div></section>
+    <div class="page"><div class="ph"><span class="tile">${a.tile}</span><h1>${a.a}</h1><span class="sub">${a.b}</span><span class="chip" style="margin-left:6px"><span class="st ${a.st}" style="background:var(--${a.st})"></span>${a.w}</span><span class="act"><button class="btn sm">Rename</button></span></div>
+    <div class="tabs" role="tablist">${a.tabs.map((t, i) => `<button role="tab" aria-selected="${i === 0}">${t}</button>`).join('')}</div>
+    <div class="card"><div class="line"><span class="nm">Agents may</span><span class="val">Read, and draft for you to send</span><span class="end"><button class="btn sm">Change</button></span></div>
+    <div class="line"><span class="nm">Signed in</span><span class="val">Since 2 Nov</span></div></div></div>`;
+}
+function ai() {
+  const j = S.judging;
+  return `<div class="page"><div class="ph"><h1>AI</h1><button class="info" title="What each job does, and what it can run on">i</button></div>
+  <div class="card">
+    <div class="line"><span class="nm">Judging</span>${j ? `<span class="val">${j}</span><span class="end"><span class="chip"><span class="st" style="background:var(--ok)"></span>Ready</span><button class="btn sm" data-act="judge">Change</button></span>` : `<span class="end"><span class="chip"><span class="st" style="background:var(--warn)"></span>Not set up</span><button class="btn sm pri" data-act="judge">Set up</button></span>`}</div>
+    <div class="line"><span class="nm">Describe it</span><span class="val">Claude</span><span class="end"><span class="chip"><span class="st" style="background:var(--ok)"></span>Ready</span><button class="btn sm">Change</button></span></div>
+    <div class="line"><span class="nm">Analyse</span><span class="val">${S.scn === 'key' || j ? 'OpenRouter' : '—'}</span><span class="end">${S.scn === 'key' || j ? '<span class="chip"><span class="st" style="background:var(--ok)"></span>Ready</span><button class="btn sm">Change</button>' : '<span class="chip"><span class="st" style="background:var(--warn)"></span>Not set up</span><button class="btn sm">Set up</button>'}</span></div>
+  </div></div>`;
+}
+function simple(title, rows) {
+  return `<div class="page"><div class="ph"><h1>${title}</h1><button class="info">i</button></div><div class="card">${rows.map(([n, v]) => `<div class="line"><span class="nm">${n}</span><span class="val">${v}</span></div>`).join('')}</div></div>`;
+}
+function render() {
+  nav();
+  let html;
+  if (S.screen === 'overview') html = overview();
+  else {
+    const body = S.part === 'accounts' ? accounts() : S.part === 'ai' ? ai() : S.part === 'linear' ? simple('Linear', [['Acme engineering', 'Teams: Web, Ops']]) : simple('Profile', [['Organisation', 'Acme Studio'], ['Agent label', 'Acme agent']]);
+    html = rail() + body;
+  }
+  $('#main').innerHTML = html;
+  $('#note').innerHTML = NOTES[S.screen === 'overview' ? 'overview' : S.part];
+}
+
+// The judging journey: only the questions whose answers aren't known yet, with what is done ticked above them.
+const J = { open: false, way: null, account: null, model: null, key: '', tried: false };
+const ACCS = () => [
+  { id: 'openrouter', n: 'OpenRouter', sub: 'Jev, Solar, GPT-6 Luna', ready: S.scn === 'key' },
+  { id: 'openai', n: 'OpenAI', sub: 'GPT-6 Luna', ready: false },
+  { id: 'vercel', n: 'Vercel AI Gateway', sub: 'Jev, Decider', ready: false },
+  { id: 'typesafe', n: 'TypeSafe', sub: 'Jev', ready: false },
+];
+const MODELS = { openrouter: [['Jev 1.14', 'Fast, low cost', true], ['Solar', 'Careful, slower', false], ['GPT-6 Luna', 'Best on long messages', false]], openai: [['GPT-6 Luna', 'Best on long messages', true]], vercel: [['Jev 1.14', 'Fast, low cost', true], ['Decider 1.2', 'Balanced', false]], typesafe: [['Jev 1.14', 'Fast, low cost', true]], ollama: [['Nimble', 'Runs here, free', true]] };
+function steps() {
+  const s = ['way'];
+  if (J.way === 'account') s.push('account');
+  const acc = ACCS().find((a) => a.id === J.account);
+  if (J.way === 'account' && J.account && !(acc && acc.ready)) s.push('key');
+  const list = MODELS[J.way === 'mac' ? 'ollama' : J.account] || [];
+  if (list.length > 1 || !J.way || (J.way === 'account' && !J.account)) s.push('model');
+  s.push('try');
+  return s;
+}
+function current() {
+  const st = steps();
+  if (!J.way) return 'way';
+  if (J.way === 'account' && !J.account) return 'account';
+  if (st.includes('key') && !J.keySaved) return 'key';
+  if (st.includes('model') && !J.model) return 'model';
+  return 'try';
+}
+function doneLines() {
+  const out = [];
+  if (J.way) out.push([J.way === 'mac' ? 'On this Mac · Ollama is running' : 'Through an AI account', 'way']);
+  const acc = ACCS().find((a) => a.id === J.account);
+  if (acc) out.push([acc.ready && !J.keySaved ? `${acc.n} · key added already` : acc.n, 'account']);
+  if (J.keySaved) out.push([`${acc.n} key · kept in the Keychain`, 'key']);
+  if (J.model) out.push([J.model, 'model']);
+  return out;
+}
+function journey() {
+  if (!J.open) { $('#journey').innerHTML = ''; return; }
+  const st = steps(); const cur = current(); const n = st.indexOf(cur) + 1;
+  let q = '';
+  if (cur === 'way') q = `<h3>Where should judging run?</h3><div class="opts" role="radiogroup">
+      ${opt('mac', 'On this Mac', 'Free and private · slower', 'Ollama is running', 'ok')}
+      ${opt('account', 'Through an AI account', 'Faster · billed by the account', S.scn === 'key' ? 'OpenRouter is ready' : 'Needs a key', S.scn === 'key' ? 'ok' : '')}</div>`;
+  if (cur === 'account') q = `<h3>Which account?</h3><div class="opts" role="radiogroup">${ACCS().sort((a, b) => b.ready - a.ready).map((a) => opt('acc:' + a.id, a.n, a.sub, a.ready ? 'Key added' : 'Needs a key', a.ready ? 'ok' : '')).join('')}</div>`;
+  if (cur === 'key') { const acc = ACCS().find((a) => a.id === J.account); q = `<h3>Add your ${acc.n} key</h3><div class="field"><label for="k">${acc.n} key</label><input id="k" type="password" placeholder="Paste it here" value="${J.key}"><span class="muted">Kept in this Mac's Keychain. Agent Comms never shows it again.</span></div>`; }
+  if (cur === 'model') q = `<h3>Which model?</h3><div class="opts" role="radiogroup">${(MODELS[J.way === 'mac' ? 'ollama' : J.account] || []).map(([m, sub, rec]) => opt('model:' + m, m, sub, rec ? 'Suggested' : '', rec ? 'rec' : '')).join('')}</div>`;
+  if (cur === 'try') {
+    if (!J.model) J.model = (MODELS[J.way === 'mac' ? 'ollama' : J.account] || [['Nimble']])[0][0];
+    q = `<h3>Try it</h3><div class="try"><span class="k">Question</span><span>Is this someone asking for a quote?</span><span class="k">Message</span><span>"Hi — could you send me a price for 40 branded mugs by Friday?"</span></div>
+      ${J.tried ? `<div class="ans" style="margin-top:10px">Yes <span>· ${J.model} · 0.6 s</span></div>` : ''}`;
+  }
+  const doneL = doneLines().filter(([, k]) => st.indexOf(k) < st.indexOf(cur));
+  const next = cur === 'try' ? (J.tried ? '<button class="btn pri" data-j="finish">Use it in Acme Studio</button>' : '<button class="btn pri" data-j="try">Run it</button>')
+    : cur === 'key' ? '<button class="btn pri" data-j="savekey">Save and go on</button>' : '';
+  $('#journey').innerHTML = `<div class="scrim"><div class="jr" role="dialog" aria-modal="true" aria-labelledby="jt">
+    <div class="jh"><h2 id="jt">Set up judging · Acme Studio</h2><button class="x" data-j="close" aria-label="Close">×</button></div>
+    <div class="prog" aria-hidden="true">${st.map((_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="stepn">Step ${n} of ${st.length}</div>
+    ${doneL.length ? `<div class="done">${doneL.map(([t, k]) => `<div><span class="ck">✓</span>${t}<button data-j="back:${k}">Change</button></div>`).join('')}</div>` : ''}
+    <div class="q">${q}</div>
+    <div class="jf">${n > 1 ? '<button class="btn" data-j="back">Back</button>' : ''}${next}</div></div></div>`;
+  const k = $('#k'); if (k) { k.focus(); k.oninput = (e) => { J.key = e.target.value; }; }
+}
+function opt(v, a, b, tag, tone) {
+  const checked = v === J.way || v === 'acc:' + J.account || v === 'model:' + J.model;
+  return `<button class="opt" role="radio" aria-checked="${checked}" data-opt="${v}"><span class="rad"></span><span class="two"><span class="a">${a}</span><span class="b">${b}</span></span>${tag ? `<span class="tag ${tone}">${tag}</span>` : ''}</button>`;
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button'); if (!t) return;
+  if (t.id === 'cog') { S.screen = 'settings'; render(); return; }
+  if (t.dataset.go === 'overview') { S.screen = 'overview'; render(); return; }
+  if (t.dataset.part) { S.part = t.dataset.part; render(); return; }
+  if (t.dataset.acc) { S.account = +t.dataset.acc; render(); return; }
+  if (t.dataset.act === 'settings') { S.screen = 'settings'; S.part = 'accounts'; render(); return; }
+  if (t.dataset.act === 'judge') { Object.assign(J, { open: true, way: null, account: null, model: null, key: '', keySaved: false, tried: false }); journey(); return; }
+  if (t.dataset.scn) { S.scn = t.dataset.scn; S.judging = null; document.querySelectorAll('[data-scn]').forEach((b) => b.setAttribute('aria-pressed', String(b === t))); render(); return; }
+  if (t.dataset.th) { document.documentElement.dataset.theme = t.dataset.th; document.querySelectorAll('[data-th]').forEach((b) => b.setAttribute('aria-pressed', String(b === t))); return; }
+  if (t.dataset.opt) {
+    const v = t.dataset.opt;
+    if (v === 'mac' || v === 'account') { J.way = v; J.account = null; J.model = null; J.keySaved = false; }
+    else if (v.startsWith('acc:')) { J.account = v.slice(4); J.model = null; J.keySaved = false; }
+    else if (v.startsWith('model:')) J.model = v.slice(6);
+    J.tried = false; journey(); return;
+  }
+  const j = t.dataset.j; if (!j) return;
+  if (j === 'close') J.open = false;
+  if (j === 'savekey' && J.key.trim() !== '') J.keySaved = true;
+  if (j === 'try') J.tried = true;
+  if (j === 'finish') { S.judging = `${J.model}${J.way === 'mac' ? ' on this Mac' : ', through ' + ACCS().find((a) => a.id === J.account).n}`; J.open = false; S.screen = 'settings'; S.part = 'ai'; render(); }
+  if (j === 'back' || j.startsWith('back:')) {
+    const cur = current(); const key = j === 'back' ? steps()[steps().indexOf(cur) - 1] : j.slice(5);
+    if (key === 'way') { J.way = null; J.account = null; J.model = null; J.keySaved = false; }
+    if (key === 'account') { J.account = null; J.model = null; J.keySaved = false; }
+    if (key === 'key') J.keySaved = false;
+    if (key === 'model') J.model = null;
+    J.tried = false;
+  }
+  journey();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && J.open) { J.open = false; journey(); } });
+render();
+</script>
+</body>
+</html>

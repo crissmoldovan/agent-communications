@@ -109,10 +109,12 @@ export function newestFirst(left: RelaySessionV1, right: RelaySessionV1): number
 
 /**
  * A relay that cannot be used, again later: with the session target's backoff, 12 tries in all
- * (`session-dispatcher.ts`), and then `failed` with the relay's closed reason.
+ * (`session-dispatcher.ts`), and then `failed` with the relay's closed reason. Claude Stream switched off is no relay
+ * to wait for: `failed` at once, `CLAUDE_STREAM_OFF`.
  */
 export function relayRetry(ctx: StepContext, error: RelayError): StepResult {
-  if (ctx.attempt.number >= SESSION_RETRY_LIMIT) return { kind: 'failed', code: error.reason };
+  if (error.reason === 'CLAUDE_STREAM_OFF' || ctx.attempt.number >= SESSION_RETRY_LIMIT)
+    return { kind: 'failed', code: error.reason };
   const at = ctx.now() + Math.min(1_000 * 2 ** Math.max(0, ctx.attempt.number - 1), MAX_BACKOFF_MS);
   return { kind: 'retry', at, code: error.reason };
 }

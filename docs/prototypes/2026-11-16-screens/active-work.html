@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Active work board</title>
+<link rel="stylesheet" href="shared.css">
+<style>/* Today + Conversations boards (overview, queue, approvals, messages, ask, people): board-local parts, all prefixed t-.
+   The page is the window's height; the list column and the detail scroll on their own. */
+.app{height:calc(100vh - var(--toph,54px));min-height:0}
+.app>.nav{overflow-y:auto;min-height:0}
+#main{min-height:0;overflow:hidden;position:relative}
+.t-col{width:340px;flex:0 0 340px;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.t-col.t-full{flex:1 1 auto;width:auto;border-right:0}
+.t-lh{padding:14px 12px 10px 14px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--line)}
+.t-tr{display:flex;align-items:center;gap:8px;min-width:0;height:24px}
+.t-tr h1{margin:0;font-size:17px;font-weight:600;white-space:nowrap}
+.t-ctl{display:flex;align-items:center;gap:6px;min-width:0;height:28px;position:relative}
+.t-ib{width:28px;height:28px;flex:0 0 28px;border:0;border-radius:8px;background:transparent;color:var(--text2);display:inline-flex;align-items:center;justify-content:center;position:relative;padding:0}
+.t-ib:hover{background:var(--s2);color:var(--text)}
+.t-ib[aria-pressed="true"]{background:var(--accentSoft);color:var(--accent)}
+.t-ib .t-dot{position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.t-ib svg,.t-mb svg,.t-sf svg,.t-btn svg{width:15px;height:15px;flex:0 0 15px}
+.t-mb{height:28px;flex:1 1 auto;min-width:0;display:inline-flex;align-items:center;gap:6px;padding:0 8px 0 10px;border:1px solid var(--line);border-radius:8px;background:var(--s1);font-size:12.5px;font-weight:500;color:var(--text);box-shadow:var(--shadow)}
+.t-mb[aria-expanded="true"]{border-color:var(--accent)}
+.t-mb .t-lb{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t-mb .t-cnt{color:var(--text3);font-weight:400;font-variant-numeric:tabular-nums}
+.t-mb svg{margin-left:auto;color:var(--text3)}
+.t-sf{height:28px;flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;padding:0 2px 0 8px;border:1px solid var(--line);border-radius:8px;background:var(--s1);color:var(--text3)}
+.t-sf.on{border-color:var(--accent)}
+.t-sf input{border:0;background:transparent;outline:0;min-width:0;flex:1;font-size:12.5px;color:var(--text);height:26px;padding:0}
+.t-sf input::placeholder{color:var(--text3)}
+.t-btn{height:28px;flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:transparent;font-size:12.5px;font-weight:500;color:var(--text);white-space:nowrap}
+.t-btn:hover{background:var(--s2)}
+.t-btn.pri{border-color:transparent;background:transparent;color:var(--accent)}
+.t-btn.pri:hover{background:var(--accentSoft)}
+.t-btn.ghost{border-color:transparent;background:transparent;color:var(--text2)}
+.t-btn.ghost:hover{background:var(--s2);color:var(--text)}
+.t-btn[disabled]{opacity:.45;cursor:default}
+.t-link{text-decoration:none;border:0;background:transparent;padding:0;color:var(--accent);font-size:12.5px;font-weight:500;white-space:nowrap}
+.t-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px}
+.t-foot{display:flex;align-items:center;gap:12px;padding:8px 10px 4px;font-size:12.5px;color:var(--text3)}
+.t-rw{display:flex;align-items:flex-start;gap:4px;width:100%;padding:8px 10px;border:0;border-radius:8px;background:transparent;text-align:left;color:var(--text)}
+.t-rw:hover{background:var(--s2)}
+.t-rw[aria-current="true"]{background:var(--accentSoft)}
+.t-rw.t-in{padding-left:42px}
+.t-fold{width:18px;height:18px;flex:0 0 18px;margin:1px 0 0 -6px;display:inline-flex;align-items:center;justify-content:center;color:var(--text3)}
+.t-fold svg{width:14px;height:14px}
+.t-rb{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.t-l1,.t-l2{display:flex;align-items:baseline;gap:8px;min-width:0}
+.t-n{font-weight:500;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t-rw.t-quiet .t-n{font-weight:400;color:var(--text2)}
+.t-w{font-size:12px;color:var(--text3);white-space:nowrap;font-variant-numeric:tabular-nums;flex:0 0 auto}
+.t-k{font-size:11.5px;color:var(--text3);font-variant-numeric:tabular-nums;flex:0 0 auto}
+.t-m{flex:1 1 auto;min-width:0;font-size:12px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t-dw{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);white-space:nowrap;flex:0 0 auto}
+.t-dw i{width:7px;height:7px;border-radius:50%;background:var(--text3);flex:0 0 7px}
+.t-dw.ok i{background:var(--ok)}.t-dw.warn i{background:var(--warn)}.t-dw.acc i{background:var(--accent)}.t-dw.bad i{background:#E5484D}
+.t-flag{display:inline-flex;color:var(--warn);flex:0 0 auto}
+.t-flag svg{width:13px;height:13px}
+.t-det{flex:1 1 auto;min-width:0;overflow-y:auto;padding:18px 28px 96px;display:flex;flex-direction:column;gap:20px}
+.t-up{align-self:flex-start;border:0;background:transparent;color:var(--text3);font-size:12px;padding:0;display:inline-flex;align-items:center;gap:2px;margin-bottom:-14px}
+.t-up:hover{color:var(--text)}
+.t-up svg{width:13px;height:13px}
+.t-dh{display:flex;align-items:flex-start;gap:12px;min-width:0}
+.t-dh h2{margin:0;font-size:19px;font-weight:600;line-height:1.3;flex:1 1 auto;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}
+.t-dh .t-back{margin:1px -4px 0 -8px}
+.t-act{display:flex;gap:6px;flex:0 0 auto;align-items:center;position:relative}
+.t-meta{display:flex;flex-wrap:nowrap;align-items:center;color:var(--text3);font-size:12.5px;margin-top:-14px;min-width:0;white-space:nowrap}
+.t-meta>span{flex:0 0 auto}
+.t-meta>span:first-child{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.t-meta>span+span::before{content:"·";margin:0 7px;color:var(--text3)}
+.t-meta .t-dw{font-size:12.5px}
+.t-sec{display:flex;flex-direction:column;gap:8px;min-width:0}
+.t-sh{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--text3);min-height:24px}
+.t-sh .t-x{margin-left:auto;display:flex;gap:4px;align-items:center;font-weight:400}
+.t-text{font-size:14px;line-height:1.6;color:var(--text);max-width:68ch;margin:0}
+.t-text+.t-text{margin-top:-2px}
+.t-fact{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-size:13px;color:var(--text);max-width:72ch}
+.t-fact .t-fk{color:var(--text3);font-size:12.5px;min-width:64px}
+.t-tl{display:flex;flex-direction:column;margin:0;padding:0;list-style:none;max-width:72ch}
+.t-tl li{display:grid;grid-template-columns:16px 1fr auto;column-gap:10px;padding:5px 0;position:relative}
+.t-tl li::before{content:"";position:absolute;left:3px;top:18px;bottom:-6px;width:1px;background:var(--line)}
+.t-tl li:last-child::before{display:none}
+.t-tl .t-td{width:7px;height:7px;border-radius:50%;background:var(--text3);margin-top:6px}
+.t-tl .t-td.acc{background:var(--accent)}.t-tl .t-td.ok{background:var(--ok)}.t-tl .t-td.warn{background:var(--warn)}.t-tl .t-td.bad{background:#E5484D}
+.t-tl .t-tw{font-weight:500}
+.t-tl .t-ts{grid-column:2;font-size:12px;color:var(--text3)}
+.t-tl time{font-size:12px;color:var(--text3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.t-ex{display:flex;flex-direction:column;gap:2px;max-width:72ch}
+.t-exh{font-size:12px;font-weight:600;color:var(--text3);padding:10px 0 4px;border-top:1px solid var(--line)}
+.t-exh:first-child{border-top:0;padding-top:0}
+.t-tm{display:flex;flex-direction:column;gap:3px;padding:8px 10px;margin:0 -10px;border:0;border-radius:8px;background:transparent;text-align:left;width:calc(100% + 20px);color:var(--text)}
+.t-tm:hover{background:var(--s2)}
+.t-tm[aria-current="true"]{background:var(--accentSoft)}
+.t-tm .t-l1 b{font-weight:600}
+.t-tm p{margin:0;font-size:13.5px;line-height:1.55;color:var(--text)}
+.t-card{background:var(--s1);border-radius:12px;box-shadow:var(--shadow);border:1px solid var(--line);padding:14px 16px;display:flex;flex-direction:column;gap:12px;max-width:640px}
+.t-card.warn{border-color:var(--warn);background:linear-gradient(var(--warnSoft),var(--warnSoft)),var(--s1)}
+.t-card h3{margin:0;font-size:15px;font-weight:600}
+.t-card .t-cf{display:flex;gap:8px;justify-content:flex-end;align-items:center}
+.t-check{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--text)}
+.t-check input{margin:2px 0 0;width:15px;height:15px;accent-color:var(--accent)}
+.t-na{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px;align-items:baseline}
+.t-na .t-fk{color:var(--text3);font-size:12.5px}
+.t-na .t-arrow{color:var(--text3);margin:0 6px}
+details.t-fold-x{font-size:12.5px;color:var(--text3)}
+details.t-fold-x summary{cursor:pointer;width:max-content}
+details.t-fold-x pre{margin:8px 0 0;padding:10px 12px;background:var(--bg);border-radius:8px;border:1px solid var(--line);font-size:12px;color:var(--text2);white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.t-empty{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:40px 24px 120px}
+.t-empty .t-ei{width:44px;height:44px;border-radius:12px;background:var(--s2);color:var(--text3);display:flex;align-items:center;justify-content:center}
+.t-empty .t-ei svg{width:22px;height:22px}
+.t-empty h2{margin:4px 0 0;font-size:16px;font-weight:600}
+.t-empty .t-ea{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;justify-content:center}
+.t-page{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-y:auto;padding:18px 28px 96px;gap:18px}
+.t-pt{display:flex;align-items:center;gap:8px;height:24px}
+.t-pt h1{margin:0;font-size:17px;font-weight:600}
+.t-menu{position:absolute;z-index:30;min-width:250px;max-width:300px;background:var(--s1);border-radius:10px;box-shadow:0 14px 36px rgba(0,0,0,.30);border:1px solid var(--line);padding:6px;display:flex;flex-direction:column}
+.t-menu h4{margin:6px 8px 2px;font-size:11.5px;font-weight:500;color:var(--text3)}
+.t-menu hr{border:0;border-top:1px solid var(--line);margin:5px 2px}
+.t-mi{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border:0;border-radius:6px;background:transparent;text-align:left;font-size:13px;color:var(--text);width:100%}
+.t-mi:hover{background:var(--s2)}
+.t-mi .t-ck{width:14px;flex:0 0 14px;color:var(--accent)}
+.t-mi .t-ck svg{width:14px;height:14px}
+.t-mi .t-ml{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t-mi .t-mc{color:var(--text3);font-size:12px;font-variant-numeric:tabular-nums}
+.t-mi.warn .t-mc{color:var(--warn)}
+.t-sk{display:block;border-radius:6px;background:var(--s2);animation:t-pulse 1.4s ease-in-out infinite}
+@keyframes t-pulse{50%{opacity:.55}}
+.t-badge{margin-left:auto;min-width:20px;height:18px;padding:0 6px;border-radius:9px;background:var(--accentSoft);color:var(--accent);font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
+.nav.folded .t-badge{position:absolute;top:2px;right:2px;margin:0;min-width:16px;height:14px;font-size:10px;padding:0 4px}
+.t-banner{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;background:var(--warnSoft);color:var(--text);font-size:13px}
+.t-banner .t-dw{font-size:13px;color:var(--text)}
+.t-banner .t-btn{margin-left:auto}
+.t-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.t-tile{display:flex;flex-direction:column;gap:4px;padding:14px 16px;border-radius:12px;border:1px solid transparent;background:var(--s1);box-shadow:var(--shadow);text-align:left;color:var(--text);min-width:0}
+.t-tile:hover{border-color:var(--accent)}
+.t-tile .t-tl1{display:flex;align-items:center;gap:8px;color:var(--text2);font-size:12.5px}
+.t-tile .t-tl1 svg{width:15px;height:15px;margin-left:auto;color:var(--text3)}
+.t-tile b{font-size:28px;font-weight:600;line-height:1.15;font-variant-numeric:tabular-nums}
+.t-tile.zero b{color:var(--text3)}
+.t-tile .t-tsub{font-size:12px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t-list{background:var(--s1);border-radius:12px;box-shadow:var(--shadow);padding:4px 0}
+.t-li{display:flex;align-items:center;gap:10px;padding:10px 14px;width:100%;border:0;background:transparent;text-align:left;color:var(--text)}
+.t-li+.t-li{border-top:1px solid var(--line)}
+.t-li:hover{background:var(--s2)}
+.t-li .t-n{flex:1 1 auto}
+.t-li svg{width:15px;height:15px;color:var(--text3)}
+.t-try{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 14px;font-size:12.5px;color:var(--text3)}
+.t-dialog{position:fixed;inset:var(--toph,54px) 0 0 0;background:var(--scrim);display:flex;align-items:center;justify-content:center;z-index:40}
+.t-dialog .t-card{max-width:440px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.t-dialog p{margin:0;color:var(--text2);font-size:13px}
+.t-ren{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0}
+.t-ren input{flex:1 1 auto;min-width:0;height:32px;font-size:17px;font-weight:600;border:1px solid var(--accent);border-radius:8px;background:var(--s1);padding:0 10px;color:var(--text)}
+.t-narrow{width:1000px}
+.note a{color:var(--accent);font-weight:500}
+.t-wtag{font-size:11.5px;color:var(--text3);border:1px dashed var(--line);border-radius:6px;padding:1px 6px;margin-left:6px}
+.t-col.t-full .t-ctl{max-width:640px}
+.t-col.t-full .t-mb{flex:0 1 320px}
+</style>
+<style>
+/* Active work: rows of three lines (what, who and where with its stage, the latest step), the journey, a transcript. */
+.aw-l3{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;color:var(--text2)}
+.aw-l3 .aw-app{flex:0 0 auto;width:16px;height:16px;border-radius:4px;font-size:9.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;background:var(--s3);color:var(--text2)}
+.aw-l3 .aw-app.cc{background:rgba(217,119,87,.18);color:#D97757}
+.aw-l3 .aw-app.cx{background:rgba(120,160,255,.16);color:#7FA2FF}
+.aw-l3 span.t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-ctl .t-mb.aw-when{flex:0 0 100px}
+.t-col{width:360px;flex-basis:360px}
+.top .seg[aria-label="State"] button{padding:4px 8px;font-size:12px}
+.aw-j{display:flex;flex-direction:column;margin:0;padding:0;list-style:none;max-width:760px}
+.aw-j>li{display:grid;grid-template-columns:16px 1fr auto;column-gap:10px;padding:6px 0 8px;position:relative}
+.aw-j>li::before{content:"";position:absolute;left:3px;top:20px;bottom:-4px;width:1px;background:var(--line)}
+.aw-j>li:last-child::before{display:none}
+.aw-j .t-td{width:7px;height:7px;border-radius:50%;background:var(--text3);margin-top:6px}
+.aw-j .t-td.acc{background:var(--accent)}.aw-j .t-td.ok{background:var(--ok)}.aw-j .t-td.warn{background:var(--warn)}.aw-j .t-td.bad{background:#E5484D}
+.aw-j .t-td.live{background:var(--accent);box-shadow:0 0 0 4px var(--accentSoft)}
+.aw-j .aw-st{font-weight:600;display:flex;align-items:center;gap:6px;min-width:0}
+.aw-j time{font-size:12px;color:var(--text3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.aw-j .aw-b{grid-column:2 / 4;display:flex;flex-direction:column;gap:4px;margin-top:3px;font-size:13px;color:var(--text2);min-width:0}
+.aw-j .aw-b a,.aw-j .aw-b .t-link{font-size:13px}
+.aw-j .aw-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.aw-info{width:16px;height:16px;border-radius:50%;border:1px solid var(--line);background:transparent;color:var(--text3);font-size:10px;display:inline-flex;align-items:center;justify-content:center;padding:0;font-weight:500}
+.aw-pop{position:absolute;z-index:30;left:110px;top:24px;width:320px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:0 14px 36px rgba(0,0,0,.3);padding:12px 14px;font-size:12.5px;line-height:1.5;color:var(--text2);font-weight:400}
+.aw-pop b{color:var(--text);font-weight:600}
+.aw-tx{display:flex;flex-direction:column;gap:6px;margin-top:6px;padding-left:2px;font-size:13px;line-height:1.5;max-width:720px}
+.aw-tx .u{color:var(--text);display:flex;gap:8px}
+.aw-tx .u::before{content:"›";color:var(--text3);font-weight:600}
+.aw-tx .a{color:var(--text)}
+.aw-tx .tool{color:var(--text3);font-size:12.5px;display:flex;gap:8px;min-width:0}
+.aw-tx .tool::before{content:"⏺";font-size:9px;line-height:19px;color:var(--text3)}
+.aw-tx .tool.run::before{color:var(--accent)}
+.aw-tx .tool code,.aw-tx .a code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--text2)}
+.aw-tx .tool span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aw-tx .foot{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--text3);margin-top:2px}
+.aw-live{display:inline-flex;align-items:center;gap:6px;color:var(--accent);font-size:12px;font-weight:500}
+.aw-live i{width:7px;height:7px;border-radius:50%;background:var(--accent);animation:t-pulse 1.4s ease-in-out infinite}
+.aw-sx{margin-top:6px;background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);display:flex;flex-direction:column;max-width:760px;min-width:0}
+.aw-sxh{display:flex;align-items:center;gap:8px;padding:9px 10px 9px 12px;border-bottom:1px solid var(--line);min-width:0}
+.aw-sxh .aw-app{flex:0 0 auto;width:18px;height:18px;border-radius:5px;font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+.aw-sxh .aw-app.cc{background:rgba(217,119,87,.18);color:#D97757}
+.aw-sxh .aw-app.cx{background:rgba(120,160,255,.16);color:#7FA2FF}
+.aw-sxh .nm{min-width:0;flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--text)}
+.aw-sxh .t-btn{margin-left:auto}
+.aw-sxb{margin:0;padding:10px 14px 6px}
+.aw-sxb.all{max-height:300px;overflow-y:auto}
+.aw-sxf{display:flex;gap:14px;align-items:center;padding:4px 14px 10px;font-size:12.5px;color:var(--text3)}
+.aw-sxe{padding:12px 14px;display:flex;flex-direction:column;gap:8px;color:var(--text2)}
+.aw-sxe .aw-row{margin-top:0}
+.aw-draft{padding:2px 0;color:var(--text);font-size:13.5px;line-height:1.55;max-width:640px}
+.aw-err{color:#E5484D;font-weight:500}
+.aw-range{display:flex;flex-direction:column;gap:8px;padding:6px 8px 8px}
+.aw-range label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text3)}
+.aw-range input{height:28px;border:1px solid var(--line);border-radius:8px;background:var(--bg);padding:0 8px;font-size:12.5px;color:var(--text)}
+.aw-range .aw-two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.aw-doc{max-width:860px;display:flex;flex-direction:column;gap:14px}
+.aw-doc h2{margin:6px 0 0;font-size:15px}
+.aw-doc table{width:100%;border-collapse:collapse;background:var(--s1);border-radius:12px;overflow:hidden;box-shadow:var(--shadow);font-size:12.5px}
+.aw-doc th,.aw-doc td{text-align:left;vertical-align:top;padding:8px 12px;border-top:1px solid var(--line)}
+.aw-doc th{font-size:11.5px;color:var(--text3);font-weight:500;border-top:0;background:var(--s2)}
+.aw-doc td.n{font-weight:600;white-space:nowrap}
+.aw-doc code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--text2)}
+.aw-new{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--warn);white-space:nowrap}
+.aw-new i{width:6px;height:6px;border-radius:50%;background:var(--warn)}
+.aw-has{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--ok);white-space:nowrap}
+.aw-has i{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+// Today + Conversations boards: icons, a calm row, a menu, and the State switch. A board calls
+// T.board({ board, title, active, note, states, render, act }) — render(ctx) returns #main's HTML for ctx.state, with
+// ctx.sel (the item open), ctx.menu (the menu open) and ctx.ui (anything else the board keeps).
+const T = (() => {
+  const S = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const ICON = {
+    search: S('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>'),
+    chevD: S('<path d="m6 9 6 6 6-6"/>'),
+    chevR: S('<path d="m9 18 6-6-6-6"/>'),
+    chevL: S('<path d="m15 18-6-6 6-6"/>'),
+    filter: S('<path d="M22 3H2l8 9.46V19l4 2v-8.54z"/>'),
+    refresh: S('<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>'),
+    tree: S('<path d="M21 12h-8"/><path d="M21 6H8"/><path d="M21 18h-8"/><path d="M3 6v4c0 1.1.9 2 2 2h3"/><path d="M3 10v6c0 1.1.9 2 2 2h3"/>'),
+    ask: S('<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'),
+    more: S('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>'),
+    ext: S('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
+    check: S('<path d="M20 6 9 17l-5-5"/>'),
+    x: S('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
+    pencil: S('<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/>'),
+    sort: S('<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>'),
+    flag: S('<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/>'),
+    inbox: S('<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>'),
+    approvals: S('<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>'),
+    messages: S('<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>'),
+    users: S('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
+    searchOff: S('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M8 8l6 6"/>'),
+    arrowR: S('<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>'),
+  };
+  const ico = (n) => ICON[n] || '';
+  const dw = (tone, word) => `<span class="t-dw ${tone || ''}"><i></i>${word}</span>`;
+  const ib = (icon, label, attrs = '', dot = false) =>
+    `<button class="t-ib" aria-label="${label}" title="${label}" ${attrs}>${ico(icon)}${dot ? '<span class="t-dot"></span>' : ''}</button>`;
+
+  /** A calm row (L4): name + when, then quiet meta + a dot and a word. */
+  function row(r) {
+    const fold = r.fold === 'none' ? '<span class="t-fold"></span>' : r.fold ? `<span class="t-fold">${ico(r.fold === 'open' ? 'chevD' : 'chevR')}</span>` : '';
+    return `<button class="t-rw${r.in ? ' t-in' : ''}${r.quiet ? ' t-quiet' : ''}" data-row="${r.id}" ${r.attrs || ''} ${r.cur ? 'aria-current="true"' : ''}>${fold}
+      <span class="t-rb"><span class="t-l1"><span class="t-n" title="${r.title || r.n}">${r.n}</span>${r.k ? `<span class="t-k" title="${r.kt || ''}">${r.k}</span>` : ''}<span class="t-w">${r.w}</span></span>
+      <span class="t-l2"><span class="t-m">${r.m}</span>${r.flag ? `<span class="t-flag" title="${r.flag}">${ico('flag')}</span>` : ''}${r.st ? dw(r.st[0], r.st[1]) : ''}</span></span></button>`;
+  }
+
+  /** A menu's items: { h } a caption, { hr } a rule, { l, c, on, warn, act } an item. */
+  function menu(items, style) {
+    return `<div class="t-menu" role="menu" style="${style}">${items
+      .map((it) =>
+        it.h ? `<h4>${it.h}</h4>` : it.hr ? '<hr>' :
+        `<button class="t-mi${it.warn ? ' warn' : ''}" role="menuitemradio" aria-checked="${!!it.on}" ${it.act ? `data-act="${it.act}"` : 'data-close'}><span class="t-ck">${it.on ? ico('check') : ''}</span><span class="t-ml">${it.l}</span>${it.c !== undefined ? `<span class="t-mc">${it.c}</span>` : ''}</button>`)
+      .join('')}</div>`;
+  }
+
+  /** Skeleton rows shaped like calm rows (L6). */
+  function skRows(n) {
+    return Array.from({ length: n }, (_, i) => `<div class="t-rw" aria-hidden="true"><span class="t-rb" style="gap:7px">
+      <span class="t-l1"><span class="t-sk" style="height:12px;width:${[62, 48, 70, 55, 66, 44][i % 6]}%"></span><span class="t-sk" style="height:10px;width:34px;margin-left:auto"></span></span>
+      <span class="t-l1"><span class="t-sk" style="height:10px;width:${[40, 52, 36, 46, 30, 42][i % 6]}%"></span><span class="t-sk" style="height:10px;width:60px;margin-left:auto"></span></span></span></div>`).join('');
+  }
+
+  function board(cfg) {
+    const seg = `<span class="seg" role="group" aria-label="State">${cfg.states.map(([k, l]) => `<button data-st="${k}" aria-pressed="false">${l}</button>`).join('')}</span>`;
+    frame({ board: cfg.board, title: cfg.title, active: cfg.active, note: cfg.note, extra: seg, ...(cfg.frame || {}) });
+    const top = document.querySelector('.top');
+    const fit = () => document.documentElement.style.setProperty('--toph', `${top.offsetHeight}px`);
+    fit();
+    addEventListener('resize', fit);
+    // W4: Waiting for you's one count (what Queue held, folded into Active work), the same in the badge, Overview's
+    // tile and Active work's Show.
+    const q = document.querySelector('.nav a.it[href="active-work.html"]') || document.querySelector('.nav a.it[href="queue.html"]');
+    // The shell now draws Active work's count itself (`.qb`): then the board adds none, so the sidebar shows one.
+    if (q && cfg.queueBadge !== 0 && !document.querySelector('.nav .qb')) q.insertAdjacentHTML('beforeend', `<span class="t-badge" title="5 wait for you">${cfg.queueBadge ?? 5}</span>`);
+    const main = document.getElementById('main');
+    const ctx = { state: null, sel: null, menu: null, ui: {} };
+    const draw = () => {
+      main.innerHTML = cfg.render(ctx);
+      document.body.classList.toggle('t-narrow', !!(cfg.narrow && cfg.narrow(ctx)));
+      fit();
+      if (cfg.after) cfg.after(ctx, main);
+    };
+    ctx.set = (o) => { Object.assign(ctx, o); draw(); };
+    ctx.go = (k) => {
+      ctx.state = k;
+      ctx.menu = cfg.startMenu ? cfg.startMenu(k) : null;
+      ctx.ui = {};
+      ctx.sel = cfg.first ? cfg.first(k) : null;
+      document.querySelectorAll('[data-st]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.st === k)));
+      try { history.replaceState(null, '', `#${k}`); } catch {}
+      draw();
+    };
+    document.querySelectorAll('[data-st]').forEach((b) => b.addEventListener('click', () => ctx.go(b.dataset.st)));
+    document.addEventListener('click', (e) => {
+      const t = e.target.closest('button, [data-row], summary');
+      if (!t) { if (ctx.menu && !e.target.closest('.t-menu')) ctx.set({ menu: null }); return; }
+      if (t.closest('.top') || t.closest('.nav') || t.closest('.note')) return;
+      if (t.dataset.menu) { ctx.set({ menu: ctx.menu === t.dataset.menu ? null : t.dataset.menu }); return; }
+      if (t.dataset.act) { e.preventDefault(); if (cfg.act) cfg.act(t.dataset.act, ctx, t); return; }
+      if (t.dataset.go) { ctx.go(t.dataset.go); return; }
+      if (t.dataset.row) { ctx.set({ sel: t.dataset.row, menu: null }); return; }
+      if (t.hasAttribute('data-close') || (ctx.menu && !t.closest('.t-menu'))) ctx.set({ menu: null });
+    });
+    addEventListener('hashchange', () => {
+      const k = location.hash.slice(1);
+      if (k !== ctx.state && cfg.states.some(([s]) => s === k)) ctx.go(k);
+    });
+    const wanted = location.hash.slice(1);
+    ctx.go(cfg.states.some(([k]) => k === wanted) ? wanted : cfg.states[0][0]);
+  }
+
+  return { ico, dw, ib, row, menu, skRows, board };
+})();
+
+
+// Prototype only, nothing here is built. Names, folders and sessions are made up.
+const { ico, dw, ib, menu, skRows } = T;
+
+const NOW = [
+  { id: 'A1', n: 'Can you look at the deploy before 5?', w: '2:59 AM', who: 'David Example · Slack', st: ['acc', 'Session working'], app: 'cc', prev: 'Claude Code is running the deploy check' },
+  { id: 'A2', n: 'Which PO number goes on the October invoice?', w: '2:41 AM', who: 'David Example · Gmail', st: ['warn', 'Needs your approval'], app: 'cx', prev: 'Codex drafted a reply for you to approve' },
+  { id: 'A3', n: 'Can you confirm the crew list for Friday?', w: '3:12 AM', who: 'Noor Hale · Slack', st: ['warn', 'Waiting for a session'], prev: 'In lane crew, no session yet' },
+  { id: 'A4', n: 'Is the deploy done?', w: '1:10 AM', who: 'Noor Hale · Slack', st: ['acc', 'Judging'], prev: 'Jev is reading it' },
+  { id: 'A5', n: 'New lead: Northwind wants a quote', w: '12:52 AM', who: 'Website form · Resend', st: ['bad', 'Failed'], prev: 'Create Linear issue: the key no longer works' },
+  { id: 'A6', n: 'Revised quotation for the Q1 lighting rig hire', w: '12:40 AM', who: 'Alexandria Montgomery-Fitzgerald · Gmail', st: ['acc', 'Running workflow'], prev: 'Waiting 10 minutes before the next step' },
+];
+// Waiting for you: what Queue held (the owner, 2026-11-16: Queue folds into Active work) — the open items, and the
+// messages nobody took in time. Its count is the sidebar's badge (W4).
+const WAIT = [
+  { id: 'N1', n: 'Can we move the site visit to Thursday?', w: '1:28 AM', who: 'Priya Example · Gmail', st: ['warn', 'Nobody took it'], prev: 'Invoices · lane billing · waiting 2 h', nobody: true },
+  { id: 'N2', n: 'Could you resend the signed contract?', w: '2:58 AM', who: 'David Example · Gmail', st: ['warn', 'Nobody took it'], prev: 'Mail that asks something · waiting 40 min', nobody: true },
+  { id: 'W1', n: 'Is the invoice page live yet?', w: '2:56 AM', who: 'David Example · Slack', st: ['acc', 'Open'], prev: 'David on Slack · lane david · Jev: yes, 81%' },
+  { id: 'W2', n: 'Can you look at the stage rider before Friday?', w: '2:20 AM', who: 'Noor Hale · Slack', st: ['acc', 'Open'], prev: 'Mail that asks something · Jev: yes, 77%' },
+  { id: 'W3', n: 'Are you coming on Sunday?', w: 'Yesterday', who: 'Mum · WhatsApp', st: ['acc', 'Open'], prev: 'Family chat' },
+];
+const DONE = [
+  { id: 'C1', n: 'Can you send the March invoice?', w: '3:05 AM', who: 'David Example · Gmail', st: ['ok', 'Done'], app: 'cc', prev: 'Reply sent after you approved it' },
+  { id: 'C2', n: 'Could you approve the release notes?', w: 'Nov 15', who: 'David Example · Slack', st: ['ok', 'Done'], app: 'cc', prev: 'Claude Code answered in the thread' },
+  { id: 'C3', n: 'Lunch on Friday?', w: 'Nov 15', who: 'Jo Example · Gmail', st: ['', 'Dismissed'], prev: 'You dismissed it', queue: true },
+  { id: 'C4', n: 'Your receipt #1042', w: 'Nov 13', who: 'Receipts · Gmail', st: ['ok', 'Done'], prev: 'Filed by the Receipts workflow' },
+  { id: 'C5', n: 'Can someone check the stage plot for Friday?', w: 'Nov 12', who: 'Noor Hale · Slack', st: ['ok', 'Done'], app: 'cx', prev: 'Codex answered in #production' },
+];
+
+function row(r, cur) {
+  const app = r.app ? `<span class="aw-app ${r.app}" title="${r.app === 'cc' ? 'Claude Code' : 'Codex'}">${r.app === 'cc' ? 'C' : 'X'}</span>` : '';
+  return `<button class="t-rw" data-row="${r.id}" ${cur ? 'aria-current="true"' : ''}><span class="t-rb">
+    <span class="t-l1"><span class="t-n" title="${r.n}">${r.n}</span><span class="t-w">${r.w}</span></span>
+    <span class="t-l2"><span class="t-m">${r.who}</span>${dw(r.st[0], r.st[1])}</span>
+    <span class="aw-l3">${app}<span class="t">${r.prev}</span></span></span></button>`;
+}
+
+function showOf(ctx) { return ['filters', 'completed'].includes(ctx.state) ? 'done' : ['waityou', 'nobody', 'filter'].includes(ctx.state) ? 'wait' : 'now'; }
+
+function head(ctx) {
+  const view = showOf(ctx);
+  const week = ctx.state === 'filters';
+  const custom = ctx.state === 'custom';
+  const done = week ? 23 : 8;
+  const [lb, cnt] = { now: ['In progress', 6], wait: ['Waiting for you', 5], done: ['Completed', done] }[view];
+  const show = ctx.menu === 'show' ? menu([{ h: 'Show' }, { l: 'In progress', c: 6, on: view === 'now' }, { l: 'Waiting for you', c: 5, warn: true, on: view === 'wait' }, { l: 'Completed', c: done, on: view === 'done' }, { l: 'All', c: 11 + done }], 'top:34px;left:0;width:230px') : '';
+  const when = ctx.menu === 'when' ? `<div class="t-menu" role="menu" style="top:34px;right:0;width:250px">
+      <h4>When</h4>${[['Last 24 hours', !week && !custom], ['Last 7 days', week], ['Last 30 days', false], ['Custom range…', custom]].map(([l, on]) => `<button class="t-mi" role="menuitemradio" aria-checked="${on}" data-close><span class="t-ck">${on ? ico('check') : ''}</span><span class="t-ml">${l}</span></button>`).join('')}
+      ${custom ? `<hr><div class="aw-range"><div class="aw-two"><label>From<input value="Nov 10, 2026"></label><label>To<input value="Nov 16, 2026"></label></div>
+        <div style="display:flex;justify-content:flex-end;gap:6px"><button class="t-btn" data-close>Cancel</button><button class="t-btn pri" data-close>Show</button></div></div>` : ''}</div>` : '';
+  const filter = ctx.menu === 'filter' ? menu([
+    { h: 'Workflow' }, { l: 'All workflows', on: true }, { l: 'Invoices', c: 1 }, { l: 'Mail that asks something', c: 2 }, { l: 'David on Slack', c: 1 }, { l: 'Family chat', c: 1 },
+    { h: 'Lane' }, { l: 'All lanes', on: true }, { l: 'billing', c: 1 }, { l: 'david', c: 1 },
+  ], 'top:34px;right:0;width:250px') : '';
+  return `<div class="t-lh"><div class="t-tr"><h1>Active work</h1><button class="info" title="About this page">i</button></div>
+    <div class="t-ctl aw-ctl"><button class="t-mb" data-menu="show" aria-haspopup="menu" aria-expanded="${ctx.menu === 'show'}" title="${lb}"><span class="t-lb">${lb}</span><span class="t-cnt">${cnt}</span>${ico('chevD')}</button>
+      <button class="t-mb aw-when" data-menu="when" aria-haspopup="menu" aria-expanded="${ctx.menu === 'when'}"><span class="t-lb">${custom ? 'Nov 10–16' : week ? '7 days' : '24 hours'}</span>${ico('chevD')}</button>
+      ${ib('filter', 'Workflow and lane', 'data-menu="filter"')}${ib('search', 'Search active work')}${show}${when}${filter}</div></div>`;
+}
+
+function list(ctx, full = false) {
+  const view = showOf(ctx);
+  const items = view === 'done' ? DONE : view === 'wait' ? WAIT : NOW;
+  return `<section class="t-col${full ? ' t-full' : ''}" aria-label="Active work">${head(ctx)}<div class="t-scroll">${items.map((r) => row(r, r.id === ctx.sel)).join('')}</div></section>`;
+}
+
+// The journey's stages. Each: [tone, stage, time, body html]. The newest stage carries the most.
+const JUDGE = (pct, ctx) => `<span class="aw-st">Judge asked <button class="aw-info" aria-label="About Jev" data-menu="judge">i</button>${ctx.menu === 'judge' ? `<div class="aw-pop" role="dialog"><b>Jev</b> answers one yes-or-no question about a message, with how sure it is. It was asked: “Does David need someone to act on this today?” It runs on Acme Studio’s OpenRouter key.</div>` : ''}</span>`;
+// The session's own area (the owner, 2026-11-16: "the real, almost contained last few live activities of the session",
+// with Open session there, not at the page's top): a quiet surface, never a left stripe (H1).
+const EARLY = [
+  ['u', 'Agent Comms: a message from David Example (Slack) waits in lane david.'],
+  ['tool', 'Read the message through Agent Comms Slack'],
+  ['tool', 'Took it · 👀 under the message'],
+  ['a', 'David says the deploy fails on its second step. I’ll find the failing run.'],
+  ['tool', 'Ran <code>gh run list --limit 5</code>'],
+];
+const START = [
+  ['u', 'David (Slack) asks: Can you look at the deploy before 5? It fails on the second step.'],
+  ['a', 'I’ll look at the failing run first.'],
+  ['tool', 'Read <code>.github/workflows/deploy.yml</code>'],
+  ['tool', 'Ran <code>gh run view --log-failed</code>'],
+  ['a', 'The second step runs the migration before the environment is loaded, so it can’t reach the database. I’ll load the environment first.'],
+  ['tool', 'Edited <code>scripts/migrate.ts</code> · 4 added, 1 removed'],
+  ['live', 'Running <code>pnpm run deploy:check</code>…'],
+];
+// What arrives next, one line every few seconds: a live line ends, and the next begins.
+const NEXT = [
+  { done: 'Ran <code>pnpm run deploy:check</code> · passed', add: ['a', 'The deploy check passes now. I’ll push the fix and tell David.'] },
+  { add: ['live', 'Running <code>git push origin fix/deploy-env</code>…'] },
+  { done: 'Pushed <code>fix/deploy-env</code>', add: ['live', 'Replying to David through Agent Comms Slack…'] },
+  { done: 'Replied to David in Slack', add: ['a', 'Fixed: the migration now loads the environment first. The deploy check passes.'] },
+];
+let live = START.map((x) => [...x]);
+let step = 0;
+let timer = null;
+
+function line([k, t]) {
+  if (k === 'u') return `<div class="u">${t}</div>`;
+  if (k === 'a') return `<div class="a">${t}</div>`;
+  return `<div class="tool${k === 'live' ? ' run' : ''}"><span>${t}</span>${k === 'live' ? '<span class="aw-live" style="margin-left:6px"><i></i></span>' : ''}</div>`;
+}
+
+const SESSION = {
+  A1: { app: 'cc', who: 'Claude Code · ~/work/acme-site · lane david', st: ['acc', 'Working'], working: true },
+  A2: { app: 'cx', ended: 'Ended 2:47 AM', who: 'Codex · ~/work/billing-tool', st: ['', 'Ended'], last: '“Drafted a reply to David for you to approve”',
+    tail: [['tool', 'Ran <code>rg "PO-" invoices/2026-10</code>'], ['a', 'The October shows were billed under PO-7731; the last two invoices use it.'], ['tool', 'Drafted a reply through Agent Comms Gmail']], all: 21 },
+  C1: { app: 'cc', ended: 'Ended 3:09 AM', who: 'Claude Code · ~/work/acme-site · lane billing', st: ['', 'Ended'], last: '“Drafted the reply with the March invoice attached”',
+    tail: [['tool', 'Found <code>invoices/2026-03/acme-0312.pdf</code>'], ['tool', 'Drafted a reply through Agent Comms Gmail'], ['a', 'The reply waits for your approval in Agent Comms.']], all: 17 },
+};
+
+function sessionArea(ctx, id) {
+  if (id === 'A3') {
+    return `<div class="aw-sx" role="group" aria-label="Session"><div class="aw-sxe"><span>No session yet · waiting in lane crew</span>
+      <div class="aw-row"><button class="t-btn pri" data-menu="give">Give to a session…</button><a class="t-btn ghost" href="agents.html" style="text-decoration:none;border:1px solid var(--line)">Bind one to crew…</a></div></div></div>`;
+  }
+  if (id === 'N1') {
+    return `<div class="aw-sx" role="group" aria-label="Session"><div class="aw-sxe"><span>No session took it · lane billing</span>
+      <div class="aw-row"><a class="t-btn ghost" href="agents.html" style="text-decoration:none;border:1px solid var(--line)">Bind one to billing…</a></div></div></div>`;
+  }
+  const s = SESSION[id] || SESSION.C1;
+  const app = `<span class="aw-app ${s.app}" title="${s.app === 'cc' ? 'Claude Code' : 'Codex'}">${s.app === 'cc' ? 'C' : 'X'}</span>`;
+  const head = `<div class="aw-sxh">${app}<span class="nm" title="${s.who}">${s.who}</span>${dw(s.st[0], s.st[1])}
+    <button class="t-btn" title="Opens it in ${s.app === 'cc' ? 'Claude Code' : 'Codex'}">${ico('ext')}Open session</button></div>`;
+  if (s.working) {
+    const all = !!ctx.ui.all;
+    const lines = all ? EARLY.concat(live) : live.slice(-7);
+    return `<div class="aw-sx" role="group" aria-label="Session">${head}
+      <div class="aw-sxb aw-tx${all ? ' all' : ''}" id="aw-lines">${lines.map(line).join('')}</div>
+      <div class="aw-sxf"><span class="aw-live"><i></i>Live</span><button class="t-link" data-act="all">${all ? 'Show the last few' : 'Show all 48'}</button></div></div>`;
+  }
+  return `<div class="aw-sx" role="group" aria-label="Session">${head}
+    <div class="aw-sxb aw-tx"><div class="a" style="font-weight:500">${s.ended} · ${s.last}</div>${s.tail.map(line).join('')}</div>
+    <div class="aw-sxf"><button class="t-link">Show all ${s.all}</button></div></div>`;
+}
+
+function journey(ctx) {
+  const s = ctx.sel;
+  if (s === 'A3') return [
+    ['', 'Arrived', '3:12 AM', '<span>Slack · Acme · #production from Noor Hale · <button class="t-link">Open in Slack</button></span>'],
+    ['acc', 'Matched', '3:12 AM', 'Crew questions, version 1'],
+    ['acc', JUDGE(88, ctx), '3:12 AM', 'Jev said yes, 88% sure'],
+    ['acc', 'Workflow steps', '3:12 AM', 'Queued in lane crew'],
+    ['warn', 'Waiting for a session', 'since 3:12 AM', sessionArea(ctx, 'A3')],
+  ];
+  if (s === 'N1') return [
+    ['', 'Arrived', '1:28 AM', '<span>Gmail · ana@acme.example · from Priya Example · <button class="t-link">Open in Gmail</button></span>'],
+    ['acc', 'Matched', '1:28 AM', 'Invoices, version 1'],
+    ['acc', JUDGE(88, ctx), '1:28 AM', 'Jev said yes, 88% sure'],
+    ['acc', 'Workflow steps', '1:28 AM', 'Queued in lane billing'],
+    ['warn', 'Nobody took it', '1:43 AM', `<p class="t-text" title="From outside">Hi Ana — could we move the site visit to Thursday morning? The crew can only get access to the loading bay after 10.</p>${sessionArea(ctx, 'N1')}`],
+  ];
+  if (s && (s.startsWith('W') || s.startsWith('N'))) {
+    const r = WAIT.find((x) => x.id === s) || WAIT[2];
+    const [flow, lane] = r.prev.split(' · ');
+    const slack = r.who.includes('Slack');
+    return [
+      ['', 'Arrived', r.w, `<span>${r.who.split(' · ')[1]} · ${slack ? 'Acme' : r.who.includes('WhatsApp') ? 'Personal' : 'ana@acme.example'} · from ${r.who.split(' · ')[0]}${r.who.includes('WhatsApp') ? '' : ` · <button class="t-link">Open in ${slack ? 'Slack' : 'Gmail'}</button>`}</span>`],
+      ['acc', 'Matched', r.w, `${flow}, version 2`],
+      ...(s === 'W1' ? [['acc', JUDGE(81, ctx), r.w, 'Jev said yes, 81% sure']] : []),
+      ['acc', 'Workflow steps', r.w, lane && lane.startsWith('lane') ? `Put in your queue, ${lane}` : 'Put in your queue'],
+      ['warn', r.nobody ? 'Nobody took it' : 'Waiting for you', `since ${r.w}`, s === 'W1'
+        ? '<p class="t-text" title="From outside">Is the invoice page live yet? The client wants to pay before Friday.</p>'
+        : `<p class="t-text" title="From outside">${r.n}</p>${r.nobody ? sessionArea(ctx, 'N1') : ''}`],
+    ];
+  }
+  if (s === 'A2') return [
+    ['', 'Arrived', '2:41 AM', '<span>Gmail · ana@acme.example · from David Example · <button class="t-link">Open in Gmail</button></span>'],
+    ['acc', 'Matched', '2:41 AM', 'Mail that asks something, version 3'],
+    ['acc', JUDGE(93, ctx), '2:41 AM', 'Jev said yes, 93% sure'],
+    ['acc', 'Session', '2:42 – 2:47 AM', sessionArea(ctx, 'A2')],
+    ['warn', 'Waiting for you', 'since 2:47 AM', `Codex drafted a reply to David Example:<div class="aw-draft" title="Written by Codex">Hi David, the October shows go under PO-7731. I’ve put it on the invoice and attached the corrected copy.</div><div class="aw-row"><a class="t-btn pri" href="approvals.html" style="text-decoration:none">Review and approve…</a></div>`],
+  ];
+  if (s === 'A5') return [
+    ['', 'Arrived', '12:52 AM', 'Resend · hello@acme.example · the website form'],
+    ['acc', 'Matched', '12:52 AM', 'New leads, version 2'],
+    ['bad', 'Create Linear issue', '12:52 AM', '<span class="aw-err">Linear refused it: Acme Studio’s Linear key no longer works.</span><div class="aw-row"><button class="t-btn pri">Try again</button><a class="t-btn ghost" href="workspace-settings.html" style="text-decoration:none;border:1px solid var(--line)">Fix the key…</a><button class="t-link">Open the workflow run ›</button></div>'],
+  ];
+  if (s === 'C3') return [
+    ['', 'Arrived', 'Nov 15, 11:40 AM', '<span>Gmail · ana@acme.example · from Jo Example · <button class="t-link">Open in Gmail</button></span>'],
+    ['acc', 'Matched', 'Nov 15, 11:40 AM', 'Mail that asks something, version 3'],
+    ['acc', 'Workflow steps', 'Nov 15, 11:40 AM', 'Put in your queue'],
+    ['', 'Dismissed by you', 'Nov 15, 12:02 PM', 'Reopen is in ⋯'],
+  ];
+  if (s && s.startsWith('C')) return [
+    ['', 'Arrived', '3:05 AM', '<span>Gmail · ana@acme.example · from David Example · <button class="t-link">Open in Gmail</button></span>'],
+    ['acc', 'Matched', '3:05 AM', 'Invoices, version 1'],
+    ['acc', JUDGE(86, ctx), '3:05 AM', 'Jev said yes, 86% sure'],
+    ['acc', 'Session', '3:06 – 3:09 AM', sessionArea(ctx, 'C1')],
+    ['ok', 'Approved by you', '3:10 AM', 'In the app'],
+    ['ok', 'Done', '3:10 AM', 'Reply sent from ana@acme.example'],
+  ];
+  return [
+    ['', 'Arrived', '2:59 AM', '<span>Slack · Acme · direct message from David Example · <button class="t-link">Open in Slack</button></span>'],
+    ['acc', 'Matched', '2:59 AM', 'David on Slack, version 2'],
+    ['acc', JUDGE(71, ctx), '2:59 AM', 'Jev said yes, 71% sure'],
+    ['acc', 'Workflow steps', '2:59 AM', '<span>Created Linear issue <a class="t-link" href="#">ACME-142 Deploy fails on step 2 ›</a></span><span>Queued in lane david</span>'],
+    ['live', 'Session working', 'since 3:00 AM', sessionArea(ctx, 'A1')],
+  ];
+}
+
+function detail(ctx, narrow = false) {
+  const r = NOW.concat(WAIT, DONE).find((x) => x.id === ctx.sel) || NOW[0];
+  const steps = journey(ctx);
+  // The page's header keeps only ⋯ (Open session lives in the session's own area); a failed step keeps Try again.
+  const w = WAIT.find((x) => x.id === r.id);
+  const primary = r.id === 'A5' ? `<button class="t-btn pri">Try again</button>`
+    : w && w.nobody ? `<button class="t-btn pri" data-menu="give">Give to…</button><button class="t-btn">I’ll handle it</button>`
+    : w ? `<button class="t-btn pri">${ico('check')}Done</button><button class="t-btn">Dismiss</button>` : '';
+  const more = ctx.menu === 'more' ? menu([...(r.queue ? [{ l: 'Reopen' }] : []), { l: 'Open its story in Messages' }, { l: 'Open the workflow run' }, { hr: true }, { l: 'Copy link' }], 'top:34px;right:0;width:230px') : '';
+  const give = ctx.menu === 'give' ? menu([{ h: 'Give it to a session' }, { l: '~/work/acme-site · Claude Code', c: '2 h ago' }, { l: '~/work/billing-tool · Codex', c: '58 min ago' }], 'top:34px;right:0;width:300px') : '';
+  const back = narrow ? `<button class="t-ib t-back" aria-label="Back to the list" title="Back to the list" data-act="back">${ico('chevL')}</button>` : '';
+  return `<div class="t-det">
+    <div class="t-dh">${back}<h2>${r.n}</h2><span class="t-act">${primary}${ib('more', 'More', 'data-menu="more"')}${more}${ctx.sel === 'A3' ? '' : give}</span></div>
+    <div class="t-meta"><span>${r.who}</span><span>started ${r.w}</span><span>${dw(r.st[0], r.st[1])}</span></div>
+    <ol class="aw-j">${steps.map(([tone, st, at, body]) => `<li><span class="t-td ${tone}"></span>${st.startsWith('<') ? st : `<span class="aw-st">${st}</span>`}<time>${at}</time><div class="aw-b"${ctx.sel === 'A3' && body.includes('aw-sx') ? ' style="position:relative"' : ''}>${body}${ctx.sel === 'A3' && body.includes('aw-sx') ? give.replace('top:34px;right:0', 'top:92px;left:0') : ''}</div></li>`).join('')}</ol>
+  </div>`;
+}
+
+// While a session works, a new line arrives every few seconds (a stand-in for the live read).
+function tick(ctx) {
+  if (step >= NEXT.length) return;
+  const n = NEXT[step++];
+  const last = live[live.length - 1];
+  if (n.done && last[0] === 'live') { last[0] = 'tool'; last[1] = n.done; }
+  live.push([...n.add]);
+  const box = document.getElementById('aw-lines');
+  if (!box) return;
+  const all = !!ctx.ui.all;
+  box.innerHTML = (all ? EARLY.concat(live) : live.slice(-7)).map(line).join('');
+  if (all) box.scrollTop = box.scrollHeight;
+  const prev = document.querySelector('[data-row="A1"] .aw-l3 .t');
+  if (prev) prev.textContent = n.add[0] === 'live' ? `Claude Code: ${n.add[1].replace(/<[^>]+>/g, '')}` : 'Claude Code is working';
+}
+
+function notes() {
+  const has = '<span class="aw-has"><i></i>read today</span>';
+  const add = '<span class="aw-new"><i></i>new read</span>';
+  return `<div class="t-page"><div class="aw-doc">
+    <div class="t-pt"><h1>How Active work fits</h1></div>
+    <h2>What it overlaps — owner’s call on each</h2>
+    <table><tr><th>Screen</th><th>What it shows today</th><th>Proposal</th></tr>
+      <tr><td class="n">Messages’ story</td><td>One message’s journey: arrived, matched, queued, taken, read, replied.</td><td><b>Decided:</b> Messages stays the record of every conversation; its story is the same journey, with “Open in Active work”.</td></tr>
+      <tr><td class="n">Queue</td><td>Items waiting for a person: Open, Nobody took it.</td><td><b>Decided:</b> folded in as “Waiting for you”, with Queue’s actions in the item’s header; the lane is a filter.</td></tr>
+      <tr><td class="n">Activity</td><td>What agents did through Agent Comms, by session.</td><td><b>Decided:</b> stays, linked both ways.</td></tr>
+      <tr><td class="n">A workflow’s run</td><td>One run on the editor’s canvas, its lit path.</td><td>The journey lists the run’s steps as lines; “Open the workflow run” opens the canvas.</td></tr>
+      <tr><td class="n">Overview</td><td>Counts of what waits.</td><td>Could add an “In progress” tile that opens here.</td></tr></table>
+    <h2>The data each part needs</h2>
+    <table><tr><th>Part</th><th>Where it comes from</th><th></th></tr>
+      <tr><td class="n">Arrived · Matched · Judge</td><td>The event service’s message list and message (decisions, judge answer, deliveries, queue history), as Messages reads them.</td><td>${has}</td></tr>
+      <tr><td class="n">Workflow steps</td><td>The event service’s runs list and run (Linear issue, webhook, lane), as Workflows → Runs reads them.</td><td>${has}</td></tr>
+      <tr><td class="n">Who has it · Give to</td><td>Core’s takes and taking settings.</td><td>${has}</td></tr>
+      <tr><td class="n">What an agent did</td><td>Core’s activity (reads, drafts, sends; folder and app of each session; Claude Code’s own session id when a session took it).</td><td>${has}</td></tr>
+      <tr><td class="n">Waiting for you · Approved</td><td>Approvals waiting and finished.</td><td>${has}</td></tr>
+      <tr><td class="n">The session</td><td>The event service reads Claude Stream’s relay (sessions, a session’s app, folder, title, Claude Code session id, live turn, open requests) only inside workflow steps; the app cannot read it.</td><td>${add}</td></tr>
+      <tr><td class="n">Transcript · Claude Stream</td><td>The relay’s event stream for that session. Today the event service keeps only “turn ended” from it, never what was said.</td><td>${add}</td></tr>
+      <tr><td class="n">Transcript · Claude Code</td><td><code>~/.claude/projects/&lt;folder&gt;/&lt;session&gt;.jsonl</code>, matched by the session id core already records. Nothing reads it today.</td><td>${add}</td></tr>
+      <tr><td class="n">Transcript · Codex</td><td><code>~/.codex/sessions/YYYY/MM/DD/rollout-….jsonl</code>. Core records no Codex session id yet, only the app’s name, so matching needs one more fact in the activity record.</td><td>${add}</td></tr>
+      <tr><td class="n">Open session</td><td>No hand-off exists. Claude Stream’s own app for relay sessions (its link to be checked); otherwise the app’s own terminal pane resuming the session (J3: never Terminal).</td><td>${add}</td></tr></table>
+    <p class="muted" style="margin:0">Transcripts would be read on screen only, never stored, with what a sender wrote kept marked as theirs; each new read needs a security review first.</p>
+  </div></div>`;
+}
+
+T.board({
+  board: '', title: 'Active work', active: 'active-work',
+  note: '<b>Active work</b>: what is going on now, beside its whole journey, the session in its own area (L5a). <b>Waiting for you</b> is what Queue held: Done, Dismiss, Give to… in the header; its 5 is the badge’s 5 (W4). ⓘ on a term (I1). “How it fits”: overlaps and new reads.',
+  states: [['claude', 'Claude'], ['waiting', 'No session'], ['codex', 'Codex'], ['waityou', 'For you'], ['nobody', 'Nobody took it'], ['filter', 'Filter'], ['completed', 'Done'], ['failed', 'Failed'], ['filters', '7 days'], ['custom', 'Custom'], ['empty', 'Empty'], ['loading', 'Loading'], ['narrow', '1000 px'], ['fit', 'How it fits']],
+  first: (k) => ({ claude: 'A1', waiting: 'A3', codex: 'A2', waityou: 'W1', nobody: 'N1', filter: 'W1', completed: 'C1', failed: 'A5', filters: 'C1', custom: 'A1', narrow: 'A1' }[k] || null),
+  startMenu: (k) => ({ custom: 'when', filter: 'filter' }[k] || null),
+  narrow: (ctx) => ctx.state === 'narrow',
+  render(ctx) {
+    if (ctx.state === 'fit') return notes();
+    if (ctx.state === 'empty') {
+      return `<div class="t-page"><div class="t-pt"><h1>Active work</h1><button class="info" title="About this page">i</button></div>
+        <div class="t-empty"><span class="t-ei">${ico('refresh')}</span><h2>Nothing in progress</h2>
+        <div class="t-ea"><button class="t-btn" data-go="completed">Show completed</button></div></div></div>`;
+    }
+    if (ctx.state === 'loading') {
+      return `<section class="t-col">${head(ctx)}<div class="t-scroll" aria-busy="true">${skRows(6)}</div></section>
+        <div class="t-det" aria-busy="true"><span class="t-sk" style="height:22px;width:52%"></span><span class="t-sk" style="height:12px;width:40%;margin-top:-10px"></span>
+        ${[30, 44, 36, 52, 60, 48, 66].map((w) => `<span class="t-sk" style="height:12px;width:${w}%;margin-top:-4px"></span>`).join('')}</div>`;
+    }
+    if (ctx.state === 'narrow') return ctx.sel ? detail(ctx, true) : list(ctx, true);
+    return list(ctx) + (ctx.sel ? detail(ctx) : '<div class="t-det"></div>');
+  },
+  act(name, ctx) {
+    if (name === 'back') ctx.set({ sel: null, menu: null });
+    if (name === 'all') ctx.set({ ui: { ...ctx.ui, all: !ctx.ui.all } });
+  },
+  after(ctx) {
+    const box = document.getElementById('aw-lines');
+    if (box && ctx.ui.all) box.scrollTop = box.scrollHeight;
+    const working = ['claude', 'narrow'].includes(ctx.state) && ctx.sel === 'A1';
+    if (working && !timer) timer = setInterval(() => tick(ctx), 3200);
+    if (!working && timer) { clearInterval(timer); timer = null; }
+  },
+});
+</script>
+<style>
+body.t-narrow .app{width:1000px;border-right:1px dashed var(--text3)}
+body.t-narrow .top{width:1000px}
+</style>
+</body>
+</html>

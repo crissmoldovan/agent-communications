@@ -1,0 +1,1 @@
+{"title": "People, found and filtered", "screen": "people", "props": {"sec": {"editor": "enum", "options": ["all", "ch:Gmail", "ch:Slack", "acc:acme/gmail", "acc:acme/slack"], "default": "all"}, "filled": {"editor": "boolean", "default": false}}}

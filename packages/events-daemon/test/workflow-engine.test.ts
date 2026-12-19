@@ -18,6 +18,7 @@ import type {
 import { ALIAS, type LaneHarness, RULE, readDatabase, rule, withLaneOwner } from './support/lane-harness.ts';
 import { WINDOWS_SKIP } from './support/short-temp.ts';
 import { OWNER_EXAMPLE } from './support/step-context.ts';
+import { STAND_IN_FOLDER, withRealFolders } from './support/wall-fixture.ts';
 
 assertLoopbackSeal();
 
@@ -105,7 +106,7 @@ const waitStep = { kind: 'wait', for: { time: { afterMs: HOUR } }, timeoutMs: 2 
 /** Creates the workflow `document` with its targets, approves it and switches collection on, as the person does. */
 async function enable(harness: LaneHarness, document: Record<string, unknown>): Promise<void> {
   for (const target of document.targets as Record<string, unknown>[])
-    await harness.control.request('target-add', { document: target });
+    await harness.control.request('target-add', { document: target, tenant: 'events' });
   await harness.control.request('rule-create', { document });
   await harness.approve(document.version as number);
   const enabled = (await harness.control.request('enable-all')) as { approvalId: string };
@@ -291,7 +292,7 @@ test('B2: split runs every branch; the run is done when all are', { skip: WINDOW
 
 /** The owner example (spec §4.4) on the fake mailbox: its targets and flow, its other kinds stood in for. */
 function ownerExample(): Record<string, unknown> {
-  const example = structuredClone(OWNER_EXAMPLE) as unknown as Record<string, unknown> & {
+  const example = withRealFolders(structuredClone(OWNER_EXAMPLE)) as unknown as Record<string, unknown> & {
     flow: { steps: Record<string, Record<string, unknown>> };
   };
   // The route step is stood in for; it chooses by hints alone here, so its judge version need not be stored.
@@ -351,11 +352,13 @@ test('B2: every transition goes through the sink, in order, inside the settle; a
       try {
         for (const name of ['acme-site', 'billing']) {
           write
-            .prepare('INSERT INTO projects (id, name, repo, created_at, updated_at) VALUES (?, ?, ?, 1, 1)')
+            .prepare(
+              "INSERT INTO projects (id, name, repo, tenant, created_at, updated_at) VALUES (?, ?, ?, 'events', 1, 1)",
+            )
             .run(name, name, `github.com/acme/${name}`);
           write
             .prepare("INSERT INTO project_folders (folder, project_id, kind) VALUES (?, ?, 'checkout')")
-            .run(`/example/home/work/${name}`, name);
+            .run(withRealFolders(`/example/home/work/${name}`), name);
         }
       } finally {
         write.close();
@@ -403,7 +406,7 @@ test('B2: 64 executed steps end the run failed with STEP_LIMIT', { skip: WINDOWS
         flowRule({
           start: 'look',
           steps: {
-            look: { kind: 'find-session', in: { folder: '/example/home/work/x' }, provider: 'claude', next: {} },
+            look: { kind: 'find-session', in: { folder: STAND_IN_FOLDER }, provider: 'claude', next: {} },
           },
         }),
       );

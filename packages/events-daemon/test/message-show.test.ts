@@ -115,6 +115,8 @@ test('MSG-SHOW-E: through a real owner, message show --json gives one message wi
     const { message } = JSON.parse(shown.out) as MessageShowResultV1;
     assert.equal(message.eventId, eventId);
     assert.deepEqual(message.source, { channel: 'gmail', messageId });
+    // The thread Gmail gave it, kept beside its ids as the source worker ingested it (migration 42).
+    assert.equal(message.thread, `${messageId}-thread`);
     assert.deepEqual(
       message.queueItem?.history.map((line) => [line.kind, line.actor, line.windowKey]),
       [

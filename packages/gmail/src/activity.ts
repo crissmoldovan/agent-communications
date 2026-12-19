@@ -125,3 +125,27 @@ export function itemOf(
   const sender = senderOf(from);
   return { id, ...(text === undefined ? {} : { subject: text }), ...(sender === undefined ? {} : { from: sender }) };
 }
+
+/**
+ * A batch of Discover people's mail read (design 2026-11-20 §3): how many threads it read and how many people it found,
+ * and nothing else — no item, no address, no name. Who a mailbox writes with is the person's view, and a line any other
+ * read could show would hand it on.
+ */
+export function describeMailPeople(result: {
+  readonly threads: number;
+  readonly people: readonly unknown[];
+}): ActivityDetail {
+  return { count: result.people.length, counts: { threads: result.threads, people: result.people.length } };
+}
+
+/**
+ * A batch of Discover workflows' mail read (design 2026-11-22 §4, §8): how many threads it read and how many of your
+ * messages it found, and nothing else — no item, no address, no subject, no word. What the person wrote, in bulk, is
+ * their view, and a line any other read could show would hand it on.
+ */
+export function describeMailYourThreads(result: {
+  readonly threads: number;
+  readonly items: readonly unknown[];
+}): ActivityDetail {
+  return { count: result.items.length, counts: { threads: result.threads, messages: result.items.length } };
+}

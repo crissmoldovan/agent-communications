@@ -1,8 +1,13 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TAKING_COPY } from '../components/TakingSettings.tsx';
-import type { Call, CliResult, Installation } from '../ipc.ts';
-import { NOT_TAKEN_COPY } from '../screens/QueueNotTaken.tsx';
+import { WORK_STATE_WORDS } from '../active-work.ts';
+import { APPROVE_CARD_COPY } from '../components/ApproveCard.tsx';
+import { DRAFT_COPY } from '../components/DraftKit.tsx';
+import { TAKING_COPY, TAKING_ROW_COPY } from '../components/TakingSettings.tsx';
+import type { Call, CliResult, Installation, TakingSetting } from '../ipc.ts';
+import { ACCOUNT_PAGE_COPY, accountHelp } from '../screens/accounts/AccountPage.tsx';
+import { OVERVIEW_COPY } from '../screens/Overview.tsx';
+import { SETTINGS_COPY } from '../screens/Settings.tsx';
 import { TAKE_ACTIONS_COPY } from '../screens/TakeActions.tsx';
 import {
   createFakeBridge,
@@ -23,8 +28,8 @@ import { renderApp } from './render.tsx';
 /*
  * Taking messages in the app (design 2026-10-26-taking-messages §9): Messages reads core's takes beside the messages
  * and the activity, with its two filters; a story's Who has it, with Take back, Give to… and I'll handle it, each its
- * `takes` command at once; the Queue's Not taken, counted in the badge; and Settings → Taking messages, mirrored in an
- * account's Agents here, each loosening approved in the app. Against the fake bridge: nothing runs, and nothing reaches
+ * `takes` command at once; Active work's Waiting for you, where nobody took it, counted in the badge; and each account's Taking tab, its one home
+ * since the screens rework (S2: Settings had a Taking part too), each loosening approved in the app. Against the fake bridge: nothing runs, and nothing reaches
  * a CLI, Gmail or Slack.
  */
 
@@ -87,44 +92,74 @@ const takingCalls = (bridge: FakeBridge) =>
 async function story(bridge: FakeBridge, key: string): Promise<HTMLElement> {
   renderApp(bridge, { screen: 'messages' });
   await screen.findByRole('heading', { level: 1, name: 'Messages' });
-  await waitFor(() => expect(main().querySelector(`li[data-message^="${key}"]`)).not.toBeNull(), WAIT);
-  const card = main().querySelector<HTMLElement>(`li[data-message^="${key}"]`) as HTMLElement;
-  fireEvent.click(within(card).getByRole('button'));
+  await waitFor(() => expect(main().querySelector(`[data-message^="${key}"]`)).not.toBeNull(), WAIT);
+  const card = main().querySelector<HTMLElement>(`[data-message^="${key}"]`) as HTMLElement;
+  fireEvent.click(card.closest('button') as HTMLElement);
   return within(main()).findByRole('region', { name: TAKE_ACTIONS_COPY.who });
+}
+
+/** Messages' one menu of where and show (L2): its button. */
+const menuButton = (): HTMLElement =>
+  main().querySelector<HTMLElement>('[data-slot="list-controls"] [data-slot="menu-button"]') as HTMLElement;
+
+/** The words and count of each view Show offers in the menu, "Handed back 1", the menu closed again. */
+async function views(): Promise<string[]> {
+  fireEvent.click(menuButton());
+  const items = (await screen.findAllByRole('menuitemcheckbox')).filter((item) =>
+    item.dataset.choice?.startsWith('show:'),
+  );
+  const words = items.map((item) => {
+    const label = item.querySelector('[title]')?.getAttribute('title') ?? '';
+    const count = item.querySelector('[data-slot="menu-count"]')?.textContent;
+    return count == null ? label : `${label} ${count}`;
+  });
+  fireEvent.keyDown(screen.getAllByRole('menuitemcheckbox')[0] as HTMLElement, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryAllByRole('menuitemcheckbox')).toHaveLength(0));
+  return words;
 }
 
 describe('Messages, with takes', () => {
   it(
-    'reads core’s takes and settings beside the messages, and offers Nobody took it and Handed back',
+    'reads core’s takes and settings beside the messages, and offers Handed back and Nobody took it when they hold one',
     SLOW,
     async () => {
       const bridge = bridgeAt();
       renderApp(bridge, { screen: 'messages' });
-      await waitFor(() => expect(main().querySelector('li[data-message]')).not.toBeNull(), WAIT);
+      await waitFor(() => expect(main().querySelector('[data-message]')).not.toBeNull(), WAIT);
       // The screen's own reads, and the shared read Not taken makes, each the same closed call.
       expect(asked(bridge, 'takesList').length).toBeGreaterThan(0);
       for (const call of asked(bridge, 'takesList')) expect(call).toEqual({ kind: 'takesList', since: '30d' });
       for (const call of asked(bridge, 'taking')) expect(call).toEqual({ kind: 'taking' });
-      const show = within(main()).getByRole('group', { name: 'Show' });
-      expect(within(show).getByRole('button', { name: /^Nobody took it/ })).toBeTruthy();
-      fireEvent.click(within(show).getByRole('button', { name: /^Handed back/ }));
+      // One message here was handed back, and none waited too long untaken: only a view that holds one is offered
+      // (board `Messages`), once who has each is read.
+      await waitFor(() => expect(main().querySelector('[data-slot="message-status"]')).not.toBeNull(), WAIT);
+      const offered = await views();
+      expect(offered).toContain('Handed back 1');
+      expect(offered.some((words) => words.startsWith('Nobody took it'))).toBe(false);
+      fireEvent.click(menuButton());
+      fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: /^Handed back/ }));
       await waitFor(() =>
         expect(
-          Array.from(main().querySelectorAll('li[data-message]')).map((each) => each.getAttribute('data-message')),
+          Array.from(main().querySelectorAll('[data-message]')).map((each) => each.getAttribute('data-message')),
         ).toEqual(['event:e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4']),
       );
-      const card = main().querySelector('li[data-message]') as HTMLElement;
+      const card = main().querySelector('[data-message]') as HTMLElement;
       expect(card.querySelector('[data-slot="message-status"]')?.textContent).toBe('Handed back');
-      expect(card.textContent).toContain('Handed back: not mine');
+      // Why it was handed back is its story's, as every step is (screen text T1): the card has its chip alone.
+      expect(card.textContent).not.toContain('not mine');
+      fireEvent.click(card.closest('button') as HTMLElement);
+      await screen.findByRole('region', { name: 'What happened' }, WAIT);
+      expect(main().textContent).toContain('not mine');
     },
   );
 
   it('an older core reads no take, and shows the four views', SLOW, async () => {
     const bridge = bridgeAt('0.34.0');
     renderApp(bridge, { screen: 'messages' });
-    await waitFor(() => expect(main().querySelector('li[data-message]')).not.toBeNull(), WAIT);
-    const show = within(main()).getByRole('group', { name: 'Show' });
-    expect(within(show).queryByRole('button', { name: /^Nobody took it/ })).toBeNull();
+    await waitFor(() => expect(main().querySelector('[data-message]')).not.toBeNull(), WAIT);
+    const offered = await views();
+    expect(offered).toHaveLength(4);
+    expect(offered.some((words) => words.startsWith('Nobody took it') || words.startsWith('Handed back'))).toBe(false);
     expect(within(main()).queryByRole('region', { name: TAKE_ACTIONS_COPY.who })).toBeNull();
     expect(takingCalls(bridge)).toEqual([]);
   });
@@ -216,202 +251,273 @@ const LATE = {
   },
 };
 
-describe('the Queue’s Not taken', () => {
-  it('lists a message nobody took in time, counts it in the badge, and gives it from there', SLOW, async () => {
-    const bridge = bridgeAt('0.35.0', {
-      eventsMessagesList: () => ok({ messages: [LATE], next: null }),
-      takesList: () => ok({ since: null, takes: [], unreadable: [] }),
-    });
-    renderApp(bridge, { screen: 'queue' });
-    const tab = await screen.findByRole('tab', { name: /^Not taken/ });
-    // The queue's five open items, and the one nobody took.
-    const navigation = screen.getByRole('navigation', { name: 'Sections' });
-    await waitFor(() => expect(navigation.querySelector('[data-slot="queue-badge"]')?.textContent).toBe('6 6 waiting'));
-    fireEvent.click(tab);
-    const region = await within(main()).findByRole('region', { name: NOT_TAKEN_COPY.tab });
-    const card = await waitFor(() => {
-      const found = region.querySelector('li[data-slot="not-taken"]');
-      expect(found).not.toBeNull();
-      return found as HTMLElement;
-    });
-    expect(card.textContent).toContain('No session took it within 15 minutes.');
-    expect(card.querySelector('[data-slot="from-outside"]')).not.toBeNull();
-    fireEvent.click(within(card).getByRole('button', { name: TAKE_ACTIONS_COPY.handle }));
-    await waitFor(() =>
-      expect(asked(bridge, 'takesKeep')).toEqual([
-        { kind: 'takesKeep', account: 'example/gmail', message: '18c2f0a1b2c3d499' },
-      ]),
-    );
-  });
+describe('Active work’s Waiting for you: nobody took it (the Queue’s Not taken, folded in)', () => {
+  it(
+    'lists a message nobody took in time, counts it in the badge, and I’ll handle it from its header',
+    SLOW,
+    async () => {
+      const bridge = bridgeAt('0.35.0', {
+        eventsMessagesList: () => ok({ messages: [LATE], next: null }),
+        takesList: () => ok({ since: null, takes: [], unreadable: [] }),
+      });
+      renderApp(bridge, { screen: 'queue' });
+      // The queue's five open items, and the one nobody took.
+      const navigation = await screen.findByRole('navigation', { name: 'Sections' });
+      await waitFor(
+        () => expect(navigation.querySelector('[data-slot="queue-badge"]')?.textContent).toBe('6 6 waiting'),
+        WAIT,
+      );
+      const row = await waitFor(() => {
+        const found = document.querySelector<HTMLElement>(`li[data-work="event:${LATE.eventId}"]`);
+        expect(found).not.toBeNull();
+        return found as HTMLElement;
+      }, WAIT);
+      expect(row.querySelector('[data-slot="status-mark"]')?.textContent).toBe(WORK_STATE_WORDS.nobodyTook);
+      // Who it is from stands on its own, unboxed, marked From outside on hover (T5).
+      expect(row.querySelector('[data-slot="sender-words"]')).not.toBeNull();
+      expect(row.querySelector('[data-slot="from-outside"], [data-slot="from-outside-label"]')).toBeNull();
+      fireEvent.click(within(row).getByRole('button'));
+      const page = await waitFor(() => {
+        const found = document.querySelector<HTMLElement>(`[data-slot="work-page"][data-work="event:${LATE.eventId}"]`);
+        expect(found).not.toBeNull();
+        return found as HTMLElement;
+      }, WAIT);
+      fireEvent.click(
+        within(page.querySelector('[data-slot="detail-actions"]') as HTMLElement).getByRole('button', {
+          name: TAKE_ACTIONS_COPY.handle,
+        }),
+      );
+      await waitFor(() =>
+        expect(asked(bridge, 'takesKeep')).toEqual([
+          { kind: 'takesKeep', account: 'example/gmail', message: '18c2f0a1b2c3d499' },
+        ]),
+      );
+    },
+  );
 
-  it('is not there before core takes messages, and nothing of taking is read', SLOW, async () => {
+  it(
+    'Overview’s Waiting for you counts what the badge counts: the open items and the one nobody took',
+    SLOW,
+    async () => {
+      const bridge = bridgeAt('0.35.0', {
+        eventsMessagesList: () => ok({ messages: [LATE], next: null }),
+        takesList: () => ok({ since: null, takes: [], unreadable: [] }),
+      });
+      renderApp(bridge);
+      const navigation = await screen.findByRole('navigation', { name: 'Sections' });
+      await waitFor(
+        () => expect(navigation.querySelector('[data-slot="queue-badge"] [aria-hidden="true"]')?.textContent).toBe('6'),
+        WAIT,
+      );
+      // One definition, the same number (screen audit 2026-11-16: the badge said 6, the tile 5).
+      const tile = await waitFor(() => {
+        const found = document.querySelector<HTMLElement>(`[data-tile="${OVERVIEW_COPY.waiting}"]`);
+        expect(found?.querySelector('[data-slot="tile-reading"]')?.textContent).toBe('6');
+        return found as HTMLElement;
+      }, WAIT);
+      expect(tile.textContent).toContain('5 open · 1 nobody took');
+    },
+  );
+
+  it('before core takes messages, nothing of taking is read, and the open items still wait', SLOW, async () => {
     const bridge = bridgeAt('0.34.0');
     renderApp(bridge, { screen: 'queue' });
-    await screen.findByRole('tab', { name: /^Open/ });
-    expect(screen.queryByRole('tab', { name: /^Not taken/ })).toBeNull();
+    await waitFor(() => expect(document.querySelectorAll('li[data-work]').length).toBeGreaterThan(0), WAIT);
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>('li[data-work]')).every((each) =>
+        each.dataset.work?.startsWith('queue:'),
+      ),
+    ).toBe(true);
     expect(takingCalls(bridge)).toEqual([]);
   });
 });
 
-/** Settings → Taking messages, once its accounts are read. */
-async function settings(bridge: FakeBridge): Promise<HTMLElement> {
-  renderApp(bridge, { screen: 'settings' });
-  const section = await screen.findByRole('region', { name: TAKING_COPY.title });
-  await within(section).findByRole('region', { name: 'example/gmail' });
+/**
+ * One account's Taking tab, in the workspace's settings (S2: its one home), opened as a person opens it: the account's
+ * row, then the tab. Gives back the tab's section, once its settings are read.
+ */
+async function takingTab(bridge: FakeBridge, account: string): Promise<HTMLElement> {
+  renderApp(bridge, { screen: 'workspace' });
+  const list = await screen.findByRole('region', { name: 'Accounts' }, WAIT);
+  fireEvent.click(
+    await waitFor(() => {
+      const row = list.querySelector<HTMLElement>(`[data-account="${account}"] button`);
+      if (row === null) throw new Error('no row');
+      return row;
+    }, WAIT),
+  );
+  const page = await screen.findByRole('region', { name: account }, WAIT);
+  const tabs = within(page).getByRole('tablist', { name: ACCOUNT_PAGE_COPY.rail });
+  fireEvent.click(await within(tabs).findByRole('tab', { name: /^Taking/ }, WAIT));
+  const section = await within(page).findByRole('region', { name: TAKING_COPY.title }, WAIT);
+  await within(section).findByRole('switch', { name: TAKING_COPY.must }, WAIT);
   return section;
 }
 
-const pending = (preview: string): CliResult => ({
+const pending = (preview: string, approvalId = ID): CliResult => ({
   status: 'approvalPending',
-  approvalId: ID,
+  approvalId,
   preview,
   expiresAt: null,
 });
 
-describe('Settings → Taking messages', () => {
-  it('each account, its three settings, and what sessions can do', SLOW, async () => {
+/** The page's banner's count, while its draft holds changes. */
+const barCount = () => document.querySelector('[data-slot="draft-bar"] [data-slot="draft-count"]')?.textContent ?? null;
+
+/** Review and approve, then Approve. */
+async function approveAll(): Promise<void> {
+  const bar = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>('[data-slot="draft-bar"]');
+    if (found === null) throw new Error('no banner');
+    return found;
+  });
+  fireEvent.click(within(bar).getByRole('button', { name: DRAFT_COPY.review }));
+  const dialog = await screen.findByRole('dialog', { name: DRAFT_COPY.reviewTitle });
+  fireEvent.click(within(dialog).getByRole('button', { name: APPROVE_CARD_COPY.approve }));
+}
+
+/** Picks an option of one of a part's selects. */
+async function choose(part: HTMLElement, name: string, option: string): Promise<void> {
+  fireEvent.click(within(part).getByRole('combobox', { name }));
+  const item = await screen.findByRole('option', { name: option });
+  fireEvent.pointerMove(item);
+  fireEvent.mouseMove(item);
+  fireEvent.click(item);
+}
+
+describe('an account’s Taking tab: its settings and their flow (S2: their one home)', () => {
+  it(
+    'a Slack account: its switch, what a take says, what follows when nobody takes one, and How it works',
+    SLOW,
+    async () => {
+      const bridge = bridgeAt('0.35.0', {}, { eventServiceState: async () => EVENT_SERVICE.stopped });
+      const slack = await takingTab(bridge, 'example/slack');
+      expect(within(slack).getByRole('switch', { name: TAKING_COPY.must }).getAttribute('aria-checked')).toBe('true');
+      expect(
+        within(slack)
+          .getByRole('radio', { name: /^Say so to the sender with 👀/ })
+          .getAttribute('aria-checked'),
+      ).toBe('true');
+      // The settings stand alone: what each means is in How it works.
+      expect(slack.textContent).not.toContain(TAKING_COPY.eyesHint);
+      expect(slack.textContent).not.toContain(TAKING_COPY.nobodyHint);
+      // No reply approved in advance holds a 👀 here: nothing would be posted, and it says so.
+      await waitFor(() =>
+        expect(slack.querySelector('[data-slot="eyes-approval"]')?.textContent).toBe(TAKING_COPY.noEyesApproval),
+      );
+      // What taking is, what sessions can do and what each setting means are behind the button beside the part's name.
+      fireEvent.click(within(slack).getByRole('button', { name: TAKING_ROW_COPY.help }));
+      const help = await screen.findByRole('dialog', { name: TAKING_COPY.howItWorks });
+      expect(within(help).getByText(TAKING_COPY.intro)).toBeTruthy();
+      expect(within(help).getByText('Hand it back')).toBeTruthy();
+      for (const meaning of [
+        TAKING_COPY.mustMeans,
+        TAKING_COPY.gives,
+        TAKING_COPY.eyesHint,
+        TAKING_COPY.mailSaysHint,
+        TAKING_COPY.nobodyHint,
+        TAKING_COPY.onlyWhenMust,
+      ]) {
+        expect(within(help).getByText(meaning)).toBeTruthy();
+      }
+      expect(asked(bridge, 'takingChange')).toEqual([]);
+    },
+  );
+
+  it('mail has no 👀, and its reminder needs the event service', SLOW, async () => {
     const bridge = bridgeAt('0.35.0', {}, { eventServiceState: async () => EVENT_SERVICE.stopped });
-    const section = await settings(bridge);
-    for (const account of ['example/gmail', 'example/resend', 'example/slack']) {
-      expect(within(section).getByRole('region', { name: account })).toBeTruthy();
-    }
-    const slack = within(section).getByRole('region', { name: 'example/slack' });
-    expect(within(slack).getByRole('switch', { name: TAKING_COPY.must }).getAttribute('aria-checked')).toBe('true');
-    expect(
-      within(slack)
-        .getByRole('radio', { name: /^Say so to the sender with 👀/ })
-        .getAttribute('aria-checked'),
-    ).toBe('true');
-    // No reply approved in advance holds a 👀 here: nothing would be posted, and it says so.
-    await waitFor(() =>
-      expect(slack.querySelector('[data-slot="eyes-approval"]')?.textContent).toBe(TAKING_COPY.noEyesApproval),
-    );
-    // Mail has no 👀.
-    const gmail = within(section).getByRole('region', { name: 'example/gmail' });
+    const gmail = await takingTab(bridge, 'example/gmail');
     expect(within(gmail).queryByRole('radio')).toBeNull();
     expect(within(gmail).getByText(TAKING_COPY.mailSays)).toBeTruthy();
+    expect(gmail.textContent).not.toContain(TAKING_COPY.mailSaysHint);
     // The reminder needs the event service, which is switched off here.
     expect(gmail.querySelector('[data-slot="needs-service"]')?.textContent).toContain(TAKING_COPY.serviceOff);
-    expect(within(section).getByRole('region', { name: TAKING_COPY.sessions })).toBeTruthy();
+  });
+
+  it('each setting changes the page’s draft: nothing is sent, and the banner counts it', SLOW, async () => {
+    const bridge = bridgeAt('0.35.0');
+    const gmail = await takingTab(bridge, 'example/gmail');
+    fireEvent.click(within(gmail).getByRole('switch', { name: TAKING_COPY.must }));
+    expect(within(gmail).getByRole('switch', { name: TAKING_COPY.must }).getAttribute('aria-checked')).toBe('false');
+    await choose(gmail, 'How long, in example/gmail', '1 hour');
+    await choose(gmail, 'Then, in example/gmail', TAKING_COPY.queue);
+    await waitFor(() => expect(barCount()).toBe(DRAFT_COPY.notApplied(3)));
+    expect(gmail.querySelectorAll('[data-slot="draft-changed"]')).toHaveLength(2);
     expect(asked(bridge, 'takingChange')).toEqual([]);
   });
 
-  it('requiring a take applies at once; letting sessions act without one is approved in the app', SLOW, async () => {
+  it('requiring a take applies at once, and asks nobody', SLOW, async () => {
     const bridge = bridgeAt('0.35.0', {
-      takingChange: (call) =>
-        (call as Extract<Call, { kind: 'takingChange' }>).appApproval === undefined &&
-        (call as Extract<Call, { kind: 'takingChange' }>).change.setting === 'require' &&
-        !(call as { change: { on: boolean } }).change.on
-          ? pending('Let sessions act on messages in example/gmail without taking them first\n<b>more</b>')
-          : ok({ ...taking, change: 'required', changed: true, note: null }),
+      takingChange: () => ok({ ...taking, change: 'required', changed: true, note: null }),
     });
-    const section = await settings(bridge);
-    const resend = within(section).getByRole('region', { name: 'example/resend' });
+    const resend = await takingTab(bridge, 'example/resend');
     fireEvent.click(within(resend).getByRole('switch', { name: TAKING_COPY.must }));
-    expect(
-      await within(resend).findByText(
-        'Applied at once: in example/resend, a session must take a message before it acts on it.',
-      ),
-    ).toBeTruthy();
-    const gmail = within(section).getByRole('region', { name: 'example/gmail' });
-    fireEvent.click(within(gmail).getByRole('switch', { name: TAKING_COPY.must }));
-    const asking = await within(gmail).findByRole('region', {
-      name: 'Let sessions act without taking, in example/gmail? Approve it',
-    });
-    // Core's preview, as text: the tag in it is no element.
-    expect(asking.textContent).toContain('<b>more</b>');
-    expect(asking.querySelector('b')).toBeNull();
-    fireEvent.click(within(asking).getByRole('button', { name: 'Approve' }));
-    expect(
-      await within(gmail).findByText(
-        'Approved. In example/gmail, a session no longer needs to take a message before it acts on it.',
-      ),
-    ).toBeTruthy();
+    await approveAll();
+    expect(await screen.findByText(DRAFT_COPY.applied)).toBeTruthy();
     expect(asked(bridge, 'takingChange')).toEqual([
       { kind: 'takingChange', account: 'example/resend', change: { setting: 'require', on: true } },
-      { kind: 'takingChange', account: 'example/gmail', change: { setting: 'require', on: false } },
-      {
-        kind: 'takingChange',
-        account: 'example/gmail',
-        change: { setting: 'require', on: false },
-        appApproval: ID,
-      },
     ]);
-    expect(bridge.calls.map((call) => call.command)).not.toContain('openInTerminal');
+    expect(asked(bridge, 'approvalSetAnswer')).toEqual([]);
   });
 
-  it('a longer wait, and no reminder, are approved in the app; a shorter wait applies at once', SLOW, async () => {
-    // Security review of 0.35.0 (LOW): each quieted the person's oversight of messages nobody took, at once.
-    const bridge = bridgeAt('0.35.0', {
-      takingChange: (call) => {
-        const { change, appApproval } = call as Extract<Call, { kind: 'takingChange' }>;
-        const loosens =
-          (change.setting === 'unclaimed' && change.minutes > 15) || (change.setting === 'notify' && !change.on);
-        return loosens && appApproval === undefined
-          ? pending('In example/gmail, a message nobody takes within 60 minutes counts as not taken')
-          : ok({
-              ...taking,
-              change: change.setting === 'notify' ? 'notify' : 'afterMinutes',
-              changed: true,
-              note: null,
-            });
-      },
-    });
-    const section = await settings(bridge);
-    const gmail = within(section).getByRole('region', { name: 'example/gmail' });
-    const choose = async (name: string, option: string) => {
-      fireEvent.click(within(gmail).getByRole('combobox', { name }));
-      const item = await screen.findByRole('option', { name: option });
-      fireEvent.pointerMove(item);
-      fireEvent.mouseMove(item);
-      fireEvent.click(item);
-    };
-    await choose('How long, in example/gmail', '1 hour');
-    const longer = await within(gmail).findByRole('region', {
-      name: 'Wait 1 hour before a message nobody takes counts, in example/gmail? Approve it',
-    });
-    fireEvent.click(within(longer).getByRole('button', { name: 'Approve' }));
-    expect(
-      await within(gmail).findByText(
-        'Approved. In example/gmail, a message nobody takes within 1 hour counts as not taken.',
-      ),
-    ).toBeTruthy();
-    await choose('Then, in example/gmail', TAKING_COPY.queue);
-    const silent = await within(gmail).findByRole('region', {
-      name: 'Stop reminding you of a message nobody takes, in example/gmail? Approve it',
-    });
-    fireEvent.click(within(silent).getByRole('button', { name: 'Approve' }));
-    expect(
-      await within(gmail).findByText(
-        'Approved. In example/gmail, a message nobody takes waits under Queue → Not taken, with no notice.',
-      ),
-    ).toBeTruthy();
-    await choose('How long, in example/gmail', '5 minutes');
-    expect(
-      await within(gmail).findByText(
-        'Saved: in example/gmail, a message nobody takes within 5 minutes counts as not taken, and you’re reminded.',
-      ),
-    ).toBeTruthy();
-    expect(asked(bridge, 'takingChange')).toEqual([
-      { kind: 'takingChange', account: 'example/gmail', change: { setting: 'unclaimed', minutes: 60 } },
-      {
+  it(
+    'acting without taking, a longer wait and no reminder are approved together; a shorter wait applies at once',
+    SLOW,
+    async () => {
+      // Security review of 0.35.0 (LOW): each quieted the person's oversight of messages nobody took, at once.
+      let next = 0;
+      const bridge = bridgeAt('0.35.0', {
+        takingChange: (call) => {
+          const { change, appApproval } = call as Extract<Call, { kind: 'takingChange' }>;
+          const loosens =
+            (change.setting === 'require' && !change.on) ||
+            (change.setting === 'unclaimed' && change.minutes > 15) ||
+            (change.setting === 'notify' && !change.on);
+          if (!loosens || appApproval !== undefined)
+            return ok({ ...taking, change: change.setting, changed: true, note: null });
+          next += 1;
+          return pending(`In example/gmail, change ${next}`, `ap_0123456789ABCDEFGHJKMNPQR${next}`);
+        },
+      });
+      const gmail = await takingTab(bridge, 'example/gmail');
+      fireEvent.click(within(gmail).getByRole('switch', { name: TAKING_COPY.must }));
+      await choose(gmail, 'How long, in example/gmail', '1 hour');
+      await choose(gmail, 'Then, in example/gmail', TAKING_COPY.queue);
+      await approveAll();
+      expect(await screen.findByText(DRAFT_COPY.applied)).toBeTruthy();
+      const change = (setting: TakingSetting, appApproval?: string) => ({
         kind: 'takingChange',
         account: 'example/gmail',
-        change: { setting: 'unclaimed', minutes: 60 },
-        appApproval: ID,
-      },
-      { kind: 'takingChange', account: 'example/gmail', change: { setting: 'notify', on: false } },
-      { kind: 'takingChange', account: 'example/gmail', change: { setting: 'notify', on: false }, appApproval: ID },
-      { kind: 'takingChange', account: 'example/gmail', change: { setting: 'unclaimed', minutes: 5 } },
-    ]);
-    expect(bridge.calls.map((call) => call.command)).not.toContain('openInTerminal');
-  });
+        change: setting,
+        ...(appApproval === undefined ? {} : { appApproval }),
+      });
+      expect(asked(bridge, 'approvalSetAnswer')).toEqual([
+        {
+          kind: 'approvalSetAnswer',
+          answers: [
+            change({ setting: 'require', on: false }, 'ap_0123456789ABCDEFGHJKMNPQR1'),
+            change({ setting: 'unclaimed', minutes: 60 }, 'ap_0123456789ABCDEFGHJKMNPQR2'),
+            change({ setting: 'notify', on: false }, 'ap_0123456789ABCDEFGHJKMNPQR3'),
+          ],
+        },
+      ]);
+      // A shorter wait only takes away: it applies as it is sent.
+      await choose(gmail, 'How long, in example/gmail', '5 minutes');
+      await approveAll();
+      await waitFor(() =>
+        expect(asked(bridge, 'takingChange').at(-1)).toEqual(change({ setting: 'unclaimed', minutes: 5 })),
+      );
+      expect(asked(bridge, 'approvalSetAnswer')).toHaveLength(1);
+      expect(bridge.calls.map((call) => call.command)).not.toContain('openInTerminal');
+    },
+  );
 
-  it('an older core gets the update line, and nothing of taking is read', SLOW, async () => {
+  it('Settings has no Taking messages part, and an older core reads nothing of taking', SLOW, async () => {
     const bridge = bridgeAt('0.34.0');
     renderApp(bridge, { screen: 'settings' });
-    const section = await screen.findByRole('region', { name: TAKING_COPY.title });
-    expect(await within(section).findByText('Needs 0.35.0 or later; this machine has 0.34.0.')).toBeTruthy();
+    const parts = await screen.findByRole('navigation', { name: SETTINGS_COPY.rail });
+    expect(parts.querySelector('[data-part="taking"]')).toBeNull();
+    expect(screen.queryByRole('region', { name: TAKING_COPY.title })).toBeNull();
     expect(takingCalls(bridge)).toEqual([]);
   });
 });
@@ -419,11 +525,46 @@ describe('Settings → Taking messages', () => {
 describe('an account’s Agents here', () => {
   it('has the account’s Taking messages, once core takes messages', SLOW, async () => {
     const bridge = bridgeAt();
-    renderApp(bridge, { screen: 'accounts' });
-    fireEvent.click(await screen.findByRole('tab', { name: /^Slack(,|$)/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Open example/slack' }));
+    renderApp(bridge, { screen: 'workspace' });
+    const list = await screen.findByRole('region', { name: 'Accounts' });
+    fireEvent.click(
+      await waitFor(() => {
+        const row = list.querySelector<HTMLElement>('[data-account="example/slack"] button');
+        if (row === null) throw new Error('no row');
+        return row;
+      }),
+    );
     const page = await screen.findByRole('region', { name: 'example/slack' });
+    // A part of its own among the page's tabs (sub-navigation design, board `Account`; N14).
+    const rail = within(page).getByRole('tablist', { name: ACCOUNT_PAGE_COPY.rail });
+    fireEvent.click(within(rail).getByRole('tab', { name: /^Taking/ }));
     const section = await within(page).findByRole('region', { name: TAKING_COPY.title });
-    expect(await within(section).findByRole('switch', { name: TAKING_COPY.must })).toBeTruthy();
+    const must = await within(section).findByRole('switch', { name: TAKING_COPY.must });
+    // Its tab is its name alone (L3): the switch says whether it is required.
+    expect(must.getAttribute('aria-checked')).not.toBeNull();
+    // That it is set here, for this account alone, is the page's help, not a line beside the heading (T3).
+    expect(within(section).queryByText(ACCOUNT_PAGE_COPY.takingHere)).toBeNull();
+    expect(accountHelp('slack').steps.join(' ')).toContain(ACCOUNT_PAGE_COPY.takingHere);
+  });
+
+  it('offers no Taking messages tab for an account core has no line for, as it would be blank', SLOW, async () => {
+    const without = { ...taking, accounts: taking.accounts.filter((each) => each.account !== 'example/slack') };
+    const bridge = bridgeAt('0.35.0', { taking: () => ok(without) });
+    renderApp(bridge, { screen: 'workspace' });
+    const list = await screen.findByRole('region', { name: 'Accounts' });
+    fireEvent.click(
+      await waitFor(() => {
+        const row = list.querySelector<HTMLElement>('[data-account="example/slack"] button');
+        if (row === null) throw new Error('no row');
+        return row;
+      }),
+    );
+    const page = await screen.findByRole('region', { name: 'example/slack' });
+    const rail = within(page).getByRole('tablist', { name: ACCOUNT_PAGE_COPY.rail });
+    // Once the page's one read of taking has answered (screen audit 2026-11-16: the tab was there, and blank).
+    await waitFor(() => expect(asked(bridge, 'taking').length).toBeGreaterThan(0));
+    await waitFor(() => expect(within(rail).queryByRole('tab', { name: /^Taking/ })).toBeNull());
+    // The rest of its tabs stay.
+    expect(within(rail).getByRole('tab', { name: new RegExp(`^${ACCOUNT_PAGE_COPY.lookTab}`) })).toBeTruthy();
   });
 });

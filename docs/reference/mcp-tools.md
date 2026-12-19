@@ -337,7 +337,7 @@ Complete a sign-in started by gmail_inbox_add or gmail_inbox_reauth, once Google
 
 ### `gmail_inbox_rename`
 
-Change the name a mailbox is known by. Only the name changes: the account, its token, its policy and its drafts stay as they are. Once names are organisation/platform, the old name is kept as a former name and can never be used again — and any server or registration pinned to it (`--inbox <old>`) has to be registered again under the new one. The same as `inbox rename` in the Gmail CLI.
+Change the name a mailbox is known by. Only the name changes: the account, its token, its policy and its drafts stay as they are. Once names are organisation/platform, the old name is kept as a former name and can never be used again — and any server or registration pinned to it (`--inbox <old>`) has to be registered again under the new one. A rename keeps a mailbox in its workspace, so the first word of its name cannot change: to have it in another, move it there with comms_tenant_move. The same as `inbox rename` in the Gmail CLI.
 
 *writes*
 
@@ -548,7 +548,7 @@ Move messages or conversations to the bin, or take them out again with `undo`. G
 
 ### `gmail_take`
 
-Take a message before you reply to it, so no other session does: `step` "take" (the default) takes it, or renews your own take; "hand-back" gives it back when it is not yours, with a `reason` — not-mine, wrong-account, needs-the-person, duplicate or other — and an optional `note` for the person alone; "done" marks it done, and other sessions stay refused. Where the mailbox asks for it, a reply refuses with TAKE_REQUIRED until you take the message; one another session has refuses with TAKEN_ELSEWHERE whatever the setting — leave it. A take lapses an hour after your last act on the message. It reads the message to check it arrived, and sends nothing.
+Take a message before you reply to it, so no other session does: `step` "take" (the default) takes it, or renews your own take; "hand-back" gives it back when it is not yours, with a `reason` — not-mine, wrong-account, needs-the-person, duplicate or other — and an optional `note` for the person alone; "done" marks it done, and other sessions stay refused. Where the mailbox asks for it, a reply refuses with TAKE_REQUIRED until you take the message; one another session has refuses with TAKEN_ELSEWHERE whatever the setting — leave it. A take lapses an hour after your last act on the message. It reads the message to check it arrived, and sends nothing. If the record of who has it can't be read, it is refused with TAKE_UNREADABLE: nothing was done, so tell the person, and the doctor names the record.
 
 *writes*
 

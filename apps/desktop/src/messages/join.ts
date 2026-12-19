@@ -50,7 +50,7 @@ import type {
   TakingSettingView,
   WindowRef,
 } from './read.ts';
-import { isShownRun, slackParts } from './read.ts';
+import { isAppProcess, isShownRun, slackParts } from './read.ts';
 
 /** What happened to a message, one step at a time. */
 export type TouchKind =
@@ -184,6 +184,8 @@ export type Status =
   | { kind: 'waiting' }
   // Taking is required for its account, and nobody took it within the account's window.
   | { kind: 'not-taken'; since: Millis }
+  // A workflow caught it in a dry run that went nowhere real and kept nothing of it: never meant for an agent.
+  | { kind: 'dry-run'; ruleId: string }
   | { kind: 'not-seen' };
 
 export type StatusKind = Status['kind'];
@@ -202,6 +204,7 @@ export const STATUS_ORDER: readonly StatusKind[] = [
   'read',
   'waiting',
   'not-taken',
+  'dry-run',
   'not-seen',
 ];
 
@@ -434,14 +437,11 @@ const TAKE_TOUCHES: Readonly<Record<Exclude<TakeLineKind, 'acknowledged'>, Touch
   kept: 'kept',
 };
 
-/** The app's own process, as a CLI call's ancestors name it: a person's act from the app, not from a terminal. */
-const APP_PROCESS = /^(?:agentcomms-desktop|Agent Comms(?: Test)?)$/i;
-
 /** Where a person's act came from: this app, when its process is among the call's ancestors; else a terminal. */
 function fromOf(line: TakeLineView): TakeStep['from'] {
   if (line.by !== 'person') return null;
   if (line.terminal === null) return { terminal: null };
-  const app = line.terminal.ancestors.some((name) => APP_PROCESS.test(name.split(/[\\/]/).pop()?.trim() ?? ''));
+  const app = line.terminal.ancestors.some(isAppProcess);
   return app ? 'app' : { terminal: line.terminal.folder };
 }
 
@@ -850,6 +850,28 @@ function recordOf(
 
 const byTime = (a: Touch, b: Touch) => a.at - b.at;
 
+/**
+ * The workflow whose dry run is all that happened to a message (owner feedback 2026-11-08), or null: it kept nothing — no
+ * sender, no subject — one workflow matched it, every delivery it made went to a dry run's log, and nothing else touched
+ * it: no queue item, no take, no agent's read and no run's step. A message that kept details, or went anywhere real, is
+ * never one.
+ */
+function dryRunOf(
+  event: MessageEvent,
+  sender: SenderView | null,
+  touches: readonly Touch[],
+  record: TakeView | null,
+  notTaken: NotTaken | null,
+): string | null {
+  if (sender !== null || record !== null || notTaken !== null || event.queueItem !== null || touches.length > 0)
+    return null;
+  if (event.deliveries.length === 0 || event.deliveries.some((delivery) => delivery.targetKind !== 'dry-run'))
+    return null;
+  const acting = event.decisions.filter((decision) => decision.outcome !== 'no-match');
+  const only = acting[0];
+  return acting.length === 1 && only !== undefined && only.outcome === 'matched' ? only.ruleId : null;
+}
+
 function eventMessage(
   event: MessageEvent,
   index: ActivityIndex,
@@ -872,6 +894,8 @@ function eventMessage(
     takes === undefined || accountAlias === null
       ? null
       : notTakenOf(event, record, takes.settings.get(accountAlias), takes.now);
+  const sender = event.kept ?? senderFromLines(lines);
+  const dryRun = dryRunOf(event, sender, touches, record, notTaken);
   return {
     key: `event:${event.eventId}`,
     event,
@@ -880,9 +904,10 @@ function eventMessage(
     accountId: event.accountId === '' ? null : event.accountId,
     accountAlias,
     at: event.occurredAt ?? event.observedAt ?? 0,
-    sender: event.kept ?? senderFromLines(lines),
+    sender,
     touches,
-    status: statusOf(touches, event.queueItem, { record, notTaken }),
+    status:
+      dryRun === null ? statusOf(touches, event.queueItem, { record, notTaken }) : { kind: 'dry-run', ruleId: dryRun },
     agentSeen: seenByAgent(touches),
     takeId,
     take: record,
@@ -982,14 +1007,27 @@ export interface JoinOptions {
 }
 
 /**
- * The messages, newest first: each event with every step after it, and each message only an agent read. Pure: the
- * same reads give the same list.
+ * The activity, without the lines this app's own commands recorded (0.37.0): the app reads a message to show it on the
+ * person's screen, and a workflow's Test panel searches a mailbox for real examples. That is the person looking, never
+ * an agent's read, so it is no step, sets no status, and adds no message an agent only read.
  */
-export function join(
-  events: readonly MessageEvent[],
-  activity: ActivityItems,
-  options: JoinOptions = {},
-): JoinedMessage[] {
+function withoutTheApp(activity: ActivityItems): ActivityItems {
+  let found = false;
+  const kept = new Map<string, readonly ItemLine[]>();
+  for (const [id, lines] of activity) {
+    const agents = lines.filter((line) => line.byApp !== true);
+    if (agents.length !== lines.length) found = true;
+    if (agents.length > 0) kept.set(id, agents);
+  }
+  return found ? kept : activity;
+}
+
+/**
+ * The messages, newest first: each event with every step after it, and each message only an agent read. Pure: the
+ * same reads give the same list. What this app's own commands read is left out (`withoutTheApp`).
+ */
+export function join(events: readonly MessageEvent[], read: ActivityItems, options: JoinOptions = {}): JoinedMessage[] {
+  const activity = withoutTheApp(read);
   const aliases = options.aliases ?? new Map<string, string>();
   const { takes } = options;
   const index = indexActivity(activity);
@@ -1043,7 +1081,8 @@ function shows(message: JoinedMessage, show: Show): boolean {
     case 'handled':
       return message.agentSeen;
     case 'unseen':
-      return !message.agentSeen;
+      // A dry run that kept nothing was never meant for an agent: it is not one no agent has seen.
+      return !message.agentSeen && message.status.kind !== 'dry-run';
     case 'not-taken':
       return message.notTaken !== null;
     case 'handed-back':
@@ -1073,3 +1112,73 @@ export function showCounts(messages: readonly JoinedMessage[], account: string |
 export function accountChoices(messages: readonly JoinedMessage[]): string[] {
   return [...new Set(messages.flatMap((message) => accountOf(message) ?? []))].sort();
 }
+
+// ── Dry runs that kept nothing (owner feedback 2026-11-08) ─────────────────────────────────────────────────────
+
+/** One workflow's dry runs in one channel that kept nothing, drawn as one quiet row. */
+export interface DryRunGroup {
+  /** `dry-run:<channel>:<ruleId>`. */
+  key: string;
+  ruleId: string;
+  channel: string;
+  /** Newest first, as the list has them. */
+  messages: JoinedMessage[];
+  /** When the oldest and the newest came in. */
+  from: Millis;
+  to: Millis;
+  /** The accounts they came in to, as the page names them: each account's name, or its id; each once, in order. */
+  accounts: string[];
+}
+
+export type ListEntry = { kind: 'message'; message: JoinedMessage } | { kind: 'dry-run'; group: DryRunGroup };
+
+/**
+ * The list as the screen draws it: every message its own card, except those whose status is a dry run, which make one
+ * group per workflow and channel, standing where its newest message would. The order is otherwise the list's.
+ */
+export function groupDryRuns(messages: readonly JoinedMessage[]): ListEntry[] {
+  const groups = new Map<string, DryRunGroup>();
+  const entries: ListEntry[] = [];
+  for (const message of messages) {
+    if (message.status.kind !== 'dry-run') {
+      entries.push({ kind: 'message', message });
+      continue;
+    }
+    const { ruleId } = message.status;
+    const key = `dry-run:${message.channel}:${ruleId}`;
+    const account = accountOf(message);
+    const group = groups.get(key);
+    if (group === undefined) {
+      const made: DryRunGroup = {
+        key,
+        ruleId,
+        channel: message.channel,
+        messages: [message],
+        from: message.at,
+        to: message.at,
+        accounts: account === null ? [] : [account],
+      };
+      groups.set(key, made);
+      entries.push({ kind: 'dry-run', group: made });
+      continue;
+    }
+    group.messages.push(message);
+    group.from = Math.min(group.from, message.at);
+    group.to = Math.max(group.to, message.at);
+    if (account !== null && !group.accounts.includes(account)) group.accounts.push(account);
+  }
+  return entries;
+}
+
+/**
+ * What a conversation's exchanges read of the lines (`exchanges.ts`): the operations that post in Slack, the message a
+ * post went under, the draft a reply line made, one acknowledgement however many items it is listed under, and a ts's
+ * order — the join's own readings, so the two never tell a reply apart differently.
+ */
+export {
+  ackKey as ackLineKey,
+  draftOf as replyDraftOf,
+  SLACK_POSTS,
+  threadOf as postThreadOf,
+  tsValue as slackTsValue,
+};

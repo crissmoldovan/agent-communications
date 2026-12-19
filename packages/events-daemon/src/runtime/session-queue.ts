@@ -3,7 +3,7 @@ import { CommsError } from '@agentcomms/core';
 import { sqlTargetLane } from '../domain/lanes.ts';
 import type { EventDatabase } from '../store/database.ts';
 import type { AgentSessionService } from './agent-sessions.ts';
-import { RELAY_RUN_END_TYPES, RelayError } from './relay-client.ts';
+import { isClaudeStreamOff, RELAY_RUN_END_TYPES, RelayError } from './relay-client.ts';
 import { purgeUnreferencedSystemTargets, removeRetainedDeliveryTargetReference } from './target-version-references.ts';
 import type { RelayWaits } from './workflow/relay-waits.ts';
 
@@ -16,6 +16,10 @@ import type { RelayWaits } from './workflow/relay-waits.ts';
  * A row is content-free: ids and times. The delivery keeps its own sealed record and its own retention, and the row
  * goes when the delivery stops being one that may still be tried — delivered, dropped, expired, cancelled — whichever
  * path ends it (migration 32's triggers).
+ *
+ * While Claude Stream's switch is off (design 2026-11-19 §4) nothing is queued here, and nothing waits on a session's
+ * turn: the follower lets every item a restart left waiting go at once, for the dispatcher to hand to its lane or end
+ * once with `CLAUDE_STREAM_OFF`, ends every workflow wait on the relay, and never follows the relay's stream.
  */
 
 export interface SessionQueueItemV1 {
@@ -137,6 +141,28 @@ export class SessionQueue {
         )
         .all() as Array<{ relay_session_id: string }>
     ).map((row) => row.relay_session_id);
+  }
+
+  /**
+   * Lets every waiting item go at once, each due now: with Claude Stream off no session's turn is waited for, so
+   * nothing is paced by one (design 2026-11-19 §4). The dispatcher then hands each to its lane, or ends it once.
+   * Returns how many.
+   */
+  releaseAll(): number {
+    return this.#store.immediate(() => {
+      const database = this.#store.database;
+      const now = this.#now();
+      const waiting = database
+        .prepare('SELECT delivery_id FROM session_queue WHERE released_at IS NULL ORDER BY queued_at, delivery_id')
+        .all() as Array<{ delivery_id: string }>;
+      for (const { delivery_id: deliveryId } of waiting) {
+        database.prepare('UPDATE session_queue SET released_at = ? WHERE delivery_id = ?').run(now, deliveryId);
+        database
+          .prepare("UPDATE deliveries SET next_at = ? WHERE id = ? AND state IN ('queued', 'retryable')")
+          .run(now, deliveryId);
+      }
+      return waiting.length;
+    });
   }
 
   /**
@@ -263,15 +289,38 @@ export class SessionQueueFollower {
     return waits.length === 0 ? queued : [...new Set([...queued, ...waits])];
   }
 
-  /** Starts following if anything waits and it is not already; never throws. */
+  /**
+   * Starts following if anything waits and it is not already; never throws. With Claude Stream off it follows nothing:
+   * whatever waits is let go at once (`#letAllGo`).
+   */
   notify(): void {
-    if (this.#stopped || this.#running !== undefined) return;
+    if (this.#stopped) return;
+    if (this.#sessions.claudeStream === 'off') {
+      this.#letAllGo();
+      return;
+    }
+    if (this.#running !== undefined) return;
     if (this.#watched().length === 0) return;
     this.#running = this.#loop().finally(() => {
       this.#running = undefined;
       // Something may have been queued while the loop was ending.
       if (!this.#stopped && this.#watched().length > 0) this.notify();
     });
+  }
+
+  /**
+   * Claude Stream is off (design 2026-11-19 §4): every busy-queue item is let go, due now, for the dispatcher to hand
+   * to its lane or end once with `CLAUDE_STREAM_OFF`; and every workflow wait on the relay is over, so its step wakes
+   * and stops with the same reason. Nothing is asked of the relay, and nothing is tried again for it.
+   */
+  #letAllGo(): void {
+    try {
+      const released = this.#queue.releaseAll();
+      for (const session of this.#relayWaits?.watchedSessions() ?? []) this.#relayWaits?.gone(session);
+      if (released > 0) this.#onReleased?.();
+    } catch {
+      // Told again on the next notice, and at the next start.
+    }
   }
 
   /**
@@ -354,6 +403,11 @@ export class SessionQueueFollower {
           },
         });
       } catch (error) {
+        // Claude Stream switched off is no relay to come back: whatever waits is let go, and the follow ends.
+        if (isClaudeStreamOff(error)) {
+          this.#letAllGo();
+          return;
+        }
         if (!(error instanceof RelayError) && !(error instanceof CommsError)) throw error;
         if (!this.#stopped) await pause(this.#retryMs, abort.signal);
       } finally {

@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { KeyringModule, SecretStore } from '@agentcomms/core';
+import { type EventDatabase, type OpenEventDatabaseOptions, openEventDatabase } from '../../src/store/database.ts';
 import { type EventSecretStoreKind, selectEventSecretStore } from '../../src/store/event-secrets.ts';
 
 /**
@@ -28,6 +29,25 @@ export async function standInHome(
 /** Selects the event service's file secret store in `database`, before an owner opens it: never the Keychain. */
 export async function standInSecrets(database: DatabaseSync): Promise<void> {
   await selectEventSecretStore(database, 'file');
+}
+
+/**
+ * The owner's database, opened as production opens it, with the file secret store chosen when it has chosen none: the
+ * owner's `openDatabase` seam, which `noRealHome` gives every owner a test starts. An owner whose database has chosen
+ * no store opens the system Keychain, its default — how the event service's tests came to write 185 master keys into
+ * the person's login Keychain. A store a test chose itself is left as it is, so a test of the keychain backend still
+ * decides, and still has to hand in a stub keyring: the test preload refuses the real one.
+ */
+export async function openWithFileSecrets(options: OpenEventDatabaseOptions): Promise<EventDatabase> {
+  const opened = await openEventDatabase(options);
+  try {
+    const chosen = opened.database.prepare("SELECT value FROM meta WHERE key = 'event_secret_store'").get();
+    if (chosen === undefined) await standInSecrets(opened.database);
+  } catch (error) {
+    opened.close();
+    throw error;
+  }
+  return opened;
 }
 
 /** A secret store in memory, of either kind, for a migration between stores. */

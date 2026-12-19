@@ -21,6 +21,7 @@ import { shownFolder } from '../lanes.ts';
 import { outcomeWords } from '../workflows/copy.ts';
 import { providerWords, routeBecause, worktreeRefusal } from '../workflows/runs.ts';
 import { isHandedBack, type JoinedMessage, type RunStep, type Status, type Touch } from './join.ts';
+import { isRawId } from './list.ts';
 import type {
   DecisionView,
   DeliveryView,
@@ -30,6 +31,8 @@ import type {
   TakeWindowView,
   WindowRef,
 } from './read.ts';
+import { directConversationOf } from './read.ts';
+import type { TextWhy } from './text.ts';
 
 export type Part = { text: string } | { untrusted: string };
 
@@ -40,6 +43,11 @@ export interface StoryContext {
   home: string | null;
   /** When the person approved each reply, by the draft it sent (from the approvals they used). */
   approvedAt?: ReadonlyMap<string, Millis> | undefined;
+  /**
+   * What agents did, or who has each message, is still being read (owner feedback 2026-11-08): what only those reads can
+   * say — that no agent has read it, that nobody took it — waits for them.
+   */
+  settling?: boolean | undefined;
 }
 
 const words = (text: string): Part[] => [{ text }];
@@ -55,7 +63,10 @@ export type ChipTone = 'ok' | 'accent' | 'warn' | 'neutral';
 
 const BY = { person: 'you', window: 'an agent' } as const;
 
-/** The status chip's words and tone: Replied, Acknowledged, Done or Dismissed with who, Read, Waiting, Not seen. */
+/**
+ * The status chip's words and tone: Replied, Acknowledged, Done or Dismissed with who, Read, Waiting, Dry run only, Not
+ * seen.
+ */
 export function statusLabel(status: Status): { label: string; tone: ChipTone } {
   switch (status.kind) {
     case 'replied':
@@ -76,6 +87,8 @@ export function statusLabel(status: Status): { label: string; tone: ChipTone } {
       return { label: 'Waiting for you', tone: 'warn' };
     case 'not-taken':
       return { label: 'Nobody took it', tone: 'warn' };
+    case 'dry-run':
+      return { label: 'Dry run only', tone: 'neutral' };
     case 'not-seen':
       return { label: 'Not seen', tone: 'neutral' };
   }
@@ -83,27 +96,51 @@ export function statusLabel(status: Status): { label: string; tone: ChipTone } {
 
 // ── Where, and who from ────────────────────────────────────────────────────────────────────────────────────────
 
-/** Where it came in: the channel, the account by its name (or its id), and a Slack direct message as one. */
+/**
+ * Where it came in: the channel, the account by its name, and a Slack direct message as one. An account with no name the
+ * app read is said by its channel alone: its id is never on screen (W1).
+ */
 export function whereWords(message: JoinedMessage): string {
-  const account = message.accountAlias ?? message.accountId;
-  const direct = message.channel === 'slack' && message.event?.source.channelId?.startsWith('D') === true;
+  const account = message.accountAlias === null || isRawId(message.accountAlias) ? null : message.accountAlias;
+  const direct = directConversationOf(message) !== null;
   return [channelWords(message.channel), account, direct ? 'direct message' : null].filter(Boolean).join(' · ');
 }
 
-/** What a card says when nothing kept who it is from: what it is, and where to see it. */
+/** What a card says in its sender's place when nothing kept who it is from: what it is (the help says why). */
 export function unknownSender(channel: string): string {
-  const name = channelWords(channel);
-  return `A ${name} message. No workflow kept its sender or subject, so open it in ${name} to see it.`;
+  return `${channelWords(channel)} message`;
 }
+
+/**
+ * A message's text, read on the person's screen and kept nowhere (owner feedback 2026-11-11, `messages/text.ts`): where
+ * it came from, that it is being read, why it could not be, and that only its start was given.
+ */
+export const TEXT_COPY = {
+  reading: (channel: string) => `Reading it from ${channelWords(channel)}`,
+  unreadable: 'Its account isn’t on this Mac, so it can’t be read here.',
+  why: {
+    gone: (channel: string) => `It couldn’t be read: it’s no longer in ${channelWords(channel)}.`,
+    'sign-in': () => 'It couldn’t be read: its account needs you to sign in again.',
+    busy: (channel: string) => `It couldn’t be read: ${channelWords(channel)} is busy just now.`,
+    unreachable: (channel: string) => `It couldn’t be read: ${channelWords(channel)} couldn’t be reached.`,
+    'not-set-up': () => 'It couldn’t be read: its account isn’t set up on this Mac.',
+    'not-found': (channel: string) => `It couldn’t be read: ${channelWords(channel)} didn’t give it.`,
+    other: () => 'It couldn’t be read.',
+  } satisfies Record<TextWhy, (channel: string) => string>,
+  cut: (channel: string) => `This is the start of it. Open it in ${channelWords(channel)} for the rest.`,
+} as const;
 
 // ── Judges, rules and deliveries ───────────────────────────────────────────────────────────────────────────────
 
-function judgeName(judge: JudgeAnswer): string {
+/** A judge by its name: Jev, Local model, Decision model, Laya, or its id. */
+export function judgeName(judge: JudgeAnswer): string {
   switch (judge.kind) {
     case 'typesafe':
       return 'Jev';
     case 'local-endpoint':
       return 'Local model';
+    case 'decision-model':
+      return 'Decision model';
     case 'laya':
       return 'Laya';
     default:
@@ -116,13 +153,14 @@ function judgeShort(judge: JudgeAnswer): string | null {
   return judge.answer === null ? null : `${judgeName(judge)}: ${judge.answer}`;
 }
 
-/** "Jev said yes, 0.86 sure", for a story; a local model's score is no probability, and says so. */
+/** "Jev said yes, 86% sure", for a story; a local model's score is no probability, and says so. */
 function judgeLong(judge: JudgeAnswer): string | null {
   if (judge.answer === null) return null;
   const said = `${judgeName(judge)} said ${judge.answer}`;
   if (judge.confidence === null) return said;
-  const score = judge.confidence.toFixed(2);
-  return judge.uncalibrated ? `${said}, ${score}, uncalibrated` : `${said}, ${score} sure`;
+  return judge.uncalibrated
+    ? `${said}, ${judge.confidence.toFixed(2)}, uncalibrated`
+    : `${said}, ${Math.round(judge.confidence * 100)}% sure`;
 }
 
 /** The decisions that did something: a match, a hold, or a rule that could not use it. A rule that did not match is quiet. */
@@ -176,7 +214,7 @@ function ruleStoryStep(decision: DecisionView): Part[] {
 }
 
 /** The delivery states that will never reach their target. */
-const UNDELIVERED = new Set([
+export const UNDELIVERED: ReadonlySet<string> = new Set([
   'dead-lettered',
   'retention-expired',
   'cancelled',
@@ -207,12 +245,12 @@ function deliveryState(delivery: DeliveryView): string {
   return 'Not delivered yet';
 }
 
-function deliveryStoryStep(delivery: DeliveryView): { what: Part[]; sub: Part[]; failed: boolean } {
+export function deliveryStoryStep(delivery: DeliveryView): { what: Part[]; sub: Part[]; failed: boolean } {
   const failed = UNDELIVERED.has(delivery.state);
   switch (delivery.targetKind) {
     case 'queue':
       return {
-        what: words(delivery.lane === null ? 'Put in the Queue' : `Put in the Queue, lane ${delivery.lane}`),
+        what: words(delivery.lane === null ? 'Put in your queue' : `Queued in lane ${delivery.lane}`),
         sub: words(
           failed
             ? deliveryState(delivery)
@@ -257,6 +295,15 @@ function folderWords(window: WindowRef | null, home: string | null): string | nu
   return window?.folder ? shownFolder(window.folder, home) : null;
 }
 
+/**
+ * A folder as a sentence says it after "in": the home folder itself in words (owner feedback 2026-11-11: "Taken by the
+ * agent in ~" read as a typo), any other as it is shown, `~/…` or its path.
+ */
+export function inFolder(folder: string, home: string | null): string {
+  const shown = shownFolder(folder, home);
+  return shown === '~' ? 'your home folder' : shown;
+}
+
 /** A window in a few words: its folder and its client, as each was recorded. */
 function windowWords(window: WindowRef | null, home: string | null): string | null {
   const said = [folderWords(window, home), clientWords(window)].filter(Boolean).join(' · ');
@@ -264,7 +311,7 @@ function windowWords(window: WindowRef | null, home: string | null): string | nu
 }
 
 /** The lane the message's queue item is in, or the one its delivery went to. */
-function laneOf(message: JoinedMessage): string | null {
+export function laneOf(message: JoinedMessage): string | null {
   return message.event?.queueItem?.lane ?? message.event?.deliveries.find((each) => each.lane !== null)?.lane ?? null;
 }
 
@@ -303,9 +350,9 @@ function takeClientWords(window: TakeWindowView | null): string | null {
   return client.version === null ? client.name : `${client.name} ${client.version}`;
 }
 
-/** "the agent in ~/acme", or "an agent window" when the take recorded no folder. */
+/** "the agent in ~/acme", "the agent in your home folder", or "an agent session" when the take recorded no folder. */
 export function agentIn(window: TakeWindowView | null, home: string | null): string {
-  return window?.folder ? `the agent in ${shownFolder(window.folder, home)}` : 'an agent window';
+  return window?.folder ? `the agent in ${inFolder(window.folder, home)}` : 'an agent session';
 }
 
 /** A take's window in a few words: its folder and its client, as each was recorded. */
@@ -321,7 +368,7 @@ function fromWords(touch: Touch, home: string | null): string | null {
   const from = touch.take?.from ?? null;
   if (from === null) return null;
   if (from === 'app') return 'In this app';
-  return from.terminal === null ? 'At a terminal' : `At a terminal in ${shownFolder(from.terminal, home)}`;
+  return from.terminal === null ? 'At a terminal' : `At a terminal in ${inFolder(from.terminal, home)}`;
 }
 
 const capital = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
@@ -370,7 +417,7 @@ function takeCardSteps(message: JoinedMessage, context: StoryContext): string[] 
         steps.push(endedAnOffer(message.touches, touch) ? 'The offer ran out' : 'The take ran out');
         break;
       case 'ended':
-        steps.push('Its window closed');
+        steps.push('Its session ended');
         break;
       default:
         break;
@@ -405,7 +452,7 @@ function takeEntry(touch: Touch, message: JoinedMessage, context: StoryContext):
       return entry(
         'accent',
         touch.actor === 'service' && lane !== null
-          ? `Offered to the agent window bound to ${lane}`
+          ? `Offered to the agent session bound to ${lane}`
           : `Offered to ${agentIn(window, context.home)}`,
         joined(where, 'It must still take it before it acts on it'),
       );
@@ -435,7 +482,7 @@ function takeEntry(touch: Touch, message: JoinedMessage, context: StoryContext):
         ? entry('idle', 'The offer ran out', joined(where, 'It wasn’t taken in time'))
         : entry('idle', 'The take ran out', joined(where, 'An hour passed with nothing done on it'));
     case 'ended':
-      return entry('idle', `${who}’s window closed, so its take ended`, joined(where, 'Any session may take it again'));
+      return entry('idle', `${who}’s session ended, so its take ended`, joined(where, 'Any session may take it again'));
     default:
       return entry('idle', 'Its take changed', joined(where));
   }
@@ -452,7 +499,7 @@ function routedCard(run: RunStep): Part[] {
 }
 
 /** The deliveries a run's steps made, by their ids: the run's own steps tell them, so the card does not say them again. */
-function runDeliveries(message: JoinedMessage): ReadonlySet<string> {
+export function runDeliveries(message: JoinedMessage): ReadonlySet<string> {
   return new Set(
     message.touches.flatMap((touch) =>
       touch.via === 'run' && typeof touch.run?.deliveryId === 'string' ? [touch.run.deliveryId] : [],
@@ -480,7 +527,7 @@ function runCardSteps(message: JoinedMessage, context: StoryContext): Part[][] {
         steps.push(
           run.folder == null
             ? words('Session started')
-            : words(`Session started in ${shownFolder(run.folder, context.home)}`),
+            : words(`Session started in ${inFolder(run.folder, context.home)}`),
         );
         break;
       case 'worktree-made': {
@@ -523,7 +570,7 @@ function runCardSteps(message: JoinedMessage, context: StoryContext): Part[][] {
 }
 
 /** The timeline's entry for one step of a workflow's run: closed words, the person's project, and their folders. */
-function runEntry(touch: Touch, context: StoryContext): TimelineEntry {
+export function runEntry(touch: Touch, context: StoryContext): TimelineEntry {
   const run = touch.run as RunStep;
   const entry = (tone: EntryTone, what: Part[], sub: Part[] | null = null): TimelineEntry => ({
     at: touch.at,
@@ -532,7 +579,7 @@ function runEntry(touch: Touch, context: StoryContext): TimelineEntry {
     sub,
   });
   const provider = providerWords(run.provider) ?? 'a session';
-  const folder = run.folder == null ? null : shownFolder(run.folder, context.home);
+  const folder = run.folder == null ? null : inFolder(run.folder, context.home);
   switch (touch.kind) {
     case 'routed': {
       const project = run.project ?? null;
@@ -630,11 +677,11 @@ export function cardSteps(message: JoinedMessage, context: StoryContext): Part[]
   const woken = touches.find((touch) => touch.kind === 'woken');
   if (woken !== undefined) {
     const lane = laneOf(message);
-    steps.push(words(lane === null ? 'Woke an agent window' : `Woke the agent bound to lane ${lane}`));
+    steps.push(words(lane === null ? 'Woke an agent session' : `Woke the agent bound to lane ${lane}`));
   }
   const read = touches.find((touch) => touch.kind === 'read');
   if (read !== undefined) {
-    const folder = folderWords(read.window, context.home);
+    const folder = read.window?.folder ? inFolder(read.window.folder, context.home) : null;
     const sameWindow = woken !== undefined && woken.windowKey !== null && woken.windowKey === read.windowKey;
     if (sameWindow || folder === null) steps.push(words(`Read ${context.time(read.at)}`));
     else {
@@ -670,8 +717,9 @@ export function cardSteps(message: JoinedMessage, context: StoryContext): Part[]
       touch.via === 'run' &&
       (touch.kind === 'given' || (touch.kind === 'turn-ended' && touch.run?.fromSummary === true)),
   );
+  if (context.settling === true) return steps;
   if (message.notTaken !== null) steps.push(words('Nobody took it'));
-  else if (!message.agentSeen && !given) steps.push(words('No agent has read it'));
+  else if (!message.agentSeen && !given && message.status.kind !== 'dry-run') steps.push(words('No agent has read it'));
   else if (message.status.kind === 'acknowledged') steps.push(words('No reply yet'));
   return steps;
 }
@@ -703,7 +751,11 @@ function touchEntry(touch: Touch, message: JoinedMessage, context: StoryContext,
   switch (touch.kind) {
     case 'woken': {
       const lane = laneOf(message);
-      return entry('accent', lane === null ? 'Woke an agent window' : `Woke the agent window bound to ${lane}`, window);
+      return entry(
+        'accent',
+        lane === null ? 'Woke an agent session' : `Woke the agent session bound to ${lane}`,
+        window,
+      );
     }
     case 'read': {
       if (touch.via === 'queue') return entry('accent', 'An agent read it from the Queue', window);
@@ -734,11 +786,11 @@ function touchEntry(touch: Touch, message: JoinedMessage, context: StoryContext,
         window,
       );
     case 'done':
-      return entry('ok', `${who} marked it done in the Queue`, touch.actor === 'window' ? window : null);
+      return entry('ok', `${who} marked it done`, touch.actor === 'window' ? window : null);
     case 'dismissed':
-      return entry('idle', `${who} dismissed it in the Queue`, touch.actor === 'window' ? window : null);
+      return entry('idle', `${who} dismissed it`, touch.actor === 'window' ? window : null);
     case 'reopened':
-      return entry('idle', `${who} reopened it in the Queue`, touch.actor === 'window' ? window : null);
+      return entry('idle', `${who} reopened it`, touch.actor === 'window' ? window : null);
     case 'given':
       return touch.via === 'run' ? runEntry(touch, context) : takeEntry(touch, message, context);
     case 'offered':
@@ -831,7 +883,7 @@ export function timeline(message: JoinedMessage, context: StoryContext): Timelin
     after.push({
       at: item.stateAt,
       tone: item.state === 'done' ? 'ok' : 'idle',
-      what: words(item.state === 'done' ? 'Marked done in the Queue' : 'Dismissed in the Queue'),
+      what: words(item.state === 'done' ? 'Marked done' : 'Dismissed'),
       sub: null,
     });
   }
@@ -932,7 +984,7 @@ function holderSentence(message: JoinedMessage, context: StoryContext): string {
 export function storySummary(message: JoinedMessage, context: StoryContext): string {
   const { status } = message;
   const item = message.event?.queueItem ?? null;
-  const done = `${item?.state === 'done' ? " It's done in the Queue." : ''}${holderSentence(message, context)}`;
+  const done = `${item?.state === 'done' ? " It's marked done." : ''}${holderSentence(message, context)}`;
   switch (status.kind) {
     case 'replied':
       if (status.via === 'slack-thread') return `An agent replied in the thread at ${context.time(status.at)}.${done}`;
@@ -957,12 +1009,14 @@ export function storySummary(message: JoinedMessage, context: StoryContext): str
       const verb = status.kind === 'done' ? 'marked it done' : 'dismissed it';
       const who = status.actor === 'person' ? 'You' : status.actor === 'window' ? 'An agent' : 'Someone';
       const when = status.at === null ? '' : ` at ${context.time(status.at)}`;
-      return `${who} ${verb} in the Queue${when}.`;
+      return `${who} ${verb}${when}.`;
     }
     case 'read':
       return `An agent read it at ${context.time(status.at)}. No reply was sent through Agent Comms.${holderSentence(message, context)}`;
     case 'waiting':
-      return "It's waiting in the Queue. No agent has read it.";
+      return "It's waiting for you. No agent has read it.";
+    case 'dry-run':
+      return 'A workflow caught it in a dry run, which sent it nowhere and kept no sender or subject. It was never meant for an agent.';
     case 'not-seen':
       return 'No agent has read it through Agent Comms.';
   }
@@ -995,7 +1049,7 @@ export function whoHasIt(message: JoinedMessage, context: StoryContext): WhoHasI
       return {
         state: 'nobody',
         title: 'Nobody has taken it',
-        line: `It has waited since ${context.time(message.notTaken.since)}. Give it to a window, or handle it yourself.`,
+        line: `It has waited since ${context.time(message.notTaken.since)}. Give it to a session, or handle it yourself.`,
       };
     }
     return {

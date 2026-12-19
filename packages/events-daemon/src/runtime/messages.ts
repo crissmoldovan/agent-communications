@@ -3,6 +3,7 @@ import { sqlTargetLane } from '../domain/lanes.ts';
 import {
   isEventId,
   isMessagesCursor,
+  isThreadKey,
   MESSAGES_LIST_DEFAULT_LIMIT,
   MESSAGES_LIST_DEFAULT_SPAN_MS,
   MESSAGES_LIST_MAX_LIMIT,
@@ -33,10 +34,10 @@ import { latestQueueHistory, type QueueHistoryLineV1, queueItemHistory } from '.
  * message it observed — its ingest row, each rule's decision, each delivery, and the queue item it became — by event id.
  *
  * - **The person's.** The CLI refuses both inside an MCP server's process, and no MCP tool reaches them (§4).
- * - **Ids, times and closed words.** A source is the ids its dedupe key holds; a judge is its kind, answer and number,
- *   read from the decision while its metadata is kept (action queue Q3). The one exception is `kept`: the sender and
- *   subject a `show: summary` queue item keeps, read through the queue's own fences and enveloped as `queue show` gives
- *   them.
+ * - **Ids, times and closed words.** A source is the ids its dedupe key holds, and a thread the id its ingest row keeps
+ *   beside them (migration 42); a judge is its kind, answer and number, read from the decision while its metadata is
+ *   kept (action queue Q3). The one exception is `kept`: the sender and subject a `show: summary` queue item keeps, read
+ *   through the queue's own fences and enveloped as `queue show` gives them.
  * - **Newest first,** by the time the event service observed each event and then its id, so a page that ends inside one
  *   millisecond's events loses none: `next` is where it ended, for `--before`.
  */
@@ -86,6 +87,7 @@ interface IngestRow {
   readonly dedupe_key: string;
   readonly occurred_at: number;
   readonly observed_at: number;
+  readonly thread_key: string | null;
 }
 
 interface DecisionRow {
@@ -116,7 +118,7 @@ interface ItemRow {
   readonly lane: string | null;
 }
 
-const INGEST_COLUMNS = 'event_id, type, account_id, dedupe_key, occurred_at, observed_at';
+const INGEST_COLUMNS = 'event_id, type, account_id, dedupe_key, occurred_at, observed_at, thread_key';
 
 export interface MessagesStoreOptions {
   readonly store: EventDatabase;
@@ -254,6 +256,8 @@ export class MessagesStore {
         occurredAt: row.occurred_at,
         observedAt: row.observed_at,
         source: parseEventSource(row.type, row.dedupe_key),
+        // Kept beside its ids from migration 42; a row ingested before has none, and shows on its own.
+        thread: isThreadKey(row.thread_key) ? row.thread_key : null,
         decisions: decisions
           .filter((decision) => decision.event_id === row.event_id)
           .map(

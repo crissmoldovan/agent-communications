@@ -8,7 +8,8 @@
 //! from. Everything GitHub answers is read as untrusted: a tag is taken only as `desktop-v<major.minor.patch>`, and a
 //! release only when it is that tag's, published, and carries a `latest.json` this repository serves for it.
 
-use crate::ipc::{AppError, UpdaterState, UpdaterStatus};
+use crate::allowlist::Call;
+use crate::ipc::{AppError, CliResult, UpdaterState, UpdaterStatus};
 use crate::window;
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -299,7 +300,80 @@ pub async fn check(app: &AppHandle, silent: bool) -> UpdaterState {
     next
 }
 
-/// Downloads the update found, verifies its signature and version, installs it, and restarts into it.
+/// What the backup taken before an update answered (design 2026-11-20-backups-before-updates §3): go on, or the words
+/// the window shows for why the update was not installed.
+pub fn backup_outcome(result: &CliResult) -> Result<(), String> {
+    const NOT: &str =
+        "The update was not installed: Agent Comms' data could not be backed up first";
+    match result {
+        CliResult::Ok { exit: 0, .. } => Ok(()),
+        CliResult::Failed { message, .. } => Err(format!("{NOT} ({message}).")),
+        _ => Err(format!("{NOT}.")),
+    }
+}
+
+/// Core's `backup create --reason update`, through the allow-list, off the main thread.
+async fn back_up_first(app: &AppHandle) -> Result<(), String> {
+    let ctx = crate::commands::context(&app.state::<crate::AppState>());
+    let data_dir = ctx.folders.data_dir.clone();
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        backup_outcome(&crate::runner::run(&Call::BackupBeforeUpdate {}, &ctx))
+    })
+    .await
+    .unwrap_or_else(|error| {
+        Err(format!(
+            "The update was not installed: the backup before it did not run ({error})."
+        ))
+    });
+    // Every failure is noted where core notes its own, so `update --status` and the doctor say so: a backup killed at
+    // its 300 seconds, or refused by a core too old to take one, never got to write it.
+    if let Err(message) = &outcome {
+        let _ = record_backup_failure(
+            std::path::Path::new(&data_dir),
+            message,
+            std::time::SystemTime::now(),
+        );
+    }
+    outcome
+}
+
+/// `<data>/backups/last-failure.json`, as core writes it: `{"at":"<ISO>","reason":"…"}`, the folder 700 and the file 600,
+/// written beside its place and renamed into it.
+pub fn record_backup_failure(
+    data_dir: &std::path::Path,
+    reason: &str,
+    at: std::time::SystemTime,
+) -> std::io::Result<()> {
+    let folder = data_dir.join("backups");
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&folder)?;
+    let text =
+        serde_json::json!({ "at": crate::event_service::iso(at), "reason": reason }).to_string();
+    let temporary = folder.join(format!("last-failure.json.{}.tmp", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    {
+        use std::io::Write;
+        let mut file = options.open(&temporary)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+    }
+    std::fs::rename(&temporary, folder.join("last-failure.json"))
+}
+
+/// Backs up Agent Comms' data, then downloads the update found, verifies its signature and version, installs it, and
+/// restarts into it. A backup that fails stops it, with what failed, before anything is downloaded.
 pub async fn install(app: &AppHandle) -> Result<(), AppError> {
     if !UPDATER_ON {
         return Err(AppError::refused(OFF_MESSAGE));
@@ -323,6 +397,15 @@ pub async fn install(app: &AppHandle) -> Result<(), AppError> {
         &updates,
         &state(UpdaterStatus::Downloading, version.clone(), None),
     );
+    if let Err(message) = back_up_first(app).await {
+        record(
+            app,
+            &updates,
+            &state(UpdaterStatus::Error, version, Some(message.clone())),
+        );
+        updates.busy.store(false, Ordering::SeqCst);
+        return Err(AppError::io(message));
+    }
     // On Windows the installer the plugin starts closes the app itself; elsewhere the app restarts into the update.
     match update.download_and_install(|_, _| {}, || {}).await {
         Ok(()) => {
@@ -391,6 +474,80 @@ mod tests {
                 "latest.json",
             ],
         )
+    }
+
+    #[test]
+    fn every_failed_backup_before_an_update_is_noted_where_core_notes_its_own() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let at = std::time::UNIX_EPOCH + Duration::from_secs(1_792_929_600);
+        record_backup_failure(
+            dir.path(),
+            "The update was not installed: Agent Comms' data could not be backed up first (a call needs Agent Comms 0.37.0).",
+            at,
+        )
+        .expect("noted");
+        let path = dir.path().join("backups").join("last-failure.json");
+        let noted: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("there")).expect("json");
+        assert_eq!(noted["at"], "2026-10-25T12:00:00.000Z");
+        assert!(noted["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("0.37.0")));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path)
+                .expect("there")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    #[test]
+    fn the_update_goes_on_only_after_a_backup_that_worked() {
+        assert_eq!(
+            backup_outcome(&CliResult::Ok {
+                exit: 0,
+                data: json!({ "id": "20261120T101530Z-0.37.0" }),
+            }),
+            Ok(())
+        );
+        assert_eq!(
+            backup_outcome(&CliResult::Failed {
+                exit: 78,
+                code: "CONFIG".into(),
+                message: "the backup could not be made: the secrets part could not be copied (EACCES)".into(),
+                hint: None,
+            }),
+            Err("The update was not installed: Agent Comms' data could not be backed up first (the backup could not be made: the secrets part could not be copied (EACCES)).".into())
+        );
+        for other in [
+            CliResult::Ok {
+                exit: 78,
+                data: json!({}),
+            },
+            CliResult::Version {
+                version: "0.37.0".into(),
+            },
+        ] {
+            assert_eq!(
+                backup_outcome(&other),
+                Err(
+                    "The update was not installed: Agent Comms' data could not be backed up first."
+                        .into()
+                )
+            );
+        }
+        // Through the allow-list: core's own command, with the four folder pins, and only a core that takes backups.
+        let words = Call::BackupBeforeUpdate {}.words().expect("words");
+        assert_eq!(words.words, ["backup", "create", "--reason", "update"]);
+        assert!(words.pins);
+        assert_eq!(
+            Call::BackupBeforeUpdate {}.needs(),
+            Some(crate::allowlist::BACKUP_VERSION)
+        );
     }
 
     #[test]

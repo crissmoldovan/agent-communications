@@ -29,21 +29,25 @@ test('opens on Overview with its sections', async ({ page }) => {
   await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
   const sections = page.getByRole('navigation', { name: 'Sections' }).getByRole('button');
   await expect(sections).toHaveText([
+    'Workspace New',
+    'Accounts',
     'Overview',
     'Queue',
+    'Approvals',
     'Messages New',
     'People New',
-    'Projects New',
-    'Accounts',
-    'MCP connections New',
-    'Approvals',
-    'Activity',
-    'Your agents',
-    'Updates',
-    'Events',
     'Workflows New',
+    'Judges',
+    'Deliveries',
+    'Your agents',
+    'Projects New',
+    'Tools for agents New',
+    'Activity',
+    'AI accounts New',
+    'Updates',
     'Doctor',
     'Settings',
+    'Appearance',
   ]);
   // Only the allowed commands were invoked, and only reads: the events service's version among them, which says whether
   // it has the queue (0.30.0), and which build the app is (0.32.0); and, once core takes messages (0.35.0), the taking

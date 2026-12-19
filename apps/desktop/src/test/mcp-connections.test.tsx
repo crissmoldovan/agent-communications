@@ -1,7 +1,9 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PAGE_HELP_COPY } from '../components/PageHelp.tsx';
 import type { Call, CliResult, Installation, TerminalCommand } from '../ipc.ts';
-import { ADD_COPY, MCP_COPY, ONE_COPY, SNIPPET_COPY } from '../screens/connections/copy.ts';
+import { askFor } from '../navigation.tsx';
+import { ADD_COPY, KEY_COPY, MCP_COPY, ONE_COPY, SNIPPET_COPY } from '../screens/connections/copy.ts';
 import { createFakeBridge, EXAMPLE_INSTALLATION, type FakeBridge, failed, ok } from './fake-bridge.ts';
 import channels from './fixtures/channels.connections.json';
 import list from './fixtures/connection-list.json';
@@ -11,7 +13,7 @@ import updateCheck from './fixtures/update-check.json';
 import { renderApp } from './render.tsx';
 
 /*
- * MCP connections in the app (0.35.0, single-server design §11; boards McpServers, AddConnection and Connection),
+ * Tools for agents in the app (0.35.0, single-server design §11; boards McpServers, AddConnection and Connection),
  * against the fake bridge and fixtures in core's own shapes. Nothing runs, and nothing reaches a CLI or an app's config.
  * The key below is a stand-in: nobody's, and no key's shape.
  */
@@ -83,6 +85,13 @@ const terminals = (bridge: FakeBridge): TerminalCommand[] =>
 
 const main = (): HTMLElement => screen.getByRole('main');
 
+/** What an element shows, without what is said only to a screen reader. */
+function seen(element: Element): string {
+  const copy = element.cloneNode(true) as HTMLElement;
+  for (const hidden of copy.querySelectorAll('.sr-only')) hidden.remove();
+  return copy.textContent ?? '';
+}
+
 async function openList(bridge: FakeBridge) {
   renderApp(bridge, { screen: 'connections' });
   expect(await screen.findByRole('heading', { level: 1, name: MCP_COPY.title })).toBeTruthy();
@@ -90,72 +99,176 @@ async function openList(bridge: FakeBridge) {
   return within(main());
 }
 
-async function openOne(bridge: FakeBridge, name: string) {
-  const view = await openList(bridge);
-  fireEvent.click(view.getByRole('button', { name: MCP_COPY.openLabel(name) }));
-  await view.findByRole('heading', { level: 2, name });
-  return view;
+/** A connection's page, beside the list: opened from its row unless it is the one open already. */
+async function openOne(bridge: FakeBridge, name: string): Promise<HTMLElement> {
+  await openList(bridge);
+  return showOne(name);
 }
 
-describe('MCP connections: the list (McpServers board)', () => {
-  it('shows a card for each place an app uses Agent Comms, and changes nothing by opening', SLOW, async () => {
-    const bridge = bridgeAt();
-    const view = await openList(bridge);
-    // The nav names it as the boards do.
-    const navigation = screen.getByRole('navigation', { name: 'Sections' });
-    expect(
-      within(navigation)
-        .getByRole('button', { name: /^MCP connections/ })
-        .getAttribute('aria-current'),
-    ).toBe('page');
-    expect(view.getByText(MCP_COPY.sub)).toBeTruthy();
-    expect(view.getByText('5 connections, in 4 apps')).toBeTruthy();
-    const cards = view.getAllByRole('listitem').filter((item) => item.querySelector('[data-connection]'));
-    expect(cards.map((card) => card.querySelector('h3')?.textContent)).toEqual([
-      'Work — Claude Code',
-      'Acme site — Claude Code',
-      'Personal — Claude Desktop',
-      'Reviews — Codex',
-      'Raycast',
-    ]);
-    const work = within(cards[0] ?? main());
-    expect(work.getByText('Claude Code · every folder')).toBeTruthy();
-    expect(
-      Array.from(cards[0]?.querySelectorAll('[data-slot="part-chips"] > *') ?? []).map((chip) => chip.textContent),
-    ).toEqual(['Gmail · only acme/gmail', 'Slack', 'Events']);
-    expect(cards[0]?.querySelector('[data-slot="connection-state"]')?.textContent).toMatch(/Connected·Last used/);
-    expect(within(cards[1] ?? main()).getByText('Claude Code · project ~/work/acme-site')).toBeTruthy();
-    const state = (index: number) => cards[index]?.querySelector('[data-slot="connection-state"]')?.textContent ?? '';
-    expect(state(2)).toContain('Its entry has an old key');
-    // Made at a terminal without Agent Comms itself: said, not hidden.
-    expect(within(cards[3] ?? main()).getByText('Without Agent Comms itself')).toBeTruthy();
-    expect(state(4)).toContain('Not used yet');
-    expect(view.getByRole('region', { name: MCP_COPY.reach })).toBeTruthy();
-    // It read the list, the parts, the accounts and the update check, and changed nothing.
-    await waitFor(() => expect(asked(bridge, 'updateCheck')).toHaveLength(1));
-    expect(asked(bridge, 'connectionList').length).toBeGreaterThan(0);
-    expect(asked(bridge, 'channels').length).toBeGreaterThan(0);
-    expect(asked(bridge, 'label').length).toBeGreaterThan(0);
-    expect(changes(bridge)).toEqual([]);
+/** The same, on the list already shown. */
+async function showOne(name: string): Promise<HTMLElement> {
+  const row = within(main()).getByRole('button', { name: MCP_COPY.openLabel(name) });
+  if (row.getAttribute('aria-current') !== 'true') fireEvent.click(row);
+  return waitFor(() => {
+    const page = main().querySelector<HTMLElement>('[data-slot="connection-page"]');
+    if (page === null || !seen(page.querySelector('[data-slot="detail-title"]') ?? page).includes(name))
+      throw new Error(`no page for ${name}`);
+    return page;
   });
+}
 
-  it('greets a machine with none, and an older core keeps the table of apps by server', SLOW, async () => {
-    const empty = bridgeAt('0.35.0', { connectionList: () => ok({ connections: [], problems: [] }) });
-    renderApp(empty, { screen: 'connections' });
-    expect(await within(await screen.findByRole('main')).findByText(MCP_COPY.helloLine)).toBeTruthy();
-    expect(within(main()).getByRole('button', { name: MCP_COPY.add })).toBeTruthy();
-  });
+/** One item of the page's ⋯. */
+async function fromMenu(page: HTMLElement, name: string, item: string): Promise<void> {
+  fireEvent.click(within(page).getByRole('button', { name: ONE_COPY.more(name) }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+}
 
-  it('on an older core reads no connection at all', SLOW, async () => {
-    const older = bridgeAt('0.34.0');
-    renderApp(older, { screen: 'connections' });
-    expect(await screen.findByRole('heading', { level: 1, name: MCP_COPY.title })).toBeTruthy();
-    await waitFor(() => expect(asked(older, 'channels').length).toBeGreaterThan(0));
-    expect(asked(older, 'connectionList')).toEqual([]);
-  });
+/** The journey, opened from + Add. */
+async function journey(bridge: FakeBridge): Promise<HTMLElement> {
+  const view = await openList(bridge);
+  fireEvent.click(view.getByRole('button', { name: MCP_COPY.addLabel }));
+  return screen.findByRole('dialog', { name: ADD_COPY.title });
+}
+
+const PROJECTS = {
+  projects: [
+    {
+      projectId: 'billing-tool',
+      name: 'billing-tool',
+      repo: 'github.com/example/billing-tool',
+      profile: '',
+      profileBy: null,
+      profileAt: null,
+      hints: { senderDomains: [], slackConversations: [], people: [] },
+      folders: [
+        { folder: '/example/home/archive/billing-tool', kind: 'checkout', defaultBranch: 'main', worktreeRoot: null },
+      ],
+      createdAt: 0,
+      updatedAt: 0,
+    },
+  ],
+};
+
+/** Work's own entry, found behind by `update --check`. */
+const WORK_BEHIND = {
+  ...structuredClone(updateCheck),
+  behind: [
+    {
+      kind: 'registration',
+      channel: 'core',
+      package: '@agentcomms/core',
+      client: 'claude-code',
+      name: 'agentcomms',
+      scope: 'user',
+      path: '/example/home/.claude.json',
+      launcher: 'managed',
+      version: '0.35.0',
+      latest: '0.37.0',
+      narrowing: [],
+      updatable: true,
+    },
+  ],
+  latest: { '@agentcomms/core': '0.37.0' },
+};
+
+describe('Tools for agents: the list (board: List, Empty)', () => {
+  it(
+    'a calm row for each connection: its name, app and where, and a dot and a word only for what needs you',
+    SLOW,
+    async () => {
+      const bridge = bridgeAt();
+      const view = await openList(bridge);
+      expect(
+        within(screen.getByRole('navigation', { name: 'Sections' }))
+          .getByRole('button', { name: /^Tools for agents/ })
+          .getAttribute('aria-current'),
+      ).toBe('page');
+      // What a connection is, who can reach the tools and separate entries are the page's help, not lines on it.
+      expect(view.queryByText(MCP_COPY.sub)).toBeNull();
+      fireEvent.click(view.getByRole('button', { name: PAGE_HELP_COPY.open }));
+      const sheet = await screen.findByRole('dialog', { name: MCP_COPY.title });
+      expect(within(sheet).getByText(MCP_COPY.sub)).toBeTruthy();
+      expect(
+        within(within(sheet).getByRole('region', { name: MCP_COPY.reach })).getByText(MCP_COPY.yesLine),
+      ).toBeTruthy();
+      expect(within(sheet).getByText(MCP_COPY.moveLead)).toBeTruthy();
+      fireEvent.keyDown(sheet, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      const rows = view.getAllByRole('listitem');
+      const named = rows.map((row) => seen(row.querySelector('[data-slot="row-title"]') ?? row));
+      expect(named).toEqual([
+        'Work — Claude Code',
+        'Acme site — Claude Code',
+        'Personal — Claude Desktop',
+        'Reviews — Codex',
+        'Raycast',
+        'Cursor',
+      ]);
+      const meta = (index: number) => seen(rows[index]?.querySelector('[data-slot="row-meta"]') ?? main());
+      expect(meta(0)).toBe('Claude Code · every folder');
+      expect(meta(1)).toBe('Claude Code · acme-site');
+      expect(meta(3)).toBe('Codex · ~/.codex-reviews');
+      expect(meta(4)).toBe(MCP_COPY.pasted);
+      expect(meta(5)).toBe(MCP_COPY.separate('Cursor'));
+      const state = (index: number) => rows[index]?.querySelector('[data-slot="row-state"], [data-slot="status-mark"]');
+      // Connected needs nothing: no mark. Old key, Not opened yet, Not used yet and Separate entries do.
+      expect(state(0)).toBeNull();
+      expect(state(1)?.textContent).toBe('Not opened yet');
+      expect(state(2)?.textContent).toBe('Old key');
+      expect(state(4)?.textContent).toBe('Not used yet');
+      expect(state(5)?.textContent).toBe(MCP_COPY.separateEntries);
+      // No strip: nothing is behind. The first is open beside the list.
+      expect(main().querySelector('[data-slot="update-strip"]')).toBeNull();
+      expect(rows[0]?.hasAttribute('data-current')).toBe(true);
+      // + Add is on the list's title row (L2); no raw ids anywhere (W1).
+      expect(
+        screen.getByRole('button', { name: MCP_COPY.addLabel }).closest('[data-slot="screen-list"]'),
+      ).not.toBeNull();
+      expect(main().textContent).not.toMatch(/cn_[0-9A-Z]{26}/u);
+      await waitFor(() => expect(asked(bridge, 'updateCheck')).toHaveLength(1));
+      expect(changes(bridge)).toEqual([]);
+    },
+  );
 
   it(
-    'moves separate entries into one connection, approved in the app, with Undo beside what it moved',
+    'one strip when connections start an older Agent Comms; Update… is the one approve card, approved in the app',
+    SLOW,
+    async () => {
+      const bridge = bridgeAt('0.37.0', {
+        updateCheck: () => ok(structuredClone(WORK_BEHIND)),
+        update: () =>
+          pending(ID, 'Bring Agent Comms up to date\n  claude-code (user, ~/.claude.json): 0.35.0 → 0.37.0'),
+        updateApproved: () => ok({ ok: true }),
+      });
+      const view = await openList(bridge);
+      const strip = await waitFor(() => {
+        const found = main().querySelector<HTMLElement>('[data-slot="update-strip"]');
+        if (found === null) throw new Error('no strip');
+        return found;
+      });
+      expect(strip.textContent).toContain(MCP_COPY.needUpdate(1));
+      const work = view.getAllByRole('listitem')[0] as HTMLElement;
+      expect(work.textContent).toContain(MCP_COPY.olderVersion);
+      // Its page says so first, with Update… too.
+      const page = await showOne('Work — Claude Code');
+      const card = page.querySelector<HTMLElement>('[data-slot="needs-card"]') as HTMLElement;
+      expect(card.textContent).toContain(ONE_COPY.older);
+      expect(card.textContent).toContain(ONE_COPY.olderLine('0.35.0', '0.37.0'));
+      fireEvent.click(within(strip).getByRole('button', { name: MCP_COPY.update }));
+      const dialog = await screen.findByRole('dialog', { name: MCP_COPY.updateTitle });
+      const approve = await within(dialog).findByRole('region', {
+        name: `Approve: ${MCP_COPY.updateWhat('Work — Claude Code')}`,
+      });
+      expect(approve.textContent).toContain('0.35.0 in Claude Code');
+      fireEvent.click(within(approve).getByRole('button', { name: MCP_COPY.updateApprove }));
+      expect(await screen.findByText(MCP_COPY.updated)).toBeTruthy();
+      expect(asked(bridge, 'update')).toEqual([{ kind: 'update' }]);
+      expect(asked(bridge, 'updateApproved')).toEqual([{ kind: 'updateApproved', approvalId: ID }]);
+    },
+  );
+
+  it(
+    'an app that still starts separate entries has a row whose page combines them, approved in the app',
     SLOW,
     async () => {
       const bridge = bridgeAt('0.35.0', {
@@ -167,92 +280,114 @@ describe('MCP connections: the list (McpServers board)', () => {
                 left: [],
                 next: ['Restart Cursor once.'],
               }),
-        connectionMigrateUndo: (call) =>
-          (call as Extract<Call, { kind: 'connectionMigrateUndo' }>).appApproval === undefined
-            ? pending(OTHER_ID, 'Undo the connection "Cursor"')
-            : ok({
-                id: RAYCAST,
-                name: 'Cursor',
-                registered: [{ server: 'gmail', name: 'gmail', applied: true }],
-                next: '',
-              }),
       });
       const view = await openList(bridge);
-      const move = view.getByRole('region', { name: MCP_COPY.moveTitle });
-      fireEvent.click(within(move).getByRole('button', { name: MCP_COPY.moveButton }));
-      expect(await within(move).findByText(/Move "gmail", "agentcomms"/)).toBeTruthy();
-      fireEvent.click(within(move).getByRole('button', { name: MCP_COPY.approve }));
-      expect(await view.findByText(/Moved 2 entries into the connection “Cursor” \(cursor\)\./)).toBeTruthy();
+      fireEvent.click(view.getByRole('button', { name: MCP_COPY.openLabel('Cursor') }));
+      const page = await waitFor(() => {
+        const found = main().querySelector<HTMLElement>('[data-slot="separate-page"]');
+        if (found === null) throw new Error('no page');
+        return found;
+      });
+      expect(page.querySelector('[data-slot="needs-card"]')?.textContent).toContain(ONE_COPY.separateLine(2));
+      fireEvent.click(within(page).getByRole('button', { name: ONE_COPY.combineOne }));
+      const dialog = await screen.findByRole('dialog', { name: MCP_COPY.combineTitle });
+      expect(await within(dialog).findByText(/Move "gmail", "agentcomms"/u)).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('button', { name: MCP_COPY.approve }));
+      expect(await screen.findByText(/Moved 2 entries into the connection “Cursor” \(cursor\)\./u)).toBeTruthy();
       expect(asked(bridge, 'connectionMigrate')).toEqual([
-        { kind: 'connectionMigrate' },
-        { kind: 'connectionMigrate', appApproval: ID },
-      ]);
-      // Undo, beside it: prepared, then approved in the app, for that connection only.
-      fireEvent.click(view.getByRole('button', { name: MCP_COPY.undoLabel('Cursor') }));
-      fireEvent.click(await view.findByRole('button', { name: MCP_COPY.approve }));
-      expect(await view.findByText(MCP_COPY.undone('Cursor'))).toBeTruthy();
-      expect(asked(bridge, 'connectionMigrateUndo')).toEqual([
-        { kind: 'connectionMigrateUndo', connectionId: RAYCAST },
-        { kind: 'connectionMigrateUndo', connectionId: RAYCAST, appApproval: OTHER_ID },
+        { kind: 'connectionMigrate', client: 'cursor' },
+        { kind: 'connectionMigrate', client: 'cursor', appApproval: ID },
       ]);
     },
   );
 
-  it('the test build only shows: no Add, no Move, nothing changed', SLOW, async () => {
+  it('with none, one empty state offers Combine them into connections… and Add a connection…', SLOW, async () => {
+    const empty = bridgeAt('0.35.0', { connectionList: () => ok({ connections: [], problems: [] }) });
+    renderApp(empty, { screen: 'connections' });
+    const state = await waitFor(() => {
+      const found = document.querySelector<HTMLElement>('[data-slot="page-empty"]');
+      if (found === null) throw new Error('no empty state');
+      return found;
+    });
+    expect(state.textContent).toContain(MCP_COPY.empty);
+    expect(within(state).getByRole('button', { name: MCP_COPY.combine })).toBeTruthy();
+    expect(within(state).getByRole('button', { name: MCP_COPY.addFirst })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: MCP_COPY.addLabel })).toBeNull();
+  });
+
+  it('on an older core reads no connection at all', SLOW, async () => {
+    const older = bridgeAt('0.34.0');
+    renderApp(older, { screen: 'connections' });
+    expect(await screen.findByRole('heading', { level: 1, name: MCP_COPY.title })).toBeTruthy();
+    await waitFor(() => expect(asked(older, 'channels').length).toBeGreaterThan(0));
+    expect(asked(older, 'connectionList')).toEqual([]);
+  });
+
+  it('the test build only shows: no Add, no ⋯, nothing changed', SLOW, async () => {
     const bridge = bridgeAt();
     bridge.appBuild = async () => ({
       identifier: 'com.cueplusplus.agentcomms.test',
       isTest: true,
+      isDev: false,
       commit: null,
       builtAt: null,
     });
     const view = await openList(bridge);
     expect(await view.findByText(MCP_COPY.testBanner)).toBeTruthy();
-    expect(view.queryByRole('button', { name: MCP_COPY.add })).toBeNull();
-    expect(view.queryByRole('region', { name: MCP_COPY.moveTitle })).toBeNull();
-    fireEvent.click(view.getByRole('button', { name: MCP_COPY.openLabel('Work — Claude Code') }));
-    await view.findByRole('heading', { level: 2, name: 'Work — Claude Code' });
-    expect(view.queryByRole('button', { name: ONE_COPY.rename })).toBeNull();
-    expect(view.queryByRole('button', { name: ONE_COPY.removeButton })).toBeNull();
+    expect(view.queryByRole('button', { name: MCP_COPY.addLabel })).toBeNull();
+    const page = await showOne('Work — Claude Code');
+    expect(within(page).queryByRole('button', { name: ONE_COPY.more('Work — Claude Code') })).toBeNull();
     expect(changes(bridge)).toEqual([]);
   });
 });
 
-describe('MCP connections: adding one (AddConnection board)', () => {
+describe('Tools for agents: Add a connection, in four steps (board: Add)', () => {
   it(
-    'adds Claude Code in every folder, approved in the app, and says where it went — never its key',
+    'Claude Code in one of your projects: app, where by the project’s name, parts, then its name over the one approve card',
     SLOW,
     async () => {
       const bridge = bridgeAt('0.35.0', {
+        eventsProjectsList: () => ok(structuredClone(PROJECTS)),
         connectionAdd: (call) =>
           (call as Extract<Call, { kind: 'connectionAdd' }>).appApproval === undefined
             ? pending()
-            : ok({ connection: list.connections[0], next: 'Restart Claude Code', verification: 'ok' }),
+            : ok({ connection: list.connections[1], next: 'Open the folder in Claude Code', verification: 'ok' }),
       });
-      const view = await openList(bridge);
-      fireEvent.click(view.getByRole('button', { name: MCP_COPY.add }));
-      fireEvent.click(await view.findByRole('button', { name: /^Claude Code/ }));
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      // Where: every folder is the first place.
-      expect(await view.findByRole('button', { name: /^Every folder/, pressed: true })).toBeTruthy();
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      expect(await view.findByDisplayValue('Claude Code — every folder')).toBeTruthy();
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      // Parts: Agent Comms itself always, each channel with an account here, and Events (it is installed).
-      const editor = await view.findByText(ADD_COPY.partsTitle('Claude Code — every folder'));
-      expect(editor).toBeTruthy();
-      const core = view.getByRole('switch', { name: 'Agent Comms itself, always included' });
+      const dialog = await journey(bridge);
+      expect(within(dialog).getByText('Step 1 of 3')).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('radio', { name: /^Claude Code/u }));
+      await within(dialog).findByText('Step 2 of 4');
+      expect(dialog.querySelector('[data-done="app"]')?.textContent).toContain('Claude Code');
+      // Every folder says who has it already.
+      expect(within(dialog).getByRole('radio', { name: /Every folder/u }).textContent).toContain(
+        ADD_COPY.has('Work — Claude Code'),
+      );
+      fireEvent.click(await within(dialog).findByRole('radio', { name: /billing-tool/u }));
+      await within(dialog).findByText('Step 3 of 4');
+      expect(dialog.querySelector('[data-done="where"]')?.textContent).toContain(
+        ADD_COPY.inWhere('billing-tool', '~/archive/billing-tool'),
+      );
+      expect(within(dialog).getByText(ADD_COPY.partsTitle('billing-tool'))).toBeTruthy();
+      const core = within(dialog).getByRole('switch', { name: 'Agent Comms itself, always included' });
       expect(core.getAttribute('aria-checked')).toBe('true');
-      expect(core.hasAttribute('data-disabled')).toBe(true);
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      // Core's preview, as text, under the app's own header.
-      expect(await view.findByText(/Add the connection <b>Work<\/b>/)).toBeTruthy();
-      expect(main().querySelector('b')).toBeNull();
-      expect(view.getByText(ADD_COPY.askTitle('Claude Code — every folder'))).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole('button', { name: ADD_COPY.continue }));
+      await within(dialog).findByText('Step 4 of 4');
+      expect((within(dialog).getByRole('textbox', { name: ADD_COPY.nameLabel }) as HTMLInputElement).value).toBe(
+        'billing-tool',
+      );
+      const card = await within(dialog).findByRole('region', {
+        name: `Approve: ${ADD_COPY.approveWhat('billing-tool', 'Claude Code')}`,
+      });
+      expect(card.textContent).toContain('Agents in Claude Code, in ~/archive/billing-tool, could then:');
+      // Core's preview is text, folded under Exact change.
+      expect(card.querySelector('[data-slot="approve-exact"]')?.textContent).toContain(
+        'Add the connection <b>Work</b>',
+      );
+      expect(dialog.querySelector('b')).toBeNull();
       const prepared = {
         kind: 'connectionAdd',
         app: 'claude-code',
-        name: 'Claude Code — every folder',
+        name: 'billing-tool',
         parts: [
           { server: 'core' },
           { server: 'gmail' },
@@ -261,60 +396,43 @@ describe('MCP connections: adding one (AddConnection board)', () => {
           { server: 'whatsapp' },
           { server: 'events' },
         ],
+        folder: '/example/home/archive/billing-tool',
       };
       expect(asked(bridge, 'connectionAdd')).toEqual([prepared]);
-      fireEvent.click(view.getByRole('button', { name: MCP_COPY.approve }));
-      expect(await view.findByText(ADD_COPY.doneKnown('Claude Code'))).toBeTruthy();
+      fireEvent.click(within(card).getByRole('button', { name: ADD_COPY.approveAdd }));
+      const added = await within(dialog).findByText(ADD_COPY.added('Acme site — Claude Code'));
+      expect(added).toBeTruthy();
+      expect(seen(dialog)).toContain(ADD_COPY.openFolder('~/archive/billing-tool', 'Claude Code'));
       expect(asked(bridge, 'connectionAdd')).toEqual([prepared, { ...prepared, appApproval: ID }]);
-      expect(view.getByText('Written into ~/.claude.json, as “agentcomms”.')).toBeTruthy();
-      expect(view.getByText(ADD_COPY.nothingToPaste('Claude Code'))).toBeTruthy();
-      expect(main().textContent).not.toContain('ack_');
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.done }));
-      expect(await view.findByText(MCP_COPY.addedSaid('Work — Claude Code', 'Claude Code', false))).toBeTruthy();
+      expect(document.body.textContent).not.toContain('ack_');
+      fireEvent.click(within(dialog).getByRole('button', { name: ADD_COPY.openIt }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: ADD_COPY.title })).toBeNull());
     },
   );
 
   it(
-    'adds Claude Code for one project by its folder, with ~ read as the home, and only Gmail read-only',
+    'Gmail kept to one account and to reading, Slack taken off; a name another has is refused before anything is asked',
     SLOW,
     async () => {
       const bridge = bridgeAt('0.35.0', { connectionAdd: () => pending() });
-      const view = await openList(bridge);
-      fireEvent.click(view.getByRole('button', { name: MCP_COPY.add }));
-      fireEvent.click(await view.findByRole('button', { name: /^Claude Code/ }));
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      fireEvent.click(await view.findByRole('button', { name: /^One project folder/ }));
-      // The same place as another connection is said, beside the choice; a folder is asked for.
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      expect(await view.findByText(ADD_COPY.folderProblem)).toBeTruthy();
-      fireEvent.change(view.getByRole('textbox', { name: ADD_COPY.folderLabel }), {
-        target: { value: '~/work/acme-site' },
-      });
-      expect(await view.findByText(/Acme site — Claude Code uses this place already/)).toBeTruthy();
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      // A name another connection has is refused before anything is asked.
-      fireEvent.change(await view.findByRole('textbox', { name: ADD_COPY.nameLabel }), {
-        target: { value: 'Work — Claude Code' },
-      });
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      expect(await view.findByText(ADD_COPY.nameTaken('Work — Claude Code'))).toBeTruthy();
-      fireEvent.change(view.getByRole('textbox', { name: ADD_COPY.nameLabel }), { target: { value: 'Acme two' } });
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      // Gmail kept to one mailbox, and to reading; Slack has no read-only switch.
-      const gmail = await waitFor(() => {
-        const found = main().querySelector('[data-part="gmail"]');
-        if (!(found instanceof HTMLElement)) throw new Error('Gmail is a part');
-        return within(found);
-      });
+      Object.assign(bridge, { pickFolder: async () => '/example/home/work/acme-api' });
+      const dialog = await journey(bridge);
+      fireEvent.click(within(dialog).getByRole('radio', { name: /^Claude Code/u }));
+      fireEvent.click(await within(dialog).findByRole('button', { name: /Another folder/u }));
+      await within(dialog).findByText(ADD_COPY.partsTitle('acme-api'));
+      const gmail = within(dialog.querySelector('[data-part="gmail"]') as HTMLElement);
       fireEvent.click(gmail.getByRole('radio', { name: 'Only acme/gmail' }));
-      fireEvent.click(gmail.getByRole('checkbox', { name: 'Read and search only: no drafts, no emails' }));
-      const slack = main().querySelector('[data-part="slack"]') as HTMLElement;
+      fireEvent.click(gmail.getByRole('checkbox', { name: 'Read only' }));
+      const slack = dialog.querySelector('[data-part="slack"]') as HTMLElement;
       expect(within(slack).queryByRole('checkbox')).toBeNull();
       fireEvent.click(within(slack).getByRole('switch'));
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      await view.findByText(/Add the connection/);
-      expect(asked(bridge, 'connectionAdd')).toEqual([
-        {
+      fireEvent.click(within(dialog).getByRole('button', { name: ADD_COPY.continue }));
+      const name = await within(dialog).findByRole('textbox', { name: ADD_COPY.nameLabel });
+      fireEvent.change(name, { target: { value: 'Work — Claude Code' } });
+      expect(await within(dialog).findByText(ADD_COPY.nameTaken('Work — Claude Code'))).toBeTruthy();
+      fireEvent.change(name, { target: { value: 'Acme two' } });
+      await waitFor(() =>
+        expect(asked(bridge, 'connectionAdd').at(-1)).toEqual({
           kind: 'connectionAdd',
           app: 'claude-code',
           name: 'Acme two',
@@ -325,61 +443,42 @@ describe('MCP connections: adding one (AddConnection board)', () => {
             { server: 'whatsapp' },
             { server: 'events' },
           ],
-          folder: '/example/home/work/acme-site',
-        },
-      ]);
-      // Back takes the preview away, which revokes its approval.
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.back }));
-      await waitFor(() => expect(bridge.calls.filter((call) => call.command === 'revokePreview')).toHaveLength(1));
+          folder: '/example/home/work/acme-api',
+        }),
+      );
+      expect(asked(bridge, 'connectionAdd').some((call) => call.name === 'Work — Claude Code')).toBe(false);
     },
   );
 
-  it(
-    'adds a Manual connection: its snippet, with its key, shown this once, in each format, and let go at Done',
-    SLOW,
-    async () => {
-      const bridge = bridgeAt('0.35.0', {
-        connectionAdd: (call) =>
-          (call as Extract<Call, { kind: 'connectionAdd' }>).appApproval === undefined
-            ? pending()
-            : ok({ connection: list.connections[4], next: 'Paste the snippet…', snippets: SNIPPETS }),
-      });
-      const view = await openList(bridge);
-      fireEvent.click(view.getByRole('button', { name: MCP_COPY.add }));
-      fireEvent.click(await view.findByRole('button', { name: /^Manual \/ another app/ }));
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      fireEvent.change(await view.findByRole('textbox', { name: ADD_COPY.manualLabel }), {
-        target: { value: 'Raycast' },
-      });
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      fireEvent.change(await view.findByRole('textbox', { name: ADD_COPY.nameLabel }), {
-        target: { value: 'Raycast two' },
-      });
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      await view.findByText(ADD_COPY.partsTitle('Raycast two'));
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      expect(await view.findByText(ADD_COPY.whereManual('Raycast'))).toBeTruthy();
-      expect(main().textContent).not.toContain(KEY);
-      fireEvent.click(view.getByRole('button', { name: MCP_COPY.approve }));
-      expect(await view.findByText(ADD_COPY.doneManual('Raycast'))).toBeTruthy();
-      const snippet = () => main().querySelector('[data-slot="snippet"]')?.textContent ?? '';
-      expect(snippet()).toBe(SNIPPETS.json);
-      fireEvent.click(view.getByRole('button', { name: SNIPPET_COPY.formats.toml }));
-      expect(snippet()).toBe(SNIPPETS.toml);
-      fireEvent.click(view.getByRole('button', { name: SNIPPET_COPY.formats.vscode }));
-      expect(snippet()).toBe(SNIPPETS.vscode);
-      fireEvent.click(view.getByRole('button', { name: SNIPPET_COPY.copy }));
-      await waitFor(() =>
-        expect(bridge.calls.filter((call) => call.command === 'copyText')).toEqual([
-          { command: 'copyText', args: SNIPPETS.vscode },
-        ]),
-      );
-      expect(view.getByText(SNIPPET_COPY.once)).toBeTruthy();
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.done }));
-      expect(await view.findByText(MCP_COPY.addedSaid('Raycast', 'the app', true))).toBeTruthy();
-      expect(document.body.textContent).not.toContain(KEY);
-    },
-  );
+  it('another app: its name, then its snippet with its key, shown this once, and let go at Done', SLOW, async () => {
+    const bridge = bridgeAt('0.35.0', {
+      connectionAdd: (call) =>
+        (call as Extract<Call, { kind: 'connectionAdd' }>).appApproval === undefined
+          ? pending()
+          : ok({ connection: null, next: 'Paste the snippet…', snippets: SNIPPETS }),
+    });
+    const dialog = await journey(bridge);
+    fireEvent.click(within(dialog).getByRole('radio', { name: new RegExp(ADD_COPY.anotherApp) }));
+    fireEvent.change(await within(dialog).findByRole('textbox', { name: ADD_COPY.manualLabel }), {
+      target: { value: 'Raycast two' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: ADD_COPY.continue }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: ADD_COPY.continue }));
+    const card = await within(dialog).findByRole('region', {
+      name: `Approve: ${ADD_COPY.approveWhat('Raycast two', 'Raycast two')}`,
+    });
+    expect(document.body.textContent).not.toContain(KEY);
+    fireEvent.click(within(card).getByRole('button', { name: ADD_COPY.approveAdd }));
+    await within(dialog).findByText(ADD_COPY.added('Raycast two'));
+    const snippet = () => dialog.querySelector('[data-slot="snippet"]')?.textContent ?? '';
+    expect(snippet()).toBe(SNIPPETS.json);
+    fireEvent.click(within(dialog).getByRole('button', { name: SNIPPET_COPY.formats.toml }));
+    expect(snippet()).toBe(SNIPPETS.toml);
+    fireEvent.click(within(dialog).getByRole('button', { name: ADD_COPY.done }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: ADD_COPY.title })).toBeNull());
+    expect(await screen.findByText(MCP_COPY.addedSaid('Raycast two', 'Raycast two', true))).toBeTruthy();
+    expect(document.body.textContent).not.toContain(KEY);
+  });
 
   it(
     'on Windows and Linux, Approve opens the prepared addition in Terminal, and nothing is approved here',
@@ -387,18 +486,16 @@ describe('MCP connections: adding one (AddConnection board)', () => {
     async () => {
       platform.mac = false;
       const bridge = bridgeAt('0.35.0', { connectionAdd: () => pending() });
-      const view = await openList(bridge);
-      fireEvent.click(view.getByRole('button', { name: MCP_COPY.add }));
-      fireEvent.click(await view.findByRole('button', { name: /^Claude Desktop/ }));
-      fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-      fireEvent.click(await view.findByRole('button', { name: ADD_COPY.continue }));
-      fireEvent.click(await view.findByRole('button', { name: ADD_COPY.continue }));
-      fireEvent.click(await view.findByRole('button', { name: 'Approve in Terminal' }));
-      expect(await view.findByText(ADD_COPY.terminalKnown)).toBeTruthy();
+      const dialog = await journey(bridge);
+      // Claude Desktop has nowhere to choose: three steps.
+      fireEvent.click(within(dialog).getByRole('radio', { name: /^Claude Desktop/u }));
+      await within(dialog).findByText('Step 2 of 3');
+      fireEvent.click(within(dialog).getByRole('button', { name: ADD_COPY.continue }));
+      fireEvent.click(await within(dialog).findByRole('button', { name: 'Approve in Terminal' }));
+      expect(await within(dialog).findByText(ADD_COPY.terminalKnown)).toBeTruthy();
       const [prepared] = asked(bridge, 'connectionAdd');
       expect(prepared?.appApproval).toBeUndefined();
       expect(terminals(bridge)).toEqual([{ kind: 'change', call: prepared, revoke: ID }]);
-      expect(asked(bridge, 'connectionAdd')).toHaveLength(1);
     },
   );
 
@@ -415,16 +512,13 @@ describe('MCP connections: adding one (AddConnection board)', () => {
           : ok({ connection: list.connections[2] });
       },
     });
-    const view = await openList(bridge);
-    fireEvent.click(view.getByRole('button', { name: MCP_COPY.add }));
-    fireEvent.click(await view.findByRole('button', { name: /^Cursor/ }));
-    fireEvent.click(view.getByRole('button', { name: ADD_COPY.continue }));
-    fireEvent.click(await view.findByRole('button', { name: ADD_COPY.continue }));
-    fireEvent.click(await view.findByRole('button', { name: ADD_COPY.continue }));
-    fireEvent.click(await view.findByRole('button', { name: MCP_COPY.approve }));
-    expect(await view.findByText(MCP_COPY.prepareAgain)).toBeTruthy();
-    fireEvent.click(view.getByRole('button', { name: MCP_COPY.approve }));
-    expect(await view.findByText(ADD_COPY.doneKnown('Cursor'))).toBeTruthy();
+    const dialog = await journey(bridge);
+    fireEvent.click(within(dialog).getByRole('radio', { name: /^Cursor/u }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: ADD_COPY.continue }));
+    fireEvent.click(await within(dialog).findByRole('button', { name: ADD_COPY.approveAdd }));
+    expect(await within(dialog).findByText(MCP_COPY.prepareAgain)).toBeTruthy();
+    fireEvent.click(await within(dialog).findByRole('button', { name: ADD_COPY.approveAdd }));
+    expect(await within(dialog).findByText(ADD_COPY.added('Personal — Claude Desktop'))).toBeTruthy();
     expect(asked(bridge, 'connectionAdd').map((call) => call.appApproval)).toEqual([
       undefined,
       ID,
@@ -434,30 +528,94 @@ describe('MCP connections: adding one (AddConnection board)', () => {
   });
 });
 
-describe('MCP connections: one connection (Connection board)', () => {
-  it('shows how it stands and what runs for it now, its entry, key and parts', SLOW, async () => {
-    const bridge = bridgeAt();
-    const view = await openOne(bridge, 'Work — Claude Code');
-    await waitFor(() =>
-      expect(asked(bridge, 'connectionShow')).toEqual([{ kind: 'connectionShow', connectionId: WORK }]),
-    );
-    expect(await view.findByText('Running now for claude-code')).toBeTruthy();
-    expect(
-      view.getByText('Slack: starting again (0.35.0) — Slack stopped; Agent Comms is starting it again'),
-    ).toBeTruthy();
-    expect(view.getByText('“agentcomms” in ~/.claude.json')).toBeTruthy();
-    const parts = Array.from(main().querySelectorAll('li[data-part]')).map((line) => line.textContent);
-    expect(parts).toEqual([
-      'Agent Comms itselfSetup, approvals and updates',
-      'Gmailonly acme/gmail · can draft, and prepare mail that waits for your yes',
-      'Slackevery account · can prepare posts that wait for your yes',
-      'Eventsevery account',
-    ]);
-    expect(view.getByText('Not included: Resend, WhatsApp.')).toBeTruthy();
-    expect(changes(bridge)).toEqual([]);
+describe('Tools for agents: one connection (board: A connection, ⋯ menu, Parts)', () => {
+  it(
+    'Overview: what runs for it now, a row a part, and its use; See its activity and ⋯ on the header',
+    SLOW,
+    async () => {
+      const bridge = bridgeAt();
+      const page = await openOne(bridge, 'Work — Claude Code');
+      await waitFor(() =>
+        expect(asked(bridge, 'connectionShow')).toEqual([{ kind: 'connectionShow', connectionId: WORK }]),
+      );
+      const running = within(page).getByRole('region', { name: ONE_COPY.running });
+      await waitFor(() => expect(running.querySelectorAll('[data-slot="running-part"]')).toHaveLength(4));
+      expect(seen(running)).toContain('Gmail');
+      expect(seen(running)).toContain('acme/gmail');
+      expect(seen(running)).toContain('Starting again');
+      expect(page.querySelector('[data-slot="detail-meta"]')?.textContent).toContain('Running now');
+      // Nothing waits on the person: no card.
+      expect(page.querySelector('[data-slot="needs-card"]')).toBeNull();
+      const use = within(page).getByRole('region', { name: ONE_COPY.use });
+      expect(seen(use)).toContain(ONE_COPY.key);
+      expect(within(page).getByRole('button', { name: ONE_COPY.seeActivity })).toBeTruthy();
+      // No entry's file, no versions, no ids on the page (W1).
+      expect(page.textContent).not.toContain('.claude.json');
+      expect(page.textContent).not.toMatch(/cn_[0-9A-Z]{26}|0\.35\.0/u);
+      expect(changes(bridge)).toEqual([]);
+    },
+  );
+
+  it('Use: when it was last used and how many calls came through it today, as core counted them', SLOW, async () => {
+    const lastUsed = new Date(Date.now() - 25 * 60_000).toISOString();
+    const listed = () => {
+      const answer = structuredClone(list);
+      for (const each of answer.connections) each.lastUsed = lastUsed;
+      return ok(answer);
+    };
+    const answers = (calls: unknown) => ({
+      connectionList: listed,
+      connectionShow: () => ok({ ...structuredClone(shown), lastUsed, callsToday: calls }),
+    });
+    const lastUsedRow = async (page: HTMLElement) => {
+      const use = within(page).getByRole('region', { name: ONE_COPY.use });
+      return waitFor(() => {
+        const used = use.querySelector('[data-slot="connection-used"]');
+        if (used === null) throw new Error('not read yet');
+        return used;
+      });
+    };
+    let bridge = bridgeAt('0.35.0', answers(14));
+    let used = await lastUsedRow(await openOne(bridge, 'Work — Claude Code'));
+    await waitFor(() => expect(seen(used)).toMatch(/^25 min · 14 calls today$/u));
+    expect(used.querySelector('[data-slot="calls-today"]')?.textContent).toBe('14 calls today');
+    cleanup();
+
+    bridge = bridgeAt('0.35.0', answers(1));
+    used = await lastUsedRow(await openOne(bridge, 'Work — Claude Code'));
+    await waitFor(() => expect(seen(used)).toContain('1 call today'));
+    cleanup();
+
+    // None today, a core that does not count them, or one whose activity recording is off: the time alone.
+    for (const calls of [0, undefined, null, -3, 'many']) {
+      bridge = bridgeAt('0.35.0', answers(calls));
+      used = await lastUsedRow(await openOne(bridge, 'Work — Claude Code'));
+      await waitFor(() => expect(seen(used)).toBe('25 min'));
+      expect(used.querySelector('[data-slot="calls-today"]'), String(calls)).toBeNull();
+      cleanup();
+    }
   });
 
-  it('renames it, replaces its key and removes it, each at once', SLOW, async () => {
+  it('an old key is the one problem first, fixed by Replace key… from its card', SLOW, async () => {
+    const bridge = bridgeAt('0.35.0', {
+      connectionKeyReplace: () => ok({ connection: list.connections[2], next: '' }),
+    });
+    const page = await openOne(bridge, 'Personal — Claude Desktop');
+    const card = await waitFor(() => {
+      const found = page.querySelector<HTMLElement>('[data-slot="needs-card"]');
+      if (found === null) throw new Error('no card');
+      return found;
+    });
+    expect(card.textContent).toContain(ONE_COPY.oldKey);
+    fireEvent.click(within(card).getByRole('button', { name: ONE_COPY.replace }));
+    const confirm = await screen.findByRole('alertdialog');
+    fireEvent.click(within(confirm).getByRole('button', { name: ONE_COPY.replaceButton }));
+    await waitFor(() =>
+      expect(changes(bridge)).toEqual([{ kind: 'connectionKeyReplace', connectionId: list.connections[2]?.id }]),
+    );
+  });
+
+  it('⋯ renames it in a small dialog, replaces its key and removes it, each asked, each at once', SLOW, async () => {
     const bridge = bridgeAt('0.35.0', {
       connectionRename: () =>
         ok({ connection: { ...list.connections[0], name: 'Work' }, before: 'Work — Claude Code' }),
@@ -465,18 +623,24 @@ describe('MCP connections: one connection (Connection board)', () => {
         ok({ connection: list.connections[0], next: 'The new key is in Claude Code’s entry' }),
       connectionRemove: () => ok({ id: WORK, name: 'Work — Claude Code', entry: { removed: 1, kept: [] }, next: '' }),
     });
-    const view = await openOne(bridge, 'Work — Claude Code');
-    fireEvent.click(view.getByRole('button', { name: ONE_COPY.rename }));
-    fireEvent.change(view.getByRole('textbox', { name: ONE_COPY.renameLabel }), { target: { value: 'Work' } });
-    fireEvent.click(view.getByRole('button', { name: ONE_COPY.save }));
-    expect(await view.findByText(ONE_COPY.renamed('Work'))).toBeTruthy();
-    fireEvent.click(view.getByRole('button', { name: ONE_COPY.replace }));
-    fireEvent.click(view.getByRole('button', { name: ONE_COPY.replaceButton }));
-    expect(await view.findByText(ONE_COPY.replacedKnown('Claude Code'))).toBeTruthy();
-    expect(main().querySelector('[data-slot="snippet"]')).toBeNull();
-    fireEvent.click(view.getByRole('button', { name: ONE_COPY.removeButton }));
-    fireEvent.click(view.getByRole('button', { name: ONE_COPY.removeConfirm }));
-    expect(await view.findByText(MCP_COPY.removedSaid('Work — Claude Code', 'Claude Code', false))).toBeTruthy();
+    const page = await openOne(bridge, 'Work — Claude Code');
+    await fromMenu(page, 'Work — Claude Code', ONE_COPY.rename);
+    const rename = await screen.findByRole('dialog', { name: ONE_COPY.renameTitle });
+    fireEvent.change(within(rename).getByRole('textbox', { name: ONE_COPY.renameLabel }), {
+      target: { value: 'Work' },
+    });
+    fireEvent.click(within(rename).getByRole('button', { name: ONE_COPY.save }));
+    expect(await screen.findByText(ONE_COPY.renamed('Work'))).toBeTruthy();
+    await fromMenu(page, 'Work — Claude Code', ONE_COPY.replace);
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: ONE_COPY.replaceButton }),
+    );
+    expect(await screen.findByText(ONE_COPY.replacedKnown('Claude Code'))).toBeTruthy();
+    await fromMenu(page, 'Work — Claude Code', ONE_COPY.remove);
+    fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: ONE_COPY.removeConfirm }),
+    );
+    expect(await screen.findByText(MCP_COPY.removedSaid('Work — Claude Code', 'Claude Code', false))).toBeTruthy();
     expect(changes(bridge)).toEqual([
       { kind: 'connectionRename', connectionId: WORK, name: 'Work' },
       { kind: 'connectionKeyReplace', connectionId: WORK },
@@ -485,30 +649,31 @@ describe('MCP connections: one connection (Connection board)', () => {
   });
 
   it(
-    'removing one project’s connection over the one for every folder asks first, and is approved in the app',
+    'removing one project’s connection over the one for every folder asks first, with the approve card',
     SLOW,
     async () => {
-      // Core asks where its entry shadows a wider one the agents in its folder would then use (0.35.0 review, H1).
       const acme = list.connections[1]?.id ?? '';
       const bridge = bridgeAt('0.35.0', {
         connectionRemove: (call) =>
           (call as Extract<Call, { kind: 'connectionRemove' }>).appApproval === undefined
             ? pending(
                 ID,
-                'Remove the connection "Acme site — Claude Code"\nIt loosens:\n  connections["Acme site — Claude Code"]: Agent Comms itself → removed: agents in ~/work/acme-site use the connection "Work — Claude Code"',
+                'Remove the connection "Acme site — Claude Code"\nIt loosens: agents in ~/work/acme-site use the connection "Work — Claude Code"',
               )
             : ok({ id: acme, name: 'Acme site — Claude Code', entry: { removed: 1, kept: [] }, next: '' }),
       });
-      const view = await openOne(bridge, 'Acme site — Claude Code');
-      fireEvent.click(view.getByRole('button', { name: ONE_COPY.removeButton }));
-      fireEvent.click(view.getByRole('button', { name: ONE_COPY.removeConfirm }));
-      expect(await view.findByText(ONE_COPY.removeAsk('Acme site — Claude Code'))).toBeTruthy();
+      const page = await openOne(bridge, 'Acme site — Claude Code');
+      await fromMenu(page, 'Acme site — Claude Code', ONE_COPY.remove);
+      fireEvent.click(
+        within(await screen.findByRole('alertdialog')).getByRole('button', { name: ONE_COPY.removeConfirm }),
+      );
+      const card = await screen.findByRole('region', {
+        name: `Approve: ${ONE_COPY.removeWhat('Acme site — Claude Code')}`,
+      });
+      expect(card.textContent).toContain('use the connection "Work — Claude Code"');
+      fireEvent.click(within(card).getByRole('button', { name: ONE_COPY.removeConfirm }));
       expect(
-        view.getByText(/removed: agents in ~\/work\/acme-site use the connection "Work — Claude Code"/),
-      ).toBeTruthy();
-      fireEvent.click(view.getByRole('button', { name: MCP_COPY.approve }));
-      expect(
-        await view.findByText(MCP_COPY.removedApprovedSaid('Acme site — Claude Code', 'Claude Code')),
+        await screen.findByText(MCP_COPY.removedApprovedSaid('Acme site — Claude Code', 'Claude Code')),
       ).toBeTruthy();
       expect(changes(bridge)).toEqual([
         { kind: 'connectionRemove', connectionId: acme },
@@ -517,63 +682,77 @@ describe('MCP connections: one connection (Connection board)', () => {
     },
   );
 
-  it('a Manual connection’s new key comes as its snippet, shown this once', SLOW, async () => {
-    const bridge = bridgeAt('0.35.0', {
-      connectionKeyReplace: () =>
-        ok({ connection: list.connections[4], next: 'Paste the new snippet…', snippets: SNIPPETS }),
-    });
-    const view = await openOne(bridge, 'Raycast');
-    fireEvent.click(view.getByRole('button', { name: ONE_COPY.replace }));
-    expect(view.getByText(ONE_COPY.replaceManual)).toBeTruthy();
-    fireEvent.click(view.getByRole('button', { name: ONE_COPY.replaceButton }));
-    expect(await view.findByText(ONE_COPY.newSnippet)).toBeTruthy();
-    expect(main().querySelector('[data-slot="snippet"]')?.textContent).toBe(SNIPPETS.json);
-    fireEvent.click(view.getByRole('button', { name: ONE_COPY.hideSnippet }));
-    await waitFor(() => expect(main().querySelector('[data-slot="snippet"]')).toBeNull());
-    expect(document.body.textContent).not.toContain(KEY);
-    // A Manual connection has no separate entries to go back to.
-    expect(view.queryByRole('button', { name: ONE_COPY.undoButton })).toBeNull();
-  });
+  it(
+    'a Manual connection’s new key comes as its snippet, shown this once, and it has no separate entries to go back to',
+    SLOW,
+    async () => {
+      const bridge = bridgeAt('0.35.0', {
+        connectionKeyReplace: () =>
+          ok({ connection: list.connections[4], next: 'Paste the new snippet…', snippets: SNIPPETS }),
+      });
+      const page = await openOne(bridge, 'Raycast');
+      fireEvent.click(within(page).getByRole('button', { name: ONE_COPY.more('Raycast') }));
+      expect(screen.queryByRole('menuitem', { name: ONE_COPY.undo })).toBeNull();
+      fireEvent.click(await screen.findByRole('menuitem', { name: ONE_COPY.replace }));
+      const confirm = await screen.findByRole('alertdialog');
+      expect(confirm.textContent).toContain(ONE_COPY.replaceManual);
+      fireEvent.click(within(confirm).getByRole('button', { name: ONE_COPY.replaceButton }));
+      const shown = await screen.findByRole('dialog', { name: ONE_COPY.newSnippet });
+      expect(shown.querySelector('[data-slot="snippet"]')?.textContent).toBe(SNIPPETS.json);
+      fireEvent.click(within(shown).getByRole('button', { name: MCP_COPY.done }));
+      await waitFor(() => expect(document.querySelector('[data-slot="snippet"]')).toBeNull());
+      expect(document.body.textContent).not.toContain(KEY);
+    },
+  );
 
-  it('takes a part away at once, and asks before giving one more', SLOW, async () => {
-    const bridge = bridgeAt('0.35.0', {
-      connectionChange: (call) => {
-        const change = call as Extract<Call, { kind: 'connectionChange' }>;
-        if (change.parts.some((part) => part.server === 'resend'))
-          return change.appApproval === undefined
-            ? pending(ID, 'Let agents in "Work — Claude Code" reach more')
-            : ok({});
-        return ok({ connection: list.connections[0], appliedAtOnce: ['Slack taken out'], next: '' });
-      },
-    });
-    const view = await openOne(bridge, 'Work — Claude Code');
-    fireEvent.click(view.getByRole('button', { name: ONE_COPY.change }));
-    const part = (server: string) => within(main().querySelector(`[data-part="${server}"]`) as HTMLElement);
-    fireEvent.click(part('slack').getByRole('switch'));
-    expect(await view.findByText(ONE_COPY.partsAtOnce('Slack taken out', 'Claude Code'))).toBeTruthy();
-    fireEvent.click(part('resend').getByRole('switch'));
-    expect(await view.findByText(/reach more$/)).toBeTruthy();
-    expect(view.getByText('prepare an email, which goes only after your yes')).toBeTruthy();
-    fireEvent.click(view.getByRole('button', { name: MCP_COPY.approve }));
-    expect(await view.findByText(ONE_COPY.partsApproved('Work — Claude Code', 'Claude Code'))).toBeTruthy();
-    const everyPart = [{ server: 'core' }, { server: 'gmail', account: 'acme/gmail' }];
-    expect(asked(bridge, 'connectionChange')).toEqual([
-      { kind: 'connectionChange', connectionId: WORK, parts: [...everyPart, { server: 'events' }] },
-      {
-        kind: 'connectionChange',
-        connectionId: WORK,
-        parts: [...everyPart, { server: 'resend' }, { server: 'slack' }, { server: 'events' }],
-      },
-      {
-        kind: 'connectionChange',
-        connectionId: WORK,
-        parts: [...everyPart, { server: 'resend' }, { server: 'slack' }, { server: 'events' }],
-        appApproval: ID,
-      },
-    ]);
-  });
+  it(
+    'Parts: a switch off applies at once; one on shows the approve card under that part, approved in the app',
+    SLOW,
+    async () => {
+      const bridge = bridgeAt('0.35.0', {
+        connectionChange: (call) => {
+          const change = call as Extract<Call, { kind: 'connectionChange' }>;
+          if (change.parts.some((part) => part.server === 'resend'))
+            return change.appApproval === undefined
+              ? pending(ID, 'Let agents in "Work — Claude Code" reach more')
+              : ok({});
+          return ok({ connection: list.connections[0], appliedAtOnce: ['Slack taken out'], next: '' });
+        },
+      });
+      const page = await openOne(bridge, 'Work — Claude Code');
+      fireEvent.click(within(page).getByRole('tab', { name: ONE_COPY.parts }));
+      const part = (server: string) => page.querySelector(`[data-part="${server}"]`) as HTMLElement;
+      fireEvent.click(within(part('slack')).getByRole('switch'));
+      expect(await within(page).findByText(ONE_COPY.partsAtOnce('Slack taken out', 'Claude Code'))).toBeTruthy();
+      fireEvent.click(within(part('resend')).getByRole('switch'));
+      const card = await within(page).findByRole('region', {
+        name: `Approve: ${ONE_COPY.partsWhat('Work — Claude Code', 'Resend')}`,
+      });
+      // In place: right under the part it is for.
+      expect(part('resend').nextElementSibling?.contains(card)).toBe(true);
+      expect(card.textContent).toContain('Agents in Work — Claude Code could then:');
+      expect(card.textContent).toContain('prepare an email, which goes only after your yes');
+      fireEvent.click(within(card).getByRole('button', { name: MCP_COPY.approve }));
+      expect(await within(page).findByText(ONE_COPY.partsApproved('Work — Claude Code', 'Claude Code'))).toBeTruthy();
+      const everyPart = [{ server: 'core' }, { server: 'gmail', account: 'acme/gmail' }];
+      expect(asked(bridge, 'connectionChange')).toEqual([
+        { kind: 'connectionChange', connectionId: WORK, parts: [...everyPart, { server: 'events' }] },
+        {
+          kind: 'connectionChange',
+          connectionId: WORK,
+          parts: [...everyPart, { server: 'resend' }, { server: 'slack' }, { server: 'events' }],
+        },
+        {
+          kind: 'connectionChange',
+          connectionId: WORK,
+          parts: [...everyPart, { server: 'resend' }, { server: 'slack' }, { server: 'events' }],
+          appApproval: ID,
+        },
+      ]);
+    },
+  );
 
-  it('goes back to separate entries, approved first, and says what it registered', SLOW, async () => {
+  it('Back to separate entries…, in ⋯, is the approve card, and says what it registered', SLOW, async () => {
     const bridge = bridgeAt('0.35.0', {
       connectionMigrateUndo: (call) =>
         (call as Extract<Call, { kind: 'connectionMigrateUndo' }>).appApproval === undefined
@@ -588,9 +767,23 @@ describe('MCP connections: one connection (Connection board)', () => {
               next: '',
             }),
     });
-    const view = await openOne(bridge, 'Personal — Claude Desktop');
-    fireEvent.click(view.getByRole('button', { name: ONE_COPY.undoButton }));
-    fireEvent.click(await view.findByRole('button', { name: MCP_COPY.approve }));
-    expect(await view.findByText(ONE_COPY.undone('Agent Comms itself as “agentcomms”; Gmail as “gmail”'))).toBeTruthy();
+    const page = await openOne(bridge, 'Personal — Claude Desktop');
+    await fromMenu(page, 'Personal — Claude Desktop', ONE_COPY.undo);
+    const dialog = await screen.findByRole('dialog', { name: ONE_COPY.undoTitle });
+    fireEvent.click(await within(dialog).findByRole('button', { name: MCP_COPY.approve }));
+    expect(
+      await screen.findByText(ONE_COPY.undone('Agent Comms itself as “agentcomms”; Gmail as “gmail”')),
+    ).toBeTruthy();
+  });
+
+  it('opens at the part a link asks for, and its help says what the key is for', SLOW, async () => {
+    askFor({ screen: 'connections', connection: WORK, part: 'parts' });
+    renderApp(bridgeAt(), { screen: 'connections' });
+    const tab = await within(await screen.findByRole('main')).findByRole('tab', { name: ONE_COPY.parts });
+    expect(tab.getAttribute('aria-selected')).toBe('true');
+    expect(main().textContent).not.toContain(KEY_COPY.title);
+    fireEvent.click(within(main()).getByRole('button', { name: PAGE_HELP_COPY.open }));
+    const sheet = await screen.findByRole('dialog', { name: MCP_COPY.title });
+    expect(within(within(sheet).getByRole('region', { name: KEY_COPY.title })).getByText(KEY_COPY.body)).toBeTruthy();
   });
 });

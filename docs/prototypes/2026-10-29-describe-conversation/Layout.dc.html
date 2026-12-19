@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>One layout for every page</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#111114}
+</style>
+</helmet>
+<div style="font-family: Inter, system-ui, sans-serif; color: #ececf1; background: #111114; min-height: 900px; display: flex; font-size: 14px">
+  <nav aria-label="Sections" style="width: 220px; background: #141418; border-right: 1px solid #26262d; padding: 14px 10px; display: flex; flex-direction: column; gap: 14px">
+    <div style="font-weight: 600; padding: 0 8px">Agent Comms</div>
+    <div style="display: flex; flex-direction: column; gap: 2px">
+      <div style="font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #6f6f7a; padding: 0 8px 4px">Today</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">Overview</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0; display: flex">Queue<span style="margin-left: auto; font-size: 12px; color: #9a9aa5">3</span></div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">Approvals</div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 2px">
+      <div style="font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #6f6f7a; padding: 0 8px 4px">Conversations</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">Messages</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">People</div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 2px">
+      <div style="font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #6f6f7a; padding: 0 8px 4px">Automations</div>
+      <div style="padding: 6px 8px; border-radius: 6px; background: #23233a; color: #ececf1">Workflows</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">Judges</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">Deliveries</div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 2px">
+      <div style="font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #6f6f7a; padding: 0 8px 4px">Agents</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">Your agents</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">Projects</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">MCP connections</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">Activity</div>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 2px">
+      <div style="font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #6f6f7a; padding: 0 8px 4px">This Mac</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">Accounts</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">Updates</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">Doctor</div>
+      <div style="padding: 6px 8px; border-radius: 6px; color: #c8c8d0">Settings</div>
+    </div>
+  </nav>
+  <main style="flex: 1 1 0; display: flex; flex-direction: column; min-width: 0">
+    <div role="status" style="display: flex; align-items: center; gap: 12px; padding: 10px 24px; background: #2a2118; border-bottom: 1px solid #4a3a2a; font-size: 13px">
+      <span style="width: 8px; height: 8px; border-radius: 999px; background: #f0a35c"></span>
+      <span>The event service is stopped, so workflows aren't running and new items won't appear.</span>
+      <button style="margin-left: auto; background: #f0a35c; color: #1a1408; border: 0; border-radius: 8px; padding: 5px 12px; font: inherit; font-size: 13px; font-weight: 500">Start it</button>
+      <button style="background: transparent; color: #c8c8d0; border: 0; font: inherit; font-size: 13px">Details</button>
+    </div>
+    <div style="padding: 20px 24px 0; display: flex; align-items: center; gap: 8px; position: relative">
+      <h1 style="margin: 0; font-size: 20px; font-weight: 600">Workflows</h1>
+      <button aria-label="About this page" style="width: 24px; height: 24px; border-radius: 999px; border: 1px solid #3a3a44; background: transparent; color: #9a9aa5; font: inherit; font-size: 12px">i</button>
+      <div style="flex: 1 1 0"></div>
+      <input placeholder="Find a workflow" style="width: 240px; background: #141418; border: 1px solid #2f2f37; border-radius: 8px; padding: 7px 10px; color: #ececf1; font: inherit; font-size: 13px">
+      <button style="background: #6466f1; color: #ffffff; border: 0; border-radius: 8px; padding: 7px 12px; font: inherit; font-size: 13px">New workflow</button>
+      <span style="position: absolute; left: 24px; top: 2px; font-size: 11px; color: #8b8cf8">A · title and its help button, the same place on every page</span>
+    </div>
+    <div style="padding: 16px 24px; flex: 1 1 0; display: flex; flex-direction: column; gap: 0; position: relative">
+      <div style="display: grid; grid-template-columns: 2fr 1.4fr 1fr 1fr 120px; gap: 12px; padding: 8px 12px; font-size: 12px; color: #9a9aa5; border-bottom: 1px solid #26262d">
+        <span>Name</span><span>Starts when</span><span>Last ran</span><span>State</span><span></span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2fr 1.4fr 1fr 1fr 120px; gap: 12px; padding: 12px; border-bottom: 1px solid #1f1f25; align-items: center">
+        <span style="font-weight: 500">dana-report-requests</span><span style="color: #c8c8d0">Dana writes in work/slack</span><span style="color: #9a9aa5">12 min ago</span><span style="color: #6ccf8e">On · v1</span><span style="color: #a5a6ff">Open</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2fr 1.4fr 1fr 1fr 120px; gap: 12px; padding: 12px; border-bottom: 1px solid #1f1f25; align-items: center">
+        <span style="font-weight: 500">client-asks</span><span style="color: #c8c8d0">A client emails home/gmail</span><span style="color: #9a9aa5">yesterday</span><span style="color: #9a9aa5">Draft · v2</span><span style="color: #a5a6ff">Open</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 2fr 1.4fr 1fr 1fr 120px; gap: 12px; padding: 12px; border-bottom: 1px solid #1f1f25; align-items: center">
+        <span style="font-weight: 500">invoice-forwarding</span><span style="color: #c8c8d0">An invoice arrives</span><span style="color: #9a9aa5">3 days ago</span><span style="color: #9a9aa5">Off</span><span style="color: #a5a6ff">Open</span>
+      </div>
+      <div style="position: absolute; inset: 8px 16px auto 16px; height: 190px; border: 1px dashed #4b4c8f; border-radius: 10px; pointer-events: none"></div>
+      <span style="position: absolute; right: 24px; top: 204px; font-size: 11px; color: #8b8cf8">B · lists, tables and canvases use the whole width, left-aligned, never centred</span>
+      <div style="margin-top: 48px; max-width: 640px; display: flex; flex-direction: column; gap: 8px; border: 1px dashed #4b4c8f; border-radius: 10px; padding: 14px">
+        <span style="font-size: 11px; color: #8b8cf8">C · text and forms keep a readable width (about 75 characters), and stay left-aligned</span>
+        <span style="font-weight: 500">What used to be Events</span>
+        <span style="color: #c8c8d0; line-height: 1.55">Workflows and Judges are pages of their own in Automations. Deliveries and Subscribers become one page, Deliveries. The event service's start, stop and status move to Settings, and the banner above appears on any page that needs the service while it is stopped.</span>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

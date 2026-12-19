@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { builtTime, profileFolder, readAppBuild, splitCommit, TEST_BUILD_COPY } from '../app-build.ts';
+import { builtTime, DEV_BUILD_COPY, profileFolder, readAppBuild, splitCommit, TEST_BUILD_COPY } from '../app-build.ts';
+import { COPY } from '../copy.ts';
 import type { AppBuild, Folders, Installation } from '../ipc.ts';
 import { createFakeBridge, EXAMPLE_FOLDERS, EXAMPLE_INSTALLATION } from './fake-bridge.ts';
 import { renderApp } from './render.tsx';
@@ -18,6 +19,7 @@ const TEST_INSTALLATION: Installation = { ...EXAMPLE_INSTALLATION, folders: TEST
 const TEST_BUILD: AppBuild = {
   identifier: 'com.cueplusplus.agentcomms.test',
   isTest: true,
+  isDev: false,
   commit: 'a1b2c3d feat/0.32',
   builtAt: '2026-10-26T14:05:00Z',
 };
@@ -34,9 +36,9 @@ function render(build: AppBuild | (() => Promise<AppBuild>), installation = TEST
 const brand = () => document.querySelector('[data-slot="app-shell-brand"]') as HTMLElement;
 
 describe('the test build, told apart (spec §3.7)', () => {
-  it('a release build looks as it did: no band, the brand Agent Comms, and no profile at the foot', async () => {
+  it("a release build: no band, no app bar, Appearance at the sidebar's foot, and no profile there", async () => {
     const bridge = render(
-      { identifier: 'com.cueplusplus.agentcomms', isTest: false, commit: null, builtAt: null },
+      { identifier: 'com.cueplusplus.agentcomms', isTest: false, isDev: false, commit: null, builtAt: null },
       {
         ...EXAMPLE_INSTALLATION,
       },
@@ -44,10 +46,13 @@ describe('the test build, told apart (spec §3.7)', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeTruthy();
     await waitFor(() => expect(bridge.calls.some((call) => call.command === 'appBuild')).toBe(true));
     expect(screen.queryByRole('note', { name: TEST_BUILD_COPY.band })).toBeNull();
-    expect(brand().textContent).toBe('AAgent Comms');
-    expect(brand().querySelector('[data-slot="brand-chip"]')?.className).toContain('bg-accent');
+    expect(screen.queryByRole('note', { name: DEV_BUILD_COPY.band })).toBeNull();
+    // No app bar above the screens (owner feedback 2026-10-30): its brand went; the look is Settings' alone, and the
+    // sidebar holds no Appearance (the owner, 2026-11-13).
+    expect(brand()).toBeNull();
     expect(screen.queryByText(TEST_BUILD_COPY.profile)).toBeNull();
     const navigation = screen.getByRole('navigation', { name: 'Sections' });
+    expect(within(navigation).queryByRole('button', { name: COPY.appearance })).toBeNull();
     expect(navigation.textContent).not.toContain('.agentcomms-test');
   });
 
@@ -55,10 +60,10 @@ describe('the test build, told apart (spec §3.7)', () => {
     render(() => Promise.reject({ code: 'APP_NOT_BUILT', message: 'app_build is not in this scenario' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Overview' })).toBeTruthy();
     expect(screen.queryByRole('note', { name: TEST_BUILD_COPY.band })).toBeNull();
-    expect(brand().textContent).toBe('AAgent Comms');
+    expect(brand()).toBeNull();
   });
 
-  it('a test build has the band, the brand Agent Comms Test with an orange chip, and its profile at the foot', async () => {
+  it("a test build has the band at the window's top, and its profile at the foot", async () => {
     render(TEST_BUILD);
     const band = await screen.findByRole('note', { name: TEST_BUILD_COPY.band });
     expect(band.textContent).toBe(
@@ -68,15 +73,11 @@ describe('the test build, told apart (spec §3.7)', () => {
     // Orange, from the theme's own warn tokens.
     expect(band.className).toContain('bg-warn');
     expect(band.className).toContain('text-warn-fg');
-    // It is the window's top: it comes before the header, and drags the window as the header does.
+    // It is the window's top, and drags the window: there is no app bar under it.
     const shell = document.querySelector('[data-slot="app-shell"]') as HTMLElement;
     expect(shell.firstElementChild).toBe(band);
     expect(band.hasAttribute('data-tauri-drag-region')).toBe(true);
-
-    expect(brand().textContent).toBe('TAgent Comms Test');
-    const chip = brand().querySelector('[data-slot="brand-chip"]');
-    expect(chip?.className).toContain('bg-warn');
-    expect(chip?.className).not.toContain('bg-accent');
+    expect(brand()).toBeNull();
 
     const navigation = screen.getByRole('navigation', { name: 'Sections' });
     const foot = within(navigation).getByText(TEST_BUILD_COPY.profile).parentElement as HTMLElement;
@@ -105,15 +106,45 @@ describe('the test build, told apart (spec §3.7)', () => {
   });
 });
 
+describe('a dev build, told apart (0.37 round 4)', () => {
+  it('the release’s identifier from a commit: DEV BUILD, the commit, when, and that it is your real accounts', async () => {
+    const bridge = render(
+      {
+        identifier: 'com.cueplusplus.agentcomms',
+        isTest: false,
+        isDev: true,
+        commit: 'a1b2c3d feat/0.37',
+        builtAt: '2026-10-30T09:00:00Z',
+      },
+      { ...EXAMPLE_INSTALLATION },
+    );
+    const band = await screen.findByRole('note', { name: DEV_BUILD_COPY.band });
+    await waitFor(() => expect(bridge.calls.some((call) => call.command === 'appBuild')).toBe(true));
+    expect(band.textContent).toMatch(
+      /^DEV BUILD · a1b2c3d · feat\/0\.37 · built .+ · Your real accounts — not a release$/u,
+    );
+    // In its own tone, not the test build's: the danger's, where the test band is the warn's.
+    expect(band.className).toContain('bg-danger');
+    expect(band.className).not.toContain('bg-warn');
+    expect(screen.queryByRole('note', { name: TEST_BUILD_COPY.band })).toBeNull();
+    // The band alone says so: there is no app bar. The test profile's folder is not shown: these are the real accounts.
+    expect(brand()).toBeNull();
+    expect(screen.queryByText(TEST_BUILD_COPY.profile)).toBeNull();
+  });
+});
+
 describe("the test build's words", () => {
   it('reads app_build, and nothing that is not its answer', () => {
     expect(readAppBuild(TEST_BUILD)).toEqual(TEST_BUILD);
     expect(readAppBuild({ identifier: 'x', isTest: false })).toEqual({
       identifier: 'x',
       isTest: false,
+      isDev: false,
       commit: null,
       builtAt: null,
     });
+    // A test build is never a dev one, whatever an answer says.
+    expect(readAppBuild({ ...TEST_BUILD, isDev: true })?.isDev).toBe(false);
     for (const bad of [null, 'test', [], { isTest: true }, { identifier: 'x', isTest: 'yes' }]) {
       expect(readAppBuild(bad)).toBeNull();
     }

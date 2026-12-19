@@ -40,6 +40,8 @@ test('PKG-B1-b: the local event daemon is a released service with its declared r
   });
   assert.deepEqual(manifest.files, [
     'dist',
+    // The Describe skills, a plugin the event service ships (0.37 round 4 §3.3).
+    'describe-plugin',
     'laya-enablement-disclosures.json',
     'laya-manifest.json',
     'laya-runtime.json',
@@ -138,7 +140,9 @@ test('PKG-B1-b: the built daemon imports nothing at runtime but Node, its declar
     const source = readFileSync(join(dist, name), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .replace(/^\s*\/\/.*$/gm, '');
-    for (const match of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']([^"'./][^"']*)["']/g)) {
+    // A specifier holds no whitespace. Without that, `"from" in event) { … "` read as one: the word ending a string, then
+    // the code up to the next quote.
+    for (const match of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']([^"'./\s][^"'\s]*)["']/g)) {
       const specifier = match[1];
       if (specifier.startsWith('node:')) continue;
       const bare = specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0];

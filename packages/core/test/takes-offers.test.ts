@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import type { ProcessProbe } from '../src/activity.ts';
 import { CommsError } from '../src/errors.ts';
@@ -97,6 +99,22 @@ async function refusal(promise: Promise<unknown>): Promise<CommsError> {
   }
   assert.fail('expected a refusal');
 }
+
+test('F9: an offer leaves a record it cannot read as it is, rather than fail the delivery', async () => {
+  const dir = tempDir('comms-take-offers-unreadable-');
+  const store = new TakeStore(dir, { running: () => true, probe: async () => null, pinLive: async () => false });
+  await store.offer(MESSAGE, DAVID_WINDOW, BY, null);
+  const folder = join(dir, 'takes', ACCOUNT);
+  const [file] = readdirSync(folder).filter((name) => name.endsWith('.json'));
+  writeFileSync(join(folder, file as string), '{ not json');
+  assert.deepEqual(await store.offer(MESSAGE, DAVID_WINDOW, BY, null), { record: null, changed: false });
+  assert.deepEqual(await store.handOffer(MESSAGE, BY.delivery, '2026-10-26T12:00:00.000Z'), {
+    record: null,
+    changed: false,
+  });
+  assert.deepEqual(await store.lapseOffer(MESSAGE, BY.delivery), { record: null, changed: false });
+  assert.equal(readFileSync(join(folder, file as string), 'utf8'), '{ not json');
+});
 
 test('a delivery offers a message to its window: exclusive while the item waits, and still to be taken', async () => {
   const { store, at } = storeAt();

@@ -70,7 +70,7 @@ Inside the event service's MCP server both refuse, so no agent reads the log thr
 Switch collection on before approving the workflow: a pending target can be tested only while collection is on. If a
 test cannot run, the approval says why and still asks for its challenge.
 
-In the desktop app, **Events → Service → Switch on…** does the first two lines of step 3 for you: it runs `enable-all`, shows you
+In the desktop app, **Settings → Watching your accounts → Switch on…** does the first two lines of step 3 for you: it runs `enable-all`, shows you
 the approval's preview — the workflows collection starts for — and, when you press Approve, approves exactly that
 approval with `agent-events collection approve <approval-id> --digest <digest>`, the digest its preview showed. That
 command is the app's own: it refuses an agent's shell and the event service's MCP server, and on macOS it first checks
@@ -84,6 +84,14 @@ An approval that `workflow enable` or `enable-all` prints lasts 30 minutes. If i
 approve it, nothing is turned on. On its next tick, or when it next starts, the service cancels the activation that
 was waiting for it, and `status` stops counting it as pending. Run `workflow enable` again for a new approval. An update
 that lapsed this way no longer blocks the workflow's next version.
+
+`workflow disable` switches a workflow off and keeps it: it stays in `workflows list`, off, and `workflow enable` can
+switch a version on again. `workflow remove`, the app's **Remove…**, switches it off, deletes its test cases and takes it
+off the list (0.37.0). `workflows list --removed` lists it again, each row saying whether its workflow was removed, and
+`workflow show` still reads every version, with when it was removed (`removedAt`): its runs, deliveries and audit name
+them. A workflow that is off, or was never switched on, is removed the same way, and removing one again changes nothing.
+A removed workflow's name can't be used again ("A removed workflow had this name. Choose another.") and it can't be
+switched back on ("This workflow was removed.").
 
 `workflow.json`:
 
@@ -177,7 +185,7 @@ agent-events lane unbind david       # at once; the window's watches end
   folder). One window per lane, and one lane per window. The app's Lanes panel opens your terminal with the command.
 - **What the window gets.** `events_watch({ lane })` answers with an MCP task (protocol 2026-07-28, the tasks
   extension) that completes on the lane's next new item: Claude Code wakes an idle window for it. The wake is a
-  pointer the event service writes — "1 new item in lane david (Slack, workflow david-on-slack): read it with
+  pointer the event service writes — "1 new item in lane david (Slack, workflow david-on-slack, workspace acme): read it with
   events_lane_item, item qi_…" — never a sender, subject or text. The window reads the item with
   `events_lane_item({ item })`, every field its sender wrote inside an untrusted-content envelope, then watches again.
   A client without the tasks extension waits with `events_wait({ lane, seconds })`, up to 50 seconds at a time.
@@ -195,8 +203,8 @@ agent-events lane unbind david       # at once; the window's watches end
 
 ## A Linear issue
 
-From 0.33.0 a workflow can add an issue to your Linear workspace. Connect Linear once with a personal API key from your
-Linear account's settings, in the app's Settings → Integrations or at your terminal:
+From 0.33.0 a workflow can add an issue to your Linear workspace. Connect Linear with a personal API key from your Linear
+account's settings, on the app's Linear page, where each workspace has none, one or several, or at your terminal:
 
 ```bash
 # 1. your Linear key: typed at this terminal, hidden — never piped in, never an argument
@@ -210,6 +218,18 @@ agent-events --json integration show linear --team CUE
 agent-events target add '{"targetId":"billing-issues","version":1,"kind":"linear","team":{"id":"<team id>","key":"CUE"},"title":{"text":"Invoice from {{sender}}"},"description":{"text":"{{subject}}"},"labels":[{"id":"<label id>","name":"Billing"}],"assignee":"me"}'
 ```
 
+- **Which connection.** `target add` names the only connection in the workspace, and is refused with several or none. A
+  workflow's text says it under the step: `connection lnc_…, in Linear workspace …`, the two ids the target holds, never
+  a key.
+- **Whose key it is.** The question a key is checked with also asks Linear whose key it is, `viewer { email name }`,
+  which needs no permission more. A connection keeps that email and name from `linear add` and each `linear key`, and
+  `linear add --check` says it before you save. Only your own `linear list --teams` shows it, beside the teams: an
+  agent's list and `events_linear_connections_list` never do. It is Linear's text, kept only as one line with nothing
+  invisible in it, and an email only if it is one. A connection made before 0.37 says it from your next `linear list
+  --teams` (the app's Accounts and Linear pages read it): the list asks Linear that same question with the connection's
+  own key, keeps the answer only when the key still sees that Linear workspace, and waits at most 10 seconds for it.
+  While Linear names nobody, or refuses, it asks again at most once a day for each connection; an agent's list never
+  asks.
 - **The key is yours.** It is kept with the AI provider keys, set and removed only where you are — at an interactive
   terminal, or in the Agent Comms app — never by an agent, and never shown again. `provider list` and
   `events_provider_list` say whether a Linear key is kept. `integration show linear` is your read too: it refuses
@@ -267,6 +287,9 @@ agent-events message show <event-id> --json          # one message, with every l
   - its event id, type, channel, account, and when it happened and was observed;
   - its source's own ids: a Gmail message id, a Slack channel and ts, a WhatsApp chat and message id, a Resend email
     id. These are the ids its link and agent-communications' activity log use;
+  - its `thread`: Gmail's thread id, or a Slack thread as `<channel>/<ts of its first message>`, so the app can put the
+    replies of one conversation together. It is null for WhatsApp and Resend, and for any message the event service saw
+    before 0.37, which shows on its own;
   - each workflow's decision, with the judge's answer while the decision's record is kept;
   - each delivery's target and state;
   - its queue item, with that item's history. `agent-events messages list` gives the newest line of each kind;
@@ -302,34 +325,47 @@ agent-events workflow analyse invoices --provider anthropic --json   # the model
   - its decisions, and their outcomes;
   - the judge's answers, and their spread;
   - per sending domain, what the judge said;
-  - the queue items you marked done or dismissed, against the judge's number for each.
+  - the queue items you marked done or dismissed, against the judge's number for each;
+  - for a workflow with a `flow` (from 0.37), each judge, route and condition step's answers in the runs started in
+    those 30 days — a judge's yes, no or unsure, a condition's yes or no, a route's chosen, none or unsure, only
+    counted — and a judge step's number, against the queue items those runs made.
 
-  It reads no subject, body, snippet or address. A domain is counted only when a judged decision kept it: from 0.33.0
-  a judged decision keeps its sender's domain (never the address), when the workflow tests or keeps `from.address` and
-  the domain is a plain ASCII hostname. It is kept apart from the decision's metadata, encrypted, and only as long as
-  the workflow keeps the message's content — its projection's deadline, the ingest retention (7 days by default) — not
-  the 90 days of the decision's content-free metadata; it goes sooner with that metadata, and a tightening shortens it.
-  So Analyse's per-domain counts cover the last week or so, the rest of its counts the last 30 days.
+  It reads no subject, body, snippet or address. Of a step's output it reads only a judge step's number, in SQL, as a
+  JSON number and nothing else: other steps' outputs hold words, such as a route's project name. A domain is counted
+  only when a judged decision kept it: from 0.33.0 a judged decision keeps its sender's domain (never the address), when
+  the workflow tests or keeps `from.address` and the domain is a plain ASCII hostname. It is kept apart from the
+  decision's metadata, encrypted, and only as long as the workflow keeps the message's content — its projection's
+  deadline, the ingest retention (7 days by default) — not the 90 days of the decision's content-free metadata; it goes
+  sooner with that metadata, and a tightening shortens it. So Analyse's per-domain counts cover the last week or so, the
+  rest of its counts the last 30 days.
 - **What it suggests from the counts alone:**
   - a sending domain the judge said no to three times or more, and never yes: the condition, with that domain left out
     before the judge is asked;
   - when every message you kept scored above every one you dismissed: a judge bar between them;
-  - when nothing passed in 30 days: a note that says so.
+  - when nothing passed in 30 days: a note that says so;
+  - for a flow, step by step in the order its text prints them: a judge step's bar, as above, from that step's
+    numbers; and a note when a judge, route or condition step gave the same answer on all of five runs or more.
 - **What a model suggests,** each through its own fixed brief (`src/domain/analyse-prompts.ts`):
   - the judge's question, as TypeSafe advises for System One questions: one yes-or-no about one fact, naming who asks
     for what;
   - a session's context text, as a task, steps, limits and what to do when unsure;
-  - a Linear issue's title template, using only the workflow's mapped fields.
+  - a Linear issue's title template, using only the workflow's mapped fields;
+  - for a flow, each judge step's question, after the parts at the top. A route's written question is not one: when it
+    runs, it asks a question of its own about each project.
+
+  At most six parts go to a model in one Analyse, the top's first; `model.partsLeftOut` says how many more there were,
+  when there were any. A suggestion about a step names it in `step`, its id; one about the top has none.
 - **Where the model runs.** On the provider you name, or else the first with a key: OpenRouter
   (`anthropic/claude-sonnet-5.5`, the key Jev may already use), then Anthropic's own API (`claude-sonnet-5-5`, with
   `agent-events provider key set anthropic`). The result's `model` names the provider and the model, or why it did not
   run — `NO_KEY`, with `noKey` listing the providers that have none. The suggestions from the counts come either way.
-- **What it sends.** The workflow's own text around each part — its question, a session's text and a Linear title as you
-  wrote them, and its condition with each address and domain it names (a person it watches for, a domain an applied
-  exclusion left out) replaced by `<address>` or `<domain>` — and the counts without any domain: never a message or
-  anything from one, no sender, subject, body or address. The network allows only `https://openrouter.ai/api/v1/chat/completions` and
-  `https://api.anthropic.com/v1/messages`, through the same pinned path as the judges, with a 64 KiB request, a 256 KiB
-  answer and a 60-second deadline.
+- **What it sends.** The workflow's own text around each part — its judges' questions, a session's text and a Linear
+  title as you wrote them, and its condition with each address and domain it names (a person it watches for, a domain
+  an applied exclusion left out) replaced by `<address>` or `<domain>` — and the counts without any domain: never a
+  message or anything from one, no sender, subject, body or address. For a judge step's question, the judge is that
+  step's and the counts carry how that step answered, by its kind: no step's id or label is sent. The network allows
+  only `https://openrouter.ai/api/v1/chat/completions` and `https://api.anthropic.com/v1/messages`, through the same
+  pinned path as the judges, with a 64 KiB request, a 256 KiB answer and a 60-second deadline.
 - **What it takes back.** One JSON object, `{ "after": …, "why": … }`, within each part's limit; anything else is
   refused with a closed reason (`MODEL_OUTPUT_NOT_JSON`, `MODEL_OUTPUT_SLOTS`, …), and the provider's own words are
   never kept. A suggestion you apply is your workflow's text from then on, and you approve it with the workflow.
@@ -419,8 +455,8 @@ at most 60 an hour
 - **The session that took this conversation.** `find the session that took this conversation, with claude-code` finds
   the Claude Code session that took an earlier message in the same Gmail thread or Slack thread (0.35.0's taking). Only
   a take by an agent window's own session counts, never one by a command that joined no window, and the session found
-  must still work in the folder that window worked in, inside the relay's allowed roots. The message's own take doesn't
-  count, and a Codex session can't be found this way.
+  must still work in the folder that window worked in, inside the folders sessions may work in. The message's own take
+  doesn't count, and a Codex session can't be found this way.
 - **What a session is told.** A flow hands a message over through a `session` target, as a straight-line workflow
   does: its fixed frame, the fields you mapped, the sender's words inside their envelope. The session is offered the
   message for 15 minutes after it is handed over, and still takes it itself.
@@ -536,7 +572,7 @@ can be found or started there, or a worktree made of it. In the app, **Projects*
 with its folders and the sessions working in them; at a terminal:
 
 ```bash
-agent-events project scan --json                    # the GitHub checkouts under the relay's roots, else ~/work and ~/code
+agent-events project scan --json                    # the GitHub checkouts under your allowed folders, else ~/work and ~/code
 agent-events project add - --json < acme-site.json  # { projectId, name, repo, profile, hints, folders }
 agent-events projects list --json                   # each project, with the relay sessions working in it
 agent-events project show acme-site --json
@@ -544,11 +580,11 @@ agent-events project update - --json < acme-site.json
 agent-events project remove acme-site --json
 ```
 
-- **Scan finds, you choose.** `project scan` walks the relay's allowed roots, or `~/work` and `~/code`, four folders
-  down (or the `--root` folders you name, at most 8). It follows no symlink, reads no file, and groups what it finds
-  by the GitHub repository each checkout's origin names, with each checkout's worktrees. You pick the folders. A folder
-  whose repository's own git config names a program git would run is passed over as `unsafe-config`, with the key and
-  its scope, and `project add` refuses it until you move that key to your global config or remove it (0.37.0).
+- **Scan finds, you choose.** `project scan` walks the folders sessions may work in, or `~/work` and `~/code`, four
+  folders down (or the `--root` folders you name, at most 8). It follows no symlink, reads no file, and groups what it
+  finds by the GitHub repository each checkout's origin names, with each checkout's worktrees. You pick the folders. A
+  folder whose repository's own git config names a program git would run is passed over as `unsafe-config`, with the key
+  and its scope, and `project add` refuses it until you move that key to your global config or remove it (0.37.0).
 - **Hints choose without a judge:** sender domains (`acme.example`), Slack conversations (`C0123ABCD`) and people (a
   Slack user id or an email address), matched exactly. A message they don't settle goes to the judge, when the step
   names one, with the profile (at most 2,000 characters) and only the fields the step looks at.
@@ -637,11 +673,32 @@ echo "When acme writes in C0123, find a session in their project and hand it ove
 - **What is sent:** your words (at most 4,000 characters) and your answers, a fixed brief with the text's grammar, and
   the names a draft may use — your accounts, lanes, judges, targets, projects' ids and names, the step event words and
   your namespaces. When you ask again, the current draft goes too, with its folders, URLs, address sets and templates
-  replaced by placeholders (`/redacted/folder-1`, `https://redacted.invalid/1`, `"template 1"`), and your answers go
-  through the same replacement, so a choice that names your folder goes as its placeholder (from 0.37.0). The event
-  service puts your values back in what comes back: the draft, and the model's questions and choices. A draft that
+  replaced by placeholders (`/redacted/folder-4821390712`, `https://redacted.invalid/…`, `"template …"`), and your
+  answers go through the same replacement, so a choice that names your folder goes as its placeholder (from 0.37.0).
+  A value keeps its placeholder from turn to turn while the event service runs, even once it has left the draft, so a
+  question you answer later still goes back with the placeholder. The event service puts your values back in what
+  comes back: the draft, and the model's questions and choices. A draft that
   does not read as a workflow goes as you wrote it, for the model to fix. Never a message's content (unless you paste
   one, which goes inside the untrusted envelope), never a profile, a folder, a target's URL, a secret or a key.
+- **A conversation (from 0.37.0).** The app sends each turn as `{ "v": 2, "words", "turns", "draft", "session" }`:
+  your first words, everything since (your answers, a message about one step, the real examples you let it read,
+  inside the untrusted envelope), the draft, and the Claude session to carry on. With your Claude, the first turn
+  starts a session (`--session-id`) and each later one resumes it (`--resume`), sending only what is new. Sessions are
+  kept, in one folder only you can read, `<state>/describe/`, which holds nothing of yours: `cd` there and
+  `claude --resume <id>` opens one. The answer adds a short reply, questions asked one at a time (each with why it is
+  asked, and a detail for each choice), a scenario to decide, and the steps the reply is about; every string the model
+  writes is bounded and shown as plain text, and a step id the draft doesn't have is dropped.
+- **No two-minute wall.** A turn ends when the answer is complete, when you stop it (Ctrl-C, or Stop in the app), or
+  after 2 minutes in which Claude sent nothing at all, and after 15 minutes in all. Every end asks `claude` and
+  anything it started to stop, together, and ends them if `claude` is still there a second later. Once `claude` has
+  exited nothing more is signalled, since its process id may already be another program's. The conversation is kept:
+  send a message to carry on.
+- **It fixes its own mistakes.** When the draft doesn't read, or `workflow check` finds problems, Describe it sends
+  them back to the model, each with its line, up to twice ("Fix only these; keep everything else"); `repairs` says how
+  many it took, and what is left is listed with the draft. With a key, the draft the problems are in goes again
+  through the same placeholders, never with your values.
+- **Progress as it works.** `--progress ndjson` writes one JSON frame a line — the session, each stage, the answer's
+  length as it is written, its thinking — then the result as the last line, `{ "frame": "result", "result": … }`.
 - **Yours alone.** `workflow describe` refuses inside the event service's MCP server, in an agent's shell and, on
   macOS, from a process the app did not start; no tool runs it. An agent writes a workflow itself with
   `workflow create`, which you approve as any other.
@@ -728,6 +785,11 @@ channel servers applies, and the result tells you to restart the client. The
   - set up a judge (`judge setup`), or set or remove an AI provider's key (`provider key set|remove`);
   - analyse a workflow (`workflow analyse`), or draft one with Describe it (`workflow describe`);
   - approve a subscriber's events, or see its token or signing secret;
+  - see who an AI subscription is signed in as. `ai list --check`, run by you at your terminal or from the app, gives a
+    signed-in Claude subscription its `identity`, `{ email, organisation?, plan? }` from `claude auth status --json`, and
+    Codex `{ via: "chatgpt" | "api-key" | "other" }` from the start of `codex login status`, nothing after "API key".
+    In an agent's shell or an MCP server's process it still says whether each is signed in, and nothing more;
+    `events_ai_accounts_list` runs no program. The identity is never written to disk, a log or the audit;
   - read or change your projects, or read or cancel a workflow's runs. A workflow's Which project? step names its
     projects by id and name only, when an agent reads it: `events_rule_show`, `events_approval_view`, and `workflow
     show` or `approval view` in an agent's shell give each project `folders: []`, `worktreeRoot: null` and
@@ -789,8 +851,8 @@ workflow or a budget never turns one on. Turning a kind off also cancels any pen
 workflow of that kind. Removing a judge cancels its pending workflow activations, and a workflow that embeds that
 revoked judge cannot later become active.
 
-**Setting up Jev, or a model server on this machine, in one step.** In the desktop app, Settings → AI providers keeps
-your TypeSafe and OpenRouter keys, and Events → Judges → Set up Jev picks the provider and turns Jev on. The app runs
+**Setting up Jev, or a model server on this machine, in one step.** In the desktop app, AI accounts keeps your TypeSafe and
+OpenRouter keys, and Judges → Set up Jev picks the provider and turns Jev on. The app runs
 these commands, which you can run yourself:
 
 ```bash
@@ -804,6 +866,30 @@ agent-events judge setup typesafe --provider openrouter
 # or a model server on this machine (an Ollama System One server here)
 agent-events judge setup local-endpoint --url http://127.0.0.1:11434 --model nimble
 ```
+
+A judge can use any model and route in `agent-events judge routes`, which lists each with where it sends the fields and
+what the provider keeps. Set a route up by its id, with that provider's key already added: `agent-events provider key
+set vercel`, then `agent-events judge setup decision-model --route decider-1.2-vercel`, or `judge setup typesafe --route
+jev-1.14-vercel` for Jev. Jev stays the `typesafe` kind whichever route serves it. The other hosted models are the
+`decision-model` kind, turned on by its own approval. A route through a gateway (OpenRouter, Vercel AI Gateway) is held
+to the one company its preview names, by a request field fixed in the routes table, and an answer that names another
+company or model is refused. Changing the route or the model is a new judge version, and a workflow keeps the version
+it names until you update it.
+
+To see whether a server is there first, `agent-events judge local-status --url http://127.0.0.1:11434 --model nimble`
+says whether anything answers at that address, its version (decision models need Ollama 0.35 or later), and whether it
+has the model, with `ollama pull <model>` as the way to get one. It reads Ollama's `/api/version` and `/api/tags`, sends
+no message and installs nothing, and works with the event service off. It is the person's, here and in the app, and no
+MCP tool: a tool would let an agent map this machine's loopback ports. `agent-events judge local-pull --url
+http://127.0.0.1:11434 --model nimble` gets the model, as `ollama pull` does, through Ollama's `/api/pull`: it sends
+the model's name and nothing else, and says how it ended in one closed word (`pulled`, `model-not-found`, `failed`,
+`interrupted`, `nothing-answering` or `unrecognised`); with `--progress ndjson` it writes each step first, as a
+`progress` frame with a closed step and the bytes downloaded, which is how the app shows it. Stopping it closes the
+connection, and Ollama keeps what it has for the next pull. It is the person's as well, and no MCP tool. A model a server runs elsewhere is refused:
+`judge setup`, `judge add` and `judge update` will not make a local judge of a name ending in `cloud`, with any tag
+after it, or of a model the server marks remote. A workflow's approval asks the server again, and so does every judging
+call before a message's fields go to the model. A ready answer is believed for ten minutes. Turning a judge on does not
+need it to answer: a workflow that needs the judge cannot decide until it does.
 
 `judge setup` adds the judge (`jev`, or `local-model`), gives Jev its provider's stored key, approves the daemon-wide
 budget when there is none for the judge's provider — 60 calls per rolling hour, 1,000,000 input tokens per rolling 30

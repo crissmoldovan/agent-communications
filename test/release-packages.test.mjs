@@ -1871,7 +1871,8 @@ test('sync-versions bumps every skill, Slack included, and --check catches one l
   }
   const rootManifest = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
   const old = rootManifest.version;
-  const next = `${old}-bump.1`;
+  // On a prerelease (0.38.0-rc.1) a second `-` would not be a version: the bump goes on the release's number.
+  const next = `${old.split('-')[0]}-bump.1`;
   await writeFile(join(dir, 'package.json'), `${JSON.stringify({ ...rootManifest, version: next }, null, 2)}\n`);
 
   const sync = join(dir, 'scripts', 'sync-versions.mjs');

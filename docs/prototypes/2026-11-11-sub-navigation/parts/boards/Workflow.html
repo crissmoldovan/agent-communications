@@ -1,0 +1,58 @@
+<div class="pg">
+  <div class="hd"><button type="button" class="btn q" onClick="{{back}}">‹ All workflows</button><h1 class="h1">invoices-to-billing</h1>%%INFO%%<span class="chip c-ok">On</span><span class="chip c-acc">Dry run</span><span class="grow"></span><button type="button" class="btn p" onClick="{{edit}}">Edit…</button>
+    <span style="position:relative"><button type="button" class="btn q" aria-label="More for invoices-to-billing" aria-haspopup="menu" aria-expanded="{{menu}}" onClick="{{toggleMenu}}">⋯</button>
+      <sc-if value="{{menu}}"><div class="menu" role="menu" aria-label="invoices-to-billing" style="right:0;top:36px"><sc-for list="{{menuItems}}" as="m"><sc-if value="{{m.sep}}"><div class="sep"></div></sc-if><button type="button" class="mi {{m.cls}}" role="menuitem" onClick="{{m.pick}}">{{m.name}}</button></sc-for></div></sc-if>
+    </span></div>
+  %%RAILMENU%%
+  <sc-if value="{{said}}"><p role="status" class="said">{{said}}</p></sc-if>
+  <div class="sub">
+    %%RAIL:Parts of this workflow%%
+    <div class="pane">
+
+    <sc-if value="{{isOverview}}">
+      <div class="sh"><h2 class="h2">Overview</h2><span class="grow"></span><button type="button" class="btn q" onClick="{{tryIt}}">Try it on a recent message…</button></div>
+      <div class="card"><h3 class="gt">In plain words</h3><p class="m0" style="font-size:14px;line-height:1.55">{{plain}}</p></div>
+      <div class="facets"><sc-for list="{{facets}}" as="f"><section class="facet" aria-label="{{f.t}}"><h3 class="gt">{{f.t}}</h3><span>{{f.main}}</span><span class="faint">{{f.more}}</span></section></sc-for></div>
+    </sc-if>
+
+    <sc-if value="{{isRuns}}">
+      <div class="sh"><h2 class="h2">Runs</h2><span class="faint">The newest 20 of 64</span><span class="grow"></span>
+        <div class="tabs" role="tablist" aria-label="Show"><sc-for list="{{runTabs}}" as="t"><button type="button" class="tab {{t.cls}}" role="tab" aria-selected="{{t.on}}" onClick="{{t.pick}}">{{t.name}}<span class="tc">{{t.n}}</span></button></sc-for></div></div>
+      <div class="list"><sc-for list="{{runs}}" as="r"><div class="rw"><div class="who"><span class="nm">{{r.name}}</span><span class="faint">{{r.sub}}</span></div><div class="st"><span class="chip {{r.cls}}">{{r.chip}}</span></div><div class="act"><button type="button" class="btn" onClick="{{r.open}}">Open ›</button></div></div></sc-for></div>
+    </sc-if>
+
+    <sc-if value="{{isDeliveries}}">
+      <div class="sh"><h2 class="h2">Deliveries</h2><span class="faint">The last 7 days</span><span class="grow"></span><button type="button" class="btn" onClick="{{seeAll}}">See all in Deliveries ›</button></div>
+      <div class="card"><div class="row wrap" style="gap:12px 40px"><sc-for list="{{counts}}" as="c"><div class="fld" style="gap:0"><span class="h1">{{c.n}}</span><span class="faint">{{c.say}}</span></div></sc-for></div></div>
+      <div class="gh"><h3 class="gt">The newest</h3><span class="faint">Problems first</span></div>
+      <div class="list"><sc-for list="{{dels}}" as="d"><div class="rw"><div class="who"><span class="nm">{{d.name}}</span><span class="faint">{{d.sub}}</span></div><div class="st"><span class="chip {{d.cls}}">{{d.chip}}</span></div><div class="act"><button type="button" class="btn {{d.btn}}" onClick="{{d.go}}">{{d.act}}</button></div></div></sc-for></div>
+    </sc-if>
+
+    <sc-if value="{{isVersions}}">
+      <div class="sh"><h2 class="h2">Versions</h2><span class="faint">Newest first</span></div>
+      <div class="list"><sc-for list="{{versions}}" as="v"><div class="rw"><div class="who"><span class="nm">{{v.name}}</span><span class="faint">{{v.when}}</span><span class="faint">{{v.what}}</span></div><div class="st"><span class="chip {{v.cls}}">{{v.chip}}</span></div><div class="act"><button type="button" class="btn q" onClick="{{v.see}}">See this version</button></div></div></sc-for></div>
+      <p class="faint m0">Edit… makes a new version. It waits for your approval, and this one keeps running until then.</p>
+    </sc-if>
+
+    <sc-if value="{{isTech}}">
+      <div class="sh"><h2 class="h2">Technical details</h2><span class="faint">For an audit</span><span class="grow"></span>
+        <div class="tabs" role="radiogroup" aria-label="Version"><sc-for list="{{techTabs}}" as="t"><button type="button" class="tab {{t.cls}}" role="radio" aria-checked="{{t.on}}" onClick="{{t.pick}}">{{t.name}}</button></sc-for></div></div>
+      <div class="card"><dl class="kv"><sc-for list="{{tech}}" as="t"><dt>{{t.k}}</dt><dd><span class="mono">{{t.v}}</span><br><span class="faint">{{t.means}}</span></dd></sc-for></dl></div>
+    </sc-if>
+
+    </div>
+  </div>
+</div>
+<sc-if value="{{info}}">
+<div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="inf">
+  <div class="row"><h2 id="inf" class="h2 grow">A workflow</h2><button type="button" class="btn q" onClick="{{closeInfo}}">Close</button></div>
+  <h3 class="h3">What this page is for</h3>
+  <p class="muted">One workflow: what it does, how it ran, and each version you approved. Pick a part on the left; only that part shows.</p>
+  <h3 class="h3">The parts</h3>
+  <ol><li>Overview: the workflow in plain words, then its six facts: what it watches, which messages, the judge, where they go, what is kept and its limit.</li><li>Runs: the newest 20. A run starts when a message passes its trigger and its judge. Open one to see each step.</li><li>Deliveries: the last 7 days in counts, and the newest deliveries, problems first.</li><li>Versions: each version, newest first, and what changed from the one before.</li><li>Technical details: the ids an audit needs, each said in plain words.</li></ol>
+  <h3 class="h3">Dry run</h3>
+  <p class="muted">A dry run does everything except deliver: it writes what it would have done to a log on this Mac, so you can check it first. Nothing leaves this Mac.</p>
+  <h3 class="h3">Changing it</h3>
+  <p class="muted">Edit… makes a new version. It waits for your approval, and this one keeps running until then.</p>
+</aside></div>
+</sc-if>

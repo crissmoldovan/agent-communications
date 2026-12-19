@@ -81,7 +81,7 @@ function workflow(folder: string): Record<string, unknown> {
 
 async function enable(harness: LaneHarness, document: Record<string, unknown>): Promise<void> {
   for (const target of document.targets as Record<string, unknown>[])
-    await harness.control.request('target-add', { document: target });
+    await harness.control.request('target-add', { document: target, tenant: 'events' });
   await harness.control.request('rule-create', { document });
   await harness.approve(document.version as number);
   const enabled = (await harness.control.request('enable-all')) as { approvalId: string };
@@ -202,7 +202,7 @@ test('a turn waiting on the person in claude-stream says "Needs you in claude-st
       },
       {
         // The follower looks at each watched session's snapshot often, so the test does not wait half a minute.
-        agentSessions: { homeDirectory: join(root, 'no-home'), reconcileMs: 100 },
+        agentSessions: { homeDirectory: `${root}-no-home`, reconcileMs: 100 },
         takes: { notify: null },
       },
     );

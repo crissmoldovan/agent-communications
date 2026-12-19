@@ -1,7 +1,7 @@
 import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CHANNEL_SNAPSHOT } from './channels.generated.ts';
+import { CHANNEL_SNAPSHOT, SERVICE_SNAPSHOT } from './channels.generated.ts';
 import { normalizePathOptionWords } from './cli-runtime.ts';
 import { quoteCommand, quotedText } from './command-line.ts';
 import { launcherCanStartSync, launcherName, launcherPaths, readPointerSync } from './launcher.ts';
@@ -429,13 +429,22 @@ export function locateCliCommand(
 
   // Another product: every registration of it, each checked as a file on disk; the best of those that pass.
   const channelTarget = CHANNEL_SNAPSHOT.find((entry) => entry.packageName === target.packageName);
-  if (channelTarget === undefined) {
+  // A service's server is registered as a channel's is, and it has only its package and its binary to be known by.
+  const serviceTarget = SERVICE_SNAPSHOT.find((entry) => entry.packageName === target.packageName);
+  if (channelTarget === undefined && serviceTarget === undefined) {
     return fail(
       'direction',
       `${target.packageName} is not a channel package this locator can find through a registration`,
     );
   }
-  const facts = registrationFactsOf(channelTarget);
+  const facts: RegistrationFacts =
+    channelTarget !== undefined
+      ? registrationFactsOf(channelTarget)
+      : {
+          packageName: target.packageName,
+          npxPackage: target.packageName,
+          binary: target.manifest.binary,
+        };
   const notUsed: RegistrationNotUsed[] = [];
   const usable: {
     server: RegisteredServer;

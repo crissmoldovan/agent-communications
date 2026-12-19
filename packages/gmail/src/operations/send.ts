@@ -1,6 +1,7 @@
 import {
   type ActDecision,
   type ActivityReplyTo,
+  type AppApprover,
   type ApprovalObject,
   type ApprovalRecord,
   approveAndWaitSentence,
@@ -14,14 +15,18 @@ import {
   fenceOrStop,
   findById,
   handoffSentence,
+  isPreparedBy,
   LEASE_LOST_BEFORE_SEND,
   type LegacyDrainReport,
   type MessageIdentity,
   type MessagePreview,
   newBoundary,
+  OTHER_WORKSPACE_FLAG,
   ownerOf,
   type PublicApprovalView,
   parseAddressList,
+  preparedSessionOf,
+  refuseCrossingAtClaim,
   renderMessagePreview,
   resolveName,
   type SendPolicy,
@@ -64,7 +69,7 @@ import {
 import { sendCertainlyRefused, sendThrottleOf, throttledRefusal } from '../gmail-api/errors.ts';
 import { type GmailTransport, providerId } from '../gmail-api/transport.ts';
 import { SENT_FOR_SEARCH } from '../search-capture.ts';
-import { pinGmailTake, requireGmailTake, threadAnswered } from '../takes.ts';
+import { gmailOtherWorkspace, pinGmailTake, requireGmailTake, takeCallerOf, threadAnswered } from '../takes.ts';
 import { VERSION } from '../version.ts';
 import { refuseWhileSending } from './drafts.ts';
 import type { HistoryResult } from './history-cache.ts';
@@ -714,6 +719,8 @@ function previewFor(options: {
   taken?: string | null | undefined;
   /** What it was checked as, when it answers a message here: `Checked as: reply to …` (B4). */
   checkedAs?: string | undefined;
+  /** The preflight (workspaces WS36): this session is working on another workspace's message. Said before all else. */
+  otherWorkspace?: string | null | undefined;
 }): string {
   const { analysis, facts, record, alias } = options;
   // Every way the draft writes a recipient carries that recipient's note: the note is this package's words alone.
@@ -771,10 +778,15 @@ function previewFor(options: {
         ? 'Policy: confirm — this send needs approval outside the chat before it can go.'
         : 'Policy: chat — send only after the user approves this exact preview.',
   };
-  // First, a security fix this machine does not install on its own, when there is one to ask about (U7); then who it
-  // appears to come from — read from the From line the approval binds, so the terminal's approval says what the
-  // prepare said (L3); then, when this prepare rewrote that line, what it was; then what the rules allow here (B4).
-  const lines = [...(options.security ? [options.security] : []), identityLine(identityOfFrom(analysis.from))];
+  // First, a send from another workspace than this session is working on (WS36): it is why this needs a yes. Then a
+  // security fix this machine does not install on its own, when there is one to ask about (U7); then who it appears to
+  // come from — read from the From line the approval binds, so the terminal's approval says what the prepare said (L3);
+  // then, when this prepare rewrote that line, what it was; then what the rules allow here (B4).
+  const lines = [
+    ...(options.otherWorkspace ? [options.otherWorkspace] : []),
+    ...(options.security ? [options.security] : []),
+    identityLine(identityOfFrom(analysis.from)),
+  ];
   if (options.rewrittenFrom !== undefined) {
     lines.push(
       `The From line was rewritten for this send, its header alone: it was ${truncateDisplay(options.rewrittenFrom, 120)}`,
@@ -829,7 +841,7 @@ async function fitFrom(
       },
     );
   }
-  const wanted = mailFrom(decision, { address, sendAs, settings });
+  const wanted = mailFrom(decision, { address, sendAs, settings, accountId: resolved.inbox.id });
   if (fromFits(analysis.from, wanted)) return { read, identity: wanted.identity, rewrittenFrom: undefined };
 
   // A change to the draft, as `draft update` is one: never under a send that stands on it.
@@ -943,6 +955,38 @@ async function answeredAtClaim(
   return matters ? answeredBy(context, transport, resolved, await replyProofOf(transport, analysis)) : undefined;
 }
 
+/**
+ * The preflight at the claim (design 2026-11-06-workspaces WS36). A send prepared with the line has been shown it, and
+ * goes on as it stands. One prepared without it, by a session now working on another workspace's message, was never shown
+ * it, so it is refused and voided: "prepare it again", so the preview is always what the person saw. What can't be read, or
+ * can't be told, refuses and leaves the approval as it was (`refuseCrossingAtClaim`, security review F8).
+ *
+ * A mailbox where nobody takes anything is read nothing more for this: Gmail is asked what a reply answers only when that
+ * is all that stands between this send and a refusal, as when the message was handed over and never taken.
+ */
+async function refuseNewCrossing(
+  context: GmailContext,
+  resolved: ResolvedInbox,
+  config: Config,
+  record: ApprovalRecord,
+  analysis: DraftAnalysis,
+  answered: string | undefined,
+): Promise<void> {
+  if (record.riskFlags.includes(OTHER_WORKSPACE_FLAG)) return;
+  let crossing = await gmailOtherWorkspace(context, resolved, config, answered);
+  if (crossing.crossing && answered === undefined && messageIdOf(analysis.inReplyTo) !== undefined) {
+    const transport = await context.transport(resolved.alias);
+    const proven = await answeredBy(context, transport, resolved, await replyProofOf(transport, analysis));
+    if (proven !== undefined) crossing = await gmailOtherWorkspace(context, resolved, config, proven);
+  }
+  await refuseCrossingAtClaim(context.core.approvals, {
+    approvalId: record.approvalId,
+    crossing,
+    expect: { kind: 'send' },
+    preparedByCaller: isPreparedBy(record, await takeCallerOf(context)),
+  });
+}
+
 /** A send's recipients as its activity line keeps them: To, Cc and Bcc, as addresses. */
 function activityRecipients(expect: Pick<Expectation, 'to' | 'cc' | 'bcc'>): string[] {
   return [...expect.to, ...expect.cc, ...expect.bcc].flatMap((address) => plain(address) ?? []);
@@ -1006,9 +1050,17 @@ async function prepareOneSend(
         ? null
         : await requireGmailTake(context, resolved, answered, 'gmail.send.prepare');
 
-  const { facts, flags, correspondentHistory } = config.defaults.riskEscalation
+  const {
+    facts,
+    flags: studied,
+    correspondentHistory,
+  } = config.defaults.riskEscalation
     ? await studyRecipients(context, transport, resolved, analysis)
     : { facts: [], flags: [], correspondentHistory: undefined };
+  // The preflight (workspaces WS36): a session working on another workspace's message raises this to the person, by the
+  // path every flag does, whether or not risk escalation is on. When they match, nothing here changes by a byte.
+  const crossing = await gmailOtherWorkspace(context, resolved, config, answered);
+  const flags = crossing.crossing ? [OTHER_WORKSPACE_FLAG, ...studied] : studied;
   const requiredPolicy: SendPolicy = flags.length > 0 ? 'confirm' : 'chat';
   const effectivePolicy = stricterPolicy(livePolicy, requiredPolicy);
 
@@ -1025,6 +1077,10 @@ async function prepareOneSend(
     requiredPolicy,
     riskFlags: flags,
     expect: expectationOf(analysis),
+    ...(crossing.line === null ? {} : { otherWorkspaceLine: crossing.line }),
+    // What it says, as the preview shows it: core keeps the start of it beside the line, and only there (WS36).
+    body: analysis.text,
+    ...preparedSessionOf(await takeCallerOf(context)),
   });
 
   // The take holds while this approval waits (T3): pinned now it exists. The claim asks the gate again.
@@ -1064,6 +1120,7 @@ async function prepareOneSend(
       allowedHere: allowedHere(config, resolved, allowed),
       checkedAs: await checkedAsLine(transport, analysis, acts, proof),
       taken: take?.line,
+      otherWorkspace: crossing.line,
     }),
     identity: fitted.identity,
     fromRewritten: fitted.rewrittenFrom !== undefined,
@@ -1205,6 +1262,8 @@ export async function beginApproval(context: GmailContext, approvalId: string): 
       flags,
       allowedHere: allowedHere(config, { alias, inbox }, allowed),
       checkedAs,
+      // From the record: the person is no session, and what they read is what the prepare found (WS36).
+      otherWorkspace: record.otherWorkspaceLine,
     }),
     challenge,
     effectivePolicy: stricterPolicy(livePolicy, record.requiredPolicy),
@@ -1216,7 +1275,9 @@ export async function finishApproval(
   context: GmailContext,
   approvalId: string,
   answer: string,
-  via: 'terminal' | 'elicitation' = 'terminal',
+  // `app`: in the desktop app on a Mac, in a process it started (0.37.0, DA18; core's `app-approve.ts` checks that).
+  via: 'terminal' | 'elicitation' | 'app' = 'terminal',
+  approvedBy?: AppApprover | undefined,
 ): Promise<ApprovalRecord> {
   // First, as every approval does: version 3, and an earlier release's records retired.
   await ensureSendEpochConfig(context.core, { now: context.now });
@@ -1247,9 +1308,10 @@ export async function finishApproval(
     alias,
     operation: 'send.approve',
     outcome: 'ok',
-    surface: context.surface,
+    surface: via === 'app' ? 'app' : context.surface,
     ids: { approvalIds: [approvalId], draftIds: [record.draftId] },
     reason: `approved via ${via}`,
+    ...(via === 'app' && approvedBy !== undefined ? { approvedBy } : {}),
   });
   return approved;
 }
@@ -1376,6 +1438,8 @@ async function sendApproved(
   try {
     const answered = await answeredAtClaim(context, transport, resolved, config, before.analysis, binding?.proof);
     if (answered !== undefined) await requireGmailTake(context, resolved, answered, 'gmail.send.execute');
+    // The preflight, asked again (workspaces WS36): a crossing that appeared since the prepare is one nobody was shown.
+    await refuseNewCrossing(context, resolved, config, outcome.record, before.analysis, answered);
   } catch (error) {
     throw withApproval(error, outcome.approval);
   }

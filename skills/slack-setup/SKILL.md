@@ -2,7 +2,7 @@
 name: slack-setup
 description: "Connect a Slack workspace to agent-slack: the app manifest, the PKCE sign-in, read and send modes, and what doctor reports. Symptoms: 'connect my Slack', 'set up agent-slack', 'why can't it post', 'move this workspace to send mode', 'agent-slack doctor says something is wrong'. Not for reading or posting once it works — slack-reading and slack-posting do those."
 license: MIT
-compatibility: "@agentcomms/slack@0.37.0"
+compatibility: "@agentcomms/slack@0.38.0"
 metadata:
   group: communications
   lifecycle: release
@@ -24,7 +24,7 @@ sentence above.
 
 | Mode | What the token can do | Who enforces it |
 |---|---|---|
-| `read` (default) | history, read, users, files, search | **Slack.** The token physically cannot post |
+| `read` (default) | history, read, users and their emails, files, search | **Slack.** The token physically cannot post |
 | `send` | the above plus `chat:write`, `files:write`, `reactions:write` | **This package's gate**, as for Gmail |
 
 `send` is not a lesser product with a worse guarantee — it is the same guarantee Gmail gives. Say which is which
@@ -37,7 +37,8 @@ one for posting — and handed its members a profile, a small `.agentcomms.json`
 (`comms_org_add` from a chat) records those apps here; `agentcomms org show <organisation>` (`comms_org_show`)
 lists them. With a profile, **do not create an app**: `workspace add rgc/slack` automatically selects the
 profile's read app and port, or its send app with `--mode send`. A mode change signs in through the other
-profile app. Do not edit or uninstall either organisation app.
+profile app. Do not edit or uninstall either organisation app. The profile may also be added in the app, with Add
+workspace, and `comms_org_check` says whether its file still matches.
 
 **For a person's own app**, there is no profile app to select. The person creates one in their workspace from a manifest
 this package prints, which means the scopes are visible to them before anything is granted and the workspace's
@@ -94,7 +95,9 @@ For a workspace connected through a person's own app, name it: `agent-slack mani
 `slack_manifest` with `workspace`) uses the port it signed in with and returns the direct link to its own app's
 manifest page, `https://api.slack.com/apps/<appId>/app-manifest`. Pasting the JSON there and saving is still the
 person's to do — hand them the link and the JSON. A workspace connected before its app id was recorded gets no
-link, and the person finds the app at https://api.slack.com/apps instead.
+link, and the person finds the app at https://api.slack.com/apps instead. It keeps that app's PKCE setting: off for a
+workspace that signs in with its app's client secret (`slack_manifest` refuses `pkce: true` for one), on for the rest.
+So for a connected app, hand over only a manifest printed with its workspace named — never a new app's.
 
 Two fields in that manifest are load-bearing: `oauth_config.pkce_enabled` and `token_rotation_enabled`. Without
 PKCE, Slack treats a loopback redirect like a server redirect and no PKCE sign-in can complete — which is why only
@@ -141,6 +144,7 @@ agent-slack doctor
 ```
 
 The name is `organisation/platform` — `acme/slack`, `rgc/slack`. A flat name is refused with an example.
+Its first word is its Agent Comms workspace, which is not the Slack team, and the account stays in it.
 
 For an own app, `slack_workspace_add` takes `workspace`, `clientId` and `port`. Either path starts a
 sign-in and returns a link; give it to the person, who approves in Slack, then call
@@ -340,7 +344,8 @@ For a person's own app, Slack **adds** scopes to a token and never removes one. 
 the installation intact under token rotation, and only `apps.uninstall` resets it — which needs the
 client secret this package never stores. So own-app narrowing remains the person's procedure:
 
-1. Replace the app's manifest with the `read` one.
+1. Replace the app's manifest with the `read` one: `agent-slack manifest --workspace <name> --mode read`
+   (`slack_manifest` with `workspace` and `mode: "read"`).
 2. In Slack: **Workspace settings → Manage apps → the app → Remove app.** This is the step that actually resets
    the scopes.
 3. `agent-slack workspace reauth <name> --mode read --port <port>` — the person grants Slack consent,
@@ -348,6 +353,50 @@ client secret this package never stores. So own-app narrowing remains the person
 
 For an own-app account, `agent-slack workspace mode <name> read` (`slack_mode_set` with
 `mode: "read"`, or `slack_mode_narrow`) prints exactly this and changes nothing.
+
+## Emails
+
+Both manifests ask for `users:read.email`, so Slack gives a workspace's people with their email addresses, and the
+person's Discover people can tell that a Slack member and a mail address are the same person. It reads, and posts
+nothing. Agents gain nothing from it: `slack people` and `slack_people` answer no email.
+
+A workspace connected before it was asked for keeps working as it was — reading, posting, Search — and has no emails
+until it signs in again. `workspace show` (`slack_workspace_show`) and `workspace list` say `emails: false`, and
+`doctor` warns **Emails for <name>: off**, with signing in again as the fix. It is never the `scopes` failure: the
+scope is optional there, neither missing nor extra.
+
+Do this when the person asks for emails, never on your own initiative. Give them one step at a time, as in "Setting up
+an own app": say what the step does and why, then its numbered instructions, and wait until they have done it.
+
+**A person's own app: two steps.**
+
+**Step 1 — Update the app.** Slack grants only what the app declares, so the app's manifest has to ask for emails before
+a sign-in can bring them. Saving it is the person's act on api.slack.com.
+
+1. Run `agent-slack manifest --workspace <name> --mode <its mode>` (`slack_manifest` with `workspace` and `mode`). Give
+   the workspace's own mode: a `read` manifest pasted on a `send` workspace's app would take its posting away. It
+   prints the manifest with the port the workspace signed in with, and the link to its own app's manifest page,
+   `https://api.slack.com/apps/<appId>/app-manifest`.
+2. The person opens that link, replaces the manifest with the JSON, and saves: the same app, never a new one.
+3. Or, with an app configuration token, at their own terminal: `agent-slack app update <name>`, which applies its
+   own mode's manifest. Never ask for that token in the chat.
+
+**Step 2 — Sign in again.** Renewing in the same mode starts at once and needs no approval here: Slack's consent screen
+names the new permission, and the person's yes is given there.
+
+1. Run `agent-slack workspace reauth <name>` (`slack_workspace_reauth`), with no mode: its own.
+2. The person approves in Slack; then finish it with `slack_workspace_finish` and the `flowId` (at a terminal,
+   `agent-slack workspace reauth <name> --finish <flowId>`).
+3. The finish says `emails: true`, or `emails: false` with `emailsReason: "APP_NOT_UPDATED"`: the manifest was not
+   saved, or was saved on another app. The sign-in is saved anyway and nothing else changed. Go back to step 1.
+
+**An organisation's app: one step.** Its administrator adds `users:read.email` to the organisation's app once, for
+every member (`app update`, by that administrator). A member never edits it.
+
+1. Sign in again, as in step 2 above.
+2. `emails: false` with `emailsReason: "ORGANISATION_APP"` means the organisation's app does not ask for emails yet.
+   Say so, and that its administrator adds the permission once; nothing changed, and there is nothing to do here
+   until then.
 
 ## Removing a workspace
 
@@ -360,6 +409,8 @@ installed in the workspace; removing it there is the person's step in Slack's se
 - the stored credential's state, and whether a refresh is due or was interrupted;
 - the granted scopes against the mode, measured from what **Slack reports**, not from what was recorded at
   sign-in;
+- whether the grant gives people's emails (`emails`): **off** is a warning, never a failure, and signing in again is
+  its fix — after the app's manifest is saved with the scope, for a person's own app (see "Emails");
 - who the token actually is, via `auth.test` — the only check that can tell a revoked token from a working one,
   because everything else reads files this package wrote;
 - other Slack MCP servers registered on this machine. Where it says *not checked*, it could not look, and that is
@@ -394,6 +445,13 @@ the same JSON, with `offline` and `workspace`; on a server pinned to one workspa
   not what the workspace's token can do.
 - **Forgetting that own-app `app update` replaces the app's whole configuration.** Slack's update writes the manifest as
   given, so a name or description somebody set by hand comes back as `agent-slack`.
+- **Pasting a new app's manifest on a connected app.** `manifest` without `--workspace` prints a new app's: a port
+  of its own, and PKCE on. On an app that signs in with its client secret that turns PKCE on for good — Slack never
+  turns it off — and its sign-in can no longer bring back the bot token. Name the workspace, as the steps of a mode
+  change and of Emails do.
+- **Updating an app for emails with the wrong mode's manifest.** `manifest` prints the `read` one unless told
+  otherwise; a `send` workspace's app needs `--mode send`, or it loses its posting scopes. `app update` with no
+  `--mode` applies the workspace's own.
 - **Reading `read` mode as a guarantee about the machine.** It is a guarantee about this package's token.
 - **Assuming an own-app scope came back after a narrowing reauth.** It did not, unless the app's
   installation was removed in Slack first. That step is not optional for an own-app account.

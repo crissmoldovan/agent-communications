@@ -3,8 +3,15 @@ import type { LaneWindowIdentity } from '../domain/lanes.ts';
 
 type Options = { readonly stateDir?: string | undefined };
 
-export async function rulesList(options: Options = {}): Promise<unknown> {
-  return new EventControlClient({ stateDir: options.stateDir }).request('rules-list');
+/**
+ * Every workflow's versions. A removed workflow is left out; with `removed` (0.37.0) it is listed too, and every row says
+ * whether its workflow was removed.
+ */
+export async function rulesList(options: Options & { readonly removed?: boolean | undefined } = {}): Promise<unknown> {
+  return new EventControlClient({ stateDir: options.stateDir }).request(
+    'rules-list',
+    options.removed === true ? { removed: true } : {},
+  );
 }
 
 /**

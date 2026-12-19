@@ -1,7 +1,7 @@
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { type JSONRPCMessage, ProtocolErrorCode, Server, type Transport } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { CONNECTION_ID_ENV, CONNECTION_KEY_ENV, GATEWAY_PID_ENV } from '../connections.ts';
+import { CONNECTION_ID_ENV, CONNECTION_KEY_ENV, DESCRIBE_PART_ENV, GATEWAY_PID_ENV } from '../connections.ts';
 import { LAUNCHER_ENV } from '../launcher.ts';
 
 /**
@@ -103,6 +103,34 @@ export interface RouterOptions {
   readonly beforeRequest?: (() => Promise<string | null>) | undefined;
   /** Told of each `tools/call` the client makes, for "last used". */
   readonly onCall?: (() => void) | undefined;
+  /**
+   * What of its parts' tools it serves, when it serves less than all of them: Describe it's gateway (describe-agent
+   * design §3.2, §3.5). Without one, every tool under a part's prefix passes, as D4 says.
+   */
+  readonly policy?: ToolPolicy | undefined;
+  /**
+   * Whether this is Describe it's gateway (security review L5): each part is told so (`DESCRIBE_PART_ENV`), and writes
+   * nothing as it starts — the event service's part registers no agent window.
+   */
+  readonly describe?: boolean | undefined;
+}
+
+/**
+ * A gateway that serves only some of its parts' tools (describe-agent design §3.2, §4): a tool it does not serve is
+ * absent from `tools/list` and refused when called, and a call it serves is checked and its answer shaped — each before
+ * the part is reached, or before the client sees the answer.
+ */
+export interface ToolPolicy {
+  /** Whether a tool of this name may be served at all: asked of every call before anything else. */
+  allows(name: unknown): boolean;
+  /** Whether a tool, as its part listed it, is served: one that is not is absent from `tools/list`. */
+  serves(tool: Readonly<Record<string, unknown>>): boolean;
+  /** What a call to a tool it does not serve is told. */
+  unserved(name: unknown): string;
+  /** The answer for a call refused before its part is reached — an account outside those chosen — or null to send it. */
+  refusal(name: string, args: unknown): Record<string, unknown> | null;
+  /** The part's answer as the client gets it. */
+  answer(name: string, result: Record<string, unknown>): Record<string, unknown>;
 }
 
 /** The reserved per-request envelope keys of 2026-07-28 (`RESERVED_ENVELOPE_META_KEYS` in the SDK). */
@@ -118,7 +146,11 @@ const TERMINAL_TASK_STATES: ReadonlySet<unknown> = new Set(['completed', 'failed
  * Taken out of every part's environment (§4): the connection's key, which no part may hold, and the launcher's name,
  * which would claim `core` for a part's update gate and background job. Each part's own launcher sets its own.
  */
-export const STRIPPED_PART_ENV: readonly string[] = Object.freeze([CONNECTION_KEY_ENV, LAUNCHER_ENV]);
+export const STRIPPED_PART_ENV: readonly string[] = Object.freeze([
+  CONNECTION_KEY_ENV,
+  LAUNCHER_ENV,
+  DESCRIBE_PART_ENV,
+]);
 /** The client requests the router forwards with the client's own raw params: the SDK strips the envelope from them. */
 const FORWARDED = new Set(['tools/call', 'tasks/get', 'tasks/cancel']);
 /** A Standard Schema that takes anything unchanged: what a relayed answer is checked against. */
@@ -177,17 +209,22 @@ function peeking(inner: Transport, onInbound: (message: Message) => void): Trans
   return wire;
 }
 
-/** The environment a part starts in: the gateway's, without the key or the launcher's name, with the connection's id. */
+/**
+ * The environment a part starts in: the gateway's, without the key, the launcher's name or a Describe mark it inherited,
+ * with the connection's id — and, for Describe it's gateway alone (`describe`), its own mark (security review L5).
+ */
 export function partEnvironment(
   base: NodeJS.ProcessEnv,
   connectionId: string | undefined,
   gatewayPid: number = process.pid,
+  describe = false,
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(base)) {
     if (value !== undefined && !STRIPPED_PART_ENV.includes(key)) env[key] = value;
   }
   env[GATEWAY_PID_ENV] = String(gatewayPid);
+  if (describe) env[DESCRIBE_PART_ENV] = '1';
   if (connectionId !== undefined) env[CONNECTION_ID_ENV] = connectionId;
   else delete env[CONNECTION_ID_ENV];
   return env;
@@ -236,7 +273,12 @@ class Part {
   }
 
   spawn(): Promise<void> {
-    const env = partEnvironment(this.spec.env ?? process.env, this.router.connectionId);
+    const env = partEnvironment(
+      this.spec.env ?? process.env,
+      this.router.connectionId,
+      process.pid,
+      this.router.describe,
+    );
     const transport = new StdioClientTransport({
       command: this.spec.command,
       args: [...this.spec.args],
@@ -378,6 +420,8 @@ class Part {
 export class Router {
   readonly options: RouterOptions;
   readonly connectionId: string | undefined;
+  /** Whether this is Describe it's gateway, whose parts are told so (L5). */
+  readonly describe: boolean;
   readonly log: (line: string) => void;
   readonly parts: Map<string, Part> = new Map();
   readonly startWindowMs: number;
@@ -411,6 +455,7 @@ export class Router {
   constructor(options: RouterOptions) {
     this.options = options;
     this.connectionId = options.connectionId;
+    this.describe = options.describe === true;
     this.log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
     this.startWindowMs = options.startWindowMs ?? 8_000;
     this.joinWindowMs = options.joinWindowMs ?? 20_000;
@@ -636,14 +681,19 @@ export class Router {
     });
   }
 
-  /** Every listed tool, in the parts' order: a part given up lists none; one starting again keeps its own (§4). */
+  /**
+   * Every listed tool, in the parts' order: a part given up lists none; one starting again keeps its own (§4). Under a
+   * policy, only the tools it serves (describe-agent design §3.2).
+   */
   private merged(): Record<string, unknown>[] {
     if (this.refusal !== null) return [];
     const seen = new Set<unknown>();
     const tools: Record<string, unknown>[] = [];
+    const policy = this.options.policy;
     for (const part of this.parts.values()) {
       if (part.state === 'stopped' && part.givenUp) continue;
       for (const tool of part.tools) {
+        if (policy !== undefined && !policy.serves(tool)) continue;
         if (seen.has(tool.name)) {
           this.dropped.push({ server: part.server, tool: tool.name, why: 'a second tool with that name' });
           continue;
@@ -727,15 +777,41 @@ export class Router {
       await this.gate();
       this.options.onCall?.();
       const name = request.params.name;
+      const policy = this.options.policy;
+      // Under a policy (describe-agent design §4), a tool it does not serve is refused, and a call it refuses is answered,
+      // before any part is reached: checked on the client's own arguments, which are what the part would be sent.
+      if (policy !== undefined) {
+        if (!policy.allows(name))
+          throw wireError({ code: ProtocolErrorCode.InvalidParams, message: policy.unserved(name) });
+        const refused = policy.refusal(name, params.arguments);
+        if (refused !== null) return refused as never;
+      }
       const part = this.owner(name);
       if (part === undefined || part.state === 'new') {
         throw wireError({ code: ProtocolErrorCode.InvalidParams, message: `Tool ${String(name)} not found` });
       }
       // A part still starting — late for the handshake, or started again — is waited for, never sent a call early.
       if (part.state === 'starting') await part.joining?.catch(() => undefined);
+      // And served only as the part lists it now: a tool of an allowed name whose listing it would not serve is refused.
+      // A part that has stopped sends nothing, so its call goes on to be told why it stopped.
+      if (
+        policy !== undefined &&
+        part.state !== 'stopped' &&
+        !part.tools.some((tool) => tool.name === name && policy.serves(tool))
+      ) {
+        throw wireError({ code: ProtocolErrorCode.InvalidParams, message: policy.unserved(name) });
+      }
       const signal = (ctx as { mcpReq?: { signal?: AbortSignal } }).mcpReq?.signal;
       const answer = await part.request('tools/call', params, { signal, cancelMeta: cancelMeta() });
       const result = this.answer(answer);
+      if (policy !== undefined) {
+        // A look-up answers at once: a task, which only a watch gives, is not one the policy can shape, so it is ended.
+        if (result.resultType === 'task' && typeof result.taskId === 'string') {
+          void part.request('tasks/cancel', this.partParams({ taskId: result.taskId }));
+          throw wireError({ code: ProtocolErrorCode.InternalError, message: policy.unserved(name) });
+        }
+        return policy.answer(name, result) as never;
+      }
       if (result.resultType === 'task' && typeof result.taskId === 'string') {
         const owner = this.taskOwners.get(result.taskId);
         if (owner !== undefined && owner !== part.server) {

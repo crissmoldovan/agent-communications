@@ -1,7 +1,7 @@
 /**
  * The workflow text's words, as Describe it's brief gives them to a model (workflows design §11.4): an exact excerpt of
- * `packages/events/src/rule-text/GRAMMAR.md` — from "Lines and words" to the `flow` section's end, and the `keep`
- * section — so the model writes the words this release's parser reads. Versioned with GRAMMAR.md: the test
+ * `packages/events/src/rule-text/GRAMMAR.md` — from "Lines and words" to the `flow` section's end, and the `keep` and
+ * `at most` sections — so the model writes the words this release's parser reads, and the cap the event service needs. Versioned with GRAMMAR.md: the test
  * `workflow-describe.test.ts` reads that file and refuses an excerpt that differs, so a change to the grammar changes
  * this file, and the brief's version, in the same commit. Written out from GRAMMAR.md, never by hand.
  */
@@ -136,7 +136,7 @@ export const DESCRIBE_GRAMMAR: string = [
   '| `webhook <id>, version <n>[, plain\\|enveloped][, retrying up to <n> times]` | `webhook`, `representation`, `retryLimit` |',
   '| `stream <id>, version <n>[, to subscriber <id> version <n>][, plain\\|enveloped]` | `sse`, `subscriberId`, `subscriberVersion` |',
   '| `session <id>, version <n>, working in <folder>\\|in lane <name>[, with <provider>]` | `session`, `find`, `provider` (see [The session target](#the-session-target)) |',
-  '| `linear issue <id>, version <n>[, in team <key>][, label <name>\\|labels <name> and <name>…][, assigned to me\\|nobody\\|user <id>]` | `linear`, `team.key`, `labels[].name`, `assignee` |',
+  '| `linear issue <id>, version <n>[, in team <key>][, label <name>\\|labels <name> and <name>…][, assigned to me\\|nobody\\|user <id>\\|"<name>", id <id>]` | `linear`, `team.key`, `labels[].name`, `assignee` |',
   '| `raw <JSON>` | the target as given |',
   '',
   "A webhook's indented lines: `to <URL>` (a plain URL), `to secret <scheme> URL on <host> port <n>, fingerprint <sha-256>`",
@@ -144,23 +144,43 @@ export const DESCRIBE_GRAMMAR: string = [
   'written only when they are not `standard-webhooks` and `strict`, which the parser fills.',
   '',
   'A Linear issue (design §3.4) names its team by key, its labels by name and who it is assigned to on its line, and gives',
-  'below it the ids Linear knows them by, and its title and description:',
+  'below it the connection it goes through, the ids Linear knows them by, the project, the state it starts in, its',
+  'priority and due date, and its title and description:',
   '',
   '```',
-  '  linear issue billing-issues, version 2, in team CUE, labels Billing and Urgent, assigned to me',
+  '  linear issue billing-issues, version 2, in team CUE, labels Billing and Urgent, assigned to "Sam", id 4d3c2b1a-0f9e-4d8c-8b7a-6a5f4e3d2c1b',
+  '    connection lnc_acmeACMEacmeACME, in Linear workspace 8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21',
   '    team id 0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11',
   '    label ids 3e1f8a52-7c1d-4a8e-9f00-2b6c1d4e5f60 and 1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d',
+  '    project Billing, id 5d2c7e1a-3b4f-4c5d-9e6f-7a8b9c0d1e2f',
+  '    state Triage, a triage state',
+  '    state id 7e3a9b4c-5d6e-4f7a-9b8c-9c0d1e2f3a4b',
+  '    priority urgent if fields.subject contains "overdue", otherwise medium',
+  "    due 2 days after it's made",
   '    title "Invoice from {{from.address}}"',
   '    description "Check it against Stripe.\\n\\n{{subject}}"',
   '```',
   '',
+  '- `connection <id>, in Linear workspace <id>` is `connection: { "id": …, "organization": … }`: which of its workspace\'s',
+  '  Linear connections the target goes through, and the Linear workspace that connection sees. It says both or nothing. A',
+  '  new target can leave it out: the app and `target add` name the only connection there is, and a target with none uses',
+  '  the connection that holds its team. Keep the line of a target you change as you find it.',
   '- `team id <id>` is `team.id`; `label id <id>` (or `label ids <id> and <id>…`) pairs each id, in order, with a name on',
   "  the target's line, so there are as many of each.",
   '- `title "<text>"` and `description "<text>"` are the templates `{ "text": … }`: quoted text, whose `{{field}}` slots',
   "  name the workflow's mapped fields (the event service checks them when the workflow is activated). A model-written part",
   "  (`title written by …`) is refused for now: it arrives with the session target's context.",
-  '- `assigned to me` is `"me"`, `assigned to user <id>` is `{ "id": … }`, and `assigned to nobody`, or nothing, is `null`.',
-  '  No labels is `[]`. The parser fills both, and the printer leaves out each only when the document holds exactly that.',
+  '- `assigned to me` is `"me"`, `assigned to user <id>` is `{ "id": … }`, `assigned to "<name>", id <id>` is `{ "id": …,',
+  '  "name": … }` (the name the person approved, shown, never sent), and `assigned to nobody`, or nothing, is `null`. No',
+  '  labels is `[]`. The parser fills both, and the printer leaves out each only when the document holds exactly that.',
+  '- `project <name>, id <id>` is `project: { "name": …, "id": … }`. `state <name>, a <kind> state` and `state id <id>`',
+  '  are `state: { "name": …, "type": …, "id": … }`, the state the issue starts in; its kind is one of Linear\'s six,',
+  '  `triage`, `backlog`, `unstarted`, `started`, `completed` and `canceled`, with `an` before `unstarted`.',
+  '- `priority <word>` is `priority: { "rules": [], "otherwise": … }`; `priority <word> if <condition>[, <word> if',
+  "  <condition>…], otherwise <word>` gives rules, checked in order: the first that holds sets it. The words are Linear's:",
+  "  `none` (0), `urgent` (1), `high` (2), `medium` (3) and `low` (4). A rule's condition is one `match` line on a field",
+  '  the workflow keeps, `fields.<name>` (`if fields.subject contains "overdue"`), never the message\'s own (`text`).',
+  '- `due <n> days after it\'s made` (`1 day`) is `due: { "afterDays": … }`: due that many days after the day it is made.',
   "- The prototype's short line, `linear issue in team CUE, label Billing, assigned to me`, with no id or version and no",
   '  ids below it, parses too: it gives `team: { "key": "CUE" }` and `labels: [{ "name": "Billing" }]`, and the app fills',
   '  the rest from Linear; the event service refuses what it leaves out. Such a target prints as `raw`.',
@@ -264,8 +284,10 @@ export const DESCRIBE_GRAMMAR: string = [
   '| `if <condition>` (members of `any`/`all` indented under it) | `condition`, `when` |',
   "| `ask <judge id>, version <n>[, via <provider>]`, the `ask` section's lines under it | `judge`, `ask` |",
   '| `choose a project among <name> and <name>[, by hints][ then by <judge> version <n>[ via <provider>]]` | `route`, `candidates`, `by`, `judge` |',
+  '| `choose a Linear team among <key> and <key>, by <judge> version <n>[ via <provider>]` | `team`, `candidates`, `judge` (see below) |',
   '| `find a session <place>` · `find an idle session <place>` | `find-session`, `in`, `only: "idle"` |',
   '| `find the session that took this conversation` · `find the idle session that took this conversation` | `find-session`, `in: { thread: true }` (W36) |',
+  '| `find the issue made for this conversation in team <key>[, in the last <n> days]` | `find-issue`, `in`, `withinDays` (see below) |',
   '| `start a session <place>[, with <provider>][, mode <mode>]` | `start-session` |',
   '| `make a worktree of <route step>\'s project[, branch "<template>"][, from <branch>][, removed if clean]` | `worktree`; `base` is `default` and `cleanup` `keep` when not said |',
   '| a target, as under `then`, `[, to <step>, <step> or <step>]` after a session, `[, on <step>]` after a Linear change | `deliver`, `target`, `to` |',
@@ -284,11 +306,17 @@ export const DESCRIBE_GRAMMAR: string = [
   "report (§6.4), and a session's `give` may name a closed output of an earlier step: `from step <step> <output>`, which",
   'is `{ "step": …, "field": … }`.',
   '',
+  'An `if` step reads what the run holds, never the message itself: a field the `keep` line keeps, as `fields.<name>`',
+  '(`if fields.subject contains "invoice"`); an earlier step\'s closed output, as `steps.<step>.<output>`; or, in a chained',
+  "workflow, the raised event's `trigger.<name>`. A message's own fields (`text`, `from.address`) are `match`'s, read",
+  'before a run starts: to branch on one in a flow, keep it, and name it `fields.<name>`.',
+  '',
   'A session target on a step that says no folder or lane is the session the flow chose (`find: { "flow": true }`, W5),',
   'and there `if busy wait` is filled and not written. A Linear change target (§4.2) is written as a Linear issue is:',
   '',
   '```',
   '  step note: linear change client-done, version 1, in team ACME, on issue',
+  '    connection lnc_acmeACMEacmeACME, in Linear workspace 8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21',
   '    team id 0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11',
   '    comment "{{steps.wait.summary}}"',
   '    state Done, a completed state',
@@ -297,8 +325,44 @@ export const DESCRIBE_GRAMMAR: string = [
   '    add label id 1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d',
   '```',
   '',
-  'with `remove label …` and `remove label id …` for the labels it removes, and `, assigned to me|nobody|user <id>` on',
-  'its line.',
+  'with `remove label …` and `remove label id …` for the labels it removes, `priority <word>` for the priority it sets, and',
+  '`, assigned to me|nobody|user <id>|"<name>", id <id>` on its line. Its `connection` line is the one the create step it',
+  'names has. Its `on <step>` names a Linear issue step of the same run, or a find of the issue (below).',
+  '',
+  "**Which team?** chooses one of 2 to 8 Linear teams for the message, by its judge, asked about each team's words; each",
+  'team is an outcome of its own, with its own arrow, most often to the Linear issue step for that team:',
+  '',
+  '```',
+  '  step pick: choose a Linear team among ACME and CLI, by jev version 2 via typesafe',
+  '    looking at text, author.name',
+  '    team ACME as acme, id 0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11, "Bugs in the website and the app"',
+  '      connection lnc_acmeACMEacmeACME, in Linear workspace 8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21',
+  '    team CLI as cli, id 1c7b7f1f-9b9f-4d66-8e8d-7b2d1f9c9d22, "Requests from clients"',
+  '      connection lnc_clientCLIclientC, in Linear workspace 9a25f56a-dfeb-4b1f-8e3e-4c2d0eaf8b32',
+  '    acme → issue-acme',
+  '    cli → issue-cli',
+  '    none → tell',
+  '    unsure → tell',
+  '```',
+  '',
+  "Its lines are `looking at` (as a route's), one `team` line for each key on its line, in that order, its connection",
+  'under it, and `asking` with its judge\'s lines. `team <key> as <outcome>, id <team id>, "<what the team is for>"` is a',
+  "candidate `{ outcome, team: { id, key }, about, connection }`; the quoted words are the person's own, the only thing the",
+  'judge is asked about. The outcome is the key lowercased, `_` as `-`, `t-` before a leading digit, and `-2`, `-3` when',
+  'the step has it already (`ACME` from two connections: `acme`, `acme-2`); never `none`, `unsure`, `otherwise` or `end`.',
+  "Its arrows are its teams' outcomes, then `none` (no team fits) and `unsure`.",
+  '',
+  "**Find the thread's issue** finds the issue an earlier run made for this message's conversation, in one team of one",
+  'connection, within the days it says (90 when not said, at most 90): `in: { connection, team }` and `withinDays`. Its',
+  'arrows are `found` and `none`, and a Linear change `on` it changes the issue it found:',
+  '',
+  '```',
+  '  step find: find the issue made for this conversation in team ACME, in the last 30 days',
+  '    connection lnc_acmeACMEacmeACME, in Linear workspace 8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21',
+  '    team id 0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11',
+  '    found → close',
+  '  step close: linear change client-done, version 1, in team ACME, on find',
+  '```',
   '',
   "**Each step's own lines**, after its kind's:",
   '',
@@ -341,5 +405,89 @@ export const DESCRIBE_GRAMMAR: string = [
   'A name after `as` or before `=` is keys joined by dots, each letters, digits, `_` and `-`, or quoted.',
   'A mapping that is not an object of fields — a bare reference, a constant — is written with `raw`.',
   '',
+  '### `at most` — `deliveryRateCap`',
+  '',
+  '```',
+  'at most <n> an hour',
+  '```',
+  '',
   '',
 ].join('\n');
+
+/**
+ * The edits that take out of the grammar's words what needs Claude Stream while its switch is off (no Claude Stream for
+ * now, design 2026-11-19 §4): Find a session, Start a session, the waits for a session's turn to end or for it to be
+ * free, and the session target, whose work goes to a lane instead. Each `from` is GRAMMAR.md's own words, found once:
+ * `workflow-describe.test.ts` refuses an edit that no longer finds them, so a change to the grammar changes these too.
+ */
+export const NO_CLAUDE_STREAM_GRAMMAR_EDITS: readonly (readonly [from: string, to: string])[] = Object.freeze([
+  [
+    '| `session <id>, version <n>, working in <folder>\\|in lane <name>[, with <provider>]` | `session`, `find`, `provider` (see [The session target](#the-session-target)) |\n',
+    '',
+  ],
+  [
+    'A workflow whose steps branch, wait, find or start a session, or raise events has a `flow` section in place of `then`\n(spec §4.1).',
+    'A workflow whose steps branch, wait or raise events has a `flow` section in place of `then`\n(spec §4.1).',
+  ],
+  [
+    "  step find: find a session in route's project, with claude-code\n    idle → give\n    none → tell\n  step give: session client-prompt, version 2, with claude-code, to find\n    give\n      fields text\n      from step route project\n    report done and needs-the-person\n    then → end\n",
+    '  step give: queue client-asks, version 1, in lane acme\n    then → end\n',
+  ],
+  ['| `find a session <place>` · `find an idle session <place>` | `find-session`, `in`, `only: "idle"` |\n', ''],
+  [
+    '| `find the session that took this conversation` · `find the idle session that took this conversation` | `find-session`, `in: { thread: true }` (W36) |\n',
+    '',
+  ],
+  ['| `start a session <place>[, with <provider>][, mode <mode>]` | `start-session` |\n', ''],
+  [
+    '| a target, as under `then`, `[, to <step>, <step> or <step>]` after a session, `[, on <step>]` after a Linear change | `deliver`, `target`, `to` |',
+    '| a target, as under `then`, `[, on <step>]` after a Linear change | `deliver`, `target`, `to` |',
+  ],
+  [
+    "| `wait for <step>'s turn to end` · `wait for <step>'s session to be free` · `wait for <duration>`, `[, up to <duration>]` | `wait`, `for`, `timeoutMs` |",
+    '| `wait for <duration>`, `[, up to <duration>]` | `wait`, `for`, `timeoutMs` |',
+  ],
+  [
+    "A `<place>` is `in <route step>'s project`, `in <worktree step>`, `working in <folder>` or `in lane <name>`; a find's or a\nstart's provider is `, with claude-code` or `, with codex`. A route's lines:",
+    "A route's lines:",
+  ],
+  [
+    ' A delivery\'s `report <word> and <word>` asks its session to\nreport (§6.4), and a session\'s `give` may name a closed output of an earlier step: `from step <step> <output>`, which\nis `{ "step": …, "field": … }`.',
+    '',
+  ],
+  [
+    'A session target on a step that says no folder or lane is the session the flow chose (`find: { "flow": true }`, W5),\nand there `if busy wait` is filled and not written. A Linear change target (§4.2) is written as a Linear issue is:',
+    'A Linear change target (§4.2) is written as a Linear issue is:',
+  ],
+] as const);
+
+/** The session target's section, from its heading to the next one's, left out whole while Claude Stream is off. */
+const SESSION_TARGET_SECTION: readonly [from: string, to: string] = ['### The session target\n', '### `flow`'];
+
+/** What is not in this release, said first, so the model hands work to a session the one way there is. */
+const NOT_IN_THIS_RELEASE: string = [
+  '## Not in this release',
+  '',
+  "Claude Stream isn't used in this release. The event service refuses a workflow that finds or starts a session, waits",
+  "for a session's turn to end or for it to be free, or delivers to a session found by its folder or by the flow, so the",
+  'grammar below leaves them out: never write them, nor a `session` target. To hand work to a session, deliver to its',
+  'lane with `queue <id>, version <n>, in lane <name>`, under `then` or as a flow step: the session bound to that lane',
+  'takes it from there.',
+  '',
+  '',
+].join('\n');
+
+/** The grammar's words with what needs Claude Stream taken out, and what to write instead said first. */
+export const DESCRIBE_GRAMMAR_NO_CLAUDE_STREAM: string = (() => {
+  let text = DESCRIBE_GRAMMAR;
+  for (const [from, to] of NO_CLAUDE_STREAM_GRAMMAR_EDITS) text = text.replace(from, () => to);
+  const start = text.indexOf(SESSION_TARGET_SECTION[0]);
+  const end = start < 0 ? -1 : text.indexOf(SESSION_TARGET_SECTION[1], start);
+  if (end > start) text = text.slice(0, start) + text.slice(end);
+  return `${NOT_IN_THIS_RELEASE}${text}`;
+})();
+
+/** The grammar Describe it is given: all of it while Claude Stream is on, and without what needs it while it is off. */
+export function describeGrammar(claudeStream: 'off' | 'on'): string {
+  return claudeStream === 'off' ? DESCRIBE_GRAMMAR_NO_CLAUDE_STREAM : DESCRIBE_GRAMMAR;
+}

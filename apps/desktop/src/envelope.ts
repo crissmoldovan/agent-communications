@@ -39,3 +39,20 @@ export function splitEnvelopes(text: string): EnvelopePart[] {
   if (shown < text.length || parts.length === 0) parts.push({ kind: 'text', text: text.slice(shown) });
   return parts;
 }
+
+/** A fresh boundary for an envelope the app writes itself: 32 random lowercase hex digits. */
+export function freshBoundary(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Someone else's words in an envelope the app writes itself, as core writes one (`wrapUntrusted`): an opening tag with
+ * the boundary and the field, the content on its own lines, and the closing tag with the same boundary. Anything in the
+ * content shaped like the tag is defused first, so the content can never close its own envelope or open another.
+ */
+export function envelope(text: string, field: string, boundary: string = freshBoundary()): string {
+  const defused = text.replace(/untrusted-content/giu, 'untrusted content');
+  return `<untrusted-content boundary="${boundary}" field="${field}">\n${defused}\n</untrusted-content boundary="${boundary}">`;
+}

@@ -1,0 +1,395 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Discover → Describe it: the hand-over — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+<style>
+/* The list and Discover's pane, as on the Discover workflows board. */
+.disc{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid var(--accent);border-radius:8px;background:var(--accentSoft);color:var(--accent)}
+.disc svg{width:15px;height:15px}
+.dv{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.dv-h{padding:16px 24px 8px;display:flex;align-items:center;gap:8px;position:relative}
+.dv-h h1{margin:0;font-size:20px;font-weight:600;white-space:nowrap}
+.wch{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:2px 9px 2px 4px;border-radius:999px;background:var(--s2);color:var(--text2);white-space:nowrap}
+.wsmk{width:14px;height:14px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;font-size:8.5px;font-weight:700;color:#fff;background:var(--ok)}
+.dv-h .x{margin-left:auto;width:28px;height:28px;border:0;border-radius:8px;background:transparent;color:var(--text3);font-size:18px;line-height:1}
+.dv-s{flex:1;min-height:0;overflow:auto;padding:0 24px 32px;display:flex;flex-direction:column;gap:16px}
+.col{max-width:760px;width:100%;display:flex;flex-direction:column;gap:16px}
+.fd{background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:12px 14px;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;row-gap:6px}
+.fd .t{font-size:14px;font-weight:600;min-width:0}
+.fd .you{grid-column:1 / -1;color:var(--text2);margin-top:-2px}
+.fd .rt{grid-row:1;grid-column:2;color:var(--text3);font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.steps{grid-column:1 / -1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-size:12px;color:var(--text2)}
+.steps .s{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:999px;background:var(--s2);white-space:nowrap}
+.steps .s i{font-style:normal;color:var(--text3)}
+.steps .ar{color:var(--text3)}
+.fd .acts{grid-column:1 / -1;display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:2px}
+.ev{border:0;background:transparent;padding:2px 6px;margin-left:-6px;border-radius:6px;color:var(--text2);font-size:12.5px;display:inline-flex;align-items:center;gap:6px}
+.ev .cv{color:var(--text3);font-size:10px}
+.msgs{grid-column:1 / -1;background:var(--s2);border-radius:10px;padding:2px 12px}
+.mr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:8px 0;border-top:1px solid var(--line);font-size:12.5px}
+.mr:first-child{border-top:0}
+.mr .who{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr .when{color:var(--text3);white-space:nowrap}
+.mr .tx{grid-column:1 / -1;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr .did{grid-column:1 / -1;color:var(--text3);font-size:12px}
+.msgs .more{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:12px;color:var(--text3)}
+.spin{width:12px;height:12px;flex:0 0 12px;border-radius:50%;border:2px solid transparent;border-top-color:currentColor;border-right-color:currentColor;animation:spin .8s linear infinite;display:inline-block}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin,.au-spin{animation:none}}
+.btn.pri{display:inline-flex;align-items:center;gap:7px}
+.wl{grid-column:1 / -1;display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text2)}
+.wl .au-spin{flex:0 0 12px}
+/* ⓘ, in an overlay — never on the page. */
+.pop{position:absolute;z-index:9;background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(0,0,0,.28);padding:12px 14px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--text2);white-space:normal;font-weight:400;width:min(380px,calc(100vw - 48px))}
+.pop b{color:var(--text);font-size:13px}
+.pop p{margin:0}
+.info[aria-expanded="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+.chipx{font-size:12px;padding:2px 9px;border-radius:999px;background:var(--accentSoft);color:var(--accent);white-space:nowrap}
+.chipq{font-size:11.5px;padding:1px 8px;border-radius:999px;background:var(--s2);color:var(--text2);white-space:nowrap}
+/* The write-up: plain rows, a label beside its lines. */
+.wh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;position:relative}
+.wh h1{margin:0;font-size:20px;font-weight:600}
+.wh .pop{top:34px;left:0}
+.wsub{color:var(--text3);font-size:12.5px;margin-top:-8px}
+.wu{background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:2px 14px}
+.wr{display:grid;grid-template-columns:150px minmax(0,1fr);gap:4px 14px;padding:10px 0;border-top:1px solid var(--line)}
+.wr:first-child{border-top:0}
+.wr .k{color:var(--text3);font-size:12.5px;padding-top:1px;display:flex;align-items:flex-start;gap:6px;flex-wrap:wrap}
+.wr ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px}
+.wr li{display:flex;gap:8px;align-items:baseline;min-width:0}
+.wr li .n{color:var(--text3);font-size:12px;white-space:nowrap;margin-left:auto;padding-left:10px;font-variant-numeric:tabular-nums}
+.wr li .ok{color:var(--ok)}
+.wr .au-in.area{min-height:64px;line-height:1.5;white-space:pre-line}
+.wr .ex{grid-column:1 / -1}
+.exl{background:var(--s2);border-radius:10px;padding:2px 12px;margin-top:6px}
+.exl .mr{cursor:default}
+.exl .mr[aria-expanded="true"] .tx{white-space:normal}
+.out{border:1px solid var(--line);border-radius:8px;padding:5px 9px;background:var(--s1);color:var(--text)}
+.gone{color:var(--text3)}
+.wact{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.wfail{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text2)}
+.au-prefill{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text2)}
+/* Describe it's first message: the write-up, folded. */
+.dmsg{align-self:stretch;background:var(--s2);border-radius:12px;padding:9px 12px;display:flex;flex-direction:column;gap:8px}
+.dmsg .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dmsg .hd b{font-weight:600}
+.dmsg dl{margin:0;display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 10px;font-size:12.5px}
+.dmsg dt{color:var(--text3)}
+.dmsg dd{margin:0;color:var(--text)}
+/* The Test pane's group of examples from Discover. */
+.dgrp{display:flex;flex-direction:row;align-items:center;gap:8px;padding:4px 4px 0;position:relative;font-size:12.5px}
+.dgrp b{font-weight:600;white-space:nowrap}
+.dgrp .pop{top:28px;left:0}
+.au-rowsplain.capped{max-height:40vh;overflow:auto}
+.au-pr .m .fw{color:var(--text3)}
+.au-sec .src{display:flex;gap:8px;align-items:center;flex-wrap:wrap;color:var(--text2);font-size:12.5px}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// Discover → Describe it: the hand-over (board, 2026-11-22). The owner, 2026-11-22: "when a workflow is discovered from
+// Slack and any of the previous sessions, it turns into a relatively short prompt … this should give much more detail
+// about what behavior has been observed, so this starts straight away with quite a complex context. It doesn't have to
+// dig things. You should also consider those messages as pointers to all the realistic examples that we need to use for
+// testing and for further delivery and further development of this workflows."
+// So: Make it a workflow… asks the same AI once more, over that finding's own messages, for a write-up of what was seen;
+// the write-up is Describe it's first message; the finding's messages are kept with the workflow as its examples, each
+// with where it came from. Prototype only; every name, channel and message is made up.
+
+const ICON = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const REPEAT = ICON('<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>');
+const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const AI = 'Claude';
+
+// The finding (as on the Discover board) and its 11 messages: who, where, when, what they said, what you did.
+const F = {
+  t: 'Mira reports a bug in #support', you: 'You make a Linear issue in WEB with her screenshot, then tell her its number.',
+  n: 11, last: 'Tue', words: 'When Mira reports a bug in #support, make a Linear issue in WEB with her screenshot and tell me its number.',
+  steps: [['▸', 'When · #support'], ['?', 'Ask a judge: is it a bug?'], ['◇', 'Create a Linear issue · WEB'], ['!', 'Notify me']],
+};
+// [who, when, text, Discover's own line, what the draft does with it, the write-up's `did` (only where it differed)].
+// `reply` ends at Reply in the thread; `ask` (no screenshot) at Ask for a screenshot; `nothing` (acted: false) is
+// answered no by the judge; `sam` doesn't start on the draft (its trigger names Mira), so it is flagged, not kept.
+const MSGS = [
+  ['Mira Okafor', 'Tue 10:12', 'The checkout button does nothing on Safari, screenshot attached', 'You made WEB-214 and replied with it', 'reply', null],
+  ['Mira Okafor', 'Mon 16:40', 'Prices show twice on the cart page for some people', 'You made WEB-209 and replied with it', 'reply', null],
+  ['Mira Okafor', '14 Nov', 'Login page is blank on the iPad, see the screenshot', 'You made WEB-197 and replied with it', 'reply', null],
+  ['Mira Okafor', '13 Nov', 'Search returns nothing for product codes', 'You asked for a screenshot, then made WEB-195', 'ask', 'Asked for a screenshot first'],
+  ['Mira Okafor', '12 Nov', 'The newsletter form says error but still signs people up', 'You made WEB-191 and replied with it', 'reply', null],
+  ['Mira Okafor', '11 Nov', 'Same as the login one, iPad again', 'You linked WEB-197 and made nothing', 'nothing', 'Linked WEB-197, made nothing'],
+  ['Mira Okafor', '7 Nov', 'Images on the blog load very slowly', 'You asked for a screenshot, then made WEB-184', 'ask', 'Asked for a screenshot first'],
+  ['Mira Okafor', '6 Nov', 'Footer links still go to the old domain', 'You made WEB-180 and replied with it', 'reply', null],
+  ['Sam Lee', '5 Nov', 'Posting for Mira: the cart total is off by the shipping', 'You made WEB-178 and replied to Sam', 'sam', 'Replied to Sam, not Mira'],
+  ['Mira Okafor', '31 Oct', 'Dark mode makes the price hard to read', 'You made WEB-171 and replied with it', 'reply', null],
+  ['Mira Okafor', '29 Oct', 'The contact page map doesn’t load', 'You made WEB-168 and replied with it', 'reply', null],
+];
+const GONE = 10; // deleted in Slack after it was kept
+
+// The write-up: short lines, and a count by kind where the line cites ids — "n of 11" for this finding's 11 messages,
+// "n of 6 sessions" for its 6 past sessions; the event service counts them, never the model. How often's first line is
+// the app's own.
+const WU = [
+  ['Starts it', [['Mira posts a bug in #support', ''], ['Most come with a screenshot', '9 of 11']]],
+  ['Who and where', [['Mira Okafor · #support · Acme Slack', '10 of 11'], ['Sam Lee, posting for Mira', '1 of 11']]],
+  ['How often', [['11 times in 30 days · last Tue 10:12', ''], ['On weekdays, 9:00–17:00', '']]],
+  ['What you did', [['Made a Linear issue in WEB', '10 of 11'], ['Put her screenshot on it', '8 of 11'], ['Replied in the thread with its number', '10 of 11'], ['A session in acme-site took the issue up', '4 of 6 sessions'], ['Labelled it Bug', '7 of 11']]],
+  ['Different times', [['No screenshot: you asked for one first', '2 of 11'], ['Same bug again: you linked the issue, made nothing', '1 of 11']]],
+  ['It would need', [['<span class="ok">✓</span> Acme Slack · #support', ''], ['<span class="ok">✓</span> Acme Linear · WEB', ''], ['Your yes before each reply', '']]],
+  ['Not settled', [['Label it Bug every time, or only some?', ''], ['Assign it to someone?', '']]],
+];
+
+let S = null;
+const fresh = (k) => ({ k, info: false, gi: false, exOpen: false, msgOpen: null, edit: false, edited: false, conv: false, pick: 0 });
+
+// ── Discover's pane: the finding, then Make it a workflow… spinning while it writes up ─────────────────────────────
+function list() {
+  const WF = [['build-alerts', '2:06 AM', 'Gmail · acme/gmail'], ['client-asks', 'Yesterday', 'Slack · acme/slack'], ['invoices', '2:12 AM', 'Gmail · acme/gmail'], ['newsletters', '12 Nov', 'Gmail · acme/gmail']];
+  return `<section class="au-list" aria-label="Workflows"><div class="au-lh"><h1>Workflows</h1><button class="info" title="What this page is for">i</button><span class="sp"></span>
+    <button class="disc" aria-pressed="true" aria-label="Discover workflows" title="Discover workflows">${REPEAT}</button><a class="btn sm pri au-plain" href="describe.html">+ New</a></div>
+    <div class="au-rows">${WF.map(([n, w, m]) => `<a class="au-r au-plain" href="workflows.html"><span class="l1"><span class="n">${n}</span><span class="w">${w}</span></span><span class="l2"><span class="m">${m}</span></span></a>`).join('')}</div></section>`;
+}
+function finding(writing) {
+  const steps = `<div class="steps">${F.steps.map(([i, t]) => `<span class="s"><i>${i}</i>${t}</span>`).join('<span class="ar">›</span>')}</div>`;
+  const msgs = `<div class="msgs">${MSGS.slice(0, 3).map(([who, when, tx, did]) => `<div class="mr"><span class="who">${who} · <span class="muted" style="font-weight:400">#support</span></span><span class="when">${when}</span><span class="tx">${tx}</span><span class="did">${did}</span></div>`).join('')}
+    <div class="more"><span>8 more</span><button class="ag-link">Show all 11</button></div></div>`;
+  const make = writing
+    ? `<button class="btn sm pri" aria-busy="true"><span class="spin" aria-hidden="true"></span>Writing up what was seen…</button><button class="btn sm" data-go="finding">Stop</button>`
+    : `<button class="btn sm pri" data-go="writing">Make it a workflow…</button><button class="ev" aria-expanded="true">${pl(F.n, 'message', 'messages')}<span class="cv">▴</span></button>`;
+  const line = writing ? `<div class="wl" role="status" aria-live="polite"><span class="au-spin" aria-hidden="true"></span>${AI} is reading its 11 messages and 6 past sessions</div>` : '';
+  return `<article class="fd" aria-label="${F.t}"><span class="t">${F.t}</span><span class="rt">${pl(F.n, 'time', 'times')} · last ${F.last}</span>
+    <span class="you">${F.you}</span>${steps}<div class="acts">${make}</div>${line}${writing ? '' : msgs}</article>`;
+}
+function discover(writing) {
+  return `${list()}<section class="dv" aria-label="Discover workflows"><div class="dv-h"><h1>Discover workflows</h1><span class="wch"><span class="wsmk">A</span>Acme Studio</span>
+    <button class="info" title="About Discover workflows">i</button><button class="x" title="Close">×</button></div>
+    <div class="dv-s"><div class="col"><div class="ag-sh" style="padding-bottom:0">Found 3<span class="end"><span class="muted">Last 30 days · ${AI}</span></span></div>${finding(writing)}
+      <article class="fd" style="opacity:${writing ? '.5' : '1'}"><span class="t">“Is staging up to date?” in #dev</span><span class="rt">9 times · yesterday</span><span class="you">You answer with when it was last deployed and what went out.</span></article></div></div></section>`;
+}
+
+// ── The write-up page, before Describe it starts ───────────────────────────────────────────────────────────────────
+const bar = (right) => `<div class="au-tb"><a class="au-ib au-plain" href="?state=finding" title="Back to Discover workflows">←</a><h1>New workflow</h1>
+  <span class="q">Describe it · ${AI}</span><span class="sp"></span>${right}</div>`;
+function infoPop() {
+  return `<div class="pop" role="dialog" aria-label="About this write-up"><b>What was seen</b>
+    <p>${AI} wrote it from this finding’s 11 messages and what agents did with them, as someone else’s words. Lines you change are yours.</p>
+    <p>It becomes Describe it’s first message when you press Start. Nothing is sent before.</p>
+    <p>The messages are kept with the workflow as its test cases, on this Mac, each with where it came from.</p></div>`;
+}
+function exRows(all) {
+  const rows = (all ? MSGS : MSGS.slice(0, 4)).map(([who, when, tx, , , did], i) => {
+    const open = S.msgOpen === i;
+    return `<div class="mr" ${open ? 'aria-expanded="true"' : ''}><span class="who">${who} · <span class="muted" style="font-weight:400">#support</span></span><span class="when">${when}</span>
+      ${open ? `<span class="tx"><span class="out" title="From outside: written by the sender">${tx}</span></span>` : `<button class="ev tx" data-msg="${i}" style="justify-content:flex-start">${tx}</button>`}${did ? `<span class="did">${did}</span>` : ''}</div>`;
+  }).join('');
+  return `<div class="exl">${rows}${all ? '' : `<div class="more" style="display:flex;padding:8px 0;border-top:1px solid var(--line);font-size:12px;color:var(--text3)"><span>7 more</span><button class="ag-link" data-allex="1" style="margin-left:auto">Show all 11</button></div>`}</div>`;
+}
+function row([k, lines], i) {
+  const edited = S.edited && i === 3;
+  const label = `<span class="k">${k}${k === 'Not settled' ? '<span class="chipq">Describe it asks</span>' : ''}${edited ? '<span class="chipq">Yours</span>' : ''}</span>`;
+  if (S.edit && k !== 'It would need') {
+    const text = lines.map(([t, n]) => `${t.replace(/<[^>]+>/g, '')}${n ? ` (${n})` : ''}`).join('\n') + (i === 3 ? '\nNever reply to Sam, only to Mira' : '');
+    return `<div class="wr">${label}<div class="au-in area">${text}</div></div>`;
+  }
+  const extra = edited ? [['Never reply to Sam, only to Mira', '']] : [];
+  return `<div class="wr">${label}<ul>${[...lines, ...extra].map(([t, n]) => `<li><span>${t}</span>${n ? `<span class="n">${n}</span>` : ''}</li>`).join('')}</ul></div>`;
+}
+function writeup() {
+  const right = S.edit ? '<button class="btn sm pri" data-go="edited">Done</button>' : '<a class="btn sm au-plain" href="?state=finding">Cancel</a>';
+  const ex = `<div class="wr"><span class="k">Examples</span><div><button class="ev" data-ex="1" aria-expanded="${S.exOpen}">${pl(F.n, 'real message', 'real messages')} · kept as test cases<span class="cv">${S.exOpen ? '▴' : '▾'}</span></button></div>
+    ${S.exOpen ? `<div class="ex">${exRows(S.allEx)}</div>` : ''}</div>`;
+  return `<div class="au-ed">${bar(right)}<div class="au-conv"><div class="au-col" style="padding-top:28px;gap:14px;width:min(720px,100% - 32px)">
+    <div class="wh"><h1>What was seen</h1><span class="chipx">From Discover</span><button class="info" data-info="1" aria-expanded="${S.info}" title="About this write-up">i</button>${S.info ? infoPop() : ''}</div>
+    <div class="wsub">${F.t} · ${pl(F.n, 'time', 'times')} · last 30 days · by ${AI}</div>
+    <div class="wu">${WU.map(row).join('')}${ex}</div>
+    <div class="au-strip">Looks things up in <button class="au-link">Acme’s Slack and Linear ▾</button><span>·</span>Drafts with <button class="au-link">${AI} ▾</button></div>
+    <div class="wact">${S.edit ? '<button class="btn pri" data-go="edited">Done</button>' : `<button class="btn pri" data-go="describe">Start</button><button class="btn" data-go="editing">Edit</button><a class="btn au-plain" href="?state=finding">Back</a>`}</div>
+  </div></div></div>`;
+}
+
+// ── Describe it, started from the write-up: it drafts at once and asks only what was not settled ──────────────────
+const BUGS = {
+  cols: [28, 268],
+  nodes: {
+    when: { c: 0, r: 0, ic: '▸', t: 'When', sb: 'Slack · #support · Mira' },
+    judge: { c: 0, r: 1, ic: '?', t: 'Ask a judge', sb: 'Is it a bug report?', outs: ['yes', 'no'] },
+    shot: { c: 0, r: 2, ic: '⋎', t: 'If', sb: 'it has a screenshot', outs: ['yes', 'no'] },
+    issue: { c: 0, r: 3, ic: '◇', t: 'Create a Linear issue', sb: 'WEB · the screenshot · label: asked', outs: ['done'] },
+    reply: { c: 0, r: 4, ic: '↩', t: 'Reply in the thread', sb: 'its number · your yes', outs: ['sent'] },
+    ask: { c: 1, r: 3, ic: '↩', t: 'Ask for a screenshot', sb: 'in the thread · your yes', outs: ['sent'] },
+  },
+  edges: [['when', null, 'judge'], ['judge', 'yes', 'shot'], ['shot', 'yes', 'issue'], ['issue', 'done', 'reply'], ['shot', 'no', 'ask']],
+};
+function firstMessage() {
+  const head = `<div class="hd"><span class="chipx">From Discover</span><b>What was seen</b><span class="muted" style="font-size:12.5px">${F.t}</span></div>`;
+  const fold = `<button class="au-fold" data-conv="1" aria-expanded="${S.conv}">${S.conv ? 'Fold' : '7 parts · 11 examples'}</button>`;
+  const body = S.conv ? `<dl>${WU.map(([k, lines]) => `<dt>${k}</dt><dd>${lines.map(([t, n]) => `${t.replace(/<span class="ok">✓<\/span> /, '')}${n ? ` <span class="muted">(${n})</span>` : ''}`).join(' · ')}</dd>`).join('')}<dt>Examples</dt><dd>11 real messages, kept as test cases</dd></dl>` : '';
+  return `<div class="dmsg">${head}${body}${fold}</div>`;
+}
+function describe() {
+  const right = '<button class="btn sm">Save draft…</button><a class="btn sm pri au-plain" href="workflow-review.html?state=first">Review and approve…</a>';
+  return `<div class="au-ed">${bar(right)}<div class="au-panes">
+    <aside class="au-left" style="width:460px;flex-basis:460px" aria-label="Describe it"><div class="au-convwrap"><div class="au-conv" style="padding:14px 0 8px"><div class="au-col" style="width:calc(100% - 32px)">
+      ${firstMessage()}
+      <button class="au-fold" aria-expanded="false">Worked for 5s · 1 look-up</button>
+      <div class="au-tline"><span class="ok">✓</span>Read Acme Linear’s WEB team<span class="muted">· labels, states</span></div>
+      <p style="margin:0">Drafted from what you did: a bug from Mira in #support makes an issue in WEB with the screenshot, and her thread gets its number after your yes. Without a screenshot it asks her for one first. 11 examples wait in Test.</p>
+      <div class="au-qc"><span class="muted" style="font-size:12px">About Create a Linear issue · 1 of 2</span>
+        <h3>Label every issue Bug?</h3><span class="muted" style="font-size:12.5px">You did 7 of 11 times.</span>
+        <div class="opts" role="radiogroup">
+          <button class="opt" role="radio" aria-checked="true"><span class="rad"></span><span class="two"><span class="a">Every time</span></span></button>
+          <button class="opt" role="radio" aria-checked="false"><span class="rad"></span><span class="two"><span class="a">Only when she says “bug”</span></span></button>
+        </div>
+        <div class="au-in"><span class="au-ph0">Something else…</span></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn sm">Skip, let it choose</button><button class="btn sm pri">Next</button></div></div>
+    </div></div>
+    <div class="au-compwrap" style="padding:0 0 12px"><div class="au-col" style="width:calc(100% - 32px)"><div class="au-comp"><span class="au-ph0">Tell it what to change…</span><button class="btn sm pri">Send</button></div></div></div></div></aside>
+    <div class="au-center"><div class="au-strip" style="padding:0 4px"><span>A draft, not saved</span><span>·</span><span>Acme Studio</span></div>${AU.canvas('cv')}</div></div></div>`;
+}
+
+// ── The examples, kept with the workflow: the designer's Test pane ─────────────────────────────────────────────────
+// Each row: who and when; what it should do (from what you did, until you confirm); the result. Never "doesn't start":
+// every one of these was answered where the trigger watches. One the draft doesn't start on is flagged, not kept.
+const END_OF = { reply: 'Ends at Reply in the thread', ask: 'Ends at Ask for a screenshot', nothing: 'Ends at Ask a judge · answered no', sam: null };
+const END = (m) => END_OF[m[4]];
+const FLAGGED = (i) => END(MSGS[i]) === null;
+function result(i, ran) {
+  if (FLAGGED(i)) return ['warn', 'Doesn’t start'];
+  if (i === GONE && (S.k === 'gone' || ran)) return ['', 'Gone from Slack'];
+  if (!ran) return ['', 'Not run'];
+  return ['ok', 'Passes'];
+}
+function testPane(ran) {
+  const sel = S.pick;
+  const m = MSGS[sel];
+  const [tone, word] = result(sel, ran);
+  const confirmed = (i) => i < 3;
+  const line = (x, i) => {
+    const [t, w] = result(i, ran);
+    const should = FLAGGED(i) ? 'Not kept · Set…' : `${END(x)}${confirmed(i) ? '' : ' <span class="fw">· from what you did</span>'}`;
+    return `<button class="au-pr" data-pick="${i}" ${i === sel ? 'aria-current="true"' : ''}><span class="l1"><span class="n">${x[0]} · ${x[2]}</span><span class="w">${x[1]}</span></span>
+      <span class="l2"><span class="m">${should}</span>${AU.dot(t, w)}</span></button>`;
+  };
+  // Kept ones first, then the flagged ones the draft doesn't start on.
+  const rows = [...MSGS.map((x, i) => [x, i]).filter(([, i]) => !FLAGGED(i)), ...MSGS.map((x, i) => [x, i]).filter(([, i]) => FLAGGED(i))].map(([x, i]) => line(x, i)).join('');
+  const gone = sel === GONE && (S.k === 'gone' || ran);
+  const flagged = FLAGGED(sel);
+  const should = flagged
+    ? '<p>Not set</p><p class="q2">The draft doesn’t start on this one</p>'
+    : `<p>${END(m)}</p>${confirmed(sel) ? '' : '<p class="q2">From what you did · not confirmed</p>'}`;
+  const acts = flagged
+    ? '<button class="btn sm pri">Set…</button>'
+    : `${confirmed(sel) || gone ? '' : '<button class="btn sm pri">That’s right</button><button class="btn sm">Change</button>'}<button class="btn sm">Run it</button>${gone ? '<button class="btn sm">Forget it</button>' : ''}`;
+  const detail = `<div class="au-hr"></div>
+    <div class="au-sec"><h4>Message</h4>${gone ? '<p class="gone">Deleted in Slack · the copy here still runs</p>' : ''}<p class="out" title="From outside: written by the sender">${m[2]}</p></div>
+    ${m[5] ? `<div class="au-sec"><h4>What you did</h4><p>${m[5]}</p></div>` : ''}
+    <div class="au-sec"><h4>It should</h4>${should}</div>
+    <div class="au-sec"><h4>From</h4><span class="src">#support · Acme Slack · ${m[1]}${gone ? '' : '<button class="ag-link">Open in Slack ↗</button>'}</span></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${acts}</div>`;
+  const gi = S.gi ? `<div class="pop" role="dialog" aria-label="About these examples"><b>From Discover</b>
+    <p>The messages this workflow was found from, kept on this Mac with where each came from. A test runs the same words every time.</p>
+    <p>What each should do comes from what you did. Confirm it, or change it.</p>
+    <p>Describe it and Suggest read them only after your yes.</p></div>` : '';
+  return `<div class="au-pane-h"><h3>Test cases</h3><span class="muted">11</span><span class="sp"></span><button class="btn sm pri" data-go="ran">Run all</button><button class="au-ib" title="New case">+</button><button class="au-ib" title="More: Find real examples…">⋯</button><button class="au-ib" title="Close">×</button></div>
+    <div class="dgrp"><b>From Discover</b><span class="muted">${ran ? '10 pass · 1 gone · 1 doesn’t start' : '3 of 10 confirmed · 1 doesn’t start'}</span><button class="info" data-gi="1" aria-expanded="${S.gi}" title="About these examples">i</button>${gi}</div>
+    <div class="au-rowsplain capped" style="margin:0 -6px">${rows}</div>${detail}`;
+}
+function designer(ran) {
+  return `<div class="au-ed"><div class="au-tb"><a class="au-ib au-plain" href="workflows.html" title="Back">←</a><h1>New workflow</h1>
+      <span class="q">A draft, not saved</span><span class="sp"></span><button class="btn sm">Save draft…</button><a class="btn sm pri au-plain" href="workflow-review.html?state=first">Review and approve…</a>
+      <span class="rowbreak"></span><span class="au-tg"><button aria-pressed="true">Canvas</button><button aria-pressed="false">Text</button><button aria-pressed="false">JSON</button></span><span class="sep"></span>
+      <a class="au-tool au-plain" href="?state=describe">✦ Describe it…</a><button class="au-tool" aria-pressed="true">⚗ Test</button><button class="au-tool">✧ Suggest…</button></div>
+    <div class="au-panes"><div class="au-center">${AU.canvas('cv')}</div><aside class="au-right wide" aria-label="Test cases">${testPane(ran)}</aside></div></div>`;
+}
+
+// ── The write-up couldn't be made: Describe it opens as today, with the short words and the examples ──────────────
+function nowriteup() {
+  return `<div class="au-ed">${bar('<a class="btn sm au-plain" href="?state=finding">Cancel</a>')}<div class="au-conv"><div class="au-col" style="padding-top:48px;gap:14px">
+    <div class="ph"><h1 style="font-size:20px">Describe your workflow</h1><button class="info" title="What Describe it does, and what it reads">i</button></div>
+    <div class="wfail" role="alert"><span class="ag-st ag-bad"></span>Couldn’t write up what was seen: ${AI} didn’t answer in time<button class="ag-link" data-go="writing">Try again</button></div>
+    <div class="au-ta">${F.words}</div>
+    <div class="au-prefill"><span class="chipx">From Discover</span>${pl(F.n, 'real message', 'real messages')} kept as test cases</div>
+    <div class="au-strip">Looks things up in <button class="au-link">Acme’s Slack and Linear ▾</button><span>·</span>Drafts with <button class="au-link">${AI} ▾</button></div>
+    <div style="display:flex;gap:8px"><button class="btn pri">Start</button><a class="btn au-plain" href="?state=finding">Back</a></div></div></div></div>`;
+}
+
+function render() {
+  const m = AU.main();
+  const nav = document.querySelector('.nav');
+  const k = S.k;
+  nav.classList.toggle('folded', !['finding', 'writing'].includes(k));
+  if (k === 'finding' || k === 'writing') { m.innerHTML = discover(k === 'writing'); return; }
+  if (['writeup', 'info', 'examples', 'editing', 'edited'].includes(k)) { m.innerHTML = writeup(); return; }
+  if (k === 'nowriteup') { m.innerHTML = nowriteup(); return; }
+  if (k === 'describe' || k === 'describe-open') {
+    m.innerHTML = describe();
+    AU.flow('cv', BUGS, { states: { issue: 'chg' }, badges: { issue: 'asked about' }, show: ['when', 'reply'] });
+    return;
+  }
+  const ran = k === 'ran';
+  m.innerHTML = designer(ran);
+  // The way the picked example goes on the draft; one the draft doesn't start on marks the trigger.
+  const PATHS = {
+    reply: { nodes: ['when', 'judge', 'shot', 'issue', 'reply'], edges: ['when>judge', 'judge>shot', 'shot>issue', 'issue>reply'], outs: { judge: 'yes', shot: 'yes', issue: 'done', reply: 'sent' } },
+    ask: { nodes: ['when', 'judge', 'shot', 'ask'], edges: ['when>judge', 'judge>shot', 'shot>ask'], outs: { judge: 'yes', shot: 'no', ask: 'sent' } },
+    nothing: { nodes: ['when', 'judge'], edges: ['when>judge'], outs: { judge: 'no' } },
+    sam: { nodes: ['when'], edges: [], outs: {} },
+  };
+  const path = PATHS[MSGS[S.pick][4]];
+  const states = {};
+  path.nodes.forEach((n) => { states[n] = 'lit'; });
+  if (MSGS[S.pick][4] === 'sam') states.when = 'fail';
+  AU.flow('cv', BUGS, { states, lit: path.edges, litOut: path.outs, dimRest: true, show: path.nodes });
+  // The picked example in view inside its list; its detail sits under the list.
+  const cur = document.querySelector('.au-rowsplain.capped [aria-current="true"]');
+  if (cur) cur.parentElement.scrollTop = cur.offsetTop - cur.parentElement.offsetTop - 8;
+}
+function apply(k) {
+  S = fresh(k);
+  if (k === 'info') S.info = true;
+  if (k === 'examples') { S.exOpen = true; S.msgOpen = 0; }
+  if (k === 'editing') S.edit = true;
+  if (k === 'edited') S.edited = true;
+  if (k === 'describe-open') S.conv = true;
+  if (k === 'case' || k === 'ran') S.pick = k === 'ran' ? 8 : 3;
+  if (k === 'gone') S.pick = GONE;
+  if (k === 'cases-info') S.gi = true;
+  render();
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button, a');
+  if (!t) { if (S.info || S.gi) { S.info = false; S.gi = false; render(); } return; }
+  const d = t.dataset;
+  if (d.go) { if (d.go === 'writing') { AU.go('writing'); setTimeout(() => { if (AU.state === 'writing') AU.go('writeup'); }, 1400); } else AU.go(d.go); return; }
+  if (d.info) { S.info = !S.info; render(); return; }
+  if (d.gi) { S.gi = !S.gi; render(); return; }
+  if (d.ex) { S.exOpen = !S.exOpen; render(); return; }
+  if (d.allex) { S.allEx = true; render(); return; }
+  if (d.msg) { S.msgOpen = Number(d.msg); render(); return; }
+  if (d.conv) { S.conv = !S.conv; render(); return; }
+  if (d.pick) { S.pick = Number(d.pick); render(); return; }
+  if (S.info || S.gi) { S.info = false; S.gi = false; render(); }
+});
+
+AU.boot({
+  board: 'workflows-discover-handover',
+  title: 'Discover → Describe it',
+  active: 'workflows',
+  note: '<b>The hand-over</b> (22 Nov): <b>Make it a workflow…</b> asks the same AI once more, over that finding’s own messages and sessions, for a write-up of what was seen: what starts it, who and where, how often, what you did each time with counts, what was different, what it needs, and what it couldn’t settle. You read it, change it if you like, and Start: it is Describe it’s first message, folded, so the draft comes at once and the questions are only the unsettled ones. The finding’s messages are kept with the workflow as test cases, each with where it came from, what you did, and what it should do (from what you did, until you confirm). If the write-up can’t be made, Describe it opens as today. Notes: <code>workflows-discover-handover.notes.md</code>. Before: <a href="workflows-discover.html">Discover workflows</a> · <a href="describe.html">Describe it</a> · <a href="workflow-tools.html?state=cases">Test cases</a>.',
+  states: [
+    ['finding', 'A finding · Make it a workflow…'], ['writing', 'Writing up what was seen (spins)'], ['writeup', 'What was seen · the write-up'],
+    ['info', 'The write-up’s ⓘ'], ['examples', 'Its examples open, one message read'], ['editing', 'Editing the write-up'], ['edited', 'After an edit (Yours)'],
+    ['describe', 'Describe it: drafts at once, asks what wasn’t settled'], ['describe-open', 'Describe it: the first message unfolded'],
+    ['cases', 'Test: the examples, kept with the workflow'], ['cases-info', 'Test: From Discover’s ⓘ'], ['case', 'Test: one example, not confirmed'],
+    ['ran', 'Test: after Run all · one the draft doesn’t start on'], ['gone', 'Test: a message gone from Slack'], ['nowriteup', 'The write-up couldn’t be made'],
+  ],
+  render: apply,
+});
+</script>
+</body>
+</html>

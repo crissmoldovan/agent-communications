@@ -254,3 +254,19 @@ test('one header-shaped line does not delete the rest of the message', async () 
   // And the ordinary markers still work.
   assert.equal(collapseQuoted('Thanks.\nOn 17 Sep 2026 at 16:02, Sam wrote:\n> old').quoted.collapsed, true);
 });
+
+test('a received message with a long run of spaces before its quoted tail is read in time', () => {
+  /*
+   * What is kept above a collapsed quote lost its trailing white space to `/\s+$/`, which on a run of spaces that
+   * something else ended failed from each of its characters: a received message of 40,000 spaces and then a quoted
+   * tail took seconds to read. `trimEnd` removes the same characters in one pass; the bound is generous so a busy
+   * machine does not fail it.
+   */
+  const text = `Hi${' '.repeat(40_000)}there.\n\n> Does Tuesday work?\n> Sam`;
+  const started = performance.now();
+  const collapsed = collapseQuoted(text);
+  const took = performance.now() - started;
+  assert.ok(took < 2_000, `took ${Math.round(took)} ms`);
+  assert.ok(collapsed.text.startsWith('Hi '));
+  assert.match(collapsed.text, /there\.\n\n\[quoted: 2 lines omitted/);
+});

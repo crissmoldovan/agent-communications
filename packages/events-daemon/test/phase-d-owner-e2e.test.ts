@@ -535,7 +535,7 @@ test('D7b: a normal owner approves all four injected fakes, interleaves source w
   try {
     const control = new EventControlClient({ stateDir, clientName: 'events-daemon-four-source-e2e' });
     const target = { targetId: 'four-source-target', version: 1, kind: 'dry-run', retentionMs: 86_400_000 };
-    await control.request('target-add', { document: target });
+    await control.request('target-add', { document: target, tenant: 'events' });
     const docs = [
       ['gmail', ids.gmail, { channel: 'gmail', labels: 'inbox', includeSpamTrash: false }, 'gmail.message.received'],
       ['slack', ids.slack, { channel: 'slack', conversations: ['C-owner'] }, 'slack.message.posted'],

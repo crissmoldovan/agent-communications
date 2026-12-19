@@ -418,14 +418,22 @@ test('the person releases, gives and keeps; each is a line by the person, from t
   assert.deepEqual(person[0]?.terminal, TERMINAL);
 });
 
-test('a record that cannot be read counts as held, and the person’s release writes it anew', async () => {
+test('a record that cannot be read refuses an act, and says that and not that someone has it; the person’s release writes it anew', async () => {
   const { dir, store } = storeAt();
   await store.take(MESSAGE, ALICE);
   const folder = join(dir, 'takes', ACCOUNT);
   const [file] = readdirSync(folder).filter((name) => name.endsWith('.json'));
   writeFileSync(join(folder, file as string), '{ not json');
-  assert.equal((await refusal(store.take(MESSAGE, BOB))).code, 'TAKEN_ELSEWHERE');
-  assert.equal((await refusal(store.gate(MESSAGE, BOB, ACT, { required: false }))).code, 'TAKEN_ELSEWHERE');
+  for (const refused of [
+    await refusal(store.take(MESSAGE, BOB)),
+    await refusal(store.gate(MESSAGE, BOB, ACT, { required: false })),
+    await refusal(store.refuseHeldElsewhere([MESSAGE], BOB)),
+  ]) {
+    assert.equal(refused.code, 'TAKE_UNREADABLE');
+    assert.match(refused.message, /could not be read/u);
+    assert.doesNotMatch(`${refused.message} ${refused.hint}`, /another session/u, 'nothing here knows that');
+    assert.match(refused.hint ?? '', /doctor/u);
+  }
   await store.release(MESSAGE, TERMINAL);
   assert.equal((await store.take(MESSAGE, BOB)).view?.by, 'you');
 });

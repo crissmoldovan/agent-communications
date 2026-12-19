@@ -18,6 +18,7 @@ import {
 import { flowJudgeDocuments } from '../domain/flow.ts';
 import { classifySourceOptionChange } from '../domain/source-options.ts';
 import { assertLiveEventAccount } from './account-fence.ts';
+import { assertWall, wallContext } from './wall.ts';
 
 /** Every plaintext boundary declares itself so the one resolver covers source, evaluation, every webhook byte gate and terminal read. */
 export type DisclosureBoundary =
@@ -577,14 +578,16 @@ export async function assertDisclosable(request: DisclosableRequest): Promise<Di
           return refuse('ACCOUNT_NOT_BOUND', 'the account is not bound into the old replacement workflow');
       }
       verifyRuleVersions(request.database, used.document.rule);
+      await assertWall(used.document.rule, wallContext(request.database, await request.config.load()));
     } else if (used.document.kind === 'enable-all') {
       // Each rule enable-all names must still be a live version whose own lineage ends at its own used approval.
       for (const entry of used.document.ruleVersions) {
-        await resolveLineage(
+        const lineage = await resolveLineage(
           request.database,
           request.approvals,
           versionRow(request.database, entry.ruleId, entry.ruleVersion),
         );
+        await assertWall(lineage.rule, wallContext(request.database, await request.config.load()));
       }
     } else {
       return refuse('ACTIVATION_KIND_UNSUPPORTED', 'this activation has no Gmail baseline');
@@ -628,6 +631,10 @@ export async function assertDisclosable(request: DisclosableRequest): Promise<Di
     source: lineage.rule.source.channel,
     accountId: request.accountId,
   });
+  // Not at the source: one account's scan reads every rule on it, so a stop here would stall its neighbours. A message for
+  // a stopped workflow is decided `wall-stopped` at the evaluation just after (WS22, Review Focus 1).
+  if (request.boundary !== 'source')
+    await assertWall(lineage.rule, wallContext(request.database, await request.config.load()), 'at-use');
   return {
     approvalId: lineage.approvalId,
     authorizationActivationId: lineage.root.id,

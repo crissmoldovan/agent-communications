@@ -10,6 +10,7 @@ import {
   encodeControlFrame,
   isControlHello,
   isControlRequest,
+  MAX_CONTROL_FRAME_BYTES,
   negotiateVersion,
 } from './protocol.ts';
 import { ControlSessions, matchesControlToken } from './session.ts';
@@ -148,15 +149,34 @@ async function serve(
       return;
     }
     active.requestIds.add(message.requestId);
+    let reply: unknown;
     try {
-      write(socket, {
+      reply = {
         ok: true,
         requestId: message.requestId,
         data: await options.handle({ ...message, origin: active.clientName, signal: connection.signal }),
-      });
+      };
     } catch (error) {
-      write(socket, { ok: false, requestId: message.requestId, error: operationError(error) });
+      reply = { ok: false, requestId: message.requestId, error: operationError(error) };
     }
+    // An answer, or a failure, too large for one frame says so with the request's id (discover hand-over design §7): the
+    // caller can ask again with less, and the connection goes on.
+    let fits: boolean;
+    try {
+      fits = Buffer.byteLength(JSON.stringify(reply)) <= MAX_CONTROL_FRAME_BYTES;
+    } catch (error) {
+      reply = { ok: false, requestId: message.requestId, error: operationError(error) };
+      fits = true;
+    }
+    write(
+      socket,
+      fits
+        ? reply
+        : {
+            ...controlFailure('FRAME_TOO_LARGE', 'the answer is too large for one frame'),
+            requestId: message.requestId,
+          },
+    );
   }
 }
 

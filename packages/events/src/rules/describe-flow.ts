@@ -14,7 +14,7 @@ import type { CanonicalCondition } from '../conditions/types.ts';
 import { outcomesOf, stepOrder } from '../flow/graph.ts';
 import type { FlowDocumentV1, FlowLimits, FlowStep, Place, StepId } from '../flow/types.ts';
 import { parsePointer } from '../pointer.ts';
-import { formatDuration } from '../rule-text/vocabulary.ts';
+import { formatDuration, LINEAR_PRIORITY_WORDS } from '../rule-text/vocabulary.ts';
 import { WORKFLOW_EVENT_CATALOGUE_V1, type WorkflowEventSchema } from '../workflow-events/catalogue.ts';
 import {
   type DescribableRuleDocument,
@@ -54,7 +54,15 @@ const PROVIDER_NAMES: Readonly<Record<string, string>> = Object.freeze({ claude:
 const EFFECT_KINDS: ReadonlySet<string> = new Set(['route', 'start-session', 'worktree', 'deliver', 'notify', 'raise']);
 
 /** The kinds that decide which way a run goes: their outcomes are what an "If …" names. */
-const DECIDING_KINDS: ReadonlySet<string> = new Set(['condition', 'judge', 'route', 'find-session', 'wait']);
+const DECIDING_KINDS: ReadonlySet<string> = new Set([
+  'condition',
+  'judge',
+  'route',
+  'team',
+  'find-session',
+  'find-issue',
+  'wait',
+]);
 
 /** The outcome of each effect that means it did what it does: a run that passes it is on its way to what follows. */
 const SUCCESSES: Readonly<Record<string, string>> = Object.freeze({
@@ -82,6 +90,7 @@ const OUTPUT_WORDS: Readonly<Record<string, string>> = Object.freeze({
   turn: "the turn's id",
   ahead: 'how many are ahead of it',
   issue: "the issue's id, identifier and link",
+  teamKey: "the team's key",
   changed: 'what it changed',
   state: 'the state',
   status: 'the status the receiver answered',
@@ -207,6 +216,44 @@ export function describeFlow(
   return ordered.map((line, index) => ({ number: index + 1, stepIds: line.stepIds, parts: line.parts }));
 }
 
+/**
+ * One step in words, as a sentence of its own (0.37.0 round 3 §1.9): what the step does, as its approval line says it
+ * after "If …, ", with a capital letter. The designer's boxes, Describe it's questions, test cases' results and a
+ * simpler version's changes all name a step with it. A step the flow doesn't hold is its id.
+ */
+export function describeStep(
+  rule: DescribableRuleDocument & { flow: FlowDocumentV1 },
+  stepId: StepId,
+  labels?: FieldLabels,
+): RulePart[] {
+  const step = rule.flow.steps[stepId];
+  if (step === undefined) return [value(stepId)];
+  // A raise in plain words (round 4, the owner's "screens in plain words"): who hears and what, by the step's own word.
+  // The event's full name, and who receives it, are the approval's line and the step's properties.
+  if (step.kind === 'raise') return [plain('Let other workflows know: '), value(step.name.replaceAll(/[-_.]+/gu, ' '))];
+  return capitalised(doing(stepId, step, stepScope(rule, labels)));
+}
+
+/**
+ * One outcome of a step in words, as an "If …" says it (0.37.0 round 3 §1.6, §2.3): "a session is idle in the project
+ * route chose", "the wait times out". A step the flow doesn't hold is its id and the outcome.
+ */
+export function describeOutcome(
+  rule: DescribableRuleDocument & { flow: FlowDocumentV1 },
+  stepId: StepId,
+  outcome: string,
+  labels?: FieldLabels,
+): RulePart[] {
+  const step = rule.flow.steps[stepId];
+  if (step === undefined) return [value(stepId), plain(`: ${outcome}`)];
+  return outcomePhrase(step, outcome, stepScope(rule, labels));
+}
+
+/** The scope one step's words need: no arrows, which only an "If …" reads. */
+function stepScope(rule: DescribableRuleDocument & { flow: FlowDocumentV1 }, labels: FieldLabels | undefined): Scope {
+  return { rule, steps: rule.flow.steps, into: new Map(), labels };
+}
+
 /** Where `outcome` goes from `step`: its own arrow, else `otherwise`, else nowhere (undefined). */
 function arrowFor(step: FlowStep, outcome: string): string | undefined {
   if (step.kind === 'split') return undefined;
@@ -323,6 +370,17 @@ function outcomePhrase(step: FlowStep, outcome: string, scope: Scope): RulePart[
               : 'it is unsure which project',
         ),
       ];
+    // Which team? (design 2026-11-22-describe-linear §6.1): a team by its key, never its Linear name.
+    case 'team': {
+      if (outcome === 'none') return [plain('no team fits')];
+      if (outcome === 'unsure') return [plain('it is unsure which team')];
+      const chosen = step.candidates.find((candidate) => candidate.outcome === outcome);
+      return chosen === undefined ? [plain(outcome)] : [plain('it is for '), value(chosen.team.key)];
+    }
+    case 'find-issue':
+      return outcome === 'found'
+        ? [plain('the issue made for this conversation in '), value(step.in.team.key), plain(' is found')]
+        : [plain('no issue made for this conversation in '), value(step.in.team.key), plain(' is found')];
     case 'find-session': {
       if ('thread' in step.in) {
         const who = 'the session that took an earlier message in this conversation';
@@ -383,7 +441,10 @@ function stops(step: FlowStep, scope: Scope, folded: boolean): RulePart[] {
   );
   if (ending.length === 0) return [];
   const words = ending.map((outcome): RulePart[] =>
-    folded ? outcomePhrase(step, outcome, scope) : [plain(ownStopWords(step, outcome))],
+    // A team's outcome is said by its key, as an "If …" says it, on its own line too.
+    folded || (step.kind === 'team' && outcome !== 'none' && outcome !== 'unsure')
+      ? outcomePhrase(step, outcome, scope)
+      : [plain(ownStopWords(step, outcome))],
   );
   return [plain(' If '), ...list(words, ' or '), plain(', it stops.')];
 }
@@ -423,6 +484,8 @@ function ownStopWords(step: FlowStep, outcome: string): string {
       return 'it says yes';
     case 'no':
       return 'it says no';
+    case 'found':
+      return 'it is found';
     default:
       return `the session reports ${outcome}`;
   }
@@ -433,6 +496,31 @@ function doing(id: StepId, step: FlowStep, scope: Scope): RulePart[] {
   switch (step.kind) {
     case 'route':
       return route(step, scope);
+    // Which team? and Find the thread's issue (design 2026-11-22-describe-linear §6), by the team's key only: each
+    // team's words are the person's own, and the judge is asked about them alone.
+    case 'team':
+      return [
+        plain('choose the team it is for among '),
+        ...list(
+          step.candidates.map((candidate) => [
+            value(candidate.team.key),
+            plain(" ('"),
+            untrusted(candidate.about),
+            plain("')"),
+          ]),
+          ' and ',
+        ),
+        plain(', by asking '),
+        value(judgeName(step.judge.judge)),
+        plain(' of each'),
+        ...(step.inputs.length === 0 ? [] : [plain(', looking at '), ...fieldsLooked(step.inputs, scope)]),
+      ];
+    case 'find-issue':
+      return [
+        plain('find the issue made for this conversation in '),
+        value(step.in.team.key),
+        plain(`, in the last ${counted(step.withinDays, 'day', 'days')}`),
+      ];
     case 'find-session': {
       const provider = PROVIDER_NAMES[step.provider] ?? step.provider;
       if ('thread' in step.in)
@@ -658,8 +746,8 @@ function deliver(step: Extract<FlowStep, { kind: 'deliver' }>, scope: Scope): Ru
   const found = targetOf(scope, step) as (DescribableTarget & Readonly<Record<string, unknown>>) | undefined;
   if (found === undefined) return [plain('deliver it to '), value(step.target.targetId)];
   if (found.kind === 'session') return session(step, found, scope);
-  if (found.kind === 'linear') return linearIssue(found);
-  if (found.kind === 'linear-change') return linearChange(step, found);
+  if (found.kind === 'linear') return linearIssue(found, scope);
+  if (found.kind === 'linear-change') return linearChange(step, found, scope);
   return [...targetPhrase(found)];
 }
 
@@ -727,9 +815,36 @@ function session(
 function assigneeWords(assignee: unknown): RulePart[] {
   if (assignee === 'me') return [plain('you')];
   if (assignee === null) return [plain('nobody')];
-  if (typeof assignee === 'object' && assignee !== null && typeof (assignee as { id?: unknown }).id === 'string')
-    return [plain('the user '), value((assignee as { id: string }).id)];
-  return [];
+  if (typeof assignee !== 'object' || assignee === null || typeof (assignee as { id?: unknown }).id !== 'string')
+    return [];
+  // By the name the person approved, when the workflow holds one (design 2026-11-22-describe-linear §8.1).
+  const { id, name } = assignee as { id: string; name?: unknown };
+  return typeof name === 'string' ? [value(name)] : [plain('the user '), value(id)];
+}
+
+/** A priority's word, Linear's number in words: none, urgent, high, medium or low. */
+const priorityWord = (priority: unknown): string | undefined =>
+  Number.isInteger(priority) ? LINEAR_PRIORITY_WORDS[priority as number] : undefined;
+
+/** ", priority urgent if …, otherwise medium": an issue's priority rules in order, then its otherwise (§8.1). */
+function priorityWords(priority: unknown, scope: Scope): RulePart[] {
+  if (typeof priority !== 'object' || priority === null) return [];
+  const { rules, otherwise } = priority as { rules?: unknown; otherwise?: unknown };
+  const fallback = priorityWord(otherwise);
+  if (fallback === undefined) return [];
+  const said = (Array.isArray(rules) ? rules : []).flatMap((rule): RulePart[][] => {
+    const word = priorityWord((rule as { value?: unknown }).value);
+    const when = (rule as { when?: unknown }).when;
+    if (word === undefined || typeof when !== 'object' || when === null) return [];
+    return [
+      [plain(`${word} if `), ...predicate(when as CanonicalCondition, (pointer) => conditionPath(pointer, scope))],
+    ];
+  });
+  return [
+    plain(', priority '),
+    ...said.flatMap((parts) => [...parts, plain(', ')]),
+    plain(said.length === 0 ? fallback : `otherwise ${fallback}`),
+  ];
 }
 
 function labelNames(labels: unknown): RulePart[][] {
@@ -742,12 +857,18 @@ function labelNames(labels: unknown): RulePart[][] {
     : [];
 }
 
-/** A Linear issue: its team, its title as written, its labels and who it is assigned to. */
-function linearIssue(found: DescribableTarget & Readonly<Record<string, unknown>>): RulePart[] {
+/**
+ * A Linear issue: its team, its title as written, its labels and who it is assigned to; then, when it has them, its
+ * project, the state it starts in, its priority and its due date (design 2026-11-22-describe-linear §8.4).
+ */
+function linearIssue(found: DescribableTarget & Readonly<Record<string, unknown>>, scope: Scope): RulePart[] {
   const key = found.team?.key;
   const title = found.title as { text?: unknown } | undefined;
   const labels = labelNames(found.labels);
   const assigned = assigneeWords(found.assignee);
+  const project = found.project as { name?: unknown } | undefined;
+  const starts = found.state as { name?: unknown } | undefined;
+  const due = found.due as { afterDays?: unknown } | undefined;
   return [
     plain('create an issue in '),
     value('Linear'),
@@ -755,13 +876,23 @@ function linearIssue(found: DescribableTarget & Readonly<Record<string, unknown>
     ...(typeof title?.text === 'string' ? [plain(", titled '"), untrusted(title.text), plain("'")] : []),
     ...(labels.length === 0 ? [] : [plain(', labelled '), ...list(labels, ' and ')]),
     ...(assigned.length === 0 || found.assignee === null ? [] : [plain(', assigned to '), ...assigned]),
+    ...(typeof project?.name === 'string' ? [plain(', in the project '), value(project.name)] : []),
+    ...(typeof starts?.name === 'string' ? [plain(', starting in '), value(starts.name)] : []),
+    ...priorityWords(found.priority, scope),
+    ...(Number.isSafeInteger(due?.afterDays)
+      ? [plain(`, due ${counted(due?.afterDays as number, 'day', 'days')} after it is made`)]
+      : []),
   ];
 }
 
-/** A Linear change (§6.7): the issue its create step made, and its comment, state, labels and assignee. */
+/**
+ * A Linear change (§6.7): the issue its create step made, or a find found, and its comment, state, labels, assignee and
+ * the priority it sets (design 2026-11-22-describe-linear §8.2).
+ */
 function linearChange(
   step: Extract<FlowStep, { kind: 'deliver' }>,
   found: DescribableTarget & Readonly<Record<string, unknown>>,
+  scope: Scope,
 ): RulePart[] {
   const issue = step.to !== undefined && 'issue' in step.to ? step.to.issue : undefined;
   const changes: RulePart[][] = [];
@@ -782,10 +913,14 @@ function linearChange(
   if (add.length > 0) changes.push([plain('add the labels '), ...list(add, ' and ')]);
   if (remove.length > 0) changes.push([plain('remove the labels '), ...list(remove, ' and ')]);
   if (Object.hasOwn(found, 'assignee')) changes.push([plain('assign it to '), ...assigneeWords(found.assignee)]);
+  const priority = priorityWord(found.priority);
+  if (priority !== undefined) changes.push([plain(`set its priority to ${priority}`)]);
   const key = found.team?.key;
   return [
     plain('change the issue '),
-    ...(issue === undefined ? [] : [value(issue), plain(' made')]),
+    ...(issue === undefined
+      ? []
+      : [value(issue), plain(scope.steps[issue]?.kind === 'find-issue' ? ' found' : ' made')]),
     plain(' in '),
     value('Linear'),
     ...(typeof key === 'string' && key !== '' ? [plain(', team '), value(key)] : []),

@@ -87,6 +87,14 @@ async function openYourAgents(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { level: 1, name: 'Your agents' })).toBeVisible();
 }
 
+/** Opens one of the screen's parts from its rail: only that part shows (sub-navigation design). */
+async function openPart(page: Page, name: string): Promise<void> {
+  await page
+    .getByRole('navigation', { name: 'Your agents’ parts' })
+    .getByRole('button', { name: new RegExp(`^${name}`) })
+    .click();
+}
+
 test('what people see, from the label; an older core shows it read-only and changes nothing', async ({ page }) => {
   await installMockIpc(page, scenario('0.24.0'));
   await openYourAgents(page);
@@ -95,6 +103,8 @@ test('what people see, from the label; an older core shows it read-only and chan
   await expect(seen.getByRole('figure', { name: 'In mail' })).toContainText('"Jo Example (agent)" <jo@example.com>');
   await expect(page.getByText('Needs 0.34.0 or later; this machine has 0.24.0.')).toBeVisible();
   await expect(seen.getByRole('button', { name: /Change/ })).toHaveCount(0);
+  await openPart(page, 'Per account');
+  await expect(seen).toBeHidden();
   const per = page.getByRole('region', { name: 'Per account' });
   await expect(per.getByRole('button', { name: 'example/slack: open in Accounts' })).toContainText(
     'Agents may reply and react.',
@@ -111,6 +121,7 @@ test('removing an exception that sends messages as you applies at once', async (
     }),
   );
   await openYourAgents(page);
+  await openPart(page, 'Exceptions');
   const exceptions = page.getByRole('region', { name: 'Exceptions' });
   await exceptions.getByRole('button', { name: 'Remove' }).click();
   await expect(exceptions.getByText('Removed at once. Those messages carry the tag again.')).toBeVisible();

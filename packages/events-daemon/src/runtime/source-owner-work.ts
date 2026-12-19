@@ -44,10 +44,11 @@ import {
 import type { EventDatabase } from '../store/database.ts';
 import type { EventRecordCipher } from '../store/records.ts';
 import { assertLiveEventAccount } from './account-fence.ts';
+import { assertJudgeAccount, type HostedJudgeKeyFor } from './ai-keys.ts';
 import type { CutoverFailpoint } from './cutover-failpoint.ts';
 import { EventEvaluator } from './evaluate.ts';
+import { eventThreadKey } from './event-source.ts';
 import { JudgeCoordinator } from './judge-coordinator.ts';
-import type { HostedJudgeCredential } from './judge-transport.ts';
 import type { EventLifecycle } from './lifecycle.ts';
 import { completeSourceReplacementDrain } from './replacements.ts';
 import { recordEventTaint } from './untrusted.ts';
@@ -82,9 +83,7 @@ export interface SourceOwnerWorkOptions {
   readonly whatsappVisibilityFence: WhatsAppVisibilityFence;
   readonly now?: (() => number) | undefined;
   /** B3's hosted-key material reaches only the Task-6 request boundary via the Task-7 coordinator. */
-  readonly hostedJudgeKeyFor?:
-    | ((input: { readonly judgeId: string; readonly judgeVersion: number }) => Promise<HostedJudgeCredential | null>)
-    | undefined;
+  readonly hostedJudgeKeyFor?: HostedJudgeKeyFor | undefined;
   /** Optional D8 crash seam; omitted by production callers. */
   readonly failpoint?: CutoverFailpoint | undefined;
 }
@@ -758,6 +757,7 @@ function evaluatorFor(input: SourceOwnerWorkOptions): EventEvaluator {
           await recordEventTaint(input.taint, { ownAddresses: [], internalDomains: [] }, taintInput);
         },
       },
+      judgeAccount: (check) => assertJudgeAccount(input.config, check),
       ...(input.hostedJudgeKeyFor === undefined ? {} : { hostedApiKeyFor: input.hostedJudgeKeyFor }),
     }),
   });
@@ -948,8 +948,9 @@ async function admitEvent(
     input.store.database
       .prepare(
         `INSERT OR IGNORE INTO ingest
-         (event_id, installation_id, type, version, account_id, dedupe_key, occurred_at, observed_at, staged_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (event_id, installation_id, type, version, account_id, dedupe_key, occurred_at, observed_at, staged_at,
+          thread_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -961,6 +962,8 @@ async function admitEvent(
         instant(String((checked.value as unknown as Record<string, unknown>).occurredAt)),
         instant(String((checked.value as unknown as Record<string, unknown>).observedAt)),
         stagedAt,
+        // The thread's id beside the message's own (migration 42): a Slack reply shares its parent's.
+        eventThreadKey(checked.value as unknown as Record<string, unknown>),
       );
   });
   for (const rule of eligibleDebts) {

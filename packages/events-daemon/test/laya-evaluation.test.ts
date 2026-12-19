@@ -283,6 +283,7 @@ async function evaluation(
   };
   let sequence = 0;
   const coordinator = new JudgeCoordinator({
+    judgeAccount: async () => undefined,
     store: rig.store,
     now: () => NOW,
     newId: () => `laya-reservation-${++sequence}`,
@@ -298,6 +299,7 @@ async function evaluation(
     judgeCoordinator: coordinator,
   });
   const judgeTest = new JudgeTestControl({
+    judgeAccount: async () => undefined,
     store: rig.store,
     taint,
     now: () => NOW,

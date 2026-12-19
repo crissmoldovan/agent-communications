@@ -40,6 +40,7 @@ export type ErrorCode =
   | 'STANDING_LIMIT'
   | 'TAKE_REQUIRED'
   | 'TAKEN_ELSEWHERE'
+  | 'TAKE_UNREADABLE'
   | 'RATE_CAPPED'
   | 'UNSENDABLE_HTML'
   | 'LOOSENING_REFUSED'
@@ -47,6 +48,8 @@ export type ErrorCode =
   | 'USAGE'
   | 'CURSOR_MISMATCH'
   | 'BAD_DATA'
+  | 'CONFLICT'
+  | 'KEPT_APART'
   | 'REPLY_INVALID'
   | 'NOT_FOUND'
   | 'PROVIDER_UNAVAILABLE'
@@ -143,6 +146,16 @@ export const ERROR_REGISTRY: Readonly<Record<ErrorCode, ErrorSpec>> = {
     retryable: false,
     summary: 'another session, or the person, has this message',
   },
+  /*
+   * The record of who has this message could not be read, or locked (workspaces, security review F9): nobody can say who
+   * has it, so an act on it is refused, and this says that and no more. It does not say another session has it. Not
+   * retryable: `doctor` names the record, and the person clears it or acts on the message themselves.
+   */
+  TAKE_UNREADABLE: {
+    exit: EXIT_CODES.APPROVAL,
+    retryable: false,
+    summary: 'the record of who has this message could not be read',
+  },
   RATE_CAPPED: { exit: EXIT_CODES.APPROVAL, retryable: true, summary: 'the send limit for this inbox is reached' },
   UNSENDABLE_HTML: { exit: EXIT_CODES.APPROVAL, retryable: false, summary: 'the draft has HTML an agent may not send' },
   LOOSENING_REFUSED: {
@@ -164,6 +177,26 @@ export const ERROR_REGISTRY: Readonly<Record<ErrorCode, ErrorSpec>> = {
   USAGE: { exit: EXIT_CODES.USAGE, retryable: false, summary: 'the command or arguments are wrong' },
   CURSOR_MISMATCH: { exit: EXIT_CODES.USAGE, retryable: false, summary: 'the cursor belongs to a different query' },
   BAD_DATA: { exit: EXIT_CODES.BAD_DATA, retryable: false, summary: 'the input is not acceptable' },
+  /*
+   * What was asked would contradict what the person already said in their own store (discover people design §5, §8): a
+   * handle another person holds, or two handles they keep apart. `details.reason` says which — `HANDLE_TAKEN` or
+   * `KEPT_APART` — with what it is about. Nothing was written; the person decides, not a retry.
+   */
+  CONFLICT: {
+    exit: EXIT_CODES.BAD_DATA,
+    retryable: false,
+    summary: 'this contradicts what the person already kept',
+  },
+  /*
+   * Joining two people the person said, of some of their handles, are not one person (discover people design §5.4): the
+   * join asks first. `details.count` says how many pairs it would forget; the person joins anyway with `search link
+   * --forget-apart`, which forgets them. Nothing was written. Not retryable: the person decides.
+   */
+  KEPT_APART: {
+    exit: EXIT_CODES.BAD_DATA,
+    retryable: false,
+    summary: 'the person keeps some of these handles apart',
+  },
   REPLY_INVALID: { exit: EXIT_CODES.BAD_DATA, retryable: false, summary: 'the reply would not thread correctly' },
   NOT_FOUND: { exit: EXIT_CODES.NOT_FOUND, retryable: false, summary: 'not found' },
   PROVIDER_UNAVAILABLE: { exit: EXIT_CODES.UNAVAILABLE, retryable: true, summary: 'the mail provider is unavailable' },

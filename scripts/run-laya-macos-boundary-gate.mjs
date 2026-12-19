@@ -27,6 +27,7 @@ import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { signalProcess } from '../packages/core/src/kill.ts';
 import { sandboxExecAvailable } from '../packages/events-daemon/src/runtime/laya/contracts.ts';
 import { LAYA_NOUL_TEMPLATE_ID } from '../packages/events-daemon/src/runtime/laya/templates.ts';
 import {
@@ -230,8 +231,9 @@ export async function runProductionChecks({
 
       // A worker killed from outside: the supervisor sees it go, and the next request proves and loads a fresh one.
       const crashed = harness.state.pid;
+      // This run's own worker, by the pid its spawn gave the harness: through core's guarded kill.
       if (crashed !== null) {
-        process.kill(crashed, 'SIGKILL');
+        signalProcess(crashed, 'SIGKILL');
         if ((await exited(crashed)) && (await answersFromAFreshWorker(harness))) checks.crashRestart = 'pass';
       }
 
@@ -242,7 +244,7 @@ export async function runProductionChecks({
         beforeWrite(pid) {
           if (pid !== null) {
             stopped = pid;
-            process.kill(pid, 'SIGSTOP');
+            signalProcess(pid, 'SIGSTOP');
           }
         },
       });

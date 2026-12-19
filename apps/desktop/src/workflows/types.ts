@@ -10,12 +10,17 @@ import { DESCRIBE_PROVIDERS, type DescribeProvider, RUN_STATES, type RunState } 
 import type { Json } from '../rule-editor/model.ts';
 import type { RuleTextError } from '../rule-text.ts';
 
-/** The step kinds a flow has (spec §4.1), in its order. */
+/**
+ * The step kinds a flow has (spec §4.1), in its order: 0.37 adds Which team? after Which project? and Find the
+ * thread's issue after Find a session (design 2026-11-22-describe-linear §6).
+ */
 export const STEP_KINDS = [
   'condition',
   'judge',
   'route',
+  'team',
   'find-session',
+  'find-issue',
   'start-session',
   'worktree',
   'deliver',
@@ -27,6 +32,9 @@ export const STEP_KINDS = [
 export type StepKind = (typeof STEP_KINDS)[number];
 
 /** A run's step, as the event service records it (spec §4.3, `workflow_steps.state`). */
+/** The data key of a Linear priority's condition, named once: it is a key, never words a person reads. */
+const PRIORITY_RULE_KEY = 'rule';
+
 export const STEP_STATES = ['ready', 'running', 'waiting', 'done', 'failed', 'skipped', 'cancelled'] as const;
 export type StepState = (typeof STEP_STATES)[number];
 
@@ -44,7 +52,9 @@ export const WORKFLOW_EVENT_SCHEMAS = [
   'step.condition',
   'step.judge',
   'step.route',
+  'step.team',
   'step.find-session',
+  'step.find-issue',
   'step.start-session',
   'step.worktree',
   'step.deliver.session',
@@ -158,6 +168,10 @@ export interface RuleCheckProblemV1 {
   message: string;
   stepId: string | null;
   pointer: string | null;
+  /** A wall reason's closed kind (workspaces design WS20): `folder`, `ai-account`, `linear`, `project` and the rest. */
+  kind?: string;
+  /** What fixes it, in the board's words: the person's own check only. */
+  fix?: string;
 }
 
 /** `workflow check - --json`. */
@@ -166,13 +180,36 @@ export interface RuleCheckResultV1 {
   problems: RuleCheckProblemV1[];
 }
 
+/** Linear's issue priority (design 2026-11-22-describe-linear §8.1): 0 none, 1 urgent, 2 high, 3 medium, 4 low. */
+export const LINEAR_PRIORITIES = [0, 1, 2, 3, 4] as const;
+export type LinearPriority = (typeof LINEAR_PRIORITIES)[number];
+
+/**
+ * The issue a try's Linear step would make: its title and description as Linear would get them, and from 0.37 every
+ * part the target and the message set (design 2026-11-22-describe-linear §9) — the team's key, the project's and the
+ * starting state's names, the priority with the index of the rule that set it (null for its otherwise), the labels'
+ * names, the assignee and the due date (`YYYY-MM-DD`), each null when not set. An event service before it sends the
+ * title and description alone, and the rest is left out here; it sends all of them or none.
+ */
+export interface FlowTestIssueV1 {
+  title: string;
+  description: string;
+  team?: string;
+  project?: string | null;
+  state?: string | null;
+  priority?: { value: LinearPriority; rule: number | null } | null;
+  labels?: string[];
+  assignee?: string | null;
+  due?: string | null;
+}
+
 export interface FlowTestStepV1 {
   stepId: string;
   kind: StepKind;
   outcome: string;
   would: RulePart[];
   prompt?: string;
-  issue?: { title: string; description: string };
+  issue?: FlowTestIssueV1;
   events: { type: string; data: Json }[];
 }
 
@@ -186,9 +223,21 @@ export interface FlowTestResultV1 {
 
 export interface ProjectFolderV1 {
   folder: string;
-  kind: 'checkout' | 'worktree';
+  /** `folder` is a folder project's (workspaces design WS38): no branch, no worktree root, and a run does no git there. */
+  kind: 'checkout' | 'worktree' | 'folder';
   defaultBranch: string | null;
   worktreeRoot: string | null;
+}
+
+/**
+ * A stored folder the wall won't pass (WS38): `moved` where it leads somewhere else now, `gone` where it isn't there, and
+ * `two-workspaces` where it meets a project of another workspace, which it doesn't name.
+ */
+export interface ProjectFolderProblemV1 {
+  folder: string;
+  state: 'moved' | 'gone' | 'two-workspaces';
+  /** Where it leads now, when it has moved; null otherwise. */
+  leadsTo: string | null;
 }
 
 export interface ProjectHintsV1 {
@@ -209,8 +258,14 @@ export interface ProjectSessionV1 {
 /** One project (spec §8.1), as `project show` and `projects list` give it. */
 export interface ProjectV1 {
   projectId: string;
+  /**
+   * The workspace it belongs to (workspaces design WS19), moved only by the person (WS24). Absent from an event service
+   * before workspaces: such a project shows only in All.
+   */
+  tenant?: string;
   name: string;
-  repo: string;
+  /** Its GitHub repository, or null for a folder project (WS38). */
+  repo: string | null;
   profile: string;
   profileBy: 'person' | null;
   profileAt: number | null;
@@ -224,6 +279,34 @@ export interface ProjectV1 {
    */
   sessions?: ProjectSessionV1[] | null;
   sessionsReason?: string | null;
+  /** What is wrong with its folders, from `projects list` and `project show`; absent when nothing is. */
+  folderProblems?: ProjectFolderProblemV1[];
+  /** A project from before workspaces that nothing has placed yet: its `tenant` is only the default until it is. */
+  unplaced?: true;
+}
+
+/**
+ * What a folder is to a workspace (workspaces design WS33), from the one read `project folder <path> --workspace <word>`:
+ * what the step and Approve offer. The person's read alone.
+ */
+export type ProjectFolderStateV1 =
+  | { state: 'in-project'; projectId: string }
+  /** In a project from before workspaces that nothing has placed yet: moving this Mac over places it. */
+  | { state: 'not-placed'; projectId: string }
+  /** Where this workspace's project's stored `folder` now leads: that project is the one to put right. */
+  | { state: 'moved'; projectId: string; folder: string }
+  | { state: 'other-workspace'; project: string; tenant: string }
+  | { state: 'checkout'; repo: string | null }
+  | { state: 'inside-checkout'; checkout: string; repo: string }
+  | { state: 'plain' }
+  | { state: 'outside-roots'; relayRoots: boolean }
+  | { state: 'not-allowed'; why: 'not-whole' | 'home' | 'root' | 'system' | 'agent-comms' | 'holds-other-workspace' };
+
+/** `project uses <project>` (WS24): the active workflows that stop if it moves. */
+export interface ProjectUsesV1 {
+  projectId: string;
+  tenant: string;
+  workflows: { ruleId: string; version: number }[];
 }
 
 /** `projects list --json`. */
@@ -281,6 +364,11 @@ export interface SubscriberEntryV2 {
   address?: { url: string } | null;
   backlog: number;
   lastDeliveredAt: number | null;
+  /**
+   * The workspace the subscriber is in, the same for each of its versions, or null when it is in none (0.37, workspaces
+   * design WS19). Absent from a service before it said so.
+   */
+  tenant?: string | null;
 }
 
 /** `workflow-events list --json`: the step event catalogue. */
@@ -474,6 +562,8 @@ function readProblem(value: unknown, what: string): RuleCheckProblemV1 {
     message: text(fields.message, `${what}.message`),
     stepId: textOrNull(fields.stepId, `${what}.stepId`),
     pointer: textOrNull(fields.pointer, `${what}.pointer`),
+    ...(fields.kind === undefined ? {} : { kind: text(fields.kind, `${what}.kind`) }),
+    ...(fields.fix === undefined ? {} : { fix: text(fields.fix, `${what}.fix`) }),
   };
 }
 
@@ -493,23 +583,52 @@ function readPart(value: unknown, what: string): RulePart {
   return { text: text(fields.text, `${what}.text`), kind: word(fields.kind, PART_KINDS, `${what}.kind`) };
 }
 
-function readTestStep(value: unknown, what: string): FlowTestStepV1 {
+/** The issue's parts besides its title and description (§9), each of them or none. */
+const ISSUE_PARTS = ['team', 'project', 'state', 'priority', 'labels', 'assignee', 'due'] as const;
+
+function readIssue(value: unknown, what: string): FlowTestIssueV1 {
+  const issue = object(value, what);
+  const read: FlowTestIssueV1 = {
+    title: text(issue.title, `${what}.title`),
+    description: text(issue.description, `${what}.description`),
+  };
+  const given = ISSUE_PARTS.filter((part) => issue[part] !== undefined);
+  if (given.length === 0) return read;
+  if (given.length !== ISSUE_PARTS.length) refuse(`${what} with some of its parts`);
+  const priority =
+    issue.priority === null
+      ? null
+      : (() => {
+          const at = object(issue.priority, `${what}.priority`);
+          return {
+            value: (LINEAR_PRIORITIES as readonly unknown[]).includes(at.value)
+              ? (at.value as LinearPriority)
+              : refuse(`${what}.priority.value`),
+            rule: wholeOrNull(at.rule, `${what}.priority.${PRIORITY_RULE_KEY}`),
+          };
+        })();
+  return {
+    ...read,
+    team: text(issue.team, `${what}.team`),
+    project: textOrNull(issue.project, `${what}.project`),
+    state: textOrNull(issue.state, `${what}.state`),
+    priority,
+    labels: texts(issue.labels, `${what}.labels`),
+    assignee: textOrNull(issue.assignee, `${what}.assignee`),
+    due: textOrNull(issue.due, `${what}.due`),
+  };
+}
+
+/** One step of a try, or of a test case's run (0.37 round 3 §2.3): the same shape in both. */
+export function readTestStep(value: unknown, what: string): FlowTestStepV1 {
   const fields = object(value, what);
-  const issue = fields.issue === undefined ? undefined : object(fields.issue, `${what}.issue`);
   return {
     stepId: text(fields.stepId, `${what}.stepId`),
     kind: word(fields.kind, STEP_KINDS, `${what}.kind`),
     outcome: text(fields.outcome, `${what}.outcome`),
     would: list(fields.would, `${what}.would`, readPart),
     ...(fields.prompt === undefined ? {} : { prompt: text(fields.prompt, `${what}.prompt`) }),
-    ...(issue === undefined
-      ? {}
-      : {
-          issue: {
-            title: text(issue.title, `${what}.issue.title`),
-            description: text(issue.description, `${what}.issue.description`),
-          },
-        }),
+    ...(fields.issue === undefined ? {} : { issue: readIssue(fields.issue, `${what}.issue`) }),
     events: list(fields.events, `${what}.events`, (event, at) => {
       const each = object(event, at);
       return { type: text(each.type, `${at}.type`), data: json(each.data, `${at}.data`) };
@@ -528,7 +647,10 @@ export function readFlowTest(data: unknown): FlowTestResultV1 {
   };
 }
 
-const FOLDER_KINDS = ['checkout', 'worktree'] as const;
+const FOLDER_KINDS = ['checkout', 'worktree', 'folder'] as const;
+const SCAN_FOLDER_KINDS = ['checkout', 'worktree'] as const;
+const FOLDER_PROBLEMS = ['moved', 'gone', 'two-workspaces'] as const;
+const NOT_ALLOWED = ['not-whole', 'home', 'root', 'system', 'agent-comms', 'holds-other-workspace'] as const;
 const SESSION_STATES = ['idle', 'busy', 'watched'] as const;
 
 /** One project, as `project show --json` gives it and `projects list` lists it. */
@@ -537,8 +659,9 @@ export function readProject(data: unknown, what = 'project'): ProjectV1 {
   const hints = object(fields.hints, `${what}.hints`);
   return {
     projectId: text(fields.projectId, `${what}.projectId`),
+    ...(fields.tenant === undefined ? {} : { tenant: text(fields.tenant, `${what}.tenant`) }),
     name: text(fields.name, `${what}.name`),
-    repo: text(fields.repo, `${what}.repo`),
+    repo: textOrNull(fields.repo, `${what}.repo`),
     profile: text(fields.profile, `${what}.profile`),
     profileBy: fields.profileBy === null ? null : word(fields.profileBy, ['person'] as const, `${what}.profileBy`),
     profileAt: wholeOrNull(fields.profileAt, `${what}.profileAt`),
@@ -577,6 +700,71 @@ export function readProject(data: unknown, what = 'project'): ProjectV1 {
           sessionsReason:
             fields.sessionsReason === undefined ? null : textOrNull(fields.sessionsReason, `${what}.sessionsReason`),
         }),
+    ...(fields.folderProblems === undefined
+      ? {}
+      : {
+          folderProblems: list(fields.folderProblems, `${what}.folderProblems`, (item, at) => {
+            const problem = object(item, at);
+            return {
+              folder: text(problem.folder, `${at}.folder`),
+              state: word(problem.state, FOLDER_PROBLEMS, `${at}.state`),
+              leadsTo: textOrNull(problem.leadsTo, `${at}.leadsTo`),
+            };
+          }),
+        }),
+    ...(fields.unplaced === true ? { unplaced: true as const } : {}),
+  };
+}
+
+/** `project folder <path> --workspace <word> --json`, read; an answer of another shape throws. */
+export function readProjectFolder(data: unknown): ProjectFolderStateV1 {
+  const fields = object(data, 'project folder');
+  const state = text(fields.state, 'project folder.state');
+  switch (state) {
+    case 'in-project':
+    case 'not-placed':
+      return { state, projectId: text(fields.projectId, 'project folder.projectId') };
+    case 'moved':
+      return {
+        state,
+        projectId: text(fields.projectId, 'project folder.projectId'),
+        folder: text(fields.folder, 'project folder.folder'),
+      };
+    case 'other-workspace':
+      return {
+        state,
+        project: text(fields.project, 'project folder.project'),
+        tenant: text(fields.tenant, 'project folder.tenant'),
+      };
+    case 'checkout':
+      return { state, repo: textOrNull(fields.repo, 'project folder.repo') };
+    case 'inside-checkout':
+      return {
+        state,
+        checkout: text(fields.checkout, 'project folder.checkout'),
+        repo: text(fields.repo, 'project folder.repo'),
+      };
+    case 'plain':
+      return { state };
+    case 'outside-roots':
+      return { state, relayRoots: flag(fields.relayRoots, 'project folder.relayRoots') };
+    case 'not-allowed':
+      return { state, why: word(fields.why, NOT_ALLOWED, 'project folder.why') };
+    default:
+      return refuse('project folder.state');
+  }
+}
+
+/** `project uses <project> --json`, read. */
+export function readProjectUses(data: unknown): ProjectUsesV1 {
+  const fields = object(data, 'project uses');
+  return {
+    projectId: text(fields.projectId, 'project uses.projectId'),
+    tenant: text(fields.tenant, 'project uses.tenant'),
+    workflows: list(fields.workflows, 'project uses.workflows', (item, at) => {
+      const each = object(item, at);
+      return { ruleId: text(each.ruleId, `${at}.ruleId`), version: whole(each.version, `${at}.version`) };
+    }),
   };
 }
 
@@ -600,7 +788,7 @@ export function readScan(data: unknown): ProjectScanResultV1 {
           const folder = object(each, where);
           return {
             folder: text(folder.folder, `${where}.folder`),
-            kind: word(folder.kind, FOLDER_KINDS, `${where}.kind`),
+            kind: word(folder.kind, SCAN_FOLDER_KINDS, `${where}.kind`),
             defaultBranch: textOrNull(folder.defaultBranch, `${where}.defaultBranch`),
           };
         }),
@@ -658,6 +846,7 @@ function readSubscriber(value: unknown, what: string): SubscriberEntryV2 {
         }),
     backlog: whole(fields.backlog, `${what}.backlog`),
     lastDeliveredAt: wholeOrNull(fields.lastDeliveredAt, `${what}.lastDeliveredAt`),
+    ...(fields.tenant === undefined ? {} : { tenant: textOrNull(fields.tenant, `${what}.tenant`) }),
   };
 }
 

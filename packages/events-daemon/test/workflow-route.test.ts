@@ -25,6 +25,7 @@ const ROUTE = OWNER_EXAMPLE.flow.steps.route as Extract<FlowStep, { kind: 'route
 
 const project = (candidate: RouteCandidate, overrides: Partial<ProjectV1> = {}): ProjectV1 => ({
   projectId: candidate.projectId,
+  tenant: 'personal',
   name: candidate.name,
   repo: `github.com/example/${candidate.projectId}`,
   profile: `The ${candidate.name} project's own words.`,
@@ -321,7 +322,8 @@ test("C's composition holds the route executor and the candidates' activation ch
       const composition = composeProjects({ store, sessions } as unknown as Parameters<typeof composeProjects>[0]);
       assert.deepEqual(
         composition.executors.map((entry) => entry.kind),
-        ['route', 'find-session', 'start-session', 'worktree'],
+        // Which team? judges as the route does, beside it (design 2026-11-22-describe-linear §6.1).
+        ['route', 'team', 'find-session', 'start-session', 'worktree'],
       );
       assert.equal(composition.activationChecks?.length, 2);
       assert.equal(

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { CommsError, newBoundary, wrapUntrusted } from '@agentcomms/core';
+import { CommsError, type Config, newBoundary, tenantOfAccounts, wrapUntrusted } from '@agentcomms/core';
 import {
   buildSessionPrompt,
   catalogueEntry,
@@ -10,6 +10,7 @@ import {
   type FlowStep,
   type JsonValue,
   nextSteps,
+  outcomesOf,
   type Place,
   type ResolvedContextPart,
   type RulePart,
@@ -22,11 +23,21 @@ import {
 import { type CanonicalFullRuleDocument, canonicalFullRuleDocument } from '../../domain/activation-documents.ts';
 import { assertFlowChainAvailable, assertFlowEventNameFree } from '../../domain/flow.ts';
 import { EventDomainError } from '../../domain/lifecycle.ts';
-import { mappedFields, renderLinearIssue } from '../../domain/linear-target.ts';
+import {
+  type LinearPriority,
+  linearDueDate,
+  linearPriorityOf,
+  localTimeZone,
+  mappedFields,
+  renderLinearIssue,
+} from '../../domain/linear-target.ts';
 import { SESSION_MODE_WORDS, SESSION_PROVIDER_NAMES } from '../../domain/session-target.ts';
+import { assertWorkflowNotRemoved, WORKFLOW_REMOVED_NAME } from '../../domain/versions.ts';
 import { type CatalogueExampleSelector, exactCatalogueExample, runCatalogueRuleTest } from '../b3-retained-control.ts';
 import { createWorkflowEventSink, type PreparedWorkflowEvent } from '../events/sink.ts';
 import { evaluateRuleProjection } from '../mapping.ts';
+import { type WallProblem, wallContext, wallProblems } from '../wall.ts';
+import type { WorkspaceOfAccount } from '../workspace-of.ts';
 import type { Output, RunMessage, RunView, StepTransition, WaitKind } from './contracts.ts';
 import { runMessageOf } from './run-message.ts';
 
@@ -47,7 +58,132 @@ export interface RuleCheckResultV1 {
     readonly message: string;
     readonly stepId: string | null;
     readonly pointer: string | null;
+    /** A wall reason's closed kind (workspaces design WS20). */
+    readonly kind?: string;
+    /** What fixes it, in the board's words: for the person alone. */
+    readonly fix?: string;
   }[];
+}
+
+/** A wall problem in the words of the person's own check, or for an agent the kind and the step alone (0.36.0's M3). */
+function wallCheckProblem(
+  problem: WallProblem,
+  tenant: string | null,
+  person: boolean,
+): RuleCheckResultV1['problems'][number] {
+  const base = { code: 'WALL_CROSSED', stepId: problem.step, pointer: null, kind: problem.kind };
+  if (!person) return { ...base, message: `This workflow reaches outside its workspace: ${problem.kind}.` };
+  const here = tenant ?? 'its workspace';
+  const { ref } = problem;
+  if (problem.why === 'not-placed')
+    return {
+      ...base,
+      message: 'Something it names has not been placed in a workspace yet, so it waits and nothing goes out.',
+      fix: 'Move this Mac over to workspaces: workspace adopt',
+    };
+  if (problem.why === 'two-workspaces')
+    return {
+      ...base,
+      message: `A folder it names is in a project in ${here} and also meets a project in another workspace, so it can't run.`,
+      fix: 'Put the two projects in one workspace, or change the folder of one: project list shows which',
+    };
+  switch (ref?.kind) {
+    case 'ai-account':
+      return {
+        ...base,
+        message: `It runs on ${ref.account}, which isn't enabled in ${here}.`,
+        fix: `Enable ${ref.account} in ${here}`,
+      };
+    case 'folder':
+      if (problem.why === 'moved')
+        return {
+          ...base,
+          message: `It names ${ref.path}, whose project's folder has moved or been replaced.`,
+          fix: 'Update the project with the folder where it is now',
+        };
+      return problem.why === 'gone'
+        ? { ...base, message: `It names ${ref.path}, which isn't there.`, fix: 'Choose a folder that is there' }
+        : {
+            ...base,
+            message: `It names ${ref.path}, which isn't in a project in ${here}.`,
+            fix: 'Create a project from this folder',
+          };
+    case 'project':
+      if (problem.why === 'gone' || problem.why === 'moved')
+        return {
+          ...base,
+          message:
+            problem.why === 'moved'
+              ? `A folder of the project ${ref.projectId} has moved or been replaced.`
+              : `The project ${ref.projectId}, or a folder of it, isn't there.`,
+          fix: 'Update the project with the folder where it is now',
+        };
+      return problem.why === 'folder-project'
+        ? {
+            ...base,
+            message: `A worktree needs a GitHub checkout, and ${ref.projectId} is a plain folder.`,
+            fix: 'Take it out of the step that chooses a project, or work in the project’s folder instead',
+          }
+        : { ...base, message: `The project ${ref.projectId} isn't in ${here}.`, fix: `Choose a project in ${here}` };
+    case 'lane':
+      return {
+        ...base,
+        message:
+          problem.why === 'lane-not-carried'
+            ? `No workflow carries the lane ${ref.lane}.`
+            : `The lane ${ref.lane} is carried in another workspace.`,
+        fix: `Choose a lane of ${here}`,
+      };
+    case 'linear':
+      return {
+        ...base,
+        message: `There is no Linear connection in ${here} that holds its team.`,
+        fix: 'Connect one here',
+      };
+    case 'target':
+      return { ...base, message: `The target ${ref.targetId} isn't in ${here}.`, fix: `Make a target in ${here}` };
+    case 'subscriber':
+      return {
+        ...base,
+        message: `The subscriber ${ref.subscriberId} isn't in ${here}.`,
+        fix: `Make a subscriber in ${here}`,
+      };
+    case 'chain':
+      return {
+        ...base,
+        message: `It starts from ${ref.pattern}, a workflow of another workspace.`,
+        fix: 'Choose one in this workspace',
+      };
+    case 'trigger-accounts':
+      return {
+        ...base,
+        message: 'Its accounts are not all in one workspace.',
+        fix: 'Use the accounts of one workspace',
+      };
+    default:
+      return { ...base, message: 'This release cannot read everything this workflow names.' };
+  }
+}
+
+/**
+ * The wall's reasons for a draft. A target or subscriber this draft brings with it isn't stored yet, so it has no workspace
+ * to read: it is placed as it is added, and only one already stored is asked.
+ */
+async function wallCheckProblems(
+  database: DatabaseSync,
+  rule: CanonicalFullRuleDocument,
+  config: Config,
+  person: boolean,
+): Promise<RuleCheckResultV1['problems']> {
+  const stored = (table: string, column: string, id: string): boolean =>
+    database.prepare(`SELECT 1 AS present FROM ${table} WHERE ${column} = ? LIMIT 1`).get(id) !== undefined;
+  const problems = (await wallProblems(rule, wallContext(database, config))).filter(({ ref }) => {
+    if (ref?.kind === 'target') return stored('target_versions', 'target_id', ref.targetId);
+    if (ref?.kind === 'subscriber') return stored('subscriber_versions', 'subscriber_id', ref.subscriberId);
+    return true;
+  });
+  const tenant = tenantOfAccounts(config, rule.source.accountIds);
+  return problems.map((problem) => wallCheckProblem(problem, tenant, person));
 }
 
 /** One step of a try: its outcome, what it would have done, the prompt and issue as written, and its events. */
@@ -57,8 +193,26 @@ export interface FlowTestStepV1 {
   readonly outcome: string;
   readonly would: readonly RulePart[];
   readonly prompt?: string;
-  readonly issue?: { readonly title: string; readonly description: string };
+  readonly issue?: FlowTestIssueV1;
   readonly events: readonly { readonly type: string; readonly data: JsonValue }[];
+}
+
+/**
+ * The issue a Linear step would make (design 2026-11-22-describe-linear §9): its title and description as Linear would
+ * get them, and every part the approved target and the message set — the team's key, the project's and the starting
+ * state's names, the priority with the index of the rule that set it (null for its otherwise), the labels' names, the
+ * assignee (`me`, the approved name, or the user's id) and the due date (`YYYY-MM-DD`), each null when not set.
+ */
+export interface FlowTestIssueV1 {
+  readonly title: string;
+  readonly description: string;
+  readonly team: string;
+  readonly project: string | null;
+  readonly state: string | null;
+  readonly priority: { readonly value: LinearPriority; readonly rule: number | null } | null;
+  readonly labels: readonly string[];
+  readonly assignee: string | null;
+  readonly due: string | null;
 }
 
 /** `workflow test`'s result for a workflow with a flow (plan I6): the path the try took and each step on it. */
@@ -111,6 +265,8 @@ export function stepOutcomes(step: FlowStep): readonly string[] {
     return TURN_END_OUTCOMES;
   }
   if (step.kind === 'find-session' && step.only === 'idle') return ['idle', 'none'];
+  // A team step's are its teams' own words, then none and unsure (design 2026-11-22-describe-linear §6.1).
+  if (step.kind === 'team') return outcomesOf(step);
   return STEP_OUTCOMES[step.kind];
 }
 
@@ -118,6 +274,18 @@ export function stepOutcomes(step: FlowStep): readonly string[] {
 export function successOutcome(step: FlowStep): string {
   return stepOutcomes(step)[0] as string;
 }
+
+/**
+ * What a step answers in a try when the case names no outcome for it (§6.3): its first — a team step's first team —
+ * except a find of the thread's issue, which finds nothing a try has not made: `none`, unless the case names `found`.
+ */
+export function tryOutcome(step: FlowStep): string {
+  return step.kind === 'find-issue' ? 'none' : successOutcome(step);
+}
+
+/** The issue a try's find names when the case says it is found: made up, and on no Linear (§6.3). */
+export const TRY_FOUND_ISSUE: { readonly id: string; readonly identifier: string; readonly url: string } =
+  Object.freeze({ id: 'test-issue', identifier: 'TEST-1', url: 'https://linear.example/TEST-1' });
 
 /**
  * `--outcome <step>=<outcome>`, checked against the flow: each names one of its steps and one of that step's outcomes.
@@ -199,6 +367,12 @@ function wouldParts(input: {
     case 'find-session':
     case 'wait':
       return answered();
+    // Which team? and Find the thread's issue answer as a deciding step does, with the team's key (§6.1, §6.2).
+    case 'team':
+    case 'find-issue': {
+      const key = typeof input.output.teamKey === 'string' ? input.output.teamKey : null;
+      return [...answered(), ...(key === null ? [] : [plain(': team '), value(key)])];
+    }
     case 'route': {
       const project = typeof input.output.projectName === 'string' ? input.output.projectName : null;
       return [...answered(), ...(project === null ? [] : [plain(': '), value(project)])];
@@ -230,7 +404,11 @@ function wouldParts(input: {
           ? [plain(', to the session the step '), value(step.to.session.join(' or ')), plain(' settled with')]
           : []),
         ...(step.to !== undefined && 'issue' in step.to
-          ? [plain(', on the issue the step '), value(step.to.issue), plain(' made')]
+          ? [
+              plain(', on the issue the step '),
+              value(step.to.issue),
+              plain(input.flow.steps[step.to.issue]?.kind === 'find-issue' ? ' found' : ' made'),
+            ]
           : []),
         ...tail(),
       ];
@@ -247,6 +425,13 @@ function wouldOutput(step: FlowStep, outcome: string, eventId: string): Output {
   if (step.kind === 'raise') return { event: eventId, name: step.name };
   if (step.kind === 'route' && outcome === 'chosen' && step.candidates[0] !== undefined)
     return { project: step.candidates[0].projectId, projectName: step.candidates[0].name };
+  // The team the outcome names, by its key; a find's test issue when the case says found (§6.3).
+  if (step.kind === 'team') {
+    const chosen = step.candidates.find((candidate) => candidate.outcome === outcome);
+    return { teamKey: chosen?.team.key ?? null, reason: 'judge', score: null };
+  }
+  if (step.kind === 'find-issue')
+    return { issue: outcome === 'found' ? { ...TRY_FOUND_ISSUE } : null, teamKey: step.in.team.key };
   if (step.kind === 'wait') {
     const waitsFor = Object.keys(step.for)[0];
     return {
@@ -263,13 +448,18 @@ function slotData(data: JsonValue, outputs: ReadonlyMap<StepId, Output>): JsonVa
   return { ...base, steps: Object.fromEntries(outputs), run: TRY_RUN_ID };
 }
 
-/** The prompt a session would be sent, as written, every sender's text in one envelope's boundary. */
+/**
+ * The prompt a session would be sent, as written, every sender's text in one envelope's boundary, and its workspace's
+ * word in the frame (WS35). None when the account is in no workspace this file knows: a delivery would refuse it too.
+ */
 function promptFor(input: {
   readonly rule: CanonicalFullRuleDocument;
   readonly target: Extract<CanonicalFullRuleDocument['targets'][number], { kind: 'session' }>;
   readonly data: JsonValue;
   readonly outputs: ReadonlyMap<StepId, Output>;
+  readonly workspace: string | null;
 }): string | undefined {
+  if (input.workspace === null) return undefined;
   const parts: ResolvedContextPart[] = [];
   for (const part of input.target.context) {
     if ('text' in part) parts.push({ kind: 'text', text: part.text });
@@ -290,6 +480,7 @@ function promptFor(input: {
     ruleId: input.rule.ruleId,
     channel: input.rule.source.channel,
     account: input.rule.source.accountIds[0] ?? '',
+    workspace: input.workspace,
     parts,
     instruction: input.target.instruction,
     envelope: (text, source) =>
@@ -304,19 +495,37 @@ function issueFor(input: {
   readonly target: Extract<CanonicalFullRuleDocument['targets'][number], { kind: 'linear' }>;
   readonly data: JsonValue;
   readonly outputs: ReadonlyMap<StepId, Output>;
-}): { readonly title: string; readonly description: string } | undefined {
+  /** When, and in which time zone, the issue would be made: its due date counts from that day. */
+  readonly at: number;
+  readonly timeZone: string;
+}): FlowTestIssueV1 | undefined {
   const definition = catalogueEntry(input.rule.event.type, input.rule.event.version);
   if (!definition.ok) return undefined;
   const compiled = compileMapping(definition.value as never, input.rule.mapping);
   if (!compiled.ok) return undefined;
-  return renderLinearIssue({
-    target: input.target,
+  const { target } = input;
+  const rendered = renderLinearIssue({
+    target,
     ruleId: input.rule.ruleId,
     ruleVersion: input.rule.version,
     deliveryId: 'workflow-test',
     data: slotData(input.data, input.outputs),
     fields: mappedFields(compiled.value),
   });
+  // As prepare seals them (§7.1): the priority from the mapped data, the due date from the day it would be made.
+  const priority = linearPriorityOf(target, input.data);
+  return {
+    title: rendered.title,
+    description: rendered.description,
+    team: target.team.key,
+    project: target.project?.name ?? null,
+    state: target.state?.name ?? null,
+    priority: priority === null ? null : { value: priority.value, rule: priority.rule },
+    labels: target.labels.map((label) => label.name),
+    assignee:
+      target.assignee === null ? null : target.assignee === 'me' ? 'me' : (target.assignee.name ?? target.assignee.id),
+    due: target.due === undefined ? null : linearDueDate(target.due.afterDays, input.at, input.timeZone),
+  };
 }
 
 /**
@@ -424,18 +633,35 @@ export async function renderTryStep(input: {
   readonly real: boolean;
   readonly installationId: string;
   readonly at: number;
+  /** The time zone a Linear issue's due date counts from: the Mac's own unless a test names one. */
+  readonly timeZone?: string | undefined;
+  /** The workspace an account belongs to, for a prompt's frame (WS35). */
+  readonly workspaceOf: WorkspaceOfAccount;
 }): Promise<FlowTestStepV1> {
   const flow = input.rule.flow as FlowDocumentV1;
   const { step, outcome } = input;
   const failure = FAILURE_OUTCOMES[step.kind]?.includes(outcome) === true;
   let prompt: string | undefined;
-  let issue: { readonly title: string; readonly description: string } | undefined;
+  let issue: FlowTestIssueV1 | undefined;
   if (step.kind === 'deliver' && !failure) {
     const target = targetOf(input.rule, step);
     if (target?.kind === 'session')
-      prompt = promptFor({ rule: input.rule, target, data: input.data, outputs: input.outputs });
+      prompt = promptFor({
+        rule: input.rule,
+        target,
+        data: input.data,
+        outputs: input.outputs,
+        workspace: await input.workspaceOf(input.run.accountId),
+      });
     if (target?.kind === 'linear')
-      issue = issueFor({ rule: input.rule, target, data: input.data, outputs: input.outputs });
+      issue = issueFor({
+        rule: input.rule,
+        target,
+        data: input.data,
+        outputs: input.outputs,
+        at: input.at,
+        timeZone: input.timeZone ?? localTimeZone(),
+      });
   }
   const events = await eventPreview(input.installationId)(stepTransitions(input));
   return {
@@ -477,6 +703,12 @@ export async function tryFlow(input: {
   readonly now: () => number;
   readonly eventId?: string | undefined;
   readonly message?: RunMessage | null | undefined;
+  /** The account the message came in on, when a test case names one of the trigger's (0.37.0 round 3 §2.3). */
+  readonly accountId?: string | undefined;
+  /** The workspace an account belongs to, for a prompt's frame (WS35). */
+  readonly workspaceOf: WorkspaceOfAccount;
+  /** The time zone a Linear issue's due date counts from: the Mac's own unless a test names one (§9). */
+  readonly timeZone?: string | undefined;
 }): Promise<FlowTestResultV1> {
   const flow = input.rule.flow;
   if (flow === undefined) throw new CommsError('USAGE', 'only a workflow with a flow is walked');
@@ -486,7 +718,7 @@ export async function tryFlow(input: {
     id: TRY_RUN_ID,
     ruleId: input.rule.ruleId,
     ruleVersion: input.rule.version,
-    accountId: input.rule.source.accountIds[0] ?? '',
+    accountId: input.accountId ?? input.rule.source.accountIds[0] ?? '',
     eventId: input.eventId ?? 'workflow-test',
     depth: 0,
     parentRunId: null,
@@ -537,7 +769,7 @@ export async function tryFlow(input: {
         ? await input.answer({ run, message: input.message ?? null, fields, stepId, step, outputs })
         : null;
     const named = Object.hasOwn(outcomes, stepId);
-    const outcome = real?.outcome ?? (named ? (outcomes[stepId] as string) : successOutcome(step));
+    const outcome = real?.outcome ?? (named ? (outcomes[stepId] as string) : tryOutcome(step));
     if (step.kind === 'raise') raised += 1;
     const output = real?.output ?? wouldOutput(step, outcome, `wfe_${String(raised).padStart(26, '0')}`);
     outputs.set(stepId, output);
@@ -561,6 +793,8 @@ export async function tryFlow(input: {
       real: real !== null,
       installationId: input.installationId,
       at: input.now(),
+      timeZone: input.timeZone,
+      workspaceOf: input.workspaceOf,
     });
     steps.push(steps.length === 0 ? { ...rendered, events: [...started, ...rendered.events] } : rendered);
   }
@@ -588,6 +822,7 @@ export async function runRuleTest(input: {
   readonly outcomes?: unknown;
   readonly installationId: string;
   readonly now: () => number;
+  readonly workspaceOf: WorkspaceOfAccount;
 }): Promise<unknown> {
   const rule = canonicalFullRuleDocument(input.document);
   const outcomes = flowTestOutcomes(rule.flow, input.outcomes);
@@ -601,6 +836,7 @@ export async function runRuleTest(input: {
     outcomes,
     installationId: input.installationId,
     now: input.now,
+    workspaceOf: input.workspaceOf,
   });
 }
 
@@ -612,6 +848,7 @@ export async function tryRetainedFlow(input: {
   readonly answer: FlowAnswer;
   readonly installationId: string;
   readonly now: () => number;
+  readonly workspaceOf: WorkspaceOfAccount;
 }): Promise<FlowTestResultV1> {
   const evaluated = evaluateRuleProjection(input.rule, input.event);
   if (evaluated === null || 'rejected' in evaluated) return noRun(input.rule);
@@ -621,6 +858,7 @@ export async function tryRetainedFlow(input: {
     answer: input.answer,
     installationId: input.installationId,
     now: input.now,
+    workspaceOf: input.workspaceOf,
     eventId: input.eventId,
     // The message's own ids, as a run of a flow that finds by thread keeps them, so such a find answers for real.
     message: runMessageOf(input.rule, input.event) ?? null,
@@ -632,9 +870,11 @@ export async function tryRetainedFlow(input: {
  * `checkFlow` and against its own workflow, its events' name free among the active workflows — with every problem
  * found. It reads, and writes nothing.
  */
-export function checkRuleDocument(database: DatabaseSync, document: unknown): RuleCheckResultV1 {
+export function checkDocumentShape(database: DatabaseSync, document: unknown): RuleCheckResultV1 {
   try {
     const rule = canonicalFullRuleDocument(document);
+    // A removed workflow's name is refused at create (0.37.0), so check says so first.
+    assertWorkflowNotRemoved(database, rule.ruleId, WORKFLOW_REMOVED_NAME);
     assertFlowEventNameFree(database, rule);
     assertFlowChainAvailable(rule);
     return { ok: true, problems: [] };
@@ -663,4 +903,19 @@ export function checkRuleDocument(database: DatabaseSync, document: unknown): Ru
       };
     throw error;
   }
+}
+
+/**
+ * `workflow check`: the document's shape, and with a configuration the wall too, only once the shape reads. `person` says why
+ * and what fixes it; anyone else gets the kind and the step, so an agent learns nothing of the other side.
+ */
+export async function checkRuleDocument(
+  database: DatabaseSync,
+  document: unknown,
+  wall?: { readonly config: Config; readonly person: boolean },
+): Promise<RuleCheckResultV1> {
+  const shape = checkDocumentShape(database, document);
+  if (!shape.ok || wall === undefined) return shape;
+  const problems = await wallCheckProblems(database, canonicalFullRuleDocument(document), wall.config, wall.person);
+  return { ok: problems.length === 0, problems };
 }

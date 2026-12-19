@@ -1,0 +1,1 @@
+{"title": "A workspace, one part at a time", "screen": "workspace", "props": {"sec": {"editor": "enum", "options": ["setup", "accounts", "linear", "ai", "jobs", "profile"], "default": "accounts"}}}

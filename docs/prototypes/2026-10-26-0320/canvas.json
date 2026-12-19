@@ -216,6 +216,24 @@
       "title": "The agents' playground: twins asking each other (prototype only)",
       "expand": "fill",
       "is_interactive": true
+    },
+    "TestFlow.dc.html": {
+      "x": 0,
+      "y": 11000,
+      "w": 1280,
+      "h": 900,
+      "title": "Test a workflow: tap a case, Run it, then tap any step (press Play)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "TestRun.dc.html": {
+      "x": 1360,
+      "y": 11000,
+      "w": 1280,
+      "h": 900,
+      "title": "The same, opened on a finished run",
+      "expand": "fill",
+      "is_interactive": true
     }
   },
   "order": [
@@ -241,7 +259,9 @@
     "Twin.dc.html",
     "TwinRules.dc.html",
     "TwinConversations.dc.html",
-    "Playground.dc.html"
+    "Playground.dc.html",
+    "TestFlow.dc.html",
+    "TestRun.dc.html"
   ],
   "notes": {
     "row1": {
@@ -292,6 +312,13 @@
       "text": "7 · Your agent: a digital twin colleagues can ask",
       "kind": "title1",
       "maxW": 5360
+    },
+    "row8": {
+      "x": 0,
+      "y": 10740,
+      "text": "8 · 0.37: testing a workflow, one case at a time",
+      "kind": "title1",
+      "maxW": 2640
     }
   },
   "designSystems": []

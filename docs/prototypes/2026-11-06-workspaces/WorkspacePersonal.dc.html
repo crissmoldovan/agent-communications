@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A workspace with gaps</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:inherit}a:hover{color:inherit}
+.t-light{--bg:#F7F7F8;--side:#EFEFF1;--s1:#FFFFFF;--s2:#F3F3F5;--s3:#E8E8EC;--text:#18181B;--text2:#52525B;--text3:#686871;--accent:#4C52D3;--accentSoft:rgba(76,82,211,.10);--accentText:#FFFFFF;--ok:#15803D;--okSoft:rgba(21,128,61,.09);--warn:#9A5806;--warnSoft:rgba(161,92,7,.10);--danger:#B93E0B;--dangerSoft:rgba(194,65,12,.09);--shadow:0 1px 2px rgba(0,0,0,.06);--ring:rgba(76,82,211,.45);--scrim:rgba(24,24,27,.32)}
+.t-dark{--bg:#0E0E10;--side:#121214;--s1:#18181B;--s2:#1F1F23;--s3:#28282D;--text:#EDEDF0;--text2:#A1A1AA;--text3:#8B8B94;--accent:#8A90F8;--accentSoft:rgba(138,144,248,.16);--accentText:#0E0E10;--ok:#4ADE80;--okSoft:rgba(74,222,128,.12);--warn:#F5B454;--warnSoft:rgba(245,180,84,.12);--danger:#F87171;--dangerSoft:rgba(248,113,113,.12);--shadow:0 1px 2px rgba(0,0,0,.4);--ring:rgba(138,144,248,.55);--scrim:rgba(0,0,0,.55)}
+.app{font-family:Inter,-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased;font-size:13px;line-height:1.45;background:var(--bg);color:var(--text);display:flex;flex-wrap:wrap;min-height:1080px;position:relative}
+.app button,.app input{font:inherit;color:inherit}
+.nav{flex:1 1 220px;max-width:232px;min-width:200px;background:var(--side);padding:14px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:10px;position:relative}
+.brand{display:flex;align-items:center;gap:10px;padding:6px 8px 0}
+.mark{width:24px;height:24px;border-radius:7px;background:var(--accent);color:var(--accentText);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12px}
+.swr{position:relative}
+.sw{width:100%;box-sizing:border-box;height:40px;display:flex;align-items:center;gap:9px;padding:0 10px;border-radius:10px;border:0;background:var(--s1);box-shadow:var(--shadow);cursor:pointer;text-decoration:none;font-weight:500;text-align:left}
+.sw:hover{background:var(--s2)}
+.swm{position:absolute;top:46px;left:0;right:0;z-index:20;background:var(--s1);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;gap:1px}
+.wt{width:22px;height:22px;border-radius:6px;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;flex:none}
+.w-acme{background:var(--accent);color:var(--accentText)}
+.w-northwind{background:var(--ok);color:var(--accentText)}
+.w-per,.w-all,.w-add{background:var(--s3);color:var(--text2)}
+.tile.w-acme{background:var(--accent);color:var(--accentText)}
+.tile.w-northwind{background:var(--ok);color:var(--accentText)}
+.ng{display:flex;flex-direction:column;gap:1px}
+.ncap{font-size:11px;font-weight:500;color:var(--text3);padding:6px 10px 2px}
+.ni{height:30px;display:flex;align-items:center;gap:10px;padding:0 10px;border-radius:8px;text-decoration:none;color:var(--text2)}
+.ni:hover{color:var(--text)}
+.ni.on{background:var(--s3);color:var(--text)}
+.new{margin-left:auto;font-size:10.5px;font-weight:600;color:var(--accent);background:var(--accentSoft);border-radius:6px;padding:1px 6px}
+.cnt{min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:var(--warnSoft);color:var(--warn);font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.main{flex:999 1 560px;min-width:0;box-sizing:border-box;padding:14px 32px 48px}
+.proto{display:flex;justify-content:flex-end;margin-bottom:10px}
+.ptag{font-size:11.5px;font-weight:600;color:var(--warn);background:var(--warnSoft);border-radius:7px;padding:3px 8px;white-space:nowrap}
+.pg{display:flex;flex-direction:column;gap:18px}
+.col{max-width:880px;display:flex;flex-direction:column;gap:18px}
+.hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-0.015em}
+.h2{margin:0;font-size:15px;font-weight:600}
+.h3{margin:0;font-size:13px;font-weight:600}
+.grow{flex:1;min-width:0}
+.info{width:26px;height:26px;border-radius:13px;border:0;background:var(--s2);color:var(--text2);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.info:hover{background:var(--s3);color:var(--text)}
+.gh{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;padding:0 4px 6px}
+.gt{margin:0;font-size:13px;font-weight:600}
+.list{background:var(--s1);border-radius:14px;padding:6px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:2px}
+.rw{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:9px 10px;border-radius:10px;position:relative}
+.rw:hover{background:var(--s2)}
+.tile{width:30px;height:30px;border-radius:9px;background:var(--s3);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:var(--text2);flex:none}
+.who{flex:1 1 210px;min-width:0;display:flex;flex-direction:column}
+.nm{font-weight:500}
+.st{flex:0 0 176px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.say{flex:3 1 260px;min-width:0;color:var(--text2)}
+.act{flex:none;min-width:196px;display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-left:auto}
+.chip{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:7px;font-size:12px;font-weight:500;white-space:nowrap;text-decoration:none}
+.c-ok{background:var(--okSoft);color:var(--ok)}
+.c-warn{background:var(--warnSoft);color:var(--warn)}
+.c-bad{background:var(--dangerSoft);color:var(--danger)}
+.c-n{background:var(--s2);color:var(--text2)}
+.c-acc{background:var(--accentSoft);color:var(--accent)}
+.rw:hover .c-n{background:var(--s3)}
+.btn{height:30px;padding:0 12px;border-radius:8px;border:0;background:var(--s2);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;text-decoration:none;white-space:nowrap;box-sizing:border-box;transition:background-color 160ms ease}
+.btn:hover{background:var(--s3)}
+.rw:hover .btn{background:var(--s3)}
+.rw .btn.p,.btn.p{background:var(--accent);color:var(--accentText)}
+.btn.p:hover{filter:brightness(1.08)}
+.btn.q,.rw:hover .btn.q{background:transparent}
+.btn.q:hover{background:var(--s2)}
+.btn.d{background:transparent;color:var(--danger)}
+.btn.d:hover{background:var(--dangerSoft)}
+.btn[disabled]{opacity:.55;cursor:not-allowed}
+.more{width:30px;height:30px;border:0;border-radius:8px;background:transparent;cursor:pointer;opacity:0;font-weight:600;color:var(--text2);flex:none}
+.more:hover{background:var(--s3)}
+.rw:hover .more,.more:focus-visible,.more[aria-expanded="true"]{opacity:1}
+@media (hover:none){.more{opacity:1}}
+.menu{position:absolute;right:10px;top:44px;z-index:5;background:var(--s1);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;min-width:230px}
+.mi{min-height:32px;width:100%;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 10px;border:0;background:transparent;border-radius:8px;text-decoration:none;cursor:pointer;text-align:left}
+.mi:hover{background:var(--s2)}
+.mi.cur{background:var(--s2);font-weight:500}
+.mi.dg{color:var(--danger)}
+.sep{height:1px;background:var(--s2);margin:4px 6px}
+.muted{color:var(--text2)}
+.faint{color:var(--text3);font-size:12px}
+.m0{margin:0}
+.row{display:flex;align-items:center;gap:10px}
+.wrap{flex-wrap:wrap}
+.lnk{color:var(--accent);font-weight:500;text-decoration:none}
+.lnk:hover{color:var(--accent);text-decoration:underline}
+.said{margin:0;padding:8px 12px;border-radius:10px;background:var(--accentSoft)}
+.note{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;border-radius:12px;background:var(--accentSoft)}
+.card{background:var(--s1);border-radius:14px;padding:16px 18px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:12px}
+.kv{display:grid;grid-template-columns:150px minmax(0,1fr);gap:10px 14px;margin:0}
+.kv dt{color:var(--text3)}
+.kv dd{margin:0;min-width:0}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.field{height:34px;flex:1 1 220px;min-width:0;box-sizing:border-box;border-radius:8px;border:0;background:var(--s2);padding:0 10px}
+.hide{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.paste{flex:1 1 100%;display:flex;gap:8px;flex-wrap:wrap;padding:4px 0 6px 42px;box-sizing:border-box}
+.opt{display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:12px;background:var(--s2);border:2px solid transparent;cursor:pointer;text-align:left;box-sizing:border-box}
+.opt.sel{border-color:var(--accent);background:var(--accentSoft)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:10px}
+.ck{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:8px;background:var(--s2);cursor:pointer}
+.ck input{accent-color:var(--accent);margin:0}
+.ck.off{cursor:not-allowed;color:var(--text3)}
+.checks{display:flex;flex-direction:column;gap:6px}
+.scrim{position:absolute;inset:0;background:var(--scrim);z-index:30}
+.sheet{position:absolute;top:0;right:0;bottom:0;width:420px;max-width:100%;background:var(--s1);box-shadow:0 12px 40px rgba(0,0,0,.18);padding:20px 22px;box-sizing:border-box;display:flex;flex-direction:column;gap:12px;overflow-y:auto}
+.sheet ol{margin:0;padding-left:18px;color:var(--text2);display:flex;flex-direction:column;gap:6px}
+.sheet p{margin:0}
+.dlgw{position:absolute;inset:0;display:flex;justify-content:center;align-items:flex-start;padding:64px 16px;box-sizing:border-box}
+.dialog{width:100%;max-width:520px;background:var(--s1);border-radius:16px;box-shadow:0 12px 40px rgba(0,0,0,.18);padding:22px 24px;box-sizing:border-box;display:flex;flex-direction:column;gap:14px}
+.dt{margin:0;font-size:17px;font-weight:600}
+.drop{border:1.5px dashed var(--text3);border-radius:14px;padding:26px 18px;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;background:var(--s1)}
+.drop.over{border-color:var(--accent);background:var(--accentSoft)}
+.fld{display:flex;flex-direction:column;gap:6px}
+.avc{flex:0 0 160px;min-width:0}
+.av{width:100%;box-sizing:border-box;min-height:30px;padding:4px 8px;border:0;border-radius:8px;background:var(--s2);display:flex;align-items:center;gap:6px;cursor:pointer;text-align:left;font-weight:500}
+.av:hover,.rw:hover .av{background:var(--s3)}
+.av.none,.rw:hover .av.none{background:var(--warnSoft);color:var(--warn)}
+.avw{flex:1 1 100%;padding:4px 0 6px 42px;box-sizing:border-box}
+.avp{background:var(--s2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.rw:hover .avp{background:var(--s3)}
+.avr{display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.avr input{accent-color:var(--accent);margin:2px 0 0}
+.avl{display:flex;flex-direction:column;min-width:0}
+.avt{display:flex;flex-wrap:wrap;gap:6px;padding-left:22px}
+.avt .ck{background:var(--s1);padding:5px 10px}
+.chg{display:flex;gap:10px;align-items:flex-start}
+.chg .chip{flex:0 0 66px;box-sizing:border-box;justify-content:center}
+.warnn{background:var(--warnSoft)}
+.pl{height:30px;padding:0 12px;border-radius:15px;border:0;background:var(--s2);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.pl:hover{background:var(--s3)}
+.pl.on,.pl.on:hover{background:var(--accentSoft);color:var(--accent);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.pl[disabled],.pl[disabled]:hover{background:transparent;color:var(--text3);box-shadow:inset 0 0 0 1px var(--s3);cursor:not-allowed}
+.wd{font-weight:400;font-size:11.5px;color:var(--text3)}
+.tabs{display:inline-flex;flex-wrap:wrap;background:var(--s2);border-radius:10px;padding:3px;gap:2px;align-self:flex-start}
+.tab{height:30px;padding:0 12px;border-radius:8px;border:0;background:transparent;cursor:pointer;display:flex;align-items:center;gap:6px;font-weight:500;color:var(--text2);text-decoration:none}
+.tab:hover{color:var(--text)}
+.tab.on,.tab.on:hover{background:var(--s1);color:var(--text);box-shadow:var(--shadow)}
+.tc{font-size:11.5px;font-weight:500;color:var(--text3)}
+.dd{height:30px;border:0;border-radius:8px;background:var(--s2);padding:0 8px;font:inherit;color:inherit;max-width:100%}
+.ni .cnt{margin-left:auto}
+.today{font-size:11.5px;color:var(--text3);align-self:center;margin-right:8px}
+.app :focus-visible{outline:2px solid var(--ring);outline-offset:2px;border-radius:8px}
+@media (max-width:560px){.kv{grid-template-columns:minmax(0,1fr)}.act{min-width:0}.paste{padding-left:0}.st{flex-basis:auto}}
+.st{flex:0 0 212px}
+.jb{display:flex;flex-wrap:wrap;gap:8px 16px;padding:10px;align-items:flex-start;border-radius:10px}
+.jw{flex:1 1 240px;max-width:300px;min-width:0;display:flex;flex-direction:column}
+.jw .runs{margin-top:4px;font-weight:500;color:var(--accent)}
+.jp{flex:3 1 340px;min-width:0;display:flex;flex-direction:column;gap:8px}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+</style>
+</helmet>
+<div class="app {{themeClass}}">
+
+<nav aria-label="Sections" class="nav">
+  <div class="brand"><span aria-hidden="true" class="mark">A</span><span style="font-weight: 600; font-size: 14px; letter-spacing: -0.01em">Agent Comms</span></div>
+  <div class="swr">
+    <button type="button" class="sw" aria-haspopup="menu" aria-expanded="{{swOpen}}" aria-label="Workspace: {{curName}}. Change workspace" onClick="{{toggleSw}}"><span class="wt {{curTone}}" aria-hidden="true">{{curIni}}</span><span class="grow">{{curName}}</span><span aria-hidden="true" class="faint">▾</span></button>
+    <sc-if value="{{swOpen}}" hint-placeholder-val="{{ true }}">
+      <div class="swm" role="menu" aria-label="Workspaces">
+        <sc-for list="{{wsList}}" as="w" hint-placeholder-count="4">
+          <button type="button" role="menuitem" class="mi {{w.cls}}" onClick="{{w.pick}}"><span class="wt {{w.tone}}" aria-hidden="true">{{w.ini}}</span><span class="grow">{{w.name}}</span><sc-if value="{{w.warn}}" hint-placeholder-val="{{ false }}"><span class="cnt">{{w.warn}}</span></sc-if></button>
+        </sc-for>
+        <div class="sep"></div>
+        <a class="mi" role="menuitem" href="WorkspaceAdd.dc.html"><span class="wt w-add" aria-hidden="true">+</span><span class="grow">Add workspace</span></a>
+      </div>
+    </sc-if>
+  </div>
+
+  <div class="ng"><a class="ni on" href="Workspace.dc.html" aria-current="page">Workspace<span class="new">new</span></a><a class="ni" href="Accounts.dc.html">Accounts</a></div>
+  <div class="ng"><div class="ncap">Today</div><a class="ni" href="Overview.dc.html">Overview</a><a class="ni" href="Queue.dc.html">Queue<sc-if value="{{navQ}}" hint-placeholder-val="{{ false }}"><span class="cnt">{{navQ}}</span></sc-if></a><a class="ni" href="SendPreflight.dc.html">Approvals</a></div>
+  <div class="ng"><div class="ncap">Conversations</div><a class="ni" href="Messages.dc.html">Messages</a><a class="ni" href="People.dc.html">People</a></div>
+  <div class="ng"><div class="ncap">Automations</div><a class="ni" href="Workflows.dc.html">Workflows</a><a class="ni" href="Judges.dc.html">Judges</a><a class="ni" href="Deliveries.dc.html">Deliveries</a></div>
+  <div class="ng"><div class="ncap">Agents</div><a class="ni" href="YourAgents.dc.html">Your agents</a><a class="ni" href="Projects.dc.html">Projects</a><a class="ni" href="Connections.dc.html">Tools for agents</a><a class="ni" href="Activity.dc.html">Activity</a></div>
+  <div class="ng"><div class="ncap">This Mac</div><a class="ni" href="AiAccounts.dc.html">AI accounts<span class="new">new</span></a><a class="ni" href="Updates.dc.html">Updates</a><a class="ni" href="Doctor.dc.html">Doctor</a><a class="ni" href="Settings.dc.html">Settings</a></div>
+</nav>
+
+<main class="main">
+<div class="proto"><span class="ptag">Prototype only, not built</span></div>
+<sc-if value="{{isAll}}" hint-placeholder-val="{{ false }}">
+<div class="pg">
+  <div class="hd"><h1 class="h1">All workspaces</h1><button type="button" class="info" aria-label="About this page" onClick="{{openInfo}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5"></path><path d="M12 7.6v.2"></path></svg></button><span class="grow"></span><a class="btn p" href="WorkspaceAdd.dc.html">Add workspace…</a></div>
+  <div class="list" aria-label="Workspaces">
+    <sc-for list="{{allRows}}" as="r" hint-placeholder-count="3">
+      <div class="rw">
+        <span class="tile {{r.tone}}" aria-hidden="true">{{r.ini}}</span>
+        <div class="who"><span class="nm">{{r.name}}</span><span class="faint">{{r.sub}}</span></div>
+        <div class="st"><span class="chip {{r.toneCls}}">{{r.chip}}</span></div>
+        <div class="say">{{r.say}}</div>
+        <div class="act"><button type="button" class="btn" onClick="{{r.open}}">Open ›</button></div>
+      </div>
+    </sc-for>
+  </div>
+  <section aria-label="On this Mac">
+    <div class="gh"><h2 class="gt">On this Mac</h2><span class="faint">In no single workspace. Each one is available where you choose.</span></div>
+    <div class="list">
+      <sc-for list="{{macRows}}" as="r" hint-placeholder-count="2">
+        <div class="rw">
+          <span class="tile" aria-hidden="true">{{r.tile}}</span>
+          <div class="who"><span class="nm">{{r.name}}</span><span class="faint">{{r.sub}}</span></div>
+          <div class="st"><span class="chip {{r.toneCls}}">{{r.chip}}</span></div>
+          <div class="say">{{r.say}}</div>
+          <div class="act"><a class="btn" href="{{r.href}}">Open ›</a></div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</sc-if>
+
+<sc-if value="{{isOne}}" hint-placeholder-val="{{ true }}">
+<div class="pg">
+  <div class="hd">
+    <span class="wt {{curTone}}" aria-hidden="true" style="width: 28px; height: 28px; border-radius: 8px; font-size: 13px">{{curIni}}</span>
+    <h1 class="h1">{{curName}}</h1><button type="button" class="info" aria-label="About this page" onClick="{{openInfo}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5"></path><path d="M12 7.6v.2"></path></svg></button>
+    <a class="chip {{headCls}}" href="{{headHref}}">{{headWord}} ›</a>
+    <span class="grow"></span>
+    <button type="button" class="btn p" onClick="{{openAdd}}">Add an account…</button>
+  </div>
+  <sc-if value="{{said}}" hint-placeholder-val="{{ false }}"><p role="status" class="said">{{said}}</p></sc-if>
+
+  <sc-for list="{{groups}}" as="g" hint-placeholder-count="7">
+    <section aria-label="{{g.title}}">
+      <div class="gh"><h2 class="gt">{{g.title}}</h2><sc-if value="{{g.note}}" hint-placeholder-val="{{ false }}"><span class="faint">{{g.note}}</span></sc-if><span class="grow"></span><sc-if value="{{g.addWord}}" hint-placeholder-val="{{ false }}"><button type="button" class="btn q" onClick="{{g.addClick}}">{{g.addWord}}</button></sc-if></div>
+      <sc-if value="{{g.isJobs}}" hint-placeholder-val="{{ false }}">
+        <div class="list">
+          <sc-for list="{{g.jobs}}" as="j" hint-placeholder-count="3">
+            <div class="jb">
+              <div class="jw"><span class="nm">{{j.name}}</span><span class="faint">{{j.sub}}</span><sc-if value="{{j.hasOne}}" hint-placeholder-val="{{ true }}"><span class="runs">{{j.runs}}</span></sc-if></div>
+              <div class="jp">
+                <div class="pills" role="radiogroup" aria-label="{{j.name}} runs on">
+                  <sc-for list="{{j.pills}}" as="o" hint-placeholder-count="2">
+                    <button type="button" role="radio" aria-checked="{{o.on}}" class="pl {{o.cls}}" disabled="{{o.off}}" onClick="{{o.pick}}">{{o.name}}<sc-if value="{{o.word}}" hint-placeholder-val="{{ false }}"><span class="wd">{{o.word}}</span></sc-if></button>
+                  </sc-for>
+                </div>
+                <sc-if value="{{j.none}}" hint-placeholder-val="{{ false }}">
+                  <div class="note warnn"><span class="chip c-warn">Nothing available</span><span class="grow">No AI account here can do this job, so a workflow that needs it can’t be approved.</span><button type="button" class="btn p" onClick="{{j.enable}}">Enable one…</button></div>
+                </sc-if>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </sc-if>
+      <sc-if value="{{g.isRows}}" hint-placeholder-val="{{ true }}">
+        <div class="list">
+          <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="2">
+            <div class="rw">
+              <span class="tile" aria-hidden="true">{{r.tile}}</span>
+              <div class="who"><span class="nm">{{r.name}}</span><span class="faint">{{r.sub}}</span></div>
+              <div class="st"><span class="chip {{r.toneCls}}">{{r.chip}}</span><sc-if value="{{r.share}}" hint-placeholder-val="{{ false }}"><span class="chip c-acc">{{r.share}}</span></sc-if></div>
+              <div class="say">{{r.say}}</div>
+              <div class="act">
+                <sc-if value="{{r.href}}" hint-placeholder-val="{{ false }}"><a class="btn {{r.btnCls}}" href="{{r.href}}">{{r.act}}</a></sc-if>
+                <sc-if value="{{r.click}}" hint-placeholder-val="{{ true }}"><button type="button" class="btn {{r.btnCls}}" onClick="{{r.click}}">{{r.act}}</button></sc-if>
+                <sc-if value="{{r.hasMenu}}" hint-placeholder-val="{{ true }}"><button type="button" class="more" aria-label="More for {{r.name}}" aria-haspopup="menu" aria-expanded="{{r.open}}" onClick="{{r.toggle}}">⋯</button></sc-if>
+              </div>
+              <sc-if value="{{r.open}}" hint-placeholder-val="{{ false }}">
+                <div class="menu" role="menu" aria-label="{{r.name}}">
+                  <sc-if value="{{r.isAcct}}" hint-placeholder-val="{{ true }}">
+                    <a class="mi" role="menuitem" href="{{r.manage}}">Where it may be used ›</a>
+                    <button type="button" class="mi dg" role="menuitem" onClick="{{r.takeOut}}">Remove from {{curName}}…</button>
+                  </sc-if>
+                  <sc-if value="{{r.isOwn}}" hint-placeholder-val="{{ false }}">
+                    <button type="button" class="mi dg" role="menuitem" onClick="{{r.disconnect}}">Disconnect…</button>
+                  </sc-if>
+                  <sc-if value="{{r.isThing}}" hint-placeholder-val="{{ false }}">
+                    <button type="button" class="mi" role="menuitem" onClick="{{r.sideAct}}">{{r.sideWord}}</button>
+                    <button type="button" class="mi dg" role="menuitem" onClick="{{r.removeSay}}">Remove from {{curName}}…</button>
+                  </sc-if>
+                </div>
+              </sc-if>
+            </div>
+          </sc-for>
+        </div>
+      </sc-if>
+    </section>
+  </sc-for>
+</div>
+
+<sc-if value="{{adding}}" hint-placeholder-val="{{ false }}">
+  <div class="scrim"><div class="dlgw"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="ad-t">
+    <div><h2 id="ad-t" class="dt">Add an account to {{curName}}</h2><p class="muted m0">You connect a new one here. It belongs to {{curName}}.</p></div>
+    <div class="fld">
+      <span class="h3" id="wh">What is it?</span>
+      <div class="row wrap" role="radiogroup" aria-labelledby="wh">
+        <sc-for list="{{sorts}}" as="w" hint-placeholder-count="6"><button type="button" role="radio" aria-checked="{{w.on}}" class="pl {{w.cls}}" onClick="{{w.pick}}">{{w.name}}</button></sc-for>
+      </div>
+    </div>
+    <div class="row wrap"><a class="lnk" href="AiAccounts.dc.html">Adding an AI account? ›</a><span class="grow"></span><button type="button" class="btn q" onClick="{{addCancel}}">Cancel</button><button type="button" class="btn p" onClick="{{addSave}}">Connect {{pickName}}…</button></div>
+  </section></div></div>
+</sc-if>
+
+<sc-if value="{{enabling}}" hint-placeholder-val="{{ false }}">
+  <div class="scrim"><div class="dlgw"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="en-t">
+    <div><h2 id="en-t" class="dt">Enable an AI account in {{curName}}</h2><p class="muted m0">Pick from this Mac’s AI accounts not yet available here.</p></div>
+    <div class="checks">
+      <sc-for list="{{enableRows}}" as="a" hint-placeholder-count="6">
+        <label class="ck {{a.cls}}"><input type="checkbox" checked="{{a.on}}" disabled="{{a.off}}" onChange="{{a.toggle}}"><span class="grow">{{a.name}}</span><span class="faint">{{a.word}}</span></label>
+      </sc-for>
+    </div>
+    <div class="row wrap"><a class="lnk" href="AiAccounts.dc.html">Add one in AI accounts ›</a><span class="grow"></span><button type="button" class="btn q" onClick="{{enableCancel}}">Cancel</button><button type="button" class="btn p" disabled="{{enableNone}}" onClick="{{enableSave}}">{{enableWord}}</button></div>
+  </section></div></div>
+</sc-if>
+<sc-if value="{{pmOpen}}" hint-placeholder-val="{{ false }}">
+  <div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="pm-t">
+    <div class="row"><h2 id="pm-t" class="h2 grow">Move {{pmName}} to another workspace?</h2><button type="button" class="btn q" onClick="{{pmCancel}}">Close</button></div>
+    <div class="fld">
+      <span class="h3" id="pm-w">Move it to</span>
+      <div class="row wrap" role="radiogroup" aria-labelledby="pm-w"><sc-for list="{{pmPills}}" as="w" hint-placeholder-count="2"><button type="button" role="radio" aria-checked="{{w.on}}" class="pl {{w.cls}}" onClick="{{w.pick}}">{{w.name}}</button></sc-for></div>
+    </div>
+    <sc-if value="{{pmHasFlows}}" hint-placeholder-val="{{ true }}">
+      <h3 class="h3">These workflows stop</h3>
+      <div class="checks"><sc-for list="{{pmFlows}}" as="f" hint-placeholder-count="2"><div class="chg"><span class="chip c-warn">Stops</span><span class="avl"><span class="nm">{{f.name}}</span><span class="faint">{{f.line}}</span></span></div></sc-for></div>
+      <p class="muted">A workflow can only use what is in its own workspace, so workflows in {{pmFrom}} can’t reach this project once it moves.</p>
+    </sc-if>
+    <sc-if value="{{pmNoFlows}}" hint-placeholder-val="{{ false }}"><p class="muted">No workflow in {{pmFrom}} uses this project, so nothing stops.</p></sc-if>
+    <div class="row wrap"><button type="button" class="btn q" onClick="{{pmCancel}}">Keep it in {{pmFrom}}</button><span class="grow"></span><button type="button" class="btn p" onClick="{{pmConfirm}}">{{pmBtn}}</button></div>
+  </aside></div>
+</sc-if>
+
+<sc-if value="{{cpOpen}}" hint-placeholder-val="{{ false }}">
+  <div class="scrim"><div class="dlgw"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="cp-t">
+    <div><h2 id="cp-t" class="dt">Copy {{cpName}} to another workspace</h2><p class="muted m0">This makes a draft there. The workflow in {{cpFrom}} stays as it is.</p></div>
+    <div class="fld">
+      <span class="h3" id="cp-w">Copy it to</span>
+      <div class="row wrap" role="radiogroup" aria-labelledby="cp-w"><sc-for list="{{cpPills}}" as="w" hint-placeholder-count="2"><button type="button" role="radio" aria-checked="{{w.on}}" class="pl {{w.cls}}" onClick="{{w.pick}}">{{w.name}}</button></sc-for></div>
+    </div>
+    <p class="faint m0">Steps that use {{cpFrom}}’s accounts or projects are left for you to fill in. The draft can’t run until you approve it.</p>
+    <div class="row wrap"><span class="grow"></span><button type="button" class="btn q" onClick="{{cpCancel}}">Cancel</button><button type="button" class="btn p" onClick="{{cpSave}}">{{cpBtn}}</button></div>
+  </section></div></div>
+</sc-if>
+<sc-if value="{{sheetOpen}}" hint-placeholder-val="{{ false }}">
+<div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="takeout">
+  <div class="row"><h2 id="takeout" class="h2 grow">Take {{sheetName}} out of {{sheetWs}}?</h2><button type="button" class="btn q" onClick="{{sheetCancel}}">Close</button></div>
+  <h3 class="h3">These workflows stop</h3>
+  <div class="checks">
+    <sc-for list="{{sheetFlows}}" as="f" hint-placeholder-count="2"><div class="chg"><span class="chip c-warn">Stops</span><span class="avl"><span class="nm">{{f.name}}</span><span class="faint">{{f.line}}</span></span></div></sc-for>
+  </div>
+  <p class="muted">A workflow can only use what is enabled in its workspace. {{sheetName}} stays on this Mac, and you can enable it here again.</p>
+  <sc-if value="{{sheetAllNote}}" hint-placeholder-val="{{ false }}"><p class="faint">{{sheetAllNote}}</p></sc-if>
+  <div class="row wrap"><button type="button" class="btn q" onClick="{{sheetCancel}}">Keep it in {{sheetWs}}</button><span class="grow"></span><button type="button" class="btn p" onClick="{{sheetConfirm}}">{{sheetBtn}}</button></div>
+</aside></div>
+</sc-if>
+</sc-if>
+
+</main>
+<sc-if value="{{info}}" hint-placeholder-val="{{ false }}">
+<div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="inf">
+  <div class="row"><h2 id="inf" class="h2 grow">Workspace</h2><button type="button" class="btn q" onClick="{{closeInfo}}">Close</button></div>
+  <h3 class="h3">What this page is for</h3>
+  <p class="muted">A workspace is one organisation made visible. Its mail, Slack, Linear connections, projects and workflows belong to it, and a workflow can only use what is in its own workspace.</p><p class="muted">AI accounts live on this Mac, and a workspace can use only the ones enabled in it. A session you open yourself keeps access to everything.</p>
+  <h3 class="h3">How to use it</h3>
+  <ol><li>Change workspace with the switcher at the top of the sidebar. The whole app then shows only that one.</li><li>Press Add an account to connect a new one here.</li><li>Under AI accounts, enable another, or hover a row and press ⋯ to remove it from this workspace. If a workflow uses it, you see which ones stop first.</li><li>Choose what each job runs on, from the AI accounts available here.</li></ol>
+</aside></div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"swOpen":{"editor":"boolean","default":false},"$preview":{"width":1280,"height":1080}}'>
+class Component extends DCLogic {
+constructor(props) { super(props); this.state = { curWs: this.startWs('personal') }; this.state = Object.assign({ info: false, swOpen: false }, this.state, this.init(props || {})); }
+startWs(pin) { const want = (this.props && this.props.ws) || pin; if (want) { this.wsKeep(want); return want; } try { return window.localStorage.getItem('agentcomms-proto-ws') || 'acme'; } catch (e) { return 'acme'; } }
+wsKeep(id) { try { window.localStorage.setItem('agentcomms-proto-ws', id); } catch (e) { return; } }
+spaces() { return [{ id: 'acme', name: 'acme', ini: 'c', tone: 'w-acme' }, { id: 'northwind', name: 'northwind', ini: 'r', tone: 'w-northwind' }, { id: 'personal', name: 'Personal', ini: 'P', tone: 'w-per' }]; }
+wsMeta(id) { return this.spaces().find((w) => w.id === id) || { id: 'all', name: 'All workspaces', ini: '∗', tone: 'w-all' }; }
+isIn(ws) { return this.state.curWs === 'all' || this.state.curWs === ws; }
+goWs(id) { this.wsKeep(id); this.setState({ curWs: id, swOpen: false }); }
+shell() {
+const cur = this.wsMeta(this.state.curWs);
+const WARN = { all: 0, acme: 3, northwind: 1, personal: 1 };
+const OPEN = { all: 3, acme: 2, northwind: 1, personal: 0 };
+return { themeClass: (this.props.theme ?? 'light') === 'dark' ? 't-dark' : 't-light', info: this.state.info, openInfo: () => this.setState({ info: true }), closeInfo: () => this.setState({ info: false }),
+curName: cur.name, curIni: cur.ini, curTone: cur.tone, swOpen: !!this.state.swOpen, toggleSw: () => this.setState({ swOpen: !this.state.swOpen }), navQ: OPEN[this.state.curWs],
+wsList: [this.wsMeta('all')].concat(this.spaces()).map((w) => Object.assign({}, w, { warn: WARN[w.id], cls: w.id === cur.id ? 'cur' : '', pick: () => this.goWs(w.id) })) };
+}
+renderVals() { return Object.assign(this.shell(), this.vals()); }
+macData() {
+const W = 'Agents can read and draft. Every send waits for your yes.';
+const WS = [{ id: 'acme', name: 'acme', ini: 'c', tone: 'w-acme' }, { id: 'northwind', name: 'northwind', ini: 'r', tone: 'w-northwind' }, { id: 'personal', name: 'Personal', ini: 'P', tone: 'w-per' }];
+const FIXED = (chip, tone, say, act) => ({ chip, tone, say, act });
+const list = [
+{ id: 'acme-gmail', ws: 'acme', group: 'Mail', tile: 'G', name: 'acme/gmail', sub: 'someone@example.com', chip: 'Working', tone: 'ok', say: W, act: 'Change…' },
+{ id: 'acme-slack', ws: 'acme', group: 'Slack', tile: 'S', name: 'acme/slack', sub: 'The acme Slack', chip: 'Sign in again', tone: 'warn', say: 'Its sign-in ran out, so agents can’t read or post here.', act: 'Sign in again…', prim: true, fix: FIXED('Working', 'ok', 'Agents can read. Every post waits for your yes.', 'Change…'), done: 'Signed in to Slack again. The stopped workflow is back on.' },
+{ id: 'acme-linear', ws: 'acme', group: 'Linear', tile: 'L', name: 'acme Linear', sub: 'Linear workspace acme', chip: 'Connected', tone: 'ok', say: 'Sees the teams Product and Support.', act: 'Change teams…', href: 'LinearConnections.dc.html' },
+{ id: 'labs-linear', ws: 'acme', group: 'Linear', tile: 'L', name: 'acme Labs Linear', sub: 'Linear workspace example-labs', chip: 'Connected', tone: 'ok', say: 'Sees the team Research.', act: 'Change teams…', href: 'LinearConnections.dc.html' },
+{ id: 'northwind-gmail', ws: 'northwind', group: 'Mail', tile: 'G', name: 'northwind/gmail', sub: 'someone@example.org', chip: 'Working', tone: 'ok', say: W, act: 'Change…' },
+{ id: 'northwind-slack', ws: 'northwind', group: 'Slack', tile: 'S', name: 'northwind/slack', sub: 'The northwind Slack', chip: 'Reading only', tone: 'n', say: 'Agents can read, but they can’t post here.', act: 'Allow posting…', fix: FIXED('Working', 'ok', 'Agents can read. Every post waits for your yes.', 'Change…'), done: 'Posting allowed on northwind/slack, after your approval.' },
+{ id: 'northwind-linear', ws: 'northwind', group: 'Linear', tile: 'L', name: 'northwind Linear', sub: 'Linear workspace northwind', chip: 'Connected', tone: 'ok', say: 'Sees the teams Reports and Delivery.', act: 'Change teams…', href: 'LinearConnections.dc.html' },
+{ id: 'personal-gmail', ws: 'personal', group: 'Mail', tile: 'G', name: 'personal/gmail', sub: 'me@example.com', chip: 'Working', tone: 'ok', say: W, act: 'Change…' },
+{ id: 'claude', group: 'AI accounts', tile: 'C', name: 'Claude on this Mac', sub: 'Subscription', chip: 'Signed in', tone: 'ok', say: 'Jobs here can run on your Claude subscription.', in: ['acme', 'personal'] },
+{ id: 'codex', group: 'AI accounts', tile: 'X', name: 'Codex on this Mac', sub: 'Subscription', chip: 'Not signed in', tone: 'warn', say: 'Nothing can use it until you sign in.', not: 'Sign in first', in: [] },
+{ id: 'openrouter', group: 'AI accounts', tile: 'O', name: 'OpenRouter', sub: 'Key', chip: 'Key added', tone: 'ok', say: 'Jobs here can run on your OpenRouter key.', in: ['acme', 'northwind'] },
+{ id: 'typesafe', group: 'AI accounts', tile: 'T', name: 'TypeSafe', sub: 'Key', chip: 'Key added', tone: 'ok', say: 'Jobs here can run on your TypeSafe key.', in: [] },
+{ id: 'vercel', group: 'AI accounts', tile: 'V', name: 'Vercel AI Gateway', sub: 'Key', chip: 'No key', tone: 'n', say: 'Nothing can use it until you add a key.', not: 'Add a key first', in: [] },
+{ id: 'openai', group: 'AI accounts', tile: 'A', name: 'OpenAI', sub: 'Key', chip: 'No key', tone: 'n', say: 'Nothing can use it until you add a key.', not: 'Add a key first', in: [] },
+{ id: 'anthropic', group: 'AI accounts', tile: 'C', name: 'Anthropic', sub: 'Key', chip: 'No key', tone: 'n', say: 'Nothing can use it until you add a key.', not: 'Add a key first', in: [] },
+{ id: 'ollama', group: 'AI accounts', tile: 'O', name: 'Ollama on this Mac', sub: 'Runs here', chip: 'Ready', tone: 'ok', say: 'Jobs here stay on this Mac.', in: [] }
+];
+if (this.state.added) list.push(Object.assign({ id: 'fresh', sub: 'Connected just now', chip: 'Working', tone: 'ok', say: W, act: 'Change…' }, this.state.added));
+const ACC = {};
+list.forEach((a) => { ACC[a.id] = a; });
+const WF = [
+{ ws: 'acme', id: 'invoices', name: 'Invoices to billing', uses: ['acme-gmail', 'acme-linear'], runs: 'Ran 12 times this week.' },
+{ ws: 'acme', id: 'asks', name: 'Client asks, to the right session', uses: ['acme-slack', 'acme-linear', 'openrouter'], runs: 'Back on. It picks up the next message.', waits: 'acme-slack', projects: ['site'] },
+{ ws: 'acme', id: 'receipts', name: 'Receipts to billing', uses: ['acme-gmail', 'labs-linear', 'openrouter'], runs: 'Ran 5 times this week.', projects: ['site'] },
+{ ws: 'acme', id: 'digest', name: 'Monday digest', uses: ['acme-gmail', 'claude'], runs: 'Runs on Monday morning.' },
+{ ws: 'acme', id: 'newsletters', name: 'Newsletters to a folder', uses: ['acme-gmail'], runs: 'Off. It reads nothing until you turn it on.', chip: 'Off', tone: 'n' },
+{ ws: 'northwind', id: 'newreports', name: 'New reports to the team', uses: ['northwind-gmail', 'northwind-linear', 'openrouter'], runs: 'Ran 4 times this week.', projects: ['reports'] },
+{ ws: 'northwind', id: 'subjects', name: 'Mail subjects', uses: ['northwind-gmail'], runs: 'Dry run: it writes what it would do to a log, and sends nothing.', chip: 'Dry run', tone: 'acc' },
+{ ws: 'northwind', id: 'summary', name: 'Weekly client summary', uses: ['northwind-gmail', 'openrouter'], runs: 'It can’t run until you check it and approve it.', chip: 'Draft', tone: 'n' }
+];
+return { WS, ACC, WF, list };
+}
+allWs(id) {
+const m = this.state.mode || {};
+return id in m ? m[id] === 'all' : !!this.macData().ACC[id].all;
+}
+onIn(id, ws) {
+if (this.allWs(id)) return true;
+const k = ws + ':' + id;
+const o = this.state.over || {};
+return k in o ? o[k] : this.macData().ACC[id].in.includes(ws);
+}
+stops(id, ws) {
+return this.macData().WF.filter((f) => f.ws === ws && f.uses.includes(id));
+}
+words(l) {
+return l.length === 0 ? 'none' : (l.length === 1 ? l[0] : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1]);
+}
+usesLine(f) {
+const M = this.macData();
+return 'Uses ' + this.words(f.uses.map((id) => M.ACC[id].name));
+}
+putIn(id, ws, said) {
+this.setState({ over: Object.assign({}, this.state.over, { [ws + ':' + id]: true }), said: said || '' });
+}
+takeOut(id, ws, said) {
+const M = this.macData();
+const over = Object.assign({}, this.state.over);
+const mode = Object.assign({}, this.state.mode);
+if (this.allWs(id)) {
+mode[id] = 'only';
+M.WS.forEach((w) => { over[w.id + ':' + id] = true; });
+}
+over[ws + ':' + id] = false;
+this.setState({ over, mode, sheet: null, menu: '', said: said || '' });
+}
+ask(id, ws) {
+const M = this.macData();
+if (this.stops(id, ws).length) this.setState({ sheet: { id, ws }, menu: '' });
+else this.takeOut(id, ws, M.ACC[id].name + ' is out of ' + M.WS.find((w) => w.id === ws).name + '. It stays on this Mac.');
+}
+avail(id, key) {
+const M = this.macData();
+const s = this.state;
+const k = key || id;
+const all = this.allWs(id);
+const on = M.WS.filter((w) => this.onIn(id, w.id));
+const open = s.av === k;
+const setMode = (next) => {
+const mode = Object.assign({}, s.mode, { [id]: next });
+if (next === 'only' && all) {
+const over = Object.assign({}, s.over);
+M.WS.forEach((w) => { over[w.id + ':' + id] = true; });
+this.setState({ mode, over });
+} else this.setState({ mode });
+};
+return {
+avWord: all ? 'All workspaces' : (on.length ? on.map((w) => w.name).join(', ') : 'No workspace yet'),
+avCls: on.length ? '' : 'none', avOpen: open, avToggle: () => this.setState({ av: open ? '' : k, menu: '' }), avName: 'av-' + k, isAll: all, isOnly: !all,
+avNote: on.length || all ? 'A workspace you add later won’t get it until you tick it here.' : 'Nothing ticked: no workspace yet, so nothing can use it.',
+ticks: M.WS.map((w) => ({ name: w.name, on: all || this.onIn(id, w.id), off: all, cls: all ? 'off' : '', toggle: () => {
+if (all) return;
+if (this.onIn(id, w.id)) this.ask(id, w.id); else this.putIn(id, w.id, M.ACC[id].name + ' can now be used in ' + w.name + '.');
+} })),
+pickAll: () => setMode('all'), pickOnly: () => setMode('only')
+};
+}
+sheetVals() {
+const M = this.macData();
+const sh = this.state.sheet;
+if (!sh) return { sheetOpen: false, sheetName: '', sheetWs: '', sheetFlows: [], sheetAllNote: '', sheetBtn: '', sheetCancel: null, sheetConfirm: null };
+const a = M.ACC[sh.id];
+const w = M.WS.find((x) => x.id === sh.ws);
+const flows = this.stops(sh.id, sh.ws);
+return { sheetOpen: true, sheetName: a.name, sheetWs: w.name,
+sheetFlows: flows.map((f) => ({ name: f.name, line: this.usesLine(f) })),
+sheetAllNote: this.allWs(sh.id) ? a.name + ' is set to All workspaces. This changes it to Only these, without ' + w.name + '.' : '',
+sheetBtn: 'Take it out, and stop ' + (flows.length === 1 ? '1 workflow' : flows.length + ' workflows'),
+sheetCancel: () => this.setState({ sheet: null }),
+sheetConfirm: () => this.takeOut(sh.id, sh.ws, a.name + ' is out of ' + w.name + '. ' + this.words(flows.map((f) => f.name)) + (flows.length === 1 ? ' stopped.' : ' stopped.')) };
+}
+init(props) {
+return { ws: this.state.curWs, sw: props.swOpen ?? false, adding: false, pick: 'Gmail', added: null, enabling: false, pend: [], menu: '', fixed: {}, said: '', over: {}, mode: {}, av: '', sheet: null, projMove: '', copyOf: props.copy || '', toWs: '', moved: {}, copies: [],
+jobs: { acme: { judging: 'openrouter', describe: 'claude', analyse: 'openrouter' }, northwind: { judging: 'openrouter', describe: 'openrouter', analyse: 'openrouter' }, personal: { judging: '', describe: 'claude', analyse: '' } } };
+}
+vals() {
+const s = this.state;
+const M = this.macData();
+const close = { sw: false, menu: '' };
+const META = {
+acme: { sub: 'From a profile', head: ['Profile: up to date', 'c-ok', 'WorkspaceProfile.dc.html'], say: 'acme/slack needs signing in again, and one workflow stopped because of it.' },
+northwind: { sub: 'From a profile', head: ['Profile: the file has changed', 'c-warn', 'WorkspaceProfile.dc.html'], say: 'The profile file has changed. Review it when you can.' },
+personal: { sub: 'Made by hand', head: ['No profile: add one', 'c-n', 'WorkspaceAdd.dc.html'], say: 'No Linear here, and Judging and Analyse have nothing enabled.' }
+};
+const PROJECTS = {
+acme: [{ id: 'site', name: 'site', sub: '~/work/acme/site', chip: 'Ready', tone: 'ok', say: 'A workflow can start a session in this folder.', act: 'Open ›' }, { id: 'console', name: 'console', sub: '~/work/acme/console', chip: 'Not allowed yet', tone: 'warn', say: 'Sessions can’t work in this folder until you allow it.', act: 'Allow folder…', href: 'AgentsReached.dc.html' }],
+northwind: [{ id: 'reports', name: 'reports', sub: '~/work/northwind/reports', chip: 'Ready', tone: 'ok', say: 'A workflow can start a session in this folder.', act: 'Open ›' }],
+personal: [{ id: 'notes', name: 'notes', sub: '~/work/notes', chip: 'Ready', tone: 'ok', say: 'A workflow can start a session in this folder.', act: 'Open ›' }]
+};
+const HOME = {};
+Object.keys(PROJECTS).forEach((k) => PROJECTS[k].forEach((p) => { HOME[p.id] = k; }));
+const ALLP = [].concat(PROJECTS.acme, PROJECTS.northwind, PROJECTS.personal);
+const locOf = (id) => s.moved[id] || HOME[id];
+const projIn = (w) => ALLP.filter((p) => locOf(p.id) === w);
+const wsName = (id) => M.WS.find((w) => w.id === id).name;
+const wfGone = (f, w) => (f.projects || []).filter((p) => locOf(p) !== w);
+const JOBS = [
+{ id: 'judging', name: 'Judging', sub: 'Answers a workflow’s yes or no about a message.', can: ['openrouter', 'typesafe', 'vercel', 'openai', 'ollama'], soon: ['claude', 'codex'], runs: { openrouter: 'Runs on OpenRouter, with Jev 1.14', typesafe: 'Runs on TypeSafe, with Jev', vercel: 'Runs on Vercel AI Gateway, with Jev', openai: 'Runs on OpenAI, with GPT-6 Luna', ollama: 'Runs on this Mac, with Nimble' } },
+{ id: 'describe', name: 'Describe it', sub: 'Turns your words into a workflow.', can: ['claude', 'openrouter', 'anthropic'], soon: [], runs: { claude: 'Runs on your Claude subscription', openrouter: 'Runs on OpenRouter', anthropic: 'Runs on Anthropic' } },
+{ id: 'analyse', name: 'Analyse', sub: 'Suggests how to improve a workflow.', can: ['openrouter', 'anthropic'], soon: [], runs: { openrouter: 'Runs on OpenRouter', anthropic: 'Runs on Anthropic' } }
+];
+const jobOpts = (j, ws) => j.can.filter((id) => this.onIn(id, ws) && !M.ACC[id].not);
+const isAi = (id) => M.ACC[id].group === 'AI accounts';
+const wfDown = (f, ws) => f.uses.filter((id) => isAi(id) && !this.onIn(id, ws));
+const counts = (ws) => {
+let n = META[ws].head[1] === 'c-warn' ? 1 : 0;
+M.list.forEach((a) => { if (a.tone === 'warn' && !s.fixed[a.id] && a.ws === ws) n += 1; });
+projIn(ws).forEach((p) => { if (p.tone === 'warn') n += 1; });
+M.WF.filter((f) => f.ws === ws).forEach((f) => { if (wfGone(f, ws).length || wfDown(f, ws).length || (f.waits && !s.fixed[f.waits])) n += 1; });
+if (JOBS.some((j) => jobOpts(j, ws).length === 0)) n += 1;
+return n;
+};
+const go = (id) => { this.wsKeep(id); this.setState(Object.assign({ ws: id, curWs: id, said: '' }, close)); };
+const wsList = [{ id: 'all', name: 'All workspaces', ini: '∗', tone: 'w-all', warn: 0 }].concat(M.WS.map((w) => Object.assign({}, w, { warn: counts(w.id) }))).map((w) => Object.assign(w, { cls: w.id === s.ws ? 'cur' : '', pick: () => go(w.id) }));
+const allRows = M.WS.map((w) => {
+const n = counts(w.id);
+return { name: w.name, sub: META[w.id].sub, ini: w.ini, tone: w.tone, chip: n === 0 ? 'All working' : (n === 1 ? '1 thing needs you' : n + ' things need you'), toneCls: n === 0 ? 'c-ok' : 'c-warn', say: META[w.id].say, open: () => go(w.id) };
+});
+const ready = M.list.filter((a) => a.group === 'AI accounts' && !a.not);
+const macRows = [{ tile: 'AI', name: 'AI accounts', sub: 'Subscriptions, keys and Ollama', chip: ready.length + ' ready', toneCls: 'c-ok', say: 'Add them there, and choose which workspaces may use each one.', href: 'AiAccounts.dc.html' }];
+const one = s.ws !== 'all';
+const ws = s.ws;
+const name = one ? M.WS.find((w) => w.id === ws).name : '';
+const openAdd = (sort) => () => this.setState({ adding: true, pick: sort || 'Gmail', menu: '' });
+const openEnable = () => this.setState({ enabling: true, pend: [], menu: '' });
+const aiRow = (a) => {
+const others = M.WS.filter((w) => w.id !== ws && this.onIn(a.id, w.id)).map((w) => w.name);
+const key = ws + ':' + a.id;
+const open = s.menu === key;
+return { tile: a.tile, name: a.name, sub: a.sub, chip: a.chip, toneCls: 'c-' + a.tone, share: this.allWs(a.id) ? 'In all workspaces' : (others.length ? 'Also in ' + others.join(', ') : ''), say: a.say, act: 'Open ›', btnCls: '', href: 'AiAccounts.dc.html', click: null, hasMenu: true, open, toggle: () => this.setState({ menu: open ? '' : key }), isAcct: true, isThing: false, isOwn: false, manage: 'AiAccounts.dc.html', takeOut: () => this.ask(a.id, ws) };
+};
+const ownRow = (a) => {
+const v = s.fixed[a.id] && a.fix ? Object.assign({}, a, a.fix) : a;
+return Object.assign(thingRow({ id: a.id, tile: a.tile, name: a.name, sub: a.sub, chip: v.chip, tone: v.tone, say: v.say, act: v.act, btnCls: a.prim && !s.fixed[a.id] ? 'p' : '', href: v.href || '', click: v.href ? null : () => { if (a.fix && !s.fixed[a.id]) this.setState({ fixed: Object.assign({}, s.fixed, { [a.id]: true }), said: a.done || '', menu: '' }); else this.setState({ said: 'Here the app would open ' + a.name + '.', menu: '' }); } }), { isThing: false, isOwn: true, disconnect: () => this.setState({ menu: '', said: 'Disconnecting ' + a.name + ' would first show which workflows stop.' }) });
+};
+const thingRow = (r) => {
+const key = ws + ':' + r.id;
+const open = s.menu === key;
+return Object.assign({ tile: 'F', btnCls: '', href: '', click: r.href ? null : () => this.setState({ said: 'Here the app would open ' + r.name + '.', menu: '' }) }, r, { toneCls: 'c-' + r.tone, share: '', hasMenu: true, open, toggle: () => this.setState({ menu: open ? '' : key }), isAcct: false, isThing: true, isOwn: false,
+sideWord: r.wf ? 'Copy to another workspace…' : 'Move to another workspace…',
+sideAct: r.wf ? () => this.setState({ copyOf: r.wf, toWs: '', menu: '' }) : () => this.setState({ projMove: r.id, toWs: '', menu: '' }),
+removeSay: () => this.setState({ menu: '', said: 'Removing ' + r.name + ' would first show what stops working.' }) });
+};
+const rowsOf = (groups) => M.list.filter((a) => groups.includes(a.group) && a.ws === ws).map(ownRow);
+const wfRow = (f) => {
+const down = wfDown(f, ws);
+const waiting = f.waits && !s.fixed[f.waits];
+const gone = wfGone(f, ws);
+const base = { id: f.id, wf: f.id, tile: 'W', name: f.name, sub: this.usesLine(f) };
+if (gone.length) return thingRow(Object.assign(base, { chip: 'Stopped', tone: 'warn', say: 'Stopped: the project ' + gone[0] + ' is now in ' + wsName(locOf(gone[0])) + '.', act: 'See why ›' }));
+if (down.length) return thingRow(Object.assign(base, { chip: 'Stopped', tone: 'warn', say: 'Stopped: ' + M.ACC[down[0]].name + ' isn’t enabled here.', act: 'Enable it here', click: () => this.putIn(down[0], ws, M.ACC[down[0]].name + ' is back in ' + name + '.') }));
+if (waiting) return thingRow(Object.assign(base, { chip: 'Stopped', tone: 'warn', say: 'Stopped because ' + M.ACC[f.waits].name + ' needs signing in again.', act: 'See why ›' }));
+return thingRow(Object.assign(base, { chip: f.chip || 'On', tone: f.tone || 'ok', say: f.runs, act: 'Open ›', href: { acme: 'WorkflowIssueStep.dc.html', northwind: 'WorkflowIssueOne.dc.html', personal: 'WorkflowIssueNone.dc.html' }[f.ws] }));
+};
+const jobs = !one ? [] : JOBS.map((j) => {
+const opts = jobOpts(j, ws);
+const soon = j.soon.filter((id) => this.onIn(id, ws));
+const want = s.jobs[ws][j.id];
+const cur = opts.includes(want) ? want : opts[0];
+return { name: j.name, sub: j.sub, runs: cur ? j.runs[cur] : '', hasOne: !!cur, none: !cur, enable: openEnable,
+pills: opts.map((id) => ({ name: M.ACC[id].name, word: '', off: false, on: id === cur, cls: id === cur ? 'on' : '', pick: () => this.setState({ jobs: Object.assign({}, s.jobs, { [ws]: Object.assign({}, s.jobs[ws], { [j.id]: id }) }) }) })).concat(soon.map((id) => ({ name: M.ACC[id].name, word: 'not offered yet', off: true, on: false, cls: '', pick: null }))) };
+});
+const linear = rowsOf(['Linear']);
+const mail = rowsOf(['Mail', 'Slack']);
+const ais = M.list.filter((a) => a.group === 'AI accounts' && this.onIn(a.id, ws)).map(aiRow);
+const empty = (tile, nm, sub, chip, say, act, click, href) => ({ tile, name: nm, sub, chip, toneCls: 'c-n', share: '', say, act, btnCls: '', href: href || '', click: href ? null : click, hasMenu: false, open: false, toggle: null, isAcct: false, isThing: false, isOwn: false });
+const drafts = !one ? [] : s.copies.filter((c) => c.ws === ws).map((c) => empty('W', c.name, 'A draft, copied from ' + c.from, 'Draft', 'It can’t run until you check it and approve it.', 'Open ›', () => this.setState({ said: 'Here the draft would open, with its steps to fill in.' })));
+const groups = !one ? [] : [
+{ title: 'Accounts', isRows: true, isJobs: false, rows: mail.length ? mail : [empty('G', 'No mail or Slack here', 'Nothing connected', 'Empty', 'Agents can’t read or send from this workspace.', 'Add an account…', openAdd())] },
+{ title: 'Linear', isRows: true, isJobs: false, rows: linear.length ? linear : [empty('L', 'Linear', 'Nothing connected', 'Not connected', 'Agents can’t add issues from this workspace.', 'Connect Linear…', null, 'LinearConnections.dc.html')] },
+{ title: 'AI accounts', note: 'They live on this Mac. These are the ones available in ' + name + '.', addWord: 'Enable another…', addClick: openEnable, isRows: true, isJobs: false, rows: ais.length ? ais : [empty('AI', 'No AI accounts here', 'None available', 'Empty', 'No job can run in this workspace.', 'Enable one…', openEnable)] },
+{ title: 'What each job uses', note: 'Only AI accounts available in ' + name + ' are offered.', isRows: false, isJobs: true, jobs },
+{ title: 'Projects', isRows: true, isJobs: false, rows: projIn(ws).map(thingRow) },
+{ title: 'Workflows', note: 'Each can use only what is in ' + name + '.', isRows: true, isJobs: false, rows: M.WF.filter((f) => f.ws === ws).map(wfRow).concat(drafts).concat(M.WF.some((f) => f.ws === ws) || drafts.length ? [] : [empty('W', 'No workflows yet', 'None added', 'Empty', 'Nothing here runs on its own.', 'Describe one…', () => this.setState({ said: 'Here Describe it would open.' }))]) }
+];
+const SORTS = [['Gmail', 'Mail', 'G', 'gmail'], ['Slack', 'Slack', 'S', 'slack'], ['Resend', 'Mail', 'R', 'resend'], ['WhatsApp', 'Mail', 'W', 'whatsapp'], ['Linear', 'Linear', 'L', 'Linear']];
+const sort = SORTS.find((x) => x[0] === s.pick);
+const where = (a) => { const on = M.WS.filter((w) => this.onIn(a.id, w.id)).map((w) => w.name); return on.length ? 'In ' + on.join(', ') : 'No workspace yet'; };
+const enableRows = !one ? [] : M.list.filter((a) => a.group === 'AI accounts' && !this.onIn(a.id, ws)).map((a) => {
+const on = s.pend.includes(a.id);
+return { name: a.name, word: a.not || where(a), on, off: !!a.not, cls: a.not ? 'off' : '', toggle: () => { if (!a.not) this.setState({ pend: on ? s.pend.filter((x) => x !== a.id) : s.pend.concat([a.id]) }); } };
+});
+const n = s.pend.length;
+const pm = s.projMove ? ALLP.find((p) => p.id === s.projMove) : null;
+const pmFrom = pm ? locOf(pm.id) : '';
+const pmOthers = M.WS.filter((w) => w.id !== pmFrom);
+const pmTo = s.toWs && s.toWs !== pmFrom ? s.toWs : (pmOthers[0] ? pmOthers[0].id : '');
+const pmFlows = pm ? M.WF.filter((f) => f.ws === pmFrom && (f.projects || []).includes(pm.id)) : [];
+const cp = s.copyOf ? M.WF.find((f) => f.id === s.copyOf) : null;
+const cpOthers = cp ? M.WS.filter((w) => w.id !== cp.ws) : [];
+const cpTo = s.toWs && cp && s.toWs !== cp.ws ? s.toWs : (cpOthers[0] ? cpOthers[0].id : '');
+const toPills = (list, cur) => list.map((w) => ({ name: w.name, on: cur === w.id, cls: cur === w.id ? 'on' : '', pick: () => this.setState({ toWs: w.id }) }));
+return Object.assign({
+pmOpen: !!pm, pmName: pm ? pm.name : '', pmFrom: pm ? wsName(pmFrom) : '', pmPills: toPills(pmOthers, pmTo), pmHasFlows: pmFlows.length > 0, pmNoFlows: pmFlows.length === 0,
+pmFlows: pmFlows.map((f) => ({ name: f.name, line: 'It starts its sessions in ' + (pm ? pm.name : '') + '.' })),
+pmBtn: pmFlows.length === 0 ? 'Move it' : 'Move it, and stop ' + (pmFlows.length === 1 ? '1 workflow' : pmFlows.length + ' workflows'),
+pmCancel: () => this.setState({ projMove: '', toWs: '' }),
+pmConfirm: () => this.setState({ moved: Object.assign({}, s.moved, { [pm.id]: pmTo }), projMove: '', toWs: '', said: pm.name + ' is now in ' + wsName(pmTo) + '.' + (pmFlows.length ? ' ' + this.words(pmFlows.map((f) => f.name)) + ' stopped.' : '') }),
+cpOpen: !!cp, cpName: cp ? cp.name : '', cpFrom: cp ? wsName(cp.ws) : '', cpPills: toPills(cpOthers, cpTo), cpBtn: cp ? 'Make a draft in ' + wsName(cpTo) : '',
+cpCancel: () => this.setState({ copyOf: '', toWs: '' }),
+cpSave: () => this.setState({ copies: s.copies.concat([{ ws: cpTo, name: cp.name, from: wsName(cp.ws) }]), copyOf: '', toWs: '', said: 'A draft of ' + cp.name + ' is in ' + wsName(cpTo) + '. It can’t run until you approve it.' }),
+isAll: !one, isOne: one,
+curName: one ? name : 'All workspaces', curIni: one ? M.WS.find((w) => w.id === ws).ini : '∗', curTone: one ? M.WS.find((w) => w.id === ws).tone : 'w-all',
+swOpen: !!s.sw, toggleSw: () => this.setState({ sw: !s.sw }),
+wsList, allRows, macRows, groups, said: s.said,
+headWord: one ? META[ws].head[0] : '', headCls: one ? META[ws].head[1] : '', headHref: one ? META[ws].head[2] : '',
+openAdd: openAdd(), adding: s.adding, pickName: s.pick,
+sorts: SORTS.map((x) => ({ name: x[0], on: s.pick === x[0], cls: s.pick === x[0] ? 'on' : '', pick: () => this.setState({ pick: x[0] }) })),
+addCancel: () => this.setState({ adding: false }),
+addSave: () => { const nm = sort[1] === 'Mail' || sort[1] === 'Slack' ? ws + '/' + sort[3] + '-2' : name + ' Linear, second'; this.setState({ adding: false, added: { ws, group: sort[1], tile: sort[2], name: nm, sub: 'Connected just now', chip: 'Connected', tone: 'ok', say: 'It belongs to ' + name + '.', act: 'Change…' }, said: nm + ' connected in ' + name + '.' }); },
+enabling: s.enabling, enableRows, enableNone: n === 0, enableWord: n === 1 ? 'Enable 1 in ' + name : 'Enable ' + n + ' in ' + name, enableCancel: () => this.setState({ enabling: false, pend: [] }),
+enableSave: () => { const over = Object.assign({}, s.over); s.pend.forEach((id) => { over[ws + ':' + id] = true; }); this.setState({ over, enabling: false, pend: [], said: this.words(s.pend.map((id) => M.ACC[id].name)) + ' can now be used in ' + name + '.' }); }
+}, this.sheetVals());
+}
+}
+</script>
+</body>
+</html>

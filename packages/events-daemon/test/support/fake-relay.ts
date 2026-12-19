@@ -67,6 +67,10 @@ export interface FakeRelayOptions {
   /** Answer `GET /v1/relay` with 404, as a relay older than 2026-10-18 does. */
   readonly noRelayInfo?: boolean;
   readonly allowedRoots?: readonly string[] | null;
+  /** What `GET /v1/workspace` says as `addWorkingFoldersLink`, any value at all; left out when undefined. */
+  readonly addWorkingFoldersLink?: unknown;
+  /** What `POST /v1/workspace/add-folders-ticket` answers, with 201; 404 when undefined, as a relay before §7.3. */
+  readonly foldersTicket?: unknown;
 }
 
 const uuid = () => randomUUID();
@@ -93,6 +97,8 @@ export class FakeRelay {
   failNextRunWith: number | undefined;
   /** When set, every session made from now on is fenced or moved to another executor as soon as it is made. */
   fenceNewSessions: 'fenced' | 'moved' | undefined;
+  /** When each record in a page was observed, as the relay says it. */
+  observedAt = '2026-11-16T03:00:00.000Z';
 
   constructor(options: FakeRelayOptions = {}) {
     this.#options = options;
@@ -148,8 +154,8 @@ export class FakeRelay {
   }
 
   /** A run someone else started in `sessionId`: the session is busy until `endRun`. */
-  startRunElsewhere(sessionId: string): FakeRun {
-    const run = this.#newRun(sessionId, 'from elsewhere', undefined);
+  startRunElsewhere(sessionId: string, prompt = 'from elsewhere'): FakeRun {
+    const run = this.#newRun(sessionId, prompt, undefined);
     return run;
   }
 
@@ -208,6 +214,15 @@ export class FakeRelay {
     this.#publish({ sessionId, type: 'request.resolved' });
   }
 
+  /**
+   * Journals one record of a session's turn with its payload, as the relay does while a turn runs — a prompt, a piece of
+   * the assistant's text, a tool asked for or done — for a test of what Active work's session reads make of them.
+   */
+  record(sessionId: string, runId: string | undefined, type: string, payload: Record<string, unknown> = {}): number {
+    this.#publish({ sessionId, ...(runId === undefined ? {} : { runId }), type, payload });
+    return this.#journal.length;
+  }
+
   /** Writes `text` as it is to every open follow stream: a relay that sends what no record is. */
   writeRaw(text: string): void {
     for (const stream of this.#streams) stream.write(text);
@@ -239,7 +254,8 @@ export class FakeRelay {
     };
     this.runs.push(run);
     session.activeRunId = run.id;
-    this.#publish({ sessionId, runId: run.id, type: 'run.started' });
+    // `run.started` carries its prompt, as the relay journals it (api-contract, read 2026-11-16).
+    this.#publish({ sessionId, runId: run.id, type: 'run.started', payload: { prompt } });
     return run;
   }
 
@@ -300,11 +316,17 @@ export class FakeRelay {
     }
     if (method === 'GET' && url.pathname === '/v1/workspace') {
       const roots = this.#options.allowedRoots;
+      const link = this.#options.addWorkingFoldersLink;
       return send(200, {
         defaultCwd: null,
         cwdLocation: 'relay-host',
         ...(roots === undefined || roots === null ? {} : { allowedRoots: roots }),
+        ...(link === undefined ? {} : { addWorkingFoldersLink: link }),
       });
+    }
+    if (method === 'POST' && url.pathname === '/v1/workspace/add-folders-ticket') {
+      const ticket = this.#options.foldersTicket;
+      return ticket === undefined ? refuse(404, 'not_found', 'no such route') : send(201, ticket);
     }
     if (method === 'GET' && url.pathname === '/v1/sessions') return send(200, { sessions: this.sessions });
     const sessionMatch = /^\/v1\/sessions\/(sess_[0-9a-f-]{36})(\/runs)?$/u.exec(url.pathname);
@@ -390,18 +412,26 @@ export class FakeRelay {
       const sessionId = url.searchParams.get('sessionId');
       const runId = url.searchParams.get('runId');
       const types = (url.searchParams.get('types') ?? '').split(',').filter((type) => type.length > 0);
-      const events = this.#journal
+      // A page of at most `limit`, 200 by default and 500 at most, as the relay clamps it.
+      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? '200') || 200));
+      const matching = this.#journal
         .filter((record) => record.cursor > after)
         .filter((record) => sessionId === null || record.sessionId === sessionId)
         .filter((record) => runId === null || record.runId === runId)
-        .filter((record) => types.length === 0 || types.includes(record.type))
-        .map((record) => ({ schemaVersion: 1, provider: 'claude', payload: {}, ...record }));
+        .filter((record) => types.length === 0 || types.includes(record.type));
+      const events = matching.slice(0, limit).map((record) => ({
+        schemaVersion: 1,
+        provider: 'claude',
+        observedAt: this.observedAt,
+        payload: {},
+        ...record,
+      }));
       return send(200, {
         journalId: this.#journalId,
         events,
         nextCursor: events.at(-1)?.cursor ?? after,
-        hasMore: false,
-        limit: 200,
+        hasMore: matching.length > limit,
+        limit,
         maxLimit: 500,
         gap: false,
         retentionFloor: 0,

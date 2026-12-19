@@ -28,7 +28,7 @@
           "required": ["kind", "state", "version"],
           "properties": {
             "kind": {
-              "enum": ["typesafe", "local-endpoint"]
+              "enum": ["typesafe", "local-endpoint", "decision-model"]
             },
             "state": {
               "enum": ["disabled", "enabled"]
@@ -140,7 +140,7 @@
       "required": ["kind", "disabled", "pointer", "pendingActivationsCancelled"],
       "properties": {
         "kind": {
-          "enum": ["typesafe", "laya", "local-endpoint"]
+          "enum": ["typesafe", "laya", "local-endpoint", "decision-model"]
         },
         "disabled": {
           "const": true
@@ -157,8 +157,8 @@
     "resultsByOperation": {
       "judgeKindsList": {
         "type": "array",
-        "minItems": 3,
-        "maxItems": 3,
+        "minItems": 4,
+        "maxItems": 4,
         "items": {
           "$ref": "#/$defs/judgeKindEntry"
         },
@@ -196,6 +196,19 @@
               "properties": {
                 "kind": {
                   "const": "local-endpoint"
+                }
+              }
+            },
+            "minContains": 1,
+            "maxContains": 1
+          },
+          {
+            "contains": {
+              "type": "object",
+              "required": ["kind"],
+              "properties": {
+                "kind": {
+                  "const": "decision-model"
                 }
               }
             },

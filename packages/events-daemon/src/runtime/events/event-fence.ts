@@ -1,12 +1,16 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { type ApprovalStore, CommsError, type ConfigStore, sha256Hex } from '@agentcomms/core';
+import { type ApprovalStore, CommsError, type ConfigStore, sha256Hex, tenantOfAccountId } from '@agentcomms/core';
 import { subscriptionMatches } from '../../domain/event-subscription.ts';
+import { tenantOfItem, workspacesSettled } from '../../store/tenant-items.ts';
 import { assertDisclosable, type DisclosureBoundary } from '../disclosure-fence.ts';
+import { wallAwaitsAdoption } from '../wall.ts';
 import { type ActiveSubscription, activeSubscription } from './subscriptions.ts';
 
 /**
  * W35's fence before an event leaves (workflows design W35, §9.2): two authorities let it out — the emitting workflow's
- * approval and the subscriber's — and a delivery needs both, live, checked again just before it leaves. The await-
+ * approval and the subscriber's — and a delivery needs both, live, checked again just before it leaves. A third holds
+ * since workspaces (design 2026-11-06-workspaces §5.1): the subscriber is in the workspace of the run's account, so a raised
+ * event never crosses the wall, whatever its pattern matches. The await-
  * capable half (`assertEventDisclosable`) re-reads the core approvals, the account and the workflow's lineage; the
  * synchronous half (`eventDisclosureIsCurrent`) runs in the transaction immediately before bytes are written or sent,
  * so a revocation that commits in between always wins.
@@ -107,6 +111,12 @@ export async function assertEventDisclosable(input: {
   if (subscription === null) return refuse('SUBSCRIBER_REVOKED', 'the subscriber version no longer receives events');
   if (!subscriptionMatches(subscription.events, row.type))
     return refuse('PATTERN_MISMATCH', "the event is not one the subscriber's approved patterns name");
+  const tenant = tenantOfAccountId(await input.config.load(), row.account_id);
+  const placed = tenantOfItem(input.database, 'subscriber', input.subscriberId);
+  // A subscriber from before workspaces: adoption will say whose it is, so its events wait for it, and nothing is sent.
+  if (tenant !== null && placed === null && !workspacesSettled(input.database)) throw wallAwaitsAdoption();
+  if (tenant === null || placed !== tenant)
+    return refuse('SUBSCRIBER_OTHER_WORKSPACE', 'the subscriber is outside the workspace of this event');
   await assertSubscriptionApproved(input.database, input.approvals, subscription);
   return {
     eventId: row.id,

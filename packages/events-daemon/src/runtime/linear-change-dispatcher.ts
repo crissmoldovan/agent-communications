@@ -45,6 +45,25 @@ export type LinearChangeOutcome =
   | { readonly kind: 'changed'; readonly issue: LinearChangeIssue; readonly status: number }
   | LinearFailure;
 
+/**
+ * How an app connection acts (design 2026-11-26-linear-app-connect D6): what Linear shows as the comment's or issue's
+ * author beside the app's name, and who "me" is, since the app's own user is `viewer`.
+ */
+export interface LinearActAs {
+  readonly createAsUser: string;
+  readonly meId: string;
+}
+
+/** The longest `createAsUser` sent: Linear shows it beside the app's name. */
+const CREATE_AS_USER_MAX = 80;
+const AGENT_SUFFIX = '’s agent';
+
+/** "<name>’s agent", its name cut so that the whole is at most 80 characters (D6). */
+export function linearAgentName(name: string): string {
+  const room = CREATE_AS_USER_MAX - AGENT_SUFFIX.length;
+  return `${[...name].slice(0, room).join('').trimEnd()}${AGENT_SUFFIX}`;
+}
+
 /** Test-only interruption points of a change, beside the dispatcher's own. */
 export type LinearChangeCrashPoint = 'after-lookup' | 'after-comment' | 'after-update';
 
@@ -65,16 +84,19 @@ export function linearChangeUpdate(
       input.assigneeId = viewer;
     } else input.assigneeId = target.assignee === null ? null : target.assignee.id;
   }
+  // A fixed priority (design 2026-11-22-describe-linear §8.2): Linear's `IssueUpdateInput.priority`, 0 to 4.
+  if (target.priority !== undefined) input.priority = target.priority;
   return Object.keys(input).length === 0 ? null : input;
 }
 
-/** What a change's target changes, in its closed words (plan I5's `changed`): comment, state, labels, assignee. */
+/** What a change's target changes, in its closed words (plan I5's `changed`): comment, state, labels, assignee, priority. */
 export function linearChangeKinds(target: LinearChangeTargetDocument): readonly string[] {
   return [
     ...(target.comment === undefined ? [] : ['comment']),
     ...(target.state === undefined ? [] : ['state']),
     ...(target.labels === undefined ? [] : ['labels']),
     ...(target.assignee === undefined ? [] : ['assignee']),
+    ...(target.priority === undefined ? [] : ['priority']),
   ];
 }
 
@@ -96,6 +118,8 @@ export async function changeLinearIssue(input: {
   readonly gates: (write: boolean) => LinearGates;
   readonly deadline: number;
   readonly failpoint?: ((point: LinearChangeCrashPoint) => void) | undefined;
+  /** An app connection's: the comment is the app's, shown as the person's agent, and "me" is the person. */
+  readonly actAs?: LinearActAs | undefined;
 }): Promise<LinearChangeOutcome> {
   const { client, key, target, record, deadline } = input;
   const commentId = linearCommentId(input.deliveryId);
@@ -116,7 +140,8 @@ export async function changeLinearIssue(input: {
     return { kind: 'failed', code: 'LINEAR_TEAM_MISMATCH', status: lookup.status };
   const commented = nodes(lookup.data.comments).some((node) => node.id === commentId);
   const viewer = (lookup.data.viewer as { id?: unknown } | null)?.id;
-  const update = linearChangeUpdate(target, typeof viewer === 'string' ? viewer : null);
+  // On an app connection `viewer` is the app's own user: "me" is the person who approved it (D6).
+  const update = linearChangeUpdate(target, input.actAs?.meId ?? (typeof viewer === 'string' ? viewer : null));
   if (update === 'viewer-unknown') return { kind: 'retry', code: 'LINEAR_ANSWER_INVALID', status: lookup.status };
   let status = lookup.status;
   // 2. The comment, with its own id: a retry after a lost answer finds it in step 1.
@@ -124,7 +149,14 @@ export async function changeLinearIssue(input: {
     const created = await client.request({
       key,
       query: COMMENT_MUTATION,
-      variables: { input: { id: commentId, issueId: record.issue.id, body: record.comment } },
+      variables: {
+        input: {
+          id: commentId,
+          issueId: record.issue.id,
+          body: record.comment,
+          ...(input.actAs === undefined ? {} : { createAsUser: input.actAs.createAsUser }),
+        },
+      },
       gates: input.gates(true),
       deadline,
     });

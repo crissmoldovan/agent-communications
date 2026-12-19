@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Describe it · Linear — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+<style>
+/* Describe it, with Linear read live: connect from the question, pick teams, map the message into the issue. */
+input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--accent);flex:0 0 15px}
+.spin{width:14px;height:14px;flex:0 0 14px;border-radius:50%;border:2px solid var(--s3);border-top-color:var(--accent);animation:spin .8s linear infinite;display:inline-block}
+.btn .spin{border-color:rgba(255,255,255,.35);border-top-color:var(--accentText)}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none;border-right-color:var(--s3)}}
+.btn.pri{display:inline-flex;align-items:center;gap:7px}
+.btn[disabled]{opacity:.45;cursor:default}
+/* The app's own choice in the model's question: an action, drawn apart from the model's answers. */
+.appact{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:12px;border:1px dashed var(--line);background:transparent;text-align:left;width:100%;font:inherit;color:var(--text)}
+.appact:hover{border-color:var(--accent);background:var(--accentSoft)}
+.appact .lg{width:22px;height:22px;border-radius:6px;background:var(--s3);display:inline-flex;align-items:center;justify-content:center;font-size:12px;flex:0 0 22px}
+.appact .a{font-weight:500}
+.appact .b{margin-left:auto;color:var(--text3);font-size:12px;white-space:nowrap}
+.qsub{color:var(--text3);font-size:12.5px;margin-top:-6px}
+/* Teams, by connection: tick several; what Describe read, one line, opened on tap. */
+.cg{display:flex;flex-direction:column;gap:6px}
+.cg .ch{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text3);padding:2px 2px 0}
+.cg .ch b{color:var(--text2);font-weight:600}
+.tm{border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.tm[data-on="true"]{border-color:var(--accent);background:var(--accentSoft)}
+.tm .row{display:flex;align-items:center;gap:10px;padding:8px 10px}
+.tm .nm{display:flex;flex-direction:column;min-width:0;flex:1}
+.tm .nm .a{font-weight:500}
+.tm .nm .b{font-size:12px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tm .nm .a .w{font-weight:400;color:var(--text3)}
+.tm .rd{align-self:flex-start;margin-left:-4px}
+.tm .rd{border:0;background:transparent;color:var(--text3);font-size:12px;padding:2px 4px;border-radius:6px;white-space:nowrap}
+.tm .rd:hover{background:var(--s2);color:var(--text)}
+.tm .rd::after{content:" ›"}
+.tm .rd[aria-expanded="true"]::after{content:" ⌄"}
+.tm .got{padding:0 10px 10px 35px;display:grid;grid-template-columns:72px minmax(0,1fr);gap:6px 8px;font-size:12px}
+.tm .got>span:nth-child(odd){color:var(--text3);padding-top:2px}
+.chips{display:flex;flex-wrap:wrap;gap:4px}
+.cp{display:inline-flex;align-items:center;gap:5px;padding:1px 8px;border-radius:999px;background:var(--s2);color:var(--text2);font-size:12px;white-space:nowrap}
+.cp.more{background:transparent;color:var(--text3);padding-left:2px}
+.sd{width:7px;height:7px;border-radius:50%;flex:0 0 7px;border:1.5px solid var(--text3);display:inline-block}
+.sd.bk{border-style:dashed}.sd.st{border-color:var(--warn);background:linear-gradient(90deg,var(--warn) 50%,transparent 50%)}.sd.dn{border-color:var(--accent);background:var(--accent)}.sd.cx{border-color:var(--text3);background:var(--text3)}
+.cp.warn{background:var(--warnSoft);color:var(--warn)}
+.cp.gone{text-decoration:line-through;background:var(--warnSoft);color:var(--warn)}
+.addc{border:0;background:transparent;color:var(--accent);font:inherit;font-size:12.5px;padding:2px 0;text-align:left}
+.tfail{display:flex;align-items:center;gap:8px;color:var(--text2);font-size:12.5px}
+.tfail .x{color:var(--warn);font-weight:700}
+.tfail .btn{margin-left:auto}
+.cnote{align-self:center;display:inline-flex;align-items:center;gap:8px;color:var(--text3);font-size:12px;padding:3px 10px;border-radius:999px;background:var(--s2)}
+.cnote .ok{color:var(--ok)}
+/* The step's settings: the issue mapped from the message, field by field, and the issue it would make. */
+.au-right.wide2{width:380px;flex-basis:380px}
+.rules{display:flex;flex-direction:column;gap:4px}
+.rl{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:var(--s1);font-size:12.5px;min-height:30px}
+.rl .v{font-weight:500;white-space:nowrap}
+.rl .w{color:var(--text3);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rl .x{margin-left:auto;border:0;background:transparent;color:var(--text3);padding:0 2px}
+.lblrow{display:flex;align-items:center;gap:6px}
+.lblrow .lb{font-weight:500;font-size:12.5px}
+.lblrow .sp{flex:1}
+.from{font-size:11.5px;color:var(--text3)}
+.au-in.warnb{border-color:var(--warn)}
+.fwarn{color:var(--warn);font-size:12px}
+/* The issue it would make, from one real example: plain text only, nothing rendered as Markdown. */
+.pv{border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.pv .hd{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text3)}
+.pv .hd .sp{flex:1}
+.pv .hd button{border:0;background:transparent;color:var(--text2);width:22px;height:22px;border-radius:6px;padding:0}
+.pv .hd button:hover{background:var(--s2)}
+.pv .id{font-size:12px;color:var(--text3);font-variant-numeric:tabular-nums}
+.pv .tt{font-weight:600;font-size:14px;line-height:1.35}
+.pv .meta{display:flex;flex-wrap:wrap;gap:4px}
+.pv .body{border:1px solid var(--line);border-radius:8px;background:var(--s1);padding:8px 10px;font-size:12.5px;color:var(--text2);display:flex;flex-direction:column;gap:4px}
+.pv .body .who{color:var(--text3);font-size:11.5px}
+.pv .body .q{white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--text)}
+.ex{border:1px solid var(--line);border-radius:10px;padding:7px 10px;font-size:12.5px;display:flex;flex-direction:column;gap:2px;background:var(--s1)}
+.ex .who{font-size:11.5px;color:var(--text3)}
+/* A list menu over a field: a team's statuses, by kind. */
+.fmenu{position:relative}
+.fmenu .au-menu{top:calc(100% + 4px);left:0;right:0;min-width:0;max-height:300px;overflow:auto}
+.au-menu .gh{font-size:11px;color:var(--text3);padding:6px 10px 2px;text-transform:none}
+.au-menu .tk{color:var(--accent);width:12px;flex:0 0 12px}
+/* The connect sheet keeps Workspace settings' own steps. */
+.ckl{display:flex;flex-direction:column;gap:6px}
+.ckl label{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.pick{display:flex;flex-direction:column;gap:6px}
+.pick input{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg);font:inherit;color:var(--text)}
+.jr{max-height:calc(100vh - 96px)}
+.jr .q{overflow:auto}
+.cant{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:10px;background:var(--warnSoft);color:var(--text)}
+.cant b{color:var(--warn)}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// Prototype only: nothing here is built, every name is made up (Acme Studio, Acme Linear, Client Linear, ACME, Sam, Jo).
+const WS = 'Acme Studio';
+const WORDS = 'When a client reports a bug in #support, make a Linear issue for it.';
+
+/**
+ * The workflow Describe drafts. A bug report in #support becomes one issue, in the team that fits it; a later message in
+ * the same thread, the client saying it's fixed, finds that issue (made by an earlier run) and moves it on.
+ */
+const LIN = {
+  cols: [28, 248, 468],
+  nodes: {
+    when: { c: 1, r: 0, ic: '▸', t: 'When', sb: 'Slack · #support' },
+    judge: { c: 1, r: 1, ic: '?', t: 'Ask a judge', sb: 'Is it a bug report?', outs: ['yes', 'no'] },
+    team: { c: 0, r: 2, ic: '⋔', t: 'Which team?', sb: 'ACME or CLI, by Jev', outs: ['ACME', 'CLI', 'none'] },
+    fixed: { c: 2, r: 2, ic: '?', t: 'Ask a judge', sb: 'Does the client say it’s fixed?', outs: ['yes', 'no'] },
+    issA: { c: 0, r: 3, ic: '◇', t: 'Create a Linear issue', sb: 'ACME · Website · Triage', outs: ['done', 'failed'] },
+    issC: { c: 1, r: 3, ic: '◇', t: 'Create a Linear issue', sb: 'CLI · Inbox', outs: ['done', 'failed'] },
+    find: { c: 2, r: 3, ic: '○', t: 'Find the thread’s issue', sb: 'one an earlier run made', outs: ['found', 'none'] },
+    tell: { c: 0, r: 4, ic: '!', t: 'Notify me', sb: '“A bug report needs you”' },
+    upd: { c: 2, r: 4, ic: '✎', t: 'Update the issue', sb: 'Done · their words' },
+  },
+  edges: [
+    ['when', null, 'judge'], ['judge', 'yes', 'team'], ['judge', 'no', 'fixed'],
+    ['team', 'ACME', 'issA'], ['team', 'CLI', 'issC'], ['team', 'none', 'tell', 16],
+    ['issA', 'failed', 'tell'], ['fixed', 'yes', 'find'], ['find', 'found', 'upd'],
+  ],
+};
+/** Before the teams are picked: one issue step, its team asked about. */
+const NO_TEAM = {
+  cols: [28, 248, 468],
+  nodes: {
+    when: LIN.nodes.when, judge: LIN.nodes.judge, fixed: LIN.nodes.fixed, find: LIN.nodes.find, upd: LIN.nodes.upd,
+    issue: { c: 0, r: 2, ic: '◇', t: 'Create a Linear issue', sb: 'team: waiting for your answer', outs: ['done', 'failed'] },
+  },
+  edges: [['when', null, 'judge'], ['judge', 'yes', 'issue'], ['judge', 'no', 'fixed'], ['fixed', 'yes', 'find'], ['find', 'found', 'upd']],
+};
+
+/** What Describe read of each team it may use: Linear's own lists, read only. */
+const READ = {
+  ACME: {
+    name: 'Acme Studio', conn: 'Acme Linear',
+    projects: ['Website', 'Mobile app', 'Billing', 'Support backlog'],
+    states: [['bk', 'Triage'], ['bk', 'Backlog'], ['', 'Todo'], ['st', 'In Progress'], ['st', 'In Review'], ['dn', 'Done'], ['cx', 'Canceled'], ['cx', 'Duplicate']],
+    labels: ['Bug', 'Feature', 'Client', 'Docs', 'Regression', 'Design'], moreLabels: 16,
+    people: ['Sam', 'Noor', 'Ari', 'Lee'], morePeople: 5,
+  },
+  WEB: { name: 'Website', conn: 'Acme Linear', projects: ['Launch', 'SEO'], states: [['bk', 'Backlog'], ['', 'Todo'], ['st', 'Doing'], ['dn', 'Done'], ['cx', 'Canceled']], labels: ['Bug', 'Content'], moreLabels: 4, people: ['Noor', 'Ari'], morePeople: 1 },
+  CLI: { name: 'Client requests', conn: 'Client Linear', projects: ['Q4 changes'], states: [['bk', 'Inbox'], ['', 'Planned'], ['st', 'Doing'], ['dn', 'Shipped'], ['cx', 'Won’t do']], labels: ['Bug', 'Request'], moreLabels: 2, people: ['Jo', 'Kim'], morePeople: 0 },
+};
+const n = (c, one, many) => `${c} ${c === 1 ? one : many}`;
+const counts = (t) => `${n(t.projects.length, 'project', 'projects')} · ${n(t.states.length, 'status', 'statuses')} · ${n(t.labels.length + t.moreLabels, 'label', 'labels')} · ${n(t.people.length + t.morePeople, 'person', 'people')}`;
+const chip = (w, cls = '') => `<span class="cp ${cls}">${w}</span>`;
+const stateChip = ([k, w], cls = '') => `<span class="cp ${cls}"><span class="sd ${k}"></span>${w}</span>`;
+
+const you = (w = WORDS) => `<div class="au-you">${w}</div>`;
+const bar = (right) => `<div class="au-tb"><a class="au-ib au-plain" href="workflows.html" title="Back to Workflows">←</a><h1>New workflow</h1>
+  <span class="q">Describe it · Claude</span><span class="sp"></span>${right}</div>`;
+const RIGHT = '<button class="btn sm">Save draft…</button><a class="btn sm pri au-plain" href="workflow-review.html?state=first">Review and approve…</a>';
+const composer = (busy, w = 'Tell it what to change…') => `<div class="au-compwrap" style="padding:0 0 12px"><div class="au-col" style="width:calc(100% - 32px)"><div class="au-comp"><span class="au-ph0">${busy ? 'It’s working…' : w}</span>
+  ${busy ? '<button class="btn sm">Stop</button>' : '<button class="btn sm pri">Send</button>'}</div></div></div>`;
+const firstTurn = `${you()}<button class="au-fold" aria-expanded="false">Worked for 5s · 2 look-ups</button>
+  <p style="margin:0">I drafted it: a bug report in #support, checked by Jev, becomes a Linear issue. When the client says it’s fixed in the thread, the issue is closed.</p>`;
+
+/** The model's question; `app` is the app's own action beside its answers. */
+function question({ h, sub, opts, app = '', foot = true, extra = '' }) {
+  return `<div class="au-qc"><span class="muted" style="font-size:12px">About Create a Linear issue</span>
+    <h3>${h}</h3>${sub ? `<span class="qsub">${sub}</span>` : ''}
+    ${app}
+    ${opts ? `<div class="opts" role="radiogroup">${opts}</div>` : ''}${extra}
+    <div class="au-in"><span class="au-ph0">Something else…</span></div>
+    ${foot ? '<div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn sm">Skip, let it choose</button><button class="btn sm pri">Next</button></div>' : ''}
+  </div>`;
+}
+const opt = (a, b, on = false) => `<button class="opt" role="radio" aria-checked="${on}"><span class="rad"></span><span class="two"><span class="a">${a}</span><span class="b">${b}</span></span></button>`;
+const connectAct = (b = `${WS} has none`) => `<button class="appact" data-connect="1"><span class="lg">◇</span><span class="a">Connect Linear…</span><span class="b">${b}</span></button>`;
+const anotherAct = (b) => `<button class="appact" data-connect="another"><span class="lg">◇</span><span class="a">Connect another Linear account…</span><span class="b">${b}</span></button>`;
+const WHERE_OPTS = opt('Linear', 'Once it’s connected', true) + opt('The Queue', 'An item you pick up yourself') + opt('Notify me', 'No issue, just a note to you');
+
+/** Teams to tick, grouped by connection, each with what Describe read. */
+let open = 'ACME';
+let picked = new Set(['ACME']);
+/** Teams being read right now: a team is read from Linear when it is ticked, and not before. */
+const reading = new Set();
+function teamRow(key, unread) {
+  const t = READ[key];
+  const on = picked.has(key);
+  const failed = unread && on;
+  const busy = reading.has(key);
+  const shown = open === key && on && !failed && !busy;
+  const line = !on ? ''
+    : busy ? '<span class="rd" style="display:inline-flex;align-items:center;gap:6px"><span class="spin"></span>Reading…</span>'
+    : failed ? `<span style="align-self:flex-start">${chip('not read', 'warn')}</span>`
+    : `<button class="rd" data-open="${key}" aria-expanded="${shown}">${counts(t)}</button>`;
+  return `<div class="tm" data-on="${on}"><div class="row">
+      <input type="checkbox" data-team="${key}" ${on ? 'checked' : ''} aria-label="${key}">
+      <span class="nm"><span class="a">${key} <span class="w">· ${t.name}</span></span>${line}</span>
+    </div>
+    ${shown ? `<div class="got">
+      <span>Projects</span><span class="chips">${t.projects.map((p) => chip(p)).join('')}</span>
+      <span>Statuses</span><span class="chips">${t.states.map((s) => stateChip(s)).join('')}</span>
+      <span>Labels</span><span class="chips">${t.labels.map((l) => chip(l)).join('')}${t.moreLabels ? chip(`+${t.moreLabels}`, 'more') : ''}</span>
+      <span>People</span><span class="chips">${t.people.map((p) => chip(p)).join('')}${t.morePeople ? chip(`+${t.morePeople}`, 'more') : ''}</span>
+    </div>` : ''}</div>`;
+}
+/** `two`: Client Linear is connected too. Connect another Linear account… stays under the list, for as many as there are. */
+function teamsQuestion({ unread = false, two = false } = {}) {
+  const group = (conn, org, keys) => `<div class="cg"><div class="ch"><b>${conn}</b>· ${org}</div>${keys.map((k) => teamRow(k, unread && conn === 'Acme Linear')).join('')}</div>`;
+  return question({
+    h: 'Which teams get the issues?',
+    sub: '',
+    opts: '',
+    extra: `<div style="display:flex;flex-direction:column;gap:12px">${group('Acme Linear', 'acme.linear.app', ['ACME', 'WEB'])}${two ? group('Client Linear', 'client.linear.app', ['CLI']) : ''}
+      ${anotherAct(two ? '2 connected' : '1 connected')}</div>`,
+  });
+}
+
+/** Connect Linear: Workspace settings' own three steps, as a sheet over the conversation. */
+let J = null;
+function sheet() {
+  if (!J) return '';
+  const m = 3;
+  const done = [];
+  const org = J.another ? 'Client · client.linear.app' : 'Acme · acme.linear.app';
+  if (J.step > 1) done.push([org, 'key']);
+  if (J.step > 2) done.push([`Teams: ${[...J.teams].join(', ')}`, 'teams']);
+  let q = '';
+  let next = '';
+  if (J.step === 1) {
+    q = `<h3>Paste a Linear key</h3><div class="pick"><button class="btn sm" style="align-self:flex-start">Open Linear’s API page ↗</button>
+      <input type="password" aria-label="Linear key" placeholder="lin_api_…" value="${J.pasted ? '••••••••••••••••' : ''}">
+      ${J.refused ? '<div class="cant"><b>Can’t connect</b><span>Linear refused this key.</span></div>' : ''}
+      ${J.taken ? `<div class="cant"><b>Can’t connect</b><span>This key sees the Linear workspace Acme, which is already connected in ${WS}.</span></div>` : ''}
+      ${J.checked ? `<div class="ans">${org.replace(' · ', ' <span>· ')}</span></div>` : ''}</div>`;
+    next = J.refused || J.taken
+      ? '<button class="btn pri" data-j="again">Use another key</button>'
+      : J.checked
+        ? '<button class="btn pri" data-j="next">Next</button>'
+        : `<button class="btn pri" data-j="check" ${J.checking ? 'aria-busy="true"' : ''}>${J.checking ? '<span class="spin"></span>' : ''}Check key</button>`;
+  }
+  if (J.step === 2) {
+    q = `<h3>Which teams can agents add issues to?</h3><div class="ckl">${(J.another ? ['CLI'] : ['ACME', 'WEB', 'OPS']).map((t) => `<label><input type="checkbox" data-jteam="${t}" ${J.teams.has(t) ? 'checked' : ''}>${t}</label>`).join('')}</div>`;
+    next = '<button class="btn pri" data-j="next">Next</button>';
+  }
+  if (J.step === 3) {
+    q = `<h3>Name it</h3><div class="pick"><input aria-label="Name" value="${J.another ? 'Client Linear' : 'Acme Linear'}"></div>`;
+    next = `<button class="btn pri" data-j="finish" ${J.saving ? 'aria-busy="true"' : ''}>${J.saving ? '<span class="spin"></span>' : ''}Connect</button>`;
+  }
+  const head = `<div class="jh"><h2>Connect Linear · ${WS}</h2><button class="x" data-j="close" aria-label="Close">×</button></div>
+    <div class="prog" aria-hidden="true">${Array.from({ length: m }, (_, i) => `<i class="${i < J.step ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="stepn">Step ${J.step} of ${m}</div>
+    ${done.length ? `<div class="done">${done.map(([t]) => `<div><span class="ck">✓</span>${t}<button>Change</button></div>`).join('')}</div>` : ''}`;
+  return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true">${head}
+    <div class="q">${q}</div><div class="jf">${J.step > 1 ? '<button class="btn" data-j="back">Back</button>' : '<button class="btn" data-j="close">Cancel</button>'}${next}</div></div></div>`;
+}
+
+/** The conversation beside the draft: Describe's question, the draft on the canvas. */
+function describeView({ conv, busy = false, def = NO_TEAM, states = { issue: 'chg' }, badges = { issue: 'asked about' }, sel = null, props = null, convW = 440, show = ['judge', 'issue', 'find'] }) {
+  AU.main().innerHTML = `<div class="au-ed">${bar(RIGHT)}
+    <div class="au-panes">
+      <aside class="au-left" style="width:${convW}px;flex-basis:${convW}px" aria-label="Describe it">
+        <div class="au-convwrap"><div class="au-conv" style="padding:14px 0 8px"><div class="au-col" style="width:calc(100% - 32px)">${conv}</div></div>
+        ${composer(busy)}</div>
+      </aside>
+      <div class="au-center"><div class="au-strip" style="padding:0 4px"><span>A draft, not saved</span><span>·</span><span>${WS}</span></div>${AU.canvas('cv')}</div>
+      ${props ? `<aside class="au-right wide2" aria-label="Step settings">${props}</aside>` : ''}
+    </div></div><div id="sheet">${sheet()}</div>`;
+  AU.flow('cv', def, { states, badges, sel, show });
+}
+
+// ---------- the step's settings ----------
+const fld = (label, control, from = '') => `<div class="au-f"><div class="lblrow"><span class="lb">${label}</span><span class="sp"></span>${from ? `<span class="from">${from}</span>` : ''}</div>${control}</div>`;
+const sel = (v, extra = '') => `<div class="au-in sel ${extra}">${v}</div>`;
+const tok = (t) => `<span class="au-tok">${t}</span>`;
+const EXAMPLES = [
+  { who: 'Jo · #support · Tue 10:42', text: 'Checkout shows a blank page on Safari since this morning. Urgent, the launch is Friday.', title: 'Checkout shows a blank page on Safari', pri: 'Urgent', due: 'Thu' },
+  { who: 'Kim · #support · Mon 16:05', text: 'The invoice PDF has last month’s address on it.', title: 'The invoice PDF has last month’s address', pri: 'Medium', due: 'Wed' },
+];
+let ex = 0;
+function preview() {
+  const e = EXAMPLES[ex];
+  return `<div class="pv" aria-label="The issue it would make">
+    <div class="hd"><span>From a real example</span><button class="info" title="Made here from the message and your settings. Nothing is sent to Linear.">i</button><span class="sp"></span>
+      <button data-ex="-1" title="Previous example">‹</button><span>${ex + 1} of 12</span><button data-ex="1" title="Next example">›</button></div>
+    <div class="ex"><span class="who">${e.who}</span><span>${e.text}</span></div>
+    <span class="id">ACME · Website</span>
+    <span class="tt">${e.title}</span>
+    <span class="meta">${stateChip(['bk', 'Triage'])}${chip(e.pri)}${chip('Bug')}${chip('Client')}${chip('Sam')}${chip(`Due ${e.due}`)}</span>
+    <div class="body"><span class="who">From Jo, in #support (Slack)</span><span class="q">${e.text}</span><span class="who">Open in Slack ↗</span></div>
+  </div>`;
+}
+function head(k, sentence) {
+  return `<div class="au-ph"><div class="au-ico">${LIN.nodes[k].ic}</div><div style="min-width:0"><div class="tt">${LIN.nodes[k].t} <span class="muted" title="Acts outside Agent Comms: listed when you approve" style="font-weight:400">↗</span></div><div class="q2" title="${sentence}">${sentence}</div></div>
+    <span class="au-rel" style="margin-left:auto"><button class="au-ib" title="More: copy, remove">⋯</button></span></div>`;
+}
+function issueProps(stale = false) {
+  return `${head('issA', 'Makes an issue in ACME, project Website, in Triage, assigned to Sam.')}
+    ${fld('Linear', sel('Acme Linear · ACME'))}
+    ${fld('Project', sel('Website'), 'read from ACME')}
+    ${stale
+      ? fld('<span style="color:var(--warn)">Status</span>', `${sel('<span class="cp gone"><span class="sd st"></span>In Review</span>', 'warnb')}<span class="fwarn">Gone from ACME</span>`, 'read from ACME')
+      : fld('Status', sel(stateChip(['bk', 'Triage'])), 'read from ACME')}
+    ${fld('Priority', `<div class="rules">
+      <div class="rl"><span class="v">Urgent</span><span class="w">when the text says “urgent”</span><button class="x" title="Remove">×</button></div>
+      <div class="rl"><span class="v">Medium</span><span class="w">otherwise</span></div></div>
+      <button class="addc">+ Add a rule</button>`)}
+    ${fld(stale ? '<span style="color:var(--warn)">Labels</span>' : 'Labels', `<div class="au-in ${stale ? 'warnb' : ''}">${chip('Bug')}${stale ? chip('Client', 'gone') : chip('Client')}<button class="au-link" style="margin-left:auto">+ Add</button></div>${stale ? '<span class="fwarn">Client is gone from ACME</span>' : ''}`)}
+    ${fld('Assignee', sel('Sam'), 'read from ACME')}
+    ${fld('Due', sel('2 days after it’s made'))}
+    ${fld('Title', `<div class="au-in">${tok('The message’s text')}<button class="au-link" style="margin-left:auto" title="Add a part of the message">+ Insert</button></div>`)}
+    ${fld('Description', `<div class="au-in area">${tok('The message’s text')} ${tok('Sender’s name')} ${tok('Link to the message')}<button class="au-link" style="margin-left:auto" title="Add a part of the message">+ Insert</button></div>`)}
+    ${preview()}
+    <div class="au-hr"></div><div class="au-h5">Goes on to</div>
+    ${fld('When it’s done', sel('Ends the run'))}
+    ${fld('When it fails', sel('Notify me'))}`;
+}
+function teamProps() {
+  const row = (key, conn, about) => `<div class="tm" data-on="true"><div class="row"><span class="nm"><span class="a">${key} <span class="w">· ${conn}</span></span><span class="b">${about}</span></span><button class="au-ib" title="Take it out">×</button></div></div>`;
+  return `<div class="au-ph"><div class="au-ico">${LIN.nodes.team.ic}</div><div style="min-width:0"><div class="tt">${LIN.nodes.team.t}</div><div class="q2">Jev asks of each team “Is this for it?”; the highest yes is the team.</div></div></div>
+    ${fld('Teams', `<div class="cg">${row('ACME', 'Acme Linear', 'Bugs in the website and the app')}${row('CLI', 'Client Linear', 'Requests from clients')}</div><button class="addc">+ Add a team</button>`)}
+    ${fld('Judge', '<div class="au-in">Jev 1.14, through OpenRouter</div>')}
+    ${fld('It looks at', `<div class="au-in">${tok('Sender’s name')}${tok('The message’s text')}<button class="au-link" style="margin-left:auto">+ Add</button></div>`)}
+    <div class="au-hr"></div><div class="au-h5">Goes on to</div>
+    ${fld('ACME', sel('Create a Linear issue · ACME'))}
+    ${fld('CLI', sel('Create a Linear issue · CLI'))}
+    ${fld('When none fits', sel('Notify me'))}
+    ${fld('When it’s unsure', sel('Notify me'))}`;
+}
+function findProps() {
+  return `<div class="au-ph"><div class="au-ico">${LIN.nodes.find.ic}</div><div style="min-width:0"><div class="tt">${LIN.nodes.find.t}</div><div class="q2">Finds the issue a run made for an earlier message in this thread.</div></div></div>
+    ${fld('Linear', sel('Acme Linear · ACME'))}
+    ${fld('Made in the last', sel('90 days'))}
+    <div class="au-hr"></div><div class="au-h5">Goes on to</div>
+    ${fld('When it’s found', sel('Update the issue'))}
+    ${fld('When there’s none', sel('Ends the run'))}`;
+}
+let menu = false;
+function updProps() {
+  const states = READ.ACME.states;
+  const kinds = [['Started', ['In Progress', 'In Review']], ['Completed', ['Done']], ['Canceled', ['Canceled', 'Duplicate']]];
+  const dot = (w) => (states.find(([, n]) => n === w) || ['', w])[0];
+  return `${head('upd', 'Moves the issue an earlier run made for this conversation to Done, with their words as a comment.')}
+    ${fld('The issue', sel('The one Find the thread’s issue found'))}
+    ${fld('Status', `<div class="fmenu">${sel(stateChip(['dn', 'Done']))}
+      ${menu ? `<div class="au-menu" role="listbox" aria-label="ACME’s statuses">${kinds.map(([k, ws]) => `<div class="gh">${k}</div>${ws.map((w) => `<button role="option" aria-selected="${w === 'Done'}"><span class="tk">${w === 'Done' ? '✓' : ''}</span><span class="sd ${dot(w)}"></span>${w}</button>`).join('')}`).join('')}<button><span class="tk"></span>Leave it as it is</button></div>` : ''}
+    </div>`, 'read from ACME')}
+    ${fld('Comment', `<div class="au-in area">${tok('Sender’s name')} says it’s fixed: ${tok('The message’s text')}<button class="au-link" style="margin-left:auto" title="Add a part of the message">+ Insert</button></div>`)}
+    ${fld('Add labels', '<div class="au-in"><span class="au-ph0">None</span><button class="au-link" style="margin-left:auto">+ Add</button></div>', 'read from ACME')}
+    ${fld('Take off labels', '<div class="au-in"><span class="au-ph0">None</span><button class="au-link" style="margin-left:auto">+ Add</button></div>')}
+    ${fld('Assignee', sel('Leave it as it is'))}
+    ${fld('Priority', sel('Leave it as it is'))}
+    <div class="au-hr"></div><div class="au-h5">Goes on to</div><p class="muted" style="margin:0">It ends the run.</p>`;
+}
+
+// ---------- the states ----------
+const answeredWhere = `<div class="ans" style="align-self:flex-start">Linear</div>`;
+function render(k) {
+  document.querySelector('.nav')?.classList.add('folded');
+  if (k === 'ask') {
+    if (!AU.keepJ) J = null;
+    AU.keepJ = false;
+    return describeView({ conv: `${firstTurn}${question({ h: 'Where do the issues go?', sub: '', opts: WHERE_OPTS, app: connectAct() })}` });
+  }
+  if (k === 'connect') {
+    J = J && AU.keepJ ? J : { step: 1, pasted: true, checked: false, teams: new Set(['ACME', 'WEB']) };
+    AU.keepJ = false;
+    return describeView({ conv: `${firstTurn}${question({ h: 'Where do the issues go?', opts: WHERE_OPTS, app: connectAct() })}` });
+  }
+  J = null;
+  if (k === 'refused') {
+    J = { step: 1, pasted: true, refused: true, teams: new Set() };
+    return describeView({ conv: `${firstTurn}${question({ h: 'Where do the issues go?', opts: WHERE_OPTS, app: connectAct() })}` });
+  }
+  if (k === 'cancelled') {
+    return describeView({ conv: `${firstTurn}${question({ h: 'Where do the issues go?', opts: WHERE_OPTS, app: connectAct('Not connected') })}` });
+  }
+  if (k === 'reading') {
+    return describeView({
+      busy: true,
+      conv: `${firstTurn}${answeredWhere}
+        <span class="cnote"><span class="ok">✓</span>Connected Acme Linear</span>
+        <button class="au-fold" aria-expanded="false">Thinking</button>
+        <div class="au-tline"><span class="au-spin"></span>Writing its question <span class="muted">0:02</span></div>`,
+    });
+  }
+  if (k === 'teams-kept') k = 'teams', AU.keepTeams = true;
+  if (k === 'teams' || k === 'another' || k === 'unread') {
+    const two = k !== 'teams';
+    const unread = k === 'unread';
+    if (k === 'teams' && !AU.keepTeams) picked = new Set(['ACME']);
+    AU.keepTeams = false;
+    if (k === 'another' && !AU.keepPicked) picked = new Set(['ACME', 'CLI']);
+    AU.keepPicked = false;
+    const notes = `<span class="cnote"><span class="ok">✓</span>Connected Acme Linear</span>${two ? '<span class="cnote"><span class="ok">✓</span>Connected Client Linear</span>' : ''}`;
+    const lines = unread
+      ? `<div class="tfail"><span class="x">×</span><span>Couldn’t read Acme Linear: Linear didn’t answer</span><button class="btn sm">Try again</button></div>
+         <div class="au-tline"><span class="ok">✓</span>Read CLI<span class="muted">· ${counts(READ.CLI)}</span></div>`
+      : `<div class="au-tline"><span class="ok">✓</span>Read ${[...picked].join(' and ')}</div>`;
+    return describeView({
+      conv: `${firstTurn}${answeredWhere}${notes}${lines}
+        ${unread ? '<p style="margin:0">Acme Linear couldn’t be read, so its teams are shown without what’s in them.</p>' : ''}
+        ${teamsQuestion({ unread, two })}`,
+    });
+  }
+  if (k === 'twice') {
+    J = { step: 1, pasted: true, taken: true, another: true, teams: new Set() };
+    picked = new Set(['ACME']);
+    return describeView({ conv: `${firstTurn}${answeredWhere}<span class="cnote"><span class="ok">✓</span>Connected Acme Linear</span>${teamsQuestion()}` });
+  }
+  if (k === 'team') {
+    return describeView({
+      convW: 360,
+      def: LIN, states: { team: 'new', issC: 'new' }, badges: { team: 'added' }, sel: 'team', show: ['judge', 'team', 'issC'],
+      props: teamProps(),
+      conv: `${you()}<button class="au-fold" aria-expanded="false">Earlier: 2 questions answered</button>
+        <div class="ans" style="align-self:flex-start">ACME <span>and CLI</span></div>
+        <button class="au-fold" aria-expanded="false">Worked for 3s</button>
+        <p style="margin:0">Two teams, so each report goes to the one it fits: Jev asks of each, “Is this for this team?”</p>`,
+    });
+  }
+  if (k === 'issue') {
+    return describeView({
+      convW: 360,
+      def: LIN, states: { issA: 'chg' }, badges: { issA: 'changed' }, sel: 'issA', props: issueProps(), show: ['team', 'issA'],
+      conv: `${you()}<button class="au-fold" aria-expanded="false">Earlier: 3 questions answered</button>
+        ${you('For ACME: Website project, Triage. Urgent if they say urgent, otherwise Medium. Labels Bug and Client, assign Sam, due in 2 days.')}
+        <button class="au-fold" aria-expanded="false">Worked for 3s</button>
+        <p style="margin:0">Done: ACME, Website, Triage, Sam, due 2 days on. Priority is Urgent when the text says “urgent”, else Medium.</p>`,
+    });
+  }
+  if (k === 'later') {
+    return describeView({
+      convW: 360,
+      def: LIN, states: { fixed: 'new', find: 'new', upd: 'new' }, badges: { find: 'added' }, sel: 'find', props: findProps(), show: ['fixed', 'find', 'upd'],
+      conv: `${you()}<button class="au-fold" aria-expanded="false">Earlier: 4 turns</button>
+        ${you('When the client says it’s fixed in the same thread, close the issue and quote them.')}
+        <button class="au-fold" aria-expanded="false">Worked for 2s</button>
+        <p style="margin:0">Added: a reply saying it’s fixed finds the issue an earlier run made for that thread, then closes it.</p>`,
+    });
+  }
+  if (k === 'change') {
+    return describeView({
+      convW: 360,
+      def: LIN, states: { upd: 'chg' }, badges: { upd: 'changed' }, sel: 'upd', props: updProps(), show: ['fixed', 'find', 'upd'],
+      conv: `${you()}<button class="au-fold" aria-expanded="false">Earlier: 5 turns</button>
+        ${you('Mark it Done, and put their words in a comment.')}
+        <button class="au-fold" aria-expanded="false">Worked for 2s</button>
+        <p style="margin:0">Changed: it moves to Done, with their words as a comment.</p>`,
+    });
+  }
+  if (k === 'stale') {
+    AU.main().innerHTML = `<div class="au-ed">
+      <div class="au-tb"><a class="au-ib au-plain" href="workflows.html" title="Back to bug-reports">←</a><h1>Edit bug-reports</h1>
+        <span class="q">Version 2, a draft · version 1 is on</span>
+        <span class="au-rel"><button class="au-tool warn" id="fix">⚠ 2 to fix</button></span><span class="sp"></span>
+        <button class="btn sm" disabled>Save draft</button><a class="btn sm pri au-plain" style="opacity:.45;pointer-events:none" href="workflow-review.html">Review and approve…</a></div>
+      <div class="au-panes"><div class="au-center">${AU.canvas('cv')}</div><aside class="au-right wide2" aria-label="Step settings">${issueProps(true)}</aside></div></div>`;
+    AU.flow('cv', LIN, { states: { issA: 'warnring' }, badges: { issA: 'gone from Linear' }, show: ['team', 'issA'] });
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button, input, label');
+  if (!t) return;
+  if (t.dataset.connect === 'another') { J = { step: 1, pasted: true, checked: false, another: true, teams: new Set(['CLI']) }; document.getElementById('sheet').innerHTML = sheet(); return; }
+  if (t.dataset.connect) { J = { step: 1, pasted: true, checked: false, teams: new Set(['ACME', 'WEB']) }; AU.keepJ = true; return AU.go('connect'); }
+  if (t.dataset.j) {
+    const j = t.dataset.j;
+    if (j === 'close') { const was = J; J = null; if (was && was.another) { document.getElementById('sheet').innerHTML = ''; return; } return AU.go('cancelled'); }
+    if (j === 'check') { J.checking = true; document.getElementById('sheet').innerHTML = sheet(); setTimeout(() => { if (!J) return; J.checking = false; J.checked = true; document.getElementById('sheet').innerHTML = sheet(); }, 900); return; }
+    if (j === 'again') { J = { step: 1, pasted: false, another: J.another, teams: new Set(J.another ? ['CLI'] : ['ACME', 'WEB']) }; document.getElementById('sheet').innerHTML = sheet(); return; }
+    if (j === 'next') J.step += 1;
+    if (j === 'back') J.step -= 1;
+    if (j === 'finish') { const another = J.another; J.saving = true; document.getElementById('sheet').innerHTML = sheet(); setTimeout(() => { J = null; if (another) { picked.add('CLI'); AU.keepPicked = true; } AU.go(another ? 'another' : 'reading'); }, 900); return; }
+    document.getElementById('sheet').innerHTML = sheet();
+    return;
+  }
+  if (t.dataset.jteam) { const k = t.dataset.jteam; J.teams.has(k) ? J.teams.delete(k) : J.teams.add(k); return; }
+  if (t.dataset.team) {
+    const k = t.dataset.team;
+    const again = () => render(AU.state === 'teams' ? 'teams-kept' : AU.state);
+    if (AU.state === 'another') AU.keepPicked = true;
+    if (picked.has(k)) picked.delete(k);
+    else { picked.add(k); reading.add(k); setTimeout(() => { reading.delete(k); if (AU.state === 'another') AU.keepPicked = true; again(); }, 800); }
+    return again();
+  }
+  if (t.dataset.open) { open = open === t.dataset.open ? null : t.dataset.open; return render(AU.state); }
+  if (t.dataset.ex) { ex = (ex + EXAMPLES.length + Number(t.dataset.ex)) % EXAMPLES.length; return render(AU.state); }
+  if (t.closest('.fmenu') && !t.closest('.au-menu')) { menu = !menu; return render(AU.state); }
+  if (t.closest('.fmenu .au-menu')) { menu = false; return render(AU.state); }
+});
+
+AU.boot({
+  board: 'workflows-describe-linear',
+  title: 'Describe it · Linear',
+  active: 'workflows',
+  folded: true,
+  note: '<b>Describe it, with Linear.</b> Connect Linear, then another account, from the question. A team is read when it is ticked, and only ticked teams reach Describe. Several teams: one issue, in the team that fits. A later message finds its issue.',
+  states: [
+    ['ask', '1 · Asks where; no Linear connected'],
+    ['connect', '2 · Connect Linear, over the conversation'],
+    ['reading', '3 · Connected; it writes its question'],
+    ['teams', '4 · Asks again: its teams, and Connect another Linear account…'],
+    ['another', '5 · A second account connected: the list grows'],
+    ['team', '6 · Two teams: Which team? picks the one that fits'],
+    ['issue', '7 · Create a Linear issue: the message mapped in'],
+    ['later', '8 · A later message finds the thread’s issue'],
+    ['change', '9 · Update the issue: status from the team'],
+    ['refused', 'Fails · Linear refused the key'],
+    ['twice', 'Fails · that Linear workspace is already connected'],
+    ['cancelled', 'Fails · connecting cancelled'],
+    ['unread', 'Fails · Linear couldn’t be read'],
+    ['stale', 'Fails · a status and a label gone from Linear'],
+  ],
+  render: (k) => { menu = k === 'change'; render(k); },
+});
+</script>
+</body>
+</html>

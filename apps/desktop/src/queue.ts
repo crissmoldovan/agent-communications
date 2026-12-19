@@ -213,7 +213,7 @@ export function queueChannelLabel(channel: string): string {
 
 /** The words the judge's line says when there is no answer to show (Q3). */
 export const JUDGE_WORDS = {
-  expired: "The judge's answer is no longer kept",
+  expired: 'Answer not kept',
   released: 'You let it through',
   uncalibrated: 'uncalibrated',
 } as const;
@@ -225,6 +225,8 @@ function judgeName(judge: QueueJudge): string {
       return 'Jev';
     case 'local-endpoint':
       return 'Local model';
+    case 'decision-model':
+      return 'Decision model';
     case 'laya':
       return 'Laya';
     default:
@@ -233,8 +235,9 @@ function judgeName(judge: QueueJudge): string {
 }
 
 /**
- * What the judge said, in a few words (§4.5, Q3): "Jev: yes, 0.86"; ", uncalibrated" after a local endpoint's score;
- * that its answer is no longer kept; that the person let it through; or nothing, when the rule asked no judge.
+ * What the judge said, in a few words (§4.5, Q3): "Jev: yes, 86%"; a local endpoint's score as a number, ", uncalibrated";
+ * Answer not kept, once its answer is past its time; that the person let it through; or nothing, when the rule asked no
+ * judge.
  */
 export function judgeWords(judge: QueueJudge): string | null {
   switch (judge.state) {
@@ -246,7 +249,14 @@ export function judgeWords(judge: QueueJudge): string | null {
       return JUDGE_WORDS.released;
     case 'answered': {
       const answer = judge.answer === null ? `${judgeName(judge)} answered` : `${judgeName(judge)}: ${judge.answer}`;
-      const confidence = judge.confidence === null ? '' : `, ${judge.confidence.toFixed(2)}`;
+      // A calibrated answer as a percentage, as the story and Active work say it; a local model's score is no
+      // probability, and stays a plain number.
+      const confidence =
+        judge.confidence === null
+          ? ''
+          : judge.uncalibrated
+            ? `, ${judge.confidence.toFixed(2)}`
+            : `, ${Math.round(judge.confidence * 100)}%`;
       return `${answer}${confidence}${judge.uncalibrated ? `, ${JUDGE_WORDS.uncalibrated}` : ''}`;
     }
   }

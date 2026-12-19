@@ -1,6 +1,6 @@
 {
   "name": "@agentcomms/slack",
-  "version": "0.37.0",
+  "version": "0.38.0",
   "description": "Slack for coding agents: read channels, threads and search across workspaces, and draft messages nothing posts without a person.",
   "type": "module",
   "license": "MIT",
@@ -33,7 +33,7 @@
   "scripts": {
     "build": "tsdown",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --experimental-strip-types --test --test-timeout=600000 \"test/**/*.test.ts\""
+    "test": "node --import ../../test/helpers/keychain-guard-preload.mjs --experimental-strip-types --test --test-timeout=600000 \"test/**/*.test.ts\""
   },
   "dependencies": {
     "@agentcomms/core": "workspace:*"

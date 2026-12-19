@@ -21,6 +21,7 @@ import {
 } from '../messages/read.ts';
 import {
   cardSteps,
+  inFolder,
   type Part,
   type StoryContext,
   statusLabel,
@@ -65,6 +66,7 @@ function event(over: Partial<MessageEvent> & { eventId: string }): MessageEvent 
     observedAt: at('2026-10-25T10:00:01Z'),
     source: { messageId: '18c2f0a1b2c3d400', channelId: null, ts: null },
     sourceId: '18c2f0a1b2c3d400',
+    thread: null,
     decisions: [{ ruleId: 'invoices', ruleVersion: 1, outcome: 'matched', judge: null, at: null }],
     deliveries: [
       { deliveryId: 'd1', targetKind: 'queue', targetId: 'billing-q', lane: 'billing', state: 'delivered', at: null },
@@ -263,6 +265,28 @@ describe('a message’s take, joined', () => {
     });
     expect(storySummary(slack, CONTEXT)).toBe('The agent in ~/work/acme has it since 11:31.');
     expect(windowsOf(slack, CONTEXT).map((window) => window.line)).toEqual(['claude-code 2.1.0 · took it']);
+  });
+
+  it('an agent in the home folder itself is "in your home folder", never "in ~" (owner feedback 2026-11-11)', () => {
+    // The holder's folder is the person's home.
+    const home: StoryContext = { ...CONTEXT, home: '/example/home/work/acme' };
+    const slack = only(messages, 'event:e2');
+    expect(cardSteps(slack, home).map(said)).toEqual([
+      'Workflow ⟨invoices⟩',
+      'Queue, lane billing',
+      'Taken by the agent in your home folder (👀)',
+    ]);
+    expect(whoHasIt(slack, home).title).toBe('The agent in your home folder has it');
+    expect(storySummary(slack, home)).toBe('The agent in your home folder has it since 11:31.');
+    // Where a list names the folder, it stays as it is shown.
+    expect(timeline(slack, home).map((entry) => [said(entry.what), said(entry.sub)])).toContainEqual([
+      'The agent in your home folder took it, and 👀 went under the message',
+      '~ · claude-code 2.1.0 · From then on only this session may act on it',
+    ]);
+    expect(inFolder('/example/home', '/example/home')).toBe('your home folder');
+    expect(inFolder('~', null)).toBe('your home folder');
+    expect(inFolder('/example/home/work', '/example/home')).toBe('~/work');
+    expect(inFolder('/srv/work', '/example/home')).toBe('/srv/work');
   });
 });
 

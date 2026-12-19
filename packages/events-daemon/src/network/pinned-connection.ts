@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
+import { JUDGE_ROUTE_ENDPOINTS } from '../domain/judge-routes.ts';
 import {
   AddressPolicyError,
   type AddressPolicyOptions,
@@ -21,12 +22,6 @@ export interface PinnedConnection {
   readonly tls: { readonly rejectUnauthorized: true; readonly servername?: string; readonly certificateHost: string };
 }
 
-const TYPESAFE_GLOBAL_ONLY_ENDPOINT = 'https://api.typesafe.ai/v1/systemone';
-/**
- * The one other hosted endpoint global-only mode admits (owner decision 2026-10-26): OpenRouter's System One endpoint,
- * which serves TypeSafe's Jev. Exactly this URL — scheme, host `openrouter.ai`, port and path — and nothing else there.
- */
-const OPENROUTER_GLOBAL_ONLY_ENDPOINT = 'https://openrouter.ai/api/v1/systemone';
 /**
  * Analyse's model endpoints (0.33.0 design §3.3): OpenRouter's chat completions and Anthropic's Messages API. They are
  * admitted only to a caller that names Analyse's purpose, and that purpose admits nothing else: a judge never reaches
@@ -42,6 +37,12 @@ export const ANALYSE_GLOBAL_ONLY_ENDPOINTS: readonly [
  * scheme, host `api.linear.app`, port and path — and nothing else: a judge and Analyse never reach it.
  */
 export const LINEAR_GLOBAL_ONLY_ENDPOINT = 'https://api.linear.app/graphql';
+/**
+ * Linear's OAuth token endpoint (design 2026-11-26-linear-app-connect D2, D5), where an approval's code is exchanged and
+ * an app connection's access renewed. It is admitted only to a caller that names the `linear-oauth` purpose, which admits
+ * exactly this URL and nothing else: Linear's GraphQL purpose never reaches it, and it never reaches GraphQL.
+ */
+export const LINEAR_OAUTH_TOKEN_ENDPOINT = 'https://api.linear.app/oauth/token';
 
 export type PreparePinnedConnectionOptions = AddressPolicyOptions & {
   readonly url: URL | string;
@@ -52,9 +53,10 @@ export type PreparePinnedConnectionOptions = AddressPolicyOptions & {
   /**
    * Global-only only: `analyse` admits Analyse's model endpoints, and only them; `session-context` admits the same two
    * for a rule's `generate` context part (0.33.0 §3.6), and only them; `linear` admits Linear's GraphQL endpoint, and
-   * only it; omitted, a judge's two.
+   * only it; `linear-oauth` admits Linear's OAuth token endpoint, and only it; omitted, the judge routes table's
+   * endpoints.
    */
-  readonly hostedPurpose?: 'analyse' | 'session-context' | 'linear' | undefined;
+  readonly hostedPurpose?: 'analyse' | 'session-context' | 'linear' | 'linear-oauth' | undefined;
 };
 
 export interface PinnedTcpOptions {
@@ -166,10 +168,15 @@ export async function preparePinnedConnection(options: PreparePinnedConnectionOp
       // A Linear target's issues and the Linear integration's read: exactly Linear's GraphQL endpoint.
       if (url.href !== LINEAR_GLOBAL_ONLY_ENDPOINT)
         throw new AddressPolicyError('global-only address mode for Linear is reserved for its GraphQL endpoint');
-    } else if (url.href === OPENROUTER_GLOBAL_ONLY_ENDPOINT) {
-      // Jev through OpenRouter: the second, and last, fixed hosted endpoint.
-    } else if (url.href !== TYPESAFE_GLOBAL_ONLY_ENDPOINT)
-      throw new AddressPolicyError('global-only address mode is reserved for the fixed TypeSafe endpoint');
+    } else if (options.hostedPurpose === 'linear-oauth') {
+      // An approval's exchange and an app connection's renewal: exactly Linear's OAuth token endpoint.
+      if (url.href !== LINEAR_OAUTH_TOKEN_ENDPOINT)
+        throw new AddressPolicyError(
+          'global-only address mode for Linear’s app is reserved for its OAuth token endpoint',
+        );
+    } else if (!JUDGE_ROUTE_ENDPOINTS.includes(url.href))
+      // A judge: exactly the routes table's endpoints (J5), scheme, host, port and path, and nothing else at those hosts.
+      throw new AddressPolicyError('global-only address mode is reserved for the fixed judge endpoints');
     if (options.approvedAddressSetDigest !== undefined)
       throw new AddressPolicyError('global-only address mode does not accept an approvedAddressSet fingerprint');
   } else {

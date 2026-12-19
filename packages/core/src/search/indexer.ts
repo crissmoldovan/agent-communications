@@ -5,7 +5,7 @@ import { searchRetentionDays } from '../activity-settings.ts';
 import type { Config } from '../config.ts';
 import type { Core } from '../core.ts';
 import { CommsError } from '../errors.ts';
-import { writeFileAtomic } from '../fs.ts';
+import type { EventServiceLinearConnectionV1 } from '../event-service-ask.ts';
 import { withFileLock } from '../lock.ts';
 import type { SecretStore } from '../secrets.ts';
 import {
@@ -54,6 +54,10 @@ export interface SearchDeps {
   readonly exchange?: LoopbackExchange | undefined;
   readonly system?: SearchSystem | undefined;
   readonly now?: (() => number) | undefined;
+  /** Every Linear connection here and its workspace, for `search add`: the event service's `linear list` unless a test brings one. */
+  readonly linearConnections?:
+    | (() => Promise<readonly EventServiceLinearConnectionV1[] | 'no-service' | 'unreadable'>)
+    | undefined;
 }
 
 export interface IndexRunResult {
@@ -445,28 +449,6 @@ export async function pruneSearchIndex(
     },
     { timeoutMs: waitMs, maxWaitMs: waitMs, staleMs: 30_000, renewMs: 5_000 },
   );
-}
-
-/** The marker of the last day a core command pruned Search, beside the folder. */
-const PRUNED_DAY_FILE = '.pruned-day';
-
-/**
- * The day's prune (S10: the first core call each day prunes, as activity does): the first `agentcomms` command of the
- * day — never an MCP server, never a channel's read — deletes what Activity's days no longer keep, where there is an
- * index to prune. Best effort and bounded: a run that holds the index prunes anyway.
- */
-export async function dailySearchPrune(
-  core: Pick<Core, 'config' | 'paths'>,
-  deps: Pick<SearchDeps, 'now'> = {},
-): Promise<void> {
-  const paths = searchPaths(core.paths.stateDir);
-  if (!(await exists(paths.database))) return;
-  const today = new Date((deps.now ?? Date.now)()).toISOString().slice(0, 10);
-  const marker = join(paths.dir, PRUNED_DAY_FILE);
-  const said = await readFile(marker, 'utf8').catch(() => '');
-  if (said.trim() === today) return;
-  await writeFileAtomic(marker, `${today}\n`).catch(() => undefined);
-  await pruneSearchIndex(core, deps, 1_000).catch(() => 0);
 }
 
 /**

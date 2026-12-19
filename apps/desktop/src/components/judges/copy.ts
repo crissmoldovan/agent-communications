@@ -1,129 +1,105 @@
-import type { AiProvider } from '../../ipc.ts';
+import type { LocalModelStatus } from '../../providers.ts';
 
 /*
- * The words of the Judges rows, the two setup dialogs and Settings → AI providers (0.32.0), as the owner's prototype of
- * 2026-10-26 gives them (docs/prototypes/2026-10-26-0320: Main, JevSetup, LocalModel, Providers). Where the prototype
- * says something the event service does not do, the words say what it does.
+ * The words of a local model server's status and of the keys on AI accounts (0.32.0), as the owner's prototype of
+ * 2026-10-26 gives them (docs/prototypes/2026-10-26-0320: LocalModel, Providers). Where the prototype says something
+ * the event service does not do, the words say what it does. Judges' rows and setup dialogs went with the Judges screen:
+ * judging is set up in the workspace's AI part (screens rework design 2026-11-16, §4).
  */
 
-export const JUDGE_ROWS_COPY = {
-  intro:
-    'A judge reads a message a workflow has matched, and answers the workflow’s question, such as “Is this asking me for something?”. A workflow can use a judge once you turn it on here.',
-  keysAreKept: 'Keys are kept in Settings → ',
-  aiProviders: 'AI providers',
-  offAtOnce: '. Turning a judge off applies at once.',
-  on: 'On',
-  notSetUp: 'Not set up',
-  setUp: 'Set up…',
-  change: 'Change…',
-  turnOff: 'Turn off',
-  turnOffBody:
-    "Decisions waiting on its judges are cancelled, and its workflows can't call it until it is turned on again.",
-  jev: {
-    name: 'Jev, by TypeSafe',
-    where:
-      'A hosted model made for yes-or-no questions. It sees only the parts of a message a workflow keeps, such as the sender and the subject.',
-    needsKey: 'Needs a key from TypeSafe or OpenRouter.',
-    through: 'Through',
-    model: 'Model',
-  },
-  local: {
-    name: 'A local model server',
-    where: 'A model you run yourself on this Mac, such as Ollama. Nothing leaves the Mac.',
-    model: 'Model',
-  },
-  laya: {
-    notAvailable: 'Not available yet',
-    body: "Laya will run inside this app, with no account and nothing leaving this Mac. It comes in a later release; there's nothing to set up today.",
-  },
-  unreadable: 'Its state could not be read.',
+export const LOCAL_STATUS_COPY = {
+  /** A server that answers with the model on this Mac: a chip, what it found its hover (screen text design, T2). */
+  ready: 'Server ready',
+  checking: 'Looking for a server at this address…',
+  checkAgain: 'Check again',
+  unreadable: 'The app could not check this address.',
 } as const;
 
-/** "You have an OpenRouter key already.", for the providers that have one; nothing when none does. */
-export function keysAlready(keys: Readonly<Record<AiProvider, boolean>> | null): string | null {
-  if (keys === null) return null;
-  if (keys.typesafe && keys.openrouter) return 'You have TypeSafe and OpenRouter keys already.';
-  if (keys.openrouter) return 'You have an OpenRouter key already.';
-  if (keys.typesafe) return 'You have a TypeSafe key already.';
-  return null;
+/** `0.35`, for a version the service gave as `0.35.0`. */
+function shortVersion(version: string): string {
+  return version.replace(/\.0$/u, '');
 }
 
-/** `Turn off <name>?` */
-export function turnOffJudgeTitle(name: string): string {
-  return `Turn off ${name}?`;
+/**
+ * What a local model server's status means and what to do, in words (the owner, 2026-11-06: "i see no indication is
+ * installed or not"). `row` is the Judges row, for a judge already on; otherwise the dialog, where the person can still
+ * turn it on, and is told so. The words say nothing of whether the Mac can run the model: Ollama publishes no figures.
+ */
+export function localStatusWords(
+  status: LocalModelStatus,
+  where: 'dialog' | 'row',
+): { readonly ok: boolean; readonly says: string; readonly todo: string | null; readonly command: string | null } {
+  const needed = shortVersion(status.minimumVersion);
+  const blocked =
+    where === 'row'
+      ? 'A workflow that needs this judge cannot decide until then.'
+      : 'You can still turn it on, but a workflow that needs this judge cannot decide until then.';
+  switch (status.state) {
+    case 'ready':
+      return {
+        ok: true,
+        says: `Ollama ${status.version ?? ''} is running and ${status.model} is on this Mac.`.replace('  ', ' '),
+        todo: null,
+        command: null,
+      };
+    case 'nothing-answering':
+      return {
+        ok: false,
+        says:
+          where === 'row'
+            ? `Nothing is answering at ${status.address}. A workflow that needs this judge cannot decide until it does.`
+            : 'Nothing is answering at this address.',
+        todo: `Ollama may not be installed, or may not be running. Get it from ollama.com and start it, then check again.${
+          where === 'row'
+            ? ''
+            : ' You can still turn this on, but a workflow that needs this judge cannot decide until something answers.'
+        }`,
+        command: null,
+      };
+    case 'too-old':
+      return {
+        ok: false,
+        says: `This is Ollama ${status.version ?? ''}. Decision models need Ollama ${needed} or later.`,
+        todo: `Update Ollama from ollama.com, then check again. ${blocked}`,
+        command: null,
+      };
+    case 'model-missing':
+      return {
+        ok: false,
+        says: `Ollama is running, but ${status.model} is not downloaded yet.`,
+        todo: `Run this in Terminal, then check again. ${blocked}`,
+        command: `ollama pull ${status.model}`,
+      };
+    case 'model-remote':
+      return {
+        ok: false,
+        says: `Ollama runs ${status.model} somewhere else, not on this Mac, so what a workflow asks it would leave this Mac.`,
+        todo:
+          where === 'row'
+            ? 'Turn it off, or change it to a model that is downloaded to this Mac.'
+            : 'It cannot be turned on as a local model. Choose one that is downloaded to this Mac.',
+        command: null,
+      };
+    case 'unrecognised':
+      return {
+        ok: false,
+        says: "Something answers at this address, but it doesn't read as Ollama, so the app can't tell whether the model is there.",
+        todo:
+          where === 'row'
+            ? 'A workflow’s Dry run shows whether it answers.'
+            : 'If this is the server you meant, you can still turn it on, and a workflow’s Dry run shows whether it answers.',
+        command: null,
+      };
+  }
 }
-
-export const JEV_SETUP_COPY = {
-  title: 'Set up Jev',
-  changeTitle: 'Change Jev',
-  body: "Jev answers a workflow's yes-or-no question. Choose how to reach it.",
-  connectThrough: 'Connect through',
-  options: {
-    openrouter: {
-      label: 'OpenRouter',
-      hasKey: 'Your OpenRouter key is added. OpenRouter bills your OpenRouter account.',
-      noKey: 'No OpenRouter key yet.',
-      host: 'openrouter.ai',
-      sees: "Only the parts of a message each workflow keeps, sent to openrouter.ai, which passes them to TypeSafe's Jev. Not your mailbox, and never a message no workflow matched.",
-    },
-    typesafe: {
-      label: 'TypeSafe, directly',
-      hasKey: 'Your TypeSafe key is added. TypeSafe bills your TypeSafe account.',
-      noKey: 'No TypeSafe key yet.',
-      host: 'api.typesafe.ai',
-      sees: 'Only the parts of a message each workflow keeps, sent to api.typesafe.ai. Not your mailbox, and never a message no workflow matched.',
-    },
-  },
-  addOne: 'Add one in Settings → AI providers',
-  keyAdded: 'Key added',
-  noKey: 'No key',
-  noKeys: 'Add a TypeSafe or OpenRouter key first. Jev reaches TypeSafe with one of them.',
-  openProviders: 'Open AI providers',
-  model: 'Model',
-  whatJevSees: 'What Jev sees',
-  budget: 'At most 60 calls an hour, two at a time, for every workflow together.',
-  cancel: 'Cancel',
-  turnOn: 'Turn on Jev',
-  save: 'Save',
-  unreadableKeys: 'Your keys could not be read.',
-} as const;
-
-export const LOCAL_SETUP_COPY = {
-  title: 'Set up a local model server',
-  changeTitle: 'Change the local model server',
-  body: 'Use a model running on this Mac as a judge. Nothing leaves the Mac.',
-  whatYouRun: 'What you run',
-  kinds: { ollama: 'Ollama', other: 'Something else' },
-  addresses: { ollama: 'http://127.0.0.1:11434', other: 'http://127.0.0.1:8080' },
-  address: 'Address',
-  addressHint:
-    "Only an address on this Mac: 127.0.0.1 or [::1], with its port. The server must answer Ollama's System One requests, as Ollama does.",
-  addressWrong: 'Give an address on this Mac, such as http://127.0.0.1:11434.',
-  model: 'Model',
-  modelHint: 'The model the server runs, such as nimble.',
-  modelWrong: 'A model is named with letters, digits and . _ : / - only.',
-  defaultModel: 'nimble',
-  cancel: 'Cancel',
-  turnOn: 'Turn on',
-  save: 'Save',
-} as const;
 
 export const PROVIDERS_COPY = {
-  title: 'AI providers',
-  body: "Keys for the hosted judges. A key is kept in this Mac's keychain, and once it's saved, it's never shown again: you can replace it or remove it.",
   keyAdded: 'Key added',
   noKey: 'No key',
   addKey: 'Add key…',
   replace: 'Replace…',
-  remove: 'Remove…',
   saveKey: 'Save key',
-  cancel: 'Cancel',
-  noAccount: 'No account yet? ',
-  usedByJev: 'Used by Jev',
-  notUsed: 'Not used by a judge yet',
-  footer: 'Removing a key that a judge uses turns that judge off, and the app tells you which one first. ',
-  setUpIn: 'Set the judges themselves up in ',
-  eventsJudges: 'Events → Judges',
+  atTerminal: 'Use Terminal…',
   providers: {
     typesafe: {
       name: 'TypeSafe',
@@ -139,6 +115,19 @@ export const PROVIDERS_COPY = {
       /** OpenRouter's key settings, which its Jev page names (read 2026-10-26); `links.rs` opens exactly this. */
       keys: 'https://openrouter.ai/settings/keys',
     },
+    vercel: {
+      name: 'Vercel AI Gateway',
+      where:
+        "One account for many decision models, Jev among them. Vercel bills your Vercel account. Use an AI Gateway API key, from your Vercel dashboard's AI Gateway API Keys page.",
+      getKey: null,
+      keys: null,
+    },
+    openai: {
+      name: 'OpenAI',
+      where: 'The makers of GPT-6 Luna. Use an API key from your OpenAI account.',
+      getKey: null,
+      keys: null,
+    },
     anthropic: {
       name: 'Anthropic',
       where: 'The makers of Claude. With an Anthropic key, Analyse can run on Claude directly (0.33.0).',
@@ -146,11 +135,11 @@ export const PROVIDERS_COPY = {
       keys: null,
     },
   },
-  usedByAnalyse: 'Analyse may run on it',
-  unreadable: 'Your keys could not be read.',
+  /** A route or a provider whose AI account the workspace shown can't use: as "no key" says the other way it can't run. */
+  notEnabledIn: (where: string) => `Not enabled in ${where}`,
+  notEnabledAnywhere: 'Not enabled in any workspace',
   removeBodyUsed: (name: string) =>
-    `Jev uses your ${name} key. Removing it turns Jev off through ${name}: it answers nothing until you add a key again.`,
-  removeBodyUnused: 'No judge uses it.',
+    `A judge uses your ${name} key. Removing it turns that judge off through ${name}: it answers nothing until you add a key again.`,
 } as const;
 
 /** `TypeSafe key`, the field's label. */
@@ -161,9 +150,4 @@ export function keyLabel(name: string, replacing: boolean): string {
 /** `Paste your TypeSafe key`, the field's placeholder. */
 export function keyPlaceholder(name: string): string {
   return `Paste your ${name} key`;
-}
-
-/** `Remove your OpenRouter key?` */
-export function removeKeyTitle(name: string): string {
-  return `Remove your ${name} key?`;
 }

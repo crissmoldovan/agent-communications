@@ -1,16 +1,30 @@
-import { Breadcrumb, Button, Field, FieldLabel, Input, Panel } from '@cueplusplus/ui';
-import { type ReactNode, useState } from 'react';
-import { ChangePreview } from '../../components/ChangePreview.tsx';
+/**
+ * Add a connection, as a journey of four steps (screens rework design 2026-11-16, J1; board `tools.html` Add: app,
+ * where, parts, approve, Added). The app; where it has Agent Comms — for Claude Code every folder, one of the person's
+ * projects (listed by name), another folder or another Claude profile; for Codex its own home or another; for another
+ * app, its name — then its parts and accounts; then its name above the one approve card (J2), core's preview of exactly
+ * that under Exact change, approved in the app (`--app-approval`, macOS) or in Terminal where nothing attests the app.
+ * Nothing is written until it is approved. It ends where the connection now lives, with what to do next — and, for
+ * another app, its snippet with its key, shown this once and never kept.
+ *
+ * An app with nowhere to choose (Claude Desktop, Cursor…) skips the where step: only questions left open are asked.
+ */
+import { Button, Field, FieldError, FieldLabel, Input } from '@cueplusplus/ui';
+import { Folder } from 'lucide-react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { useBridge } from '../../bridge-context.tsx';
+import { type JourneyDone, JourneyShell } from '../../components/Journey.tsx';
 import { UntrustedText } from '../../components/UntrustedText.tsx';
 import { type ChangeOutcome, useChange } from '../../hooks/use-change.ts';
-import { CONNECTION_APPS, type ConnectionAddCall, type ConnectionApp } from '../../ipc.ts';
+import { CONNECTION_APPS, type ConnectionAddCall, type ConnectionApp, errorMessage } from '../../ipc.ts';
 import { shownFolder } from '../../lanes.ts';
 import {
   type AccountChoice,
   type AddedConnection,
   accountsOf,
   CONNECTION_APP_LABELS,
-  CONNECTION_APP_LINES,
+  CONNECTION_APP_MARKS,
+  CORE_PART,
   type ConnectionView,
   grantsFor,
   nameOf,
@@ -22,600 +36,559 @@ import {
   readAdded,
   samePlace,
   startingParts,
-  type WhereView,
-  wholeFolder,
-  writtenLine,
 } from '../../mcp-connections.ts';
-import { AppMark, KeyWhy } from './bits.tsx';
+import type { ProjectV1 } from '../../workflows/types.ts';
+import { OptionCard, Question, SaidLine } from '../agents-parts.tsx';
+import { lastPart } from '../projects/standing.ts';
 import { ADD_COPY, MCP_COPY } from './copy.ts';
 import { PartsEditor } from './PartsEditor.tsx';
+import { WaitingCard } from './Prepared.tsx';
 import { Snippets } from './Snippets.tsx';
 
 type Waiting = Extract<ChangeOutcome, { state: 'needsTerminal' }>;
-type Step = 'type' | 'where' | 'name' | 'parts' | 'review' | 'done';
-type Place = 'all' | 'project' | 'profile' | 'this' | 'home';
+type Step = 'app' | 'where' | 'parts' | 'approve' | 'done' | 'terminal';
+type Place = 'all' | 'project' | 'folder' | 'profile' | 'this' | 'home';
 
-/** The places each app with more than one offers (D18): Claude Code's three, Codex's two. */
-const PLACES: Partial<Record<ConnectionApp, readonly Place[]>> = {
-  'claude-code': ['all', 'project', 'profile'],
-  codex: ['this', 'home'],
-};
+/** The apps that have a where to choose: Claude Code's and Codex's places, and another app's name. */
+const ASKS_WHERE: ReadonlySet<ConnectionApp> = new Set(['claude-code', 'codex', 'manual']);
 
-/** Whether a place takes a folder: a project's, or another profile's or Codex home's. */
-const takesFolder = (place: Place | null): boolean => place === 'project' || place === 'profile' || place === 'home';
+/** An app's tile: its two letters. */
+function AppTile({ app }: { app: ConnectionApp | null }) {
+  return (
+    <span className="font-semibold text-(length:--cue-text-ui) text-accent">
+      {app === null || app === 'manual' ? '+' : CONNECTION_APP_MARKS[app]}
+    </span>
+  );
+}
 
-/** A folder's last step, without a leading dot: what an automatic name says of it. */
-const base = (folder: string): string => (folder.split(/[\\/]/).pop() ?? folder).replace(/^\./, '');
-
-/**
- * Add a connection (§11; the AddConnection board), step by step: the app; where it has Agent Comms (Claude Code's every
- * folder, one project or another profile; Codex's own or another home), or for Manual the app's name; the connection's
- * name; its parts and accounts; then core's preview of exactly that, approved in the app (`--app-approval`, macOS), or
- * in Terminal where nothing attests the app. Nothing is written until it is approved. Done says where its entry was
- * written and what to do next — and, for Manual, the snippet with its key, shown this once and never kept.
- */
 export function AddConnection({
   choices,
   accounts,
   existing,
   home,
+  projects,
   eventsInstalled,
   approveHere,
-  onCancel,
-  onFinished,
+  onClose,
+  onAdded,
   onOpen,
 }: {
   choices: readonly PartChoice[];
   accounts: readonly AccountChoice[];
   existing: readonly ConnectionView[];
   home: string | null;
+  /** The person's projects, in the workspace in view: where Claude Code may have it. */
+  projects: readonly ProjectV1[];
   eventsInstalled: boolean;
   approveHere: boolean;
-  onCancel: () => void;
-  /** The person is done: back to the list, which says it was added (or, after Terminal, reads it again). */
-  onFinished: (added: { name: string; app: ConnectionApp } | null) => void;
+  onClose: () => void;
+  /** It was added: the list reads again, and says so. */
+  onAdded: (said: string) => void;
+  /** Open it: its page, beside the list. */
   onOpen: (id: string) => void;
 }) {
+  const bridge = useBridge();
   const change = useChange();
-  const [step, setStep] = useState<Step>('type');
+  const [step, setStep] = useState<Step>('app');
   const [app, setApp] = useState<ConnectionApp | null>(null);
-  const [place, setPlace] = useState<Place | null>(null);
-  const [folderTyped, setFolderTyped] = useState('');
   const [manualApp, setManualApp] = useState('');
-  const [typedName, setTypedName] = useState<string | null>(null);
+  const [place, setPlace] = useState<Place | null>(null);
+  const [folder, setFolder] = useState<string | null>(null);
+  const [projectName, setProjectName] = useState<string | null>(null);
   const [parts, setParts] = useState<PartSettings>(() => startingParts(choices, accounts, eventsInstalled));
-  const [problem, setProblem] = useState<{ message: string; hint: string | null } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [typedName, setTypedName] = useState<string | null>(null);
   const [waiting, setWaiting] = useState<Waiting | null>(null);
-  const [said, setSaid] = useState<string | null>(null);
-  const [opened, setOpened] = useState(false);
-  // The answer core gave once it was approved: for Manual, with the snippet and its key, kept only while Done shows it.
+  const [said, setSaid] = useState<{ ok: boolean; text: ReactNode } | null>(null);
   const [added, setAdded] = useState<AddedConnection | null>(null);
 
-  const places = app === null ? null : (PLACES[app] ?? null);
-  const folder = takesFolder(place) ? wholeFolder(folderTyped, home) : null;
-  const appWord = app === null ? '' : app === 'manual' ? manualApp.trim() || 'the app' : CONNECTION_APP_LABELS[app];
-  const where: WhereView = {
-    scope: place === 'project' ? 'local' : 'user',
-    folder: place === 'project' ? folder : null,
-    configDir: place === 'profile' || place === 'home' ? folder : null,
-  };
+  const appWord =
+    app === null ? '' : app === 'manual' ? manualApp.trim() || ADD_COPY.anotherApp : CONNECTION_APP_LABELS[app];
+  const asksWhere = app !== null && ASKS_WHERE.has(app);
+  const order: Step[] = asksWhere ? ['app', 'where', 'parts', 'approve'] : ['app', 'parts', 'approve'];
+  const at = step === 'done' || step === 'terminal' ? order.length : order.indexOf(step) + 1;
+
+  const shownAt = folder === null ? '' : shownFolder(folder, home);
+  // What the connection is called: the project's, the folder's, or the app's own.
   const autoName = (): string => {
     if (app === null) return '';
-    if (app === 'manual') return manualApp.trim() || 'Another app';
-    if (place === 'all') return 'Claude Code — every folder';
-    if (place === 'this') return 'Codex';
-    if (place !== null && folder !== null) return `${CONNECTION_APP_LABELS[app]} — ${base(folder)}`;
+    if (app === 'manual') return manualApp.trim();
+    if (place === 'project' && projectName !== null) return projectName;
+    if (place === 'folder' && folder !== null) return lastPart(shownAt);
+    if ((place === 'profile' || place === 'home') && folder !== null)
+      return `${CONNECTION_APP_LABELS[app]} — ${lastPart(shownAt).replace(/^\./u, '')}`;
     return CONNECTION_APP_LABELS[app];
   };
   const name = typedName ?? autoName();
-  const order: Step[] =
-    places !== null || app === 'manual'
-      ? ['type', 'where', 'name', 'parts', 'review']
-      : ['type', 'name', 'parts', 'review'];
-  const at = step === 'done' ? order.length : order.indexOf(step);
+  const nameWrong = nameProblem(name);
+  const nameTaken = existing.some((view) => nameOf(view).toLowerCase() === name.toLowerCase());
+  const nameOk = nameWrong === null && !nameTaken;
+  // Where the agents are, as the parts' question and the card's lead say it.
+  const whereName =
+    place === 'project' && projectName !== null
+      ? projectName
+      : place === 'folder' && folder !== null
+        ? lastPart(shownAt)
+        : appWord;
+  const lead =
+    app === 'claude-code'
+      ? place === 'project' || place === 'folder'
+        ? `Agents in Claude Code, in ${shownAt}, could then:`
+        : place === 'profile'
+          ? `Agents in Claude Code, under the profile in ${shownAt}, could then:`
+          : 'Agents in Claude Code, in every folder, could then:'
+      : app === 'codex' && place === 'home'
+        ? `Agents in Codex, under ${shownAt}, could then:`
+        : `Agents in ${appWord} could then:`;
+
+  const call = (): ConnectionAddCall | null =>
+    app === null
+      ? null
+      : {
+          kind: 'connectionAdd',
+          app,
+          name,
+          parts: partsRequest(choices, parts),
+          ...((place === 'project' || place === 'folder') && folder !== null ? { folder } : {}),
+          ...((place === 'profile' || place === 'home') && folder !== null ? { profile: folder } : {}),
+        };
+  const asked = call();
+  // What agents could then do, a line a part (board: "read and search mail in …; draft, and prepare mail …").
+  const grants = (asked?.parts ?? []).map((part) =>
+    grantsFor(
+      [part],
+      (server) => accountsOf(server, accounts),
+      (server) => partName(server, choices.find((choice) => choice.server === server)?.name),
+    ).join('; '),
+  );
+
+  // Approve's card is core's preview of exactly this connection, its name among it: prepared as the step opens, and
+  // again once a changed name settles. The card it replaces revokes its own approval as it goes.
+  const key = asked === null ? '' : JSON.stringify(asked);
+  const latestKey = useRef(key);
+  latestKey.current = key;
+  useEffect(() => {
+    if (step !== 'approve' || !nameOk || key === '') return;
+    let live = true;
+    const timer = setTimeout(() => {
+      void change.run(JSON.parse(key) as ConnectionAddCall).then((outcome) => {
+        if (!live || latestKey.current !== key) return;
+        if (outcome.state === 'needsTerminal') {
+          setWaiting(outcome);
+        } else if (outcome.state === 'applied') {
+          setAdded(readAdded(outcome.data));
+          setStep('done');
+        } else {
+          setWaiting(null);
+          setSaid({
+            ok: false,
+            text: <UntrustedText text={[ADD_COPY.notAdded(outcome.message), outcome.hint].filter(Boolean).join(' ')} />,
+          });
+        }
+      });
+    }, 350);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [step, key, nameOk, change]);
+
   const go = (next: Step) => {
-    setProblem(null);
     setSaid(null);
+    if (next !== 'approve') setWaiting(null);
     setStep(next);
   };
-
-  // Where this one would go is where another already is: the app would start both (the boards' `dup`).
-  const taken = app === null || app === 'manual' ? undefined : existing.find((view) => samePlace(view, { app, where }));
-  const wide =
-    taken === undefined && app === 'claude-code' && place === 'project' && folder !== null
-      ? existing.find((view) => samePlace(view, { app, where: { scope: 'user', folder: null, configDir: null } }))
-      : undefined;
-
-  const call = (): ConnectionAddCall | null => {
-    if (app === null) return null;
-    return {
-      kind: 'connectionAdd',
-      app,
-      name,
-      parts: partsRequest(choices, parts),
-      ...(place === 'project' && folder !== null ? { folder } : {}),
-      ...((place === 'profile' || place === 'home') && folder !== null ? { profile: folder } : {}),
-    };
-  };
-
-  const prepare = async (again = false) => {
-    const asked = call();
-    if (asked === null) return;
-    setBusy(true);
-    setProblem(null);
-    setOpened(false);
-    if (!again) setSaid(null);
-    try {
-      const outcome = await change.run(asked);
-      if (outcome.state === 'needsTerminal') {
-        setWaiting(outcome);
-        if (again) setSaid(MCP_COPY.prepareAgain);
-        setStep('review');
-        return;
-      }
-      setWaiting(null);
-      if (outcome.state === 'applied') {
-        setAdded(readAdded(outcome.data));
-        setStep('done');
-        return;
-      }
-      setProblem({ message: ADD_COPY.notAdded(outcome.message), hint: outcome.hint });
-      setStep('review');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const next = () => {
-    if (step === 'type') return go(places !== null || app === 'manual' ? 'where' : 'name');
-    if (step === 'where') {
-      if (app === 'manual') {
-        if (manualApp.trim() === '') return setProblem({ message: ADD_COPY.manualProblem, hint: null });
-        return go('name');
-      }
-      if (takesFolder(place) && folder === null) return setProblem({ message: ADD_COPY.folderProblem, hint: null });
-      return go('name');
-    }
-    if (step === 'name') {
-      const wrong = nameProblem(name);
-      if (wrong !== null) return setProblem({ message: wrong, hint: null });
-      if (existing.some((view) => nameOf(view).toLowerCase() === name.toLowerCase()))
-        return setProblem({ message: ADD_COPY.nameTaken(name), hint: null });
-      return go('parts');
-    }
-    if (step === 'parts') return void prepare();
-  };
-  const back = () => {
-    // Leaving the review takes its preview away, which revokes its approval (`ChangePreview`).
-    setWaiting(null);
-    go(order[Math.max(0, order.indexOf(step) - 1)] ?? 'type');
-  };
-
-  const asked = call();
-  const grants = grantsFor(
-    asked?.parts ?? [],
-    (server) => accountsOf(server, accounts),
-    (server) => partName(server, choices.find((choice) => choice.server === server)?.name),
-  );
-  const shownFolderName = folder === null ? '' : shownFolder(folder, home);
-  const inWords =
-    app === 'claude-code'
-      ? place === 'project'
-        ? `Agents in Claude Code, in ${shownFolderName},`
-        : place === 'profile'
-          ? `Agents in Claude Code, under the profile in ${shownFolderName},`
-          : 'Agents in Claude Code, in every folder,'
-      : app === 'codex' && place === 'home'
-        ? `Agents in Codex, under ${shownFolderName},`
-        : `Agents in ${appWord}`;
-  const after =
-    app === 'manual'
-      ? ADD_COPY.afterManual(appWord)
-      : place === 'project'
-        ? ADD_COPY.afterProject(shownFolderName)
-        : ADD_COPY.afterKnown(appWord);
-
-  const reset = () => {
-    setStep('type');
-    setApp(null);
+  const pickApp = (next: ConnectionApp) => {
+    setApp(next);
     setPlace(null);
-    setFolderTyped('');
-    setManualApp('');
+    setFolder(null);
+    setProjectName(null);
     setTypedName(null);
+    go(ASKS_WHERE.has(next) ? 'where' : 'parts');
+  };
+  const pickPlace = (next: Place, at: string | null = null, project: string | null = null) => {
+    setPlace(next);
+    setFolder(at);
+    setProjectName(project);
+    setTypedName(null);
+    go('parts');
+  };
+  const chooseFolder = async (next: Place) => {
+    try {
+      const chosen = await bridge.pickFolder();
+      if (chosen !== null) pickPlace(next, chosen);
+    } catch (error) {
+      setSaid({ ok: false, text: <UntrustedText text={errorMessage(error)} /> });
+    }
+  };
+  const reset = () => {
+    setApp(null);
+    setManualApp('');
+    setPlace(null);
+    setFolder(null);
+    setProjectName(null);
     setParts(startingParts(choices, accounts, eventsInstalled));
-    setProblem(null);
+    setTypedName(null);
     setWaiting(null);
-    setSaid(null);
-    setOpened(false);
     setAdded(null);
+    go('app');
   };
 
-  return (
-    <section aria-label={ADD_COPY.title} className="flex flex-col gap-(--cue-space-4)">
-      <Breadcrumb
-        label="Where you are"
-        separator="›"
-        items={[{ label: MCP_COPY.title, onClick: onCancel }, { label: ADD_COPY.crumb }]}
-      />
-      <div className="flex flex-col gap-(--cue-space-1)">
-        <h2 className="font-semibold text-(length:--cue-text-title) text-fg">{ADD_COPY.title}</h2>
-        <p className="text-fg-muted">{ADD_COPY.sub}</p>
-      </div>
-      <ol aria-label={ADD_COPY.stepsLabel} className="flex flex-wrap gap-(--cue-space-2)">
-        {order.map((each, index) => (
-          <li
-            key={each}
-            aria-current={index === at ? 'step' : undefined}
-            className={`flex items-center gap-(--cue-space-2) rounded-control px-(--cue-space-2) py-(--cue-space-1) text-(length:--cue-text-ui) ${index === at ? 'bg-accent-soft text-accent' : 'bg-surface-2 text-fg-subtle'}`}
-          >
-            <span aria-hidden="true" className="font-semibold">
-              {index < at ? '✓' : String(index + 1)}
-            </span>
-            {each === 'where' && app === 'manual'
-              ? ADD_COPY.steps.which
-              : ADD_COPY.steps[each as keyof typeof ADD_COPY.steps]}
-          </li>
-        ))}
-      </ol>
+  // Who has a place already: said on its answer (board: "Work has it").
+  const hasAt = (view: Pick<ConnectionView, 'app' | 'where'>) =>
+    existing.find((other) => app !== null && samePlace(other, view));
+  const everyFolderHas =
+    app === null ? undefined : hasAt({ app, where: { scope: 'user', folder: null, configDir: null } });
+  const ownProjects = useMemo(
+    () =>
+      projects.flatMap((project) => {
+        const first = project.folders.find((each) => each.kind !== 'worktree')?.folder;
+        return first === undefined ? [] : [{ project, folder: first }];
+      }),
+    [projects],
+  );
 
-      {step === 'type' ? (
-        <Card title={ADD_COPY.whichApp} lead={ADD_COPY.whichAppLead}>
-          <div className="grid grid-cols-1 gap-(--cue-space-2) sm:grid-cols-2">
-            {CONNECTION_APPS.map((each) => (
-              <button
-                key={each}
-                type="button"
-                aria-pressed={each === app}
-                onClick={() => {
-                  setApp(each);
-                  setPlace(PLACES[each]?.[0] ?? null);
-                  setFolderTyped('');
-                  setTypedName(null);
-                  setProblem(null);
-                }}
-                className={`flex items-start gap-(--cue-space-3) rounded-surface border px-(--cue-space-3) py-(--cue-space-3) text-left ${each === 'manual' ? 'sm:col-span-2' : ''} ${each === app ? 'border-accent bg-accent-soft' : 'border-transparent bg-surface-2 hover:bg-surface-3'}`}
-              >
-                <AppMark app={each} />
-                <span className="flex min-w-0 flex-col">
-                  <span className="font-medium text-fg">
-                    {each === 'manual' ? 'Manual / another app' : CONNECTION_APP_LABELS[each]}
-                  </span>
-                  <span className="text-(length:--cue-text-ui) text-fg-subtle">{CONNECTION_APP_LINES[each]}</span>
-                </span>
-              </button>
-            ))}
-          </div>
-          {taken !== undefined && places === null ? (
-            <Duplicate text={ADD_COPY.duplicate(nameOf(taken), appWord)} other={taken} onOpen={onOpen} />
-          ) : null}
-          <Actions>
-            <Button variant="primary" disabled={app === null} onClick={next}>
-              {ADD_COPY.continue}
-            </Button>
-            <Button variant="ghost" onClick={onCancel}>
-              {ADD_COPY.cancel}
-            </Button>
-          </Actions>
-        </Card>
-      ) : null}
+  // The steps answered, ticked above the question.
+  const partsOn = Object.entries(parts)
+    .filter(([server, setting]) => server !== CORE_PART && setting.on)
+    .map(([server]) => partName(server, choices.find((choice) => choice.server === server)?.name));
+  const listed = (items: readonly string[]) =>
+    items.length <= 1 ? (items[0] ?? ADD_COPY.noParts) : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+  const kept = Object.values(parts).some((setting) => setting.on && setting.account !== null);
+  const done: JourneyDone[] = [];
+  if (app !== null && step !== 'app')
+    done.push({
+      id: 'app',
+      label: ADD_COPY.appStep,
+      value: app === 'manual' ? ADD_COPY.anotherApp : appWord,
+      onChange: step === 'done' ? undefined : reset,
+      bare: true,
+    });
+  if (asksWhere && (step === 'parts' || step === 'approve' || step === 'done'))
+    done.push({
+      id: 'where',
+      label: ADD_COPY.whereStep,
+      value: (
+        <UntrustedText
+          text={
+            app === 'manual'
+              ? appWord
+              : place === 'project' || place === 'folder'
+                ? ADD_COPY.inWhere(whereName, shownAt)
+                : place === 'profile'
+                  ? ADD_COPY.profileAt(shownAt)
+                  : place === 'home'
+                    ? ADD_COPY.homeAt(shownAt)
+                    : place === 'this'
+                      ? ADD_COPY.thisCodex
+                      : ADD_COPY.everywhere
+          }
+        />
+      ),
+      onChange: step === 'done' ? undefined : () => go('where'),
+      bare: true,
+    });
+  if (step === 'approve' || step === 'done')
+    done.push({
+      id: 'parts',
+      label: ADD_COPY.partsStep,
+      // "Every account" is every account on this Mac, whichever workspace is in view: said as that.
+      value: ADD_COPY.partsDone(listed(partsOn), kept ? null : ADD_COPY.everyAccount),
+      onChange: step === 'done' ? undefined : () => go('parts'),
+      bare: true,
+    });
 
-      {step === 'where' && app === 'manual' ? (
-        <Card title={ADD_COPY.manualTitle} lead={ADD_COPY.manualLead}>
-          <Field name="manual-app" className="max-w-80">
-            <FieldLabel>{ADD_COPY.manualLabel}</FieldLabel>
-            <Input
-              value={manualApp}
-              autoComplete="off"
-              placeholder={ADD_COPY.manualPlaceholder}
-              onValueChange={(value: string) => {
-                setManualApp(value);
-                setTypedName(null);
-              }}
+  let question: ReactNode = null;
+  let actions: ReactNode = null;
+  const back = (to: Step) => (
+    <Button variant="secondary" onClick={() => go(to)}>
+      {ADD_COPY.back}
+    </Button>
+  );
+  if (step === 'app') {
+    question = (
+      <Question title={ADD_COPY.whichApp}>
+        <div role="radiogroup" aria-label={ADD_COPY.whichApp} className="grid grid-cols-2 gap-(--cue-space-2)">
+          {CONNECTION_APPS.filter((each) => each !== 'manual').map((each) => (
+            <OptionCard
+              key={each}
+              checked={app === each}
+              icon={<AppTile app={each} />}
+              title={CONNECTION_APP_LABELS[each]}
+              sub={ADD_COPY.appSubs[each]}
+              onPick={() => pickApp(each)}
             />
-          </Field>
-          <Problem problem={problem} />
-          <Actions>
-            <Button variant="primary" onClick={next}>
-              {ADD_COPY.continue}
-            </Button>
-            <Button variant="ghost" onClick={back}>
-              {ADD_COPY.back}
-            </Button>
-          </Actions>
-        </Card>
-      ) : null}
-
-      {step === 'where' && app !== null && places !== null ? (
-        <Card
-          title={ADD_COPY.whereTitle(CONNECTION_APP_LABELS[app])}
-          lead={app === 'codex' ? ADD_COPY.whereLeadCodex : ADD_COPY.whereLeadCode}
-        >
-          <div className="flex flex-col gap-(--cue-space-2)">
-            {places.map((each) => (
-              <div key={each} className="flex flex-col gap-(--cue-space-2)">
-                <button
-                  type="button"
-                  aria-pressed={each === place}
-                  onClick={() => {
-                    setPlace(each);
-                    setFolderTyped('');
-                    setTypedName(null);
-                    setProblem(null);
-                  }}
-                  className={`flex flex-col items-start rounded-surface border px-(--cue-space-3) py-(--cue-space-2) text-left ${each === place ? 'border-accent bg-accent-soft' : 'border-transparent bg-surface-2 hover:bg-surface-3'}`}
-                >
-                  <span className="font-medium text-fg">{ADD_COPY.places[each].name}</span>
-                  <span className="text-(length:--cue-text-ui) text-fg-subtle">{ADD_COPY.places[each].line}</span>
-                </button>
-                {each === place && takesFolder(each) ? (
-                  <Field
-                    name="folder"
-                    className="max-w-xl ps-(--cue-space-4)"
-                    invalid={folderTyped !== '' && folder === null}
-                  >
-                    <FieldLabel>{ADD_COPY.folderLabel}</FieldLabel>
-                    <Input
-                      value={folderTyped}
-                      spellCheck={false}
-                      autoComplete="off"
-                      placeholder={ADD_COPY.folderPlaceholder}
-                      onValueChange={(value: string) => {
-                        setFolderTyped(value);
-                        setTypedName(null);
-                      }}
-                    />
-                  </Field>
-                ) : null}
-              </div>
-            ))}
-          </div>
-          {taken !== undefined ? (
-            <Duplicate text={ADD_COPY.duplicate(nameOf(taken), appWord)} other={taken} onOpen={onOpen} />
-          ) : wide !== undefined ? (
-            <Duplicate text={ADD_COPY.wide(nameOf(wide), shownFolderName)} other={wide} onOpen={onOpen} />
-          ) : null}
-          <Problem problem={problem} />
-          <Actions>
-            <Button variant="primary" onClick={next}>
-              {ADD_COPY.continue}
-            </Button>
-            <Button variant="ghost" onClick={back}>
-              {ADD_COPY.back}
-            </Button>
-          </Actions>
-        </Card>
-      ) : null}
-
-      {step === 'name' ? (
-        <Card title={ADD_COPY.nameTitle} lead={ADD_COPY.nameLead(name)}>
-          <Field name="connection-name" className="max-w-80">
-            <FieldLabel>{ADD_COPY.nameLabel}</FieldLabel>
-            <Input value={name} autoComplete="off" onValueChange={(value: string) => setTypedName(value)} />
-          </Field>
-          <Problem problem={problem} />
-          <Actions>
-            <Button variant="primary" onClick={next}>
-              {ADD_COPY.continue}
-            </Button>
-            <Button variant="ghost" onClick={back}>
-              {ADD_COPY.back}
-            </Button>
-          </Actions>
-        </Card>
-      ) : null}
-
-      {step === 'parts' ? (
-        <Card title={ADD_COPY.partsTitle(name)} lead={ADD_COPY.partsLead}>
-          <PartsEditor
-            choices={choices}
-            accounts={accounts}
-            settings={parts}
-            disabled={busy}
-            onChange={(server, setting) => setParts((now) => ({ ...now, [server]: setting }))}
-          />
-          {said === null ? null : (
-            <p role="status" className="text-fg-muted">
-              {said}
-            </p>
-          )}
-          <Problem problem={problem} />
-          <Actions>
-            <Button variant="primary" loading={busy} onClick={next}>
-              {ADD_COPY.continue}
-            </Button>
-            <Button variant="ghost" disabled={busy} onClick={back}>
-              {ADD_COPY.back}
-            </Button>
-          </Actions>
-        </Card>
-      ) : null}
-
-      {step === 'review' ? (
-        <Card title={ADD_COPY.reviewTitle}>
-          <div className="flex flex-col gap-(--cue-space-1)">
-            <span className="text-(length:--cue-text-ui) text-fg-subtle">{ADD_COPY.grantsLabel}</span>
-            <p className="text-fg">{ADD_COPY.reviewLead(inWords)}</p>
-            <ul
-              aria-label={ADD_COPY.grantsLabel}
-              className="flex list-disc flex-col gap-(--cue-space-1) ps-(--cue-space-5)"
-            >
-              {grants.map((grant) => (
-                <li key={grant} className="text-fg">
-                  {grant}
-                </li>
-              ))}
-            </ul>
-            <p className="text-fg-muted">{ADD_COPY.stillCant}</p>
-          </div>
-          {app === 'manual' ? (
-            <div className="flex flex-col gap-(--cue-space-1)">
-              <span className="text-(length:--cue-text-ui) text-fg-subtle">{ADD_COPY.whereLabel}</span>
-              <p className="text-fg">{ADD_COPY.whereManual(appWord)}</p>
-            </div>
-          ) : null}
-          {said === null ? null : (
-            <p role="status" className="text-fg">
-              {said}
-            </p>
-          )}
-          {waiting === null ? null : (
-            <ChangePreview
-              key={waiting.approvalId}
-              change={waiting}
-              onDone={(result) => {
-                if (result === 'cancelled') {
-                  setWaiting(null);
-                  setStep('parts');
-                  setProblem(null);
-                  setSaid(MCP_COPY.cancelled);
-                  return;
-                }
-                setOpened(true);
-              }}
-              inApp={
-                approveHere
-                  ? {
-                      title: ADD_COPY.askTitle(name),
-                      approve: MCP_COPY.approve,
-                      call: { ...(asked as ConnectionAddCall), appApproval: waiting.approvalId },
-                      failed: ADD_COPY.notAdded,
-                      onApproved: (result) => {
-                        setWaiting(null);
-                        setAdded(readAdded(result.data));
-                        setStep('done');
-                      },
-                      onVoid: () => {
-                        setWaiting(null);
-                        void prepare(true);
-                      },
-                    }
-                  : undefined
-              }
+          ))}
+          <div className="col-span-2">
+            <OptionCard
+              checked={app === 'manual'}
+              icon={<AppTile app="manual" />}
+              title={ADD_COPY.anotherApp}
+              sub={ADD_COPY.anotherAppSub}
+              onPick={() => pickApp('manual')}
             />
-          )}
-          <Problem problem={problem} />
-          {opened ? (
-            <div className="flex flex-col gap-(--cue-space-2)">
-              <p className="text-fg-muted">{app === 'manual' ? ADD_COPY.terminalManual : ADD_COPY.terminalKnown}</p>
-              <Actions>
-                <Button onClick={() => onFinished(null)}>{ADD_COPY.terminalDone}</Button>
-              </Actions>
-            </div>
-          ) : (
-            <>
-              <p className="text-(length:--cue-text-ui) text-fg-subtle">{after}</p>
-              {approveHere ? null : <p className="text-(length:--cue-text-ui) text-fg-subtle">{ADD_COPY.elsewhere}</p>}
-              <Actions>
-                <Button variant="ghost" disabled={busy} onClick={back}>
-                  {ADD_COPY.back}
-                </Button>
-              </Actions>
-            </>
-          )}
-        </Card>
-      ) : null}
-
-      {step === 'done' && added !== null && app !== null ? (
-        <Card title={ADD_COPY.doneTitle(added.connection === null ? name : nameOf(added.connection))}>
-          <p role="status" className="rounded-control bg-ok-soft px-(--cue-space-3) py-(--cue-space-2) text-fg">
-            {app === 'manual'
-              ? ADD_COPY.doneManual(appWord)
-              : place === 'project'
-                ? ADD_COPY.doneProject(shownFolderName)
-                : ADD_COPY.doneKnown(appWord)}
-          </p>
-          {app === 'manual' ? (
-            <>
-              <ol className="flex list-decimal flex-col gap-(--cue-space-1) ps-(--cue-space-5)">
-                {ADD_COPY.howManual(appWord).map((line) => (
-                  <li key={line} className="text-fg">
-                    {line}
-                  </li>
-                ))}
-              </ol>
-              {added.snippets === null ? null : <Snippets snippets={added.snippets} />}
-            </>
-          ) : (
-            <>
-              {added.connection === null ? null : (
-                <p className="text-fg-muted">{writtenLine(added.connection, home)}</p>
-              )}
-              {added.verification === 'failed' ? (
-                <p role="alert" className="text-warn">
-                  <UntrustedText text={ADD_COPY.notStarted(added.verifyDetail ?? '')} />
-                </p>
-              ) : null}
-              <p className="text-fg-muted">{ADD_COPY.nothingToPaste(appWord)}</p>
-            </>
-          )}
-          <KeyWhy name={added.connection === null ? name : nameOf(added.connection)} />
-          <Actions>
-            <Button
-              variant="primary"
-              onClick={() => onFinished({ name: added.connection === null ? name : nameOf(added.connection), app })}
-            >
-              {ADD_COPY.done}
-            </Button>
-            {added.connection === null ? null : (
-              <Button onClick={() => onOpen(added.connection?.id ?? '')}>{ADD_COPY.openIt}</Button>
-            )}
-            <Button variant="ghost" onClick={reset}>
-              {ADD_COPY.again}
-            </Button>
-          </Actions>
-        </Card>
-      ) : null}
-
-      <p className="text-(length:--cue-text-ui) text-fg-subtle">{ADD_COPY.footer}</p>
-    </section>
-  );
-}
-
-/** One step's card: its question, what it means, and its body. */
-function Card({ title, lead, children }: { title: string; lead?: string; children: ReactNode }) {
-  return (
-    <Panel className="flex flex-col gap-(--cue-space-3) p-(--cue-space-4)">
-      <div className="flex flex-col gap-(--cue-space-1)">
-        <h3 className="font-semibold text-fg">{title}</h3>
-        {lead === undefined ? null : <p className="text-(length:--cue-text-ui) text-fg-subtle">{lead}</p>}
-      </div>
-      {children}
-    </Panel>
-  );
-}
-
-function Actions({ children }: { children: ReactNode }) {
-  return <div className="flex flex-wrap items-center gap-(--cue-space-2)">{children}</div>;
-}
-
-function Problem({ problem }: { problem: { message: string; hint: string | null } | null }) {
-  if (problem === null) return null;
-  return (
-    <div className="flex flex-col gap-(--cue-space-1)">
-      <p role="alert" className="text-danger">
-        <UntrustedText text={problem.message} />
-      </p>
-      {problem.hint === null ? null : (
-        <p className="text-fg-muted">
-          <UntrustedText text={problem.hint} />
-        </p>
-      )}
-    </div>
-  );
-}
-
-/** Another connection in the same place, said beside the choice, with a way to open it instead. */
-function Duplicate({ text, other, onOpen }: { text: string; other: ConnectionView; onOpen: (id: string) => void }) {
-  return (
-    <div
-      role="note"
-      className="flex flex-col items-start gap-(--cue-space-1) rounded-control bg-warn-soft px-(--cue-space-3) py-(--cue-space-2)"
-    >
-      <span className="text-fg">{text}</span>
-      <Button size="sm" variant="ghost" onClick={() => onOpen(other.id)}>
-        {ADD_COPY.openOther(nameOf(other))}
+          </div>
+        </div>
+      </Question>
+    );
+    actions = (
+      <Button variant="secondary" onClick={onClose}>
+        {ADD_COPY.cancel}
       </Button>
-    </div>
+    );
+  } else if (step === 'where' && app === 'manual') {
+    question = (
+      <Question title={ADD_COPY.manualTitle}>
+        <Field name="manual-app">
+          <FieldLabel>{ADD_COPY.manualLabel}</FieldLabel>
+          <Input
+            value={manualApp}
+            autoComplete="off"
+            placeholder={ADD_COPY.manualPlaceholder}
+            onValueChange={(value: string) => {
+              setManualApp(value);
+              setTypedName(null);
+            }}
+          />
+        </Field>
+      </Question>
+    );
+    actions = (
+      <>
+        {back('app')}
+        <Button variant="primary" disabled={manualApp.trim() === ''} onClick={() => go('parts')}>
+          {ADD_COPY.continue}
+        </Button>
+      </>
+    );
+  } else if (step === 'where' && app === 'codex') {
+    question = (
+      <Question title={ADD_COPY.whereTitle(CONNECTION_APP_LABELS.codex)}>
+        <div role="radiogroup" aria-label={ADD_COPY.whereTitle('Codex')} className="flex flex-col gap-(--cue-space-2)">
+          <OptionCard
+            checked={place === 'this'}
+            title={ADD_COPY.thisCodex}
+            sub={ADD_COPY.thisCodexSub}
+            tag={
+              everyFolderHas === undefined ? undefined : <UntrustedText text={ADD_COPY.has(nameOf(everyFolderHas))} />
+            }
+            onPick={() => pickPlace('this')}
+          />
+          <OptionCard
+            icon={<Folder className="size-icon-sm" />}
+            title={ADD_COPY.anotherHome}
+            sub={ADD_COPY.anotherHomeSub}
+            onPick={() => void chooseFolder('home')}
+          />
+        </div>
+      </Question>
+    );
+    actions = back('app');
+  } else if (step === 'where') {
+    question = (
+      <Question title={ADD_COPY.whereTitle(appWord)}>
+        <div role="radiogroup" aria-label={ADD_COPY.whereTitle(appWord)} className="flex flex-col gap-(--cue-space-2)">
+          <OptionCard
+            checked={place === 'all'}
+            title={ADD_COPY.everyFolder}
+            sub={ADD_COPY.everyFolderSub(appWord)}
+            tag={
+              everyFolderHas === undefined ? undefined : <UntrustedText text={ADD_COPY.has(nameOf(everyFolderHas))} />
+            }
+            onPick={() => pickPlace('all')}
+          />
+          {ownProjects.length === 0 ? null : (
+            <div data-slot="your-projects" className="flex flex-col gap-(--cue-space-2)">
+              <div
+                className={`flex flex-col gap-(--cue-space-1) rounded-surface border px-(--cue-space-3) py-(--cue-space-3) ${place === 'project' ? 'border-accent bg-(--cue-accent-soft)' : 'border-border bg-surface-1'}`}
+              >
+                <span className="font-medium text-(length:--cue-text-body) text-fg">{ADD_COPY.oneProject}</span>
+                <span className="text-(length:--cue-text-ui) text-fg-muted">{ADD_COPY.oneProjectSub}</span>
+              </div>
+              <div className="ms-(--cue-space-6) flex flex-col gap-(--cue-space-2)">
+                {ownProjects.map(({ project, folder: at }) => {
+                  const there = hasAt({ app: 'claude-code', where: { scope: 'local', folder: at, configDir: null } });
+                  return (
+                    <OptionCard
+                      key={project.projectId}
+                      compact
+                      checked={place === 'project' && folder === at}
+                      title={<UntrustedText text={project.name} />}
+                      sub={<UntrustedText text={shownFolder(at, home)} />}
+                      tag={there === undefined ? undefined : <UntrustedText text={ADD_COPY.has(nameOf(there))} />}
+                      onPick={() => pickPlace('project', at, project.name)}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          <OptionCard
+            icon={<Folder className="size-icon-sm" />}
+            title={ADD_COPY.anotherFolder}
+            sub={ADD_COPY.anotherFolderSub}
+            onPick={() => void chooseFolder('folder')}
+          />
+          <OptionCard
+            checked={place === 'profile'}
+            title={ADD_COPY.anotherProfile}
+            sub={ADD_COPY.anotherProfileSub}
+            onPick={() => void chooseFolder('profile')}
+          />
+        </div>
+      </Question>
+    );
+    actions = back('app');
+  } else if (step === 'parts') {
+    question = (
+      <Question title={<UntrustedText text={ADD_COPY.partsTitle(whereName)} />}>
+        <PartsEditor
+          choices={choices}
+          accounts={accounts}
+          settings={parts}
+          disabled={false}
+          onChange={(server, setting) => setParts((now) => ({ ...now, [server]: setting }))}
+        />
+      </Question>
+    );
+    actions = (
+      <>
+        {back(asksWhere ? 'where' : 'app')}
+        <Button variant="primary" onClick={() => go('approve')}>
+          {ADD_COPY.continue}
+        </Button>
+      </>
+    );
+  } else if (step === 'approve') {
+    question = (
+      <div className="flex min-w-0 flex-col gap-(--cue-space-3)">
+        <Field name="connection-name" invalid={!nameOk}>
+          <FieldLabel>{ADD_COPY.nameLabel}</FieldLabel>
+          <Input value={name} autoComplete="off" onValueChange={(value: string) => setTypedName(value)} />
+          <FieldError
+            issues={
+              nameWrong !== null ? [{ message: nameWrong }] : nameTaken ? [{ message: ADD_COPY.nameTaken(name) }] : []
+            }
+          />
+        </Field>
+        {waiting === null || !nameOk || JSON.stringify(waiting.call) !== key ? null : (
+          <WaitingCard
+            waiting={waiting}
+            words={{
+              what: ADD_COPY.approveWhat(name, appWord),
+              could: { lead, lines: grants },
+              approveLabel: ADD_COPY.approveAdd,
+            }}
+            approveHere={approveHere}
+            approveCall={(approvalId) => ({ ...(asked as ConnectionAddCall), appApproval: approvalId })}
+            failed={ADD_COPY.notAdded}
+            onApproved={(data) => {
+              setWaiting(null);
+              setAdded(readAdded(data));
+              go('done');
+            }}
+            onVoid={() => {
+              setWaiting(null);
+              setSaid({ ok: true, text: MCP_COPY.prepareAgain });
+              void change.run(asked as ConnectionAddCall).then((outcome) => {
+                if (outcome.state === 'needsTerminal') setWaiting(outcome);
+              });
+            }}
+            onCancelled={onClose}
+            onTerminal={() => {
+              setWaiting(null);
+              go('terminal');
+            }}
+          />
+        )}
+      </div>
+    );
+    actions = null;
+  }
+
+  const addedName = added?.connection === null || added === null ? name : nameOf(added.connection);
+  const next =
+    app === 'manual'
+      ? ADD_COPY.pasteIt(appWord)
+      : place === 'project' || place === 'folder'
+        ? ADD_COPY.openFolder(shownAt, appWord)
+        : ADD_COPY.restart(appWord);
+  const end =
+    step === 'done' && added !== null ? (
+      <div className="flex min-w-0 flex-col gap-(--cue-space-3)">
+        <p role="status" data-slot="added" className="m-0 text-(length:--cue-text-body) text-fg">
+          <span className="font-semibold">
+            <UntrustedText text={ADD_COPY.added(addedName)} />
+          </span>
+          <span className="text-fg-muted">
+            {' · '}
+            <UntrustedText text={next} />
+          </span>
+        </p>
+        {added.verification === 'failed' ? (
+          <p role="alert" className="m-0 text-warn">
+            <UntrustedText text={ADD_COPY.notStarted(added.verifyDetail ?? '')} />
+          </p>
+        ) : null}
+        {app === 'manual' && added.snippets !== null ? <Snippets snippets={added.snippets} /> : null}
+      </div>
+    ) : step === 'terminal' ? (
+      <p role="status" className="m-0 text-fg-muted">
+        {app === 'manual' ? ADD_COPY.terminalManual : ADD_COPY.terminalKnown}
+      </p>
+    ) : null;
+  const endActions =
+    step === 'done' ? (
+      <>
+        <Button variant="secondary" onClick={reset}>
+          {ADD_COPY.addAnother}
+        </Button>
+        <Button
+          variant="primary"
+          onClick={() => {
+            onAdded(MCP_COPY.addedSaid(addedName, appWord, app === 'manual'));
+            if (added?.connection != null) onOpen(added.connection.id);
+            else onClose();
+          }}
+        >
+          {added?.connection == null ? ADD_COPY.done : ADD_COPY.openIt}
+        </Button>
+      </>
+    ) : step === 'terminal' ? (
+      <Button
+        variant="primary"
+        onClick={() => {
+          onAdded(MCP_COPY.inTerminal);
+          onClose();
+        }}
+      >
+        {ADD_COPY.done}
+      </Button>
+    ) : null;
+
+  return (
+    <JourneyShell
+      open
+      onOpenChange={(open) => {
+        if (open) return;
+        if (step === 'done') onAdded(MCP_COPY.addedSaid(addedName, appWord, app === 'manual'));
+        onClose();
+      }}
+      title={ADD_COPY.title}
+      step={Math.max(1, at)}
+      of={order.length}
+      done={done}
+      actions={end === null ? actions : endActions}
+      end={end}
+    >
+      <section
+        aria-label={ADD_COPY.title}
+        data-slot="add-connection"
+        // The question scrolls inside the dialog, so a long one (the approve card) never runs off the window.
+        className="-mx-(--cue-space-1) flex max-h-[calc(100vh-24rem)] min-w-0 flex-col gap-(--cue-space-3) overflow-y-auto px-(--cue-space-1)"
+      >
+        {question}
+        <SaidLine said={said} />
+      </section>
+    </JourneyShell>
   );
 }

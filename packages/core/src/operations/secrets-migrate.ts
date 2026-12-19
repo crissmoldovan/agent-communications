@@ -7,6 +7,7 @@ import { CommsError } from '../errors.ts';
 import { handoffSentence, requireHandoffs } from '../handoffs.ts';
 import { APPROVAL_KEY_REF } from '../keys.ts';
 import { withCredentialsLock } from '../lock.ts';
+import { linearAppOf, linearAppSecretRef, organisationsOf } from '../organisations.ts';
 import { SEARCH_KEY_REF } from '../search/crypto.ts';
 import { keychainNamespace, openSecretStore, type SecretStore, type SecretStoreKind } from '../secrets.ts';
 
@@ -34,6 +35,7 @@ export function secretRefsOf(config: Config): string[] {
       ...Object.values(config.clients).map((client) => client.secretRef),
       ...Object.values(config.inboxes).map((inbox) => inbox.secretRef),
       ...Object.values(config.accounts).map((account) => account.secretRef),
+      ...linearAppSecretRefs(config),
       ...(config.pendingRevocations ?? []).map((entry) => entry.ref),
       APPROVAL_KEY_REF,
       // Search on this machine's key (design 2026-10-26-local-search, S11): it moves with the rest, or every kept
@@ -41,6 +43,16 @@ export function secretRefsOf(config: Config): string[] {
       SEARCH_KEY_REF,
     ]),
   ];
+}
+
+/**
+ * The Linear app secrets organisation profiles keep here (design 2026-11-26-linear-app-connect D1): one for each record
+ * that says its profile carries one. The record names it by its organisation, not by a `secretRef` of its own.
+ */
+function linearAppSecretRefs(config: Config): string[] {
+  return Object.entries(organisationsOf(config))
+    .filter(([, record]) => linearAppOf(record)?.hasSecret === true)
+    .map(([organisation]) => linearAppSecretRef(organisation));
 }
 
 /** The physical backend a named secret occupies before a migration starts. */
@@ -61,6 +73,7 @@ export function secretLocationsOf(config: Config): SecretLocation[] {
     ...Object.values(config.clients).map((client) => ({ ref: client.secretRef, store: root })),
     ...Object.values(config.inboxes).map((inbox) => ({ ref: inbox.secretRef, store: root })),
     ...Object.values(config.accounts).map((account) => ({ ref: account.secretRef, store: root })),
+    ...linearAppSecretRefs(config).map((ref) => ({ ref, store: root })),
     { ref: APPROVAL_KEY_REF, store: root },
     { ref: SEARCH_KEY_REF, store: root },
     ...(config.pendingRevocations ?? []).map((entry) => ({ ref: entry.ref, store: entry.store })),

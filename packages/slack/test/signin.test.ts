@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { CommsError, classifyChange, parseConfig, type SecretStore, withCredentialsLock } from '@agentcomms/core';
-import { newFlowId, type SlackFlow } from '../src/auth/flow.ts';
+import { listenerStopFile, newFlowId, type SlackFlow } from '../src/auth/flow.ts';
 import { SlackContext } from '../src/context.ts';
 import { scopesForMode } from '../src/manifest.ts';
 import {
@@ -19,7 +19,7 @@ import {
 } from '../src/operations/signin.ts';
 import { assertNoBareCommand, slackInline } from './support/handoffs.ts';
 import { newHarness, slackOk, TEST_CLIENT_ID, tempDir } from './support/harness.ts';
-import { fetchListener, LISTENER_COMMAND, running, stopListeners } from './support/listener.ts';
+import { fetchListener, LISTENER_COMMAND, running, type StartedListener, stopListeners } from './support/listener.ts';
 
 /*
  * The listener entry, in the layout that breaks it.
@@ -34,7 +34,7 @@ import { fetchListener, LISTENER_COMMAND, running, stopListeners } from './suppo
  * Listeners a test started, stopped when that test ends rather than when the file does: a file the runner ends for
  * overrunning its timeout never reaches a file-wide hook, and whatever was waiting for one stays up.
  */
-let strays: number[] = [];
+let strays: StartedListener[] = [];
 afterEach(async () => {
   const started = strays;
   strays = [];
@@ -188,7 +188,8 @@ test('a detached sign-in with no listener injected still starts: the wiring, not
 
   const flow = await context.flows.peek(started.flowId);
   assert.ok(flow?.listenerPid, 'the detached listener never reported itself');
-  strays.push(flow.listenerPid as number);
+  // Started without the preload, so with its flow's stop file: asked to end as the product asks it.
+  strays.push({ pid: flow.listenerPid, stopFile: listenerStopFile(harness.core.paths.stateDir, flow.flowId) });
 });
 
 test('a listener a test started goes when the test process does, however that process ended', async () => {

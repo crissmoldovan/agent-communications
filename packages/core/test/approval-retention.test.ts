@@ -1298,3 +1298,38 @@ test('a crash just before the cursor’s commit repeats safe work; just after, r
   assert.equal(status.attempted, true);
   assert.deepEqual(opened(w.fs), ids);
 });
+
+test('a settings repair marks every pending or approved approval of every kind expired, under its own lock, and leaves a finished one as it is', async () => {
+  const w = world(NOW);
+  const expect = { to: ['sam@partner.test'], cc: [], bcc: [], subject: 'Re: plan' };
+  const send = await w.store.create({
+    channel: 'gmail',
+    inboxId: OWNER,
+    inboxSub: 'sub-1',
+    draftId: 'r-draft-1',
+    draftMessageId: 'msg-v1',
+    contentDigest: 'a'.repeat(64),
+    sendEpoch: 0,
+    policy: 'chat',
+    requiredPolicy: 'chat',
+    riskFlags: [],
+    expect,
+  });
+  const change = await w.store.createChange({ channel: 'core', change: CHANGE_BINDING, policy: 'chat' });
+  const question = await w.store.createDownload({ channel: 'gmail', download: downloadBinding(), policy: 'chat' });
+  const finished = await w.store.createChange({ channel: 'core', change: CHANGE_BINDING, policy: 'chat' });
+  w.clock.t += 1_000;
+  await w.store.revoke(finished.approvalId, 'made up', { disposition: 'person' });
+  w.clock.t += 1_000;
+  assert.equal(await w.store.expireOutstanding('voided by a made-up repair'), 3);
+  for (const id of [send.approvalId, change.approvalId, question.approvalId]) {
+    const stored = asV2(decodeStored(id, bytes(w, id), null, new Date(w.clock.t)));
+    assert.equal(stored?.state, 'expired', id);
+    assert.equal(stored?.reason, 'voided by a made-up repair');
+  }
+  assert.equal(
+    asV2(decodeStored(finished.approvalId, bytes(w, finished.approvalId), null, new Date(w.clock.t)))?.state,
+    'revoked',
+  );
+  assert.equal(await w.store.expireOutstanding('again'), 0, 'nothing left to void');
+});

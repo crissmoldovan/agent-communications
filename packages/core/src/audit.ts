@@ -148,13 +148,18 @@ export function recipientDomains(addresses: readonly string[]): string[] {
   const domains = new Set<string>();
   for (const address of addresses) {
     const at = address.lastIndexOf('@');
-    if (at > 0)
-      domains.add(
-        address
-          .slice(at + 1)
-          .toLowerCase()
-          .replace(/[>\s]+$/, ''),
-      );
+    if (at > 0) domains.add(withoutTrailingBracketsOrSpace(address.slice(at + 1).toLowerCase()));
   }
   return [...domains].sort();
+}
+
+/**
+ * The text without the `>` and white space at its end, read from the end. `/[>\s]+$/` did the same, but tried a run
+ * of them from each of its characters to the end, and on a run that something else ended, failed every time: the time
+ * grew with the square of the run (code scanning, js/polynomial-redos).
+ */
+function withoutTrailingBracketsOrSpace(text: string): string {
+  let end = text.length;
+  while (end > 0 && /[>\s]/.test(text[end - 1] ?? '')) end--;
+  return text.slice(0, end);
 }

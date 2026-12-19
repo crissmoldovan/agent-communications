@@ -31,6 +31,14 @@ const KEPT: Readonly<Record<string, string>> = {
   // Describe it's grammar is GRAMMAR.md's own words, which name the older header word the parser still reads.
   '`rule <id>, version <n>`, the word before 0.36, still parses to the same document; the printer writes `workflow`.':
     'GRAMMAR.md names the older header keyword',
+  // Linear's priority, in GRAMMAR.md's words and in a refusal: they name the document's own `rules` key.
+  '- `priority <word>` is `priority: { "rules": [], "otherwise": … }`; `priority <word> if <condition>[, <word> if':
+    'names the priority document’s rules key',
+  "  <condition>…], otherwise <word>` gives rules, checked in order: the first that holds sets it. The words are Linear's:":
+    'GRAMMAR.md’s words for the rules key',
+  "  `none` (0), `urgent` (1), `high` (2), `medium` (3) and `low` (4). A rule's condition is one `match` line on a field":
+    'GRAMMAR.md’s words for the rules key',
+  "a Linear target's priority is { rules, otherwise }": 'names the priority document’s keys',
 };
 
 interface Literal {

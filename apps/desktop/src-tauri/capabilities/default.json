@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The main window: Tauri's events, dragging the window by its header, and the app's twenty-five commands. No plugin is granted: the app's plugins run from Rust.",
+  "description": "The main window: Tauri's events, dragging the window by its header, and the app's forty-three commands. No plugin is granted: the app's plugins run from Rust.",
   "windows": ["main"],
   "permissions": [
     "core:event:allow-listen",
@@ -30,8 +30,26 @@
     "allow-open-full-disk-access",
     "allow-answer-quit",
     "allow-provider-key-set",
+    "allow-linear-key-call",
     "allow-app-build",
     "allow-workflow-positions",
-    "allow-set-workflow-positions"
+    "allow-set-workflow-positions",
+    "allow-cli-stream",
+    "allow-cli-stream-cancel",
+    "allow-pick-profile-file",
+    "allow-open-profile-drop",
+    "allow-pick-folder",
+    "allow-project-home-folder",
+    "allow-ai-sign-in",
+    "allow-install-tools",
+    "allow-event-secret",
+    "allow-lane-bind",
+    "allow-laya-setup",
+    "allow-delivery-resend",
+    "allow-summary-release",
+    "allow-channel-secret-call",
+    "allow-reveal-folder",
+    "allow-open-working-folders-link",
+    "allow-sessions-on"
   ]
 }

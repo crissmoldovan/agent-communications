@@ -59,33 +59,39 @@ test('Activity lists the sessions and opens one on its timeline, every sender-wr
   await installMockIpc(page, scenario('0.29.0'));
   await openActivity(page);
   const sessions = page.getByRole('region', { name: 'Sessions' });
-  await expect(sessions.locator('[data-session]')).toHaveCount(3);
-  await expect(sessions.locator(`[data-session="${WINDOW}"]`)).toContainText('~/work/acme-site');
-  await expect(sessions.locator(`[data-session="${WINDOW}"]`)).toContainText('claude-code 2.1.0, as the client says');
-  await sessions.locator(`[data-session="${WINDOW}"]`).click();
+  await expect(sessions.locator('button[data-session]')).toHaveCount(3);
+  // By project (board `activity-1117.html`): a session under its folder's name, a row its app and what it did.
+  const group = sessions
+    .locator('[data-slot="list-group"]')
+    .filter({ has: page.locator(`[data-session="${WINDOW}"]`) });
+  await expect(group.locator('h2')).toHaveText('acme-site');
+  await expect(sessions.locator(`button[data-session="${WINDOW}"]`)).toContainText('Claude Code');
+  await expect(sessions.locator(`button[data-session="${WINDOW}"]`)).toContainText('Read 7 · Wrote 3');
+  await sessions.locator(`button[data-session="${WINDOW}"]`).click();
   const timeline = page.getByRole('region', { name: 'Timeline' });
   await expect(timeline.locator('li[data-kind]')).toHaveCount(10);
   await expect(timeline).toContainText('Searched Gmail (example/gmail) for ‘invoice’ — 12 results');
   await expect(timeline).toContainText('Refused: the policy says confirm');
-  // The hostile subject and sender are boxed text, marked From outside: no element came of them, nothing ran.
+  // The hostile subject and sender are outlined text, each marked From outside: no element came of them, nothing ran.
   const hostile = timeline.locator('li[data-kind]').nth(2);
   await expect(hostile.locator('[data-slot="from-outside"]')).toHaveCount(2);
   await expect(hostile.locator('[data-slot="from-outside"] span.whitespace-pre-wrap').first()).toHaveText(
     '<img src=x onerror=alert(1)> Re: payment',
   );
-  await expect(hostile.getByText('From outside', { exact: true })).toHaveCount(1);
+  await expect(hostile.locator('[data-slot="from-outside"][title="From outside"]')).toHaveCount(2);
   await expect(page.locator('main img, main script, main iframe, main a[href]')).toHaveCount(0);
   await expect(page.locator('main')).not.toContainText('untrusted-content boundary');
   expect(dialogs).toEqual([]);
   // The calls carried only closed words and the session's own key.
   const activity = (await cliCalls(page)).filter((call) => String(call.kind).startsWith('activity'));
+  // (The event service's projects are read for the rows' names: not an activity call.)
   expect(activity).toEqual([
     { kind: 'activitySessions', since: '7d' },
     { kind: 'activityShow', session: WINDOW, since: '7d' },
   ]);
   // A filter is passed on as the closed word it is.
-  await page.getByRole('combobox', { name: 'Kind' }).click();
-  await page.getByRole('option', { name: 'Wrote' }).click();
+  await page.getByRole('button', { name: /^Kind:/ }).click();
+  await page.getByRole('menuitemcheckbox', { name: 'Wrote' }).click();
   await expect
     .poll(async () => (await cliCalls(page)).at(-1))
     .toEqual({ kind: 'activityShow', session: WINDOW, since: '7d', activityKind: 'write' });
@@ -94,6 +100,12 @@ test('Activity lists the sessions and opens one on its timeline, every sender-wr
     expect([
       'activitySessions',
       'activityShow',
+      'eventsProjectsList',
+      // The names its lines need, read only: the People list, the Slack accounts, and Slack's people.
+      'searchPeople',
+      'accounts',
+      'slackPeople',
+      'slackChannels',
       'approvalsPending',
       'updateStatus',
       'standingList',

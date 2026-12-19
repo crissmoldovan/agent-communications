@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { signalGroupOf, throwawayVm } from '@agentcomms/core';
 
 export const STRICT_MUTATION_CHILD_TIMEOUT_MS = 15_000;
 
@@ -30,8 +31,16 @@ export const ORACLE_GROUP_KILL = 'kill -s KILL -- "-$ORACLE_GROUP"';
  * This module is one of phase E's adversarial helpers, whose scanner admits no `process` member beyond `execPath` and
  * `platform` and no computed string, so the group is signalled by the shell's own `kill`, its id handed over in the
  * environment. A group that has already gone makes it fail, which is the same outcome.
+ *
+ * A real shell's kill runs on a throwaway VM only (owner's rule, 2026-11-27). Everywhere else the group — this runner's
+ * own child's, by the pid its spawn gave — is ended through core's guarded kill, which refuses anything that is not a
+ * plain pid, 0, 1, this process and its own group: the owner's one exception for a test's own group.
  */
 function endProcessGroup(leader: number): void {
+  if (!throwawayVm()) {
+    signalGroupOf(leader, 'SIGKILL');
+    return;
+  }
   // Node writes each environment value as text itself; the cast only says so to the type checker.
   const env = { ORACLE_GROUP: leader } as unknown as NodeJS.ProcessEnv;
   spawnSync('/bin/sh', ['-c', ORACLE_GROUP_KILL], { env, stdio: 'ignore' });

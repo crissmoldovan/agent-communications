@@ -1,0 +1,472 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflows · Kept findings — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+<style>
+/* Buttons as the app has them since 30edf0f0 (quiet-buttons look 5): a main button is accent words with no box, every
+   other button keeps its outline. Nothing on this board is filled. */
+.kb{height:28px;display:inline-flex;align-items:center;gap:6px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:var(--s1);color:var(--text);font-size:12.5px;font-weight:500;white-space:nowrap;text-decoration:none;cursor:pointer;flex:0 0 auto}
+.kb:hover{background:var(--s2)}
+.kb.pri{border-color:transparent;background:transparent;color:var(--accent);padding:0 7px}
+.kb.pri:hover{background:var(--accentSoft)}
+.kb.lg{height:30px;font-size:13px}
+.k-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+/* The list's head as built: Workflows ⓘ … Discover (the wand) and New workflow… (+) as 28 px ghost icons; under it find,
+   Show filling the row, and sort. */
+.k-list{width:320px;flex:0 0 320px;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.k-lh{padding:14px 12px 10px 14px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--line)}
+.k-tr{display:flex;align-items:center;gap:8px;min-width:0;height:28px;position:relative}
+.k-tr h1{margin:0;font-size:17px;font-weight:600;white-space:nowrap}
+.k-acts{margin-left:auto;display:flex;gap:4px;align-items:center;flex:0 0 auto}
+.k-ctl{display:flex;align-items:center;gap:6px;min-width:0;height:28px;position:relative}
+.k-ib{width:28px;height:28px;flex:0 0 28px;border:0;border-radius:8px;background:transparent;color:var(--text2);display:inline-flex;align-items:center;justify-content:center;padding:0}
+.k-ib:hover{background:var(--s2);color:var(--text)}
+.k-ib[aria-expanded="true"]{background:var(--accentSoft);color:var(--accent)}
+.k-ib svg,.k-mb svg,.k-sf svg{width:15px;height:15px;flex:0 0 15px}
+.k-mb{height:28px;flex:1 1 auto;min-width:0;display:inline-flex;align-items:center;gap:6px;padding:0 8px 0 10px;border:1px solid var(--line);border-radius:8px;background:var(--s1);font-size:12.5px;font-weight:500;color:var(--text)}
+.k-mb[aria-expanded="true"]{border-color:var(--accent)}
+.k-mb .lb{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.k-mb .cnt{color:var(--text3);font-weight:400;font-variant-numeric:tabular-nums}
+.k-mb svg{margin-left:auto;color:var(--text3)}
+.k-sf{height:28px;flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;padding:0 2px 0 8px;border:1px solid var(--accent);border-radius:8px;background:var(--s1);color:var(--text3)}
+.k-sf input{border:0;background:transparent;outline:0;min-width:0;flex:1;font-size:12.5px;color:var(--text);height:26px;padding:0}
+.k-sf .k-ib{width:24px;height:24px;flex-basis:24px}
+.k-menu{position:absolute;z-index:30;top:34px;background:var(--s1);border-radius:10px;box-shadow:0 14px 36px rgba(0,0,0,.30);border:1px solid var(--line);padding:6px;display:flex;flex-direction:column}
+.k-menu hr{border:0;border-top:1px solid var(--line);margin:5px 2px}
+.k-mi{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border:0;border-radius:6px;background:transparent;text-align:left;font-size:13px;color:var(--text);width:100%;white-space:nowrap}
+.k-mi:hover{background:var(--s2)}
+.k-mi .ck{width:14px;flex:0 0 14px;color:var(--accent);display:inline-flex}
+.k-mi .ck svg{width:14px;height:14px}
+.k-mi .ml{flex:1 1 auto}
+.k-mi .mc{color:var(--text3);font-size:12px;font-variant-numeric:tabular-nums;padding-left:16px}
+.k-rows{flex:1;min-height:0;overflow:auto;padding:6px 0 24px}
+/* The Found by Discover group, under the workflows. */
+.k-gh{display:flex;align-items:center;gap:6px;padding:12px 16px 4px;font-size:12px;font-weight:600;color:var(--text3)}
+.k-gh .c{font-weight:400;font-variant-numeric:tabular-nums}
+.k-gh.sep{border-top:1px solid var(--line);margin-top:8px}
+.k-mk{font-size:11.5px;line-height:18px;padding:0 7px;border-radius:999px;background:var(--s2);box-shadow:inset 0 0 0 1px var(--line);color:var(--text3);white-space:nowrap;flex:0 0 auto}
+.k-mk.again{color:var(--text);background:var(--s3)}
+.k-mk.new{background:var(--accentSoft);box-shadow:none;color:var(--accent);font-weight:500}
+.k-words{padding:8px 16px 0;font-size:12px;color:var(--text3)}
+.au-r .m{font-variant-numeric:tabular-nums}
+/* Beside the list. */
+.k-none{flex:1;display:flex;align-items:center;justify-content:center;color:var(--text3);padding:24px}
+.au-dh{position:relative}
+.au-dh h2.k-t{flex:0 1 auto}
+.au-dh .k-gap{flex:1}
+.au-dh .info{margin-top:5px;flex:0 0 20px}
+.k-read{max-width:680px;width:100%;display:flex;flex-direction:column}
+.k-wr{display:grid;grid-template-columns:128px minmax(0,1fr);gap:4px 14px;padding:9px 0;border-top:1px solid var(--line)}
+.k-wr:first-child{border-top:0;padding-top:2px}
+.k-wr .k{color:var(--text3);font-size:12.5px;padding-top:1px}
+.k-wr ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px}
+.k-wr li{display:flex;gap:8px;align-items:baseline;min-width:0}
+.k-wr li .n{color:var(--text3);font-size:12px;white-space:nowrap;margin-left:auto;padding-left:10px;font-variant-numeric:tabular-nums}
+.k-wr li .ok{color:var(--ok)}
+.ev{border:0;background:transparent;padding:2px 6px;margin-left:-6px;border-radius:6px;color:var(--text2);font-size:12.5px;display:inline-flex;align-items:center;gap:6px}
+.ev:hover{background:var(--s2);color:var(--text)}
+.ev .cv{color:var(--text3);display:inline-flex}
+.ev .cv svg{width:13px;height:13px}
+.ev[aria-expanded="true"] .cv svg{transform:rotate(180deg)}
+.note a{color:var(--accent);font-weight:500}
+.msgs{background:var(--s2);border-radius:10px;padding:2px 12px;margin-top:6px}
+.mr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:8px 0;border-top:1px solid var(--line);font-size:12.5px}
+.mr:first-child{border-top:0}
+.mr .who{font-weight:500;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr .when{color:var(--text3);white-space:nowrap}
+.mr .tx{grid-column:1 / -1;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mr .did{grid-column:1 / -1;color:var(--text3);font-size:12px}
+.msgs .more{display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:12px;color:var(--text3)}
+.msgs .more .ag-link{margin-left:auto;font-size:12px}
+/* ⓘ: in an overlay, never on the page. */
+.k-pop{position:absolute;z-index:20;background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(0,0,0,.28);padding:12px 14px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--text2);white-space:normal;font-weight:400;width:min(340px,calc(100vw - 48px));line-height:1.45}
+.k-pop b{color:var(--text);font-size:13px}
+.k-pop p{margin:0}
+.info[aria-expanded="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+.k-rel{position:relative;display:inline-flex}
+/* Describe it's start page: what Discover kept, offered while you write. */
+.k-sug{background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:12px 14px;display:flex;flex-direction:column;gap:4px;position:relative}
+.k-sug .cap{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text3)}
+.k-sug .cap svg{width:14px;height:14px;color:var(--accent);flex:0 0 14px}
+.k-sug .cap .info{margin-left:2px}
+.k-sug .tt{font-size:14px;font-weight:600}
+.k-sug .fx{color:var(--text2);font-size:12.5px;font-variant-numeric:tabular-nums}
+.k-sug .k-row{margin-top:6px;margin-left:-7px}
+.k-sug .k-pop{top:34px;left:12px}
+/* What was seen, opened from the suggestion. */
+.wh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;position:relative}
+.wh h1{margin:0;font-size:20px;font-weight:600}
+.wsub{color:var(--text3);font-size:12.5px;margin-top:-8px}
+.wu{background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:6px 14px}
+.chipx{font-size:12px;padding:2px 9px;border-radius:999px;background:var(--accentSoft);color:var(--accent);white-space:nowrap}
+.ag-toast .kb.pri{margin-left:4px}
+/* At phone width: the list alone; what is open takes its place. */
+@media (max-width:640px){
+  .nav{display:none}
+  .k-list{width:auto;flex:1 1 auto;border-right:0}
+  .main .au-detail.k-nil{display:none}
+  .main.k-open .k-list{display:none}
+  .k-wr{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// Workflows · kept findings (board, 2026-11-23). The owner: "why does [Discover workflows' findings] not become
+// persisted … I was expecting those discovered workflows to stay there … basically forever, and I should be able to
+// semantically search for it … When I create a new one and describe one, and one of these ones matches very closely, it
+// should offer me a suggestion of the pre-discovered ones." Their answers: kept findings live IN the Workflows list,
+// under the workflows, as a group "Found by Discover", which is also one of Show's choices; the head's find searches
+// workflows and findings together, by meaning; "Not useful just deletes it, and then if I do it again, it will find it
+// again". Prototype only; every name, address and message is made up.
+
+const ICON = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+// lucide wand-sparkles: Discover's icon everywhere (discover-icons board, the owner's pick).
+const WAND = ICON('<path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/>');
+const PLUS = ICON('<path d="M5 12h14"/><path d="M12 5v14"/>');
+const SEARCH = ICON('<path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/>');
+const SORT = ICON('<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>');
+const CHEV = ICON('<path d="m6 9 6 6 6-6"/>');
+const CHECK = ICON('<path d="M20 6 9 17l-5-5"/>');
+const X = ICON('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>');
+
+// The workflows, newest run first (Latest first).
+const WF = [
+  { id: 'invoices', when: '2:12 AM', meta: 'Gmail · acme/gmail', st: ['ok', 'On'], on: 'on' },
+  { id: 'build-alerts', when: '2:06 AM', meta: 'Gmail · acme/gmail', st: ['warn', '1 problem'], on: 'on' },
+  { id: 'david-on-slack', when: '1:45 AM', meta: 'Slack · acme/slack', st: ['ok', 'On'], on: 'on' },
+  { id: 'client-asks', when: 'Yesterday', meta: 'Slack · acme/slack', st: ['warn', '2 problems'], on: 'on' },
+  { id: 'deploy-alerts', when: 'Sat', meta: 'Gmail · acme/gmail', st: ['warn', 'Not switched on'], on: 'noton' },
+  { id: 'newsletters', when: '12 Nov', meta: 'Gmail · acme/gmail', st: ['', 'Off'], on: 'off' },
+];
+// The workflow made from the invoice finding (state `made`).
+const MADE = { id: 'supplier-invoices', when: 'Just now', meta: 'Gmail · acme/gmail', st: ['warn', 'Not switched on'], on: 'noton' };
+
+// What Discover kept. `fd`: the day it was last found (23 = today), `ls`: days since its last message — the group's
+// order (Latest first) is the latest found, then the latest message. `wu`: What was seen, in its parts; How often's
+// first line is the app's own, from `n` and `last`. `ex`: the first of its messages.
+const FOUND = {
+  rcpt: {
+    id: 'rcpt', t: 'A client asks for a receipt in #billing', ch: 'Slack', acct: 'Acme Slack', n: 5, last: '2 days ago', fd: 20, ls: 2, found: 'Found 20 Nov',
+    wu: [
+      ['Starts it', [['A client asks for a receipt or a paid invoice', '']]],
+      ['Who and where', [['Dana Whitfield, Tomas Reyes · #billing', '5 of 5']]],
+      ['How often', [['Mostly at the end of the month', '']]],
+      ['What you did', [['Found the receipt in the Billing folder', '5 of 5'], ['Replied in the thread with the PDF', '5 of 5']]],
+      ['It would need', [['<span class="ok">✓</span> Acme Slack · #billing', ''], ['Your yes before each reply', '']]],
+      ['Not settled', [['Where are the receipts kept?', '']]],
+    ],
+    ex: [
+      ['Dana Whitfield', '#billing', 'Sat 11:20', 'Could you send the receipt for October?', 'You replied with receipt-1031.pdf'],
+      ['Tomas Reyes', '#billing', '17 Nov', 'Need the paid invoice for the September work, for our books', 'You replied with receipt-0930.pdf'],
+      ['Dana Whitfield', '#billing', '2 Nov', 'Receipt for the hosting renewal please', 'You replied with receipt-1028.pdf'],
+    ],
+  },
+  inv: {
+    id: 'inv', t: 'A supplier invoice comes by mail', ch: 'Mail', acct: 'ana@acme.example', n: 7, last: '3 days ago', fd: 12, ls: 3, found: 'Found 12 Nov',
+    wu: [
+      ['Starts it', [['A supplier emails an invoice', ''], ['A PDF is attached', '6 of 7']]],
+      ['Who and where', [['3 suppliers · ana@acme.example', '7 of 7']]],
+      ['How often', [['Mostly in the first week of the month', '']]],
+      ['What you did', [['Made a Linear issue in Finance', '6 of 7'], ['Attached the PDF', '6 of 7'], ['Set the due date from the invoice', '5 of 7']]],
+      ['Different times', [['A reminder for one already in: you commented on its issue', '1 of 7']]],
+      ['It would need', [['<span class="ok">✓</span> acme/gmail · ana@acme.example', ''], ['<span class="ok">✓</span> Acme Linear · Finance', '']]],
+      ['Not settled', [['Assign it to someone?', ''], ['No PDF: make the issue anyway?', '']]],
+    ],
+    ex: [
+      ['Bluebell Print', 'billing@bluebell-print.example', 'Fri 09:14', 'Invoice INV-2041 for October', 'You made FIN-88'],
+      ['Kestrel Freight', 'accounts@kestrel-freight.example', '16 Nov', 'Your invoice 7731', 'You made FIN-85'],
+      ['Oakline Paper', 'hello@oakline-paper.example', '13 Nov', 'November order: invoice attached', 'You made FIN-83'],
+    ],
+  },
+  bug: {
+    id: 'bug', t: 'Mira reports a bug in #support', ch: 'Slack', acct: 'Acme Slack', n: 11, last: '6 days ago', fd: 12, ls: 6, found: 'Found 12 Nov',
+    again: { n: 14, last: '2 hours ago', fd: 23, ls: 0.1, mark: 'again', found: 'Found again today' },
+    wu: [
+      ['Starts it', [['Mira posts a bug in #support', ''], ['Most come with a screenshot', '9 of 11']]],
+      ['Who and where', [['Mira Okafor · #support', '10 of 11'], ['Sam Lee, posting for Mira', '1 of 11']]],
+      ['How often', [['On weekdays, 9:00–17:00', '']]],
+      ['What you did', [['Made a Linear issue in WEB', '10 of 11'], ['Put her screenshot on it', '8 of 11'], ['Replied in the thread with its number', '10 of 11']]],
+      ['Different times', [['No screenshot: you asked for one first', '2 of 11']]],
+      ['It would need', [['<span class="ok">✓</span> Acme Slack · #support', ''], ['<span class="ok">✓</span> Acme Linear · WEB', '']]],
+      ['Not settled', [['Label it Bug every time?', '']]],
+    ],
+    ex: [
+      ['Mira Okafor', '#support', 'Tue 10:12', 'The checkout button does nothing on Safari, screenshot attached', 'You made WEB-214'],
+      ['Mira Okafor', '#support', 'Mon 16:40', 'Prices show twice on the cart page for some people', 'You made WEB-209'],
+      ['Mira Okafor', '#support', '14 Nov', 'Login page is blank on the iPad, see the screenshot', 'You made WEB-197'],
+    ],
+  },
+  stg: {
+    id: 'stg', t: '“Is staging up to date?” in #dev', ch: 'Slack', acct: 'Acme Slack', n: 9, last: '4 days ago', fd: 23, ls: 4, mark: 'new', found: 'Found today',
+    wu: [
+      ['Starts it', [['Someone in #dev asks if staging has the latest', '']]],
+      ['Who and where', [['3 people · #dev', '9 of 9']]],
+      ['What you did', [['Replied with when it was last deployed', '8 of 9'], ['Deployed first, then replied', '1 of 9']]],
+      ['It would need', [['<span class="ok">✓</span> Acme Slack · #dev', ''], ['A session in acme-site', '']]],
+      ['Not settled', [['Deploy when it’s behind?', '']]],
+    ],
+    ex: [
+      ['Tomas Reyes', '#dev', 'Thu 09:05', 'is staging on the latest? want to test the new filters', 'You replied: deployed 18:20 Wed'],
+      ['Priya Natarajan', '#dev', '18 Nov', 'Did yesterday’s fix make it to staging?', 'You replied: yes, 11:02 today'],
+      ['Mira Okafor', '#dev', '13 Nov', 'is staging up to date before I demo?', 'You replied: not yet, deploying now'],
+    ],
+  },
+};
+const TYPED = 'When an invoice comes in by mail, make a Linear issue in Finance';
+const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const facts = (f) => `${f.ch} · ${pl(f.n, 'time', 'times')} · last ${f.last}`;
+
+// The workflow made from it, drawn at a readable zoom.
+const SUPPLIER = {
+  cols: [28],
+  nodes: {
+    when: { c: 0, r: 0, ic: '▸', t: 'When', sb: 'new mail in acme/gmail’s inbox' },
+    which: { c: 0, r: 1, ic: '≡', t: 'Which messages', sb: 'it has a PDF' },
+    judge: { c: 0, r: 2, ic: '?', t: 'Ask a judge', sb: 'Is it a supplier invoice?', outs: ['yes', 'no'] },
+    issue: { c: 0, r: 3, ic: '◇', t: 'Create a Linear issue', sb: 'Finance · the PDF · its due date', outs: ['done', 'failed'] },
+    tell: { c: 0, r: 4, ic: '!', t: 'Notify me', sb: '“An invoice is in Finance”' },
+  },
+  edges: [['when', null, 'which'], ['which', null, 'judge'], ['judge', 'yes', 'issue'], ['issue', 'done', 'tell']],
+};
+
+let S = null;
+let timer = null;
+const fresh = (k) => ({ k, open: null, show: 'all', sort: 'latest', menu: null, info: null, exOpen: false, find: false, words: false,
+  refound: false, made: false, noWf: false, gone: new Set(), cleared: new Set(), toast: null, card: true });
+
+function workflows() {
+  if (S.noWf) return [];
+  const w = S.made ? [MADE, ...WF] : [...WF];
+  return S.sort === 'name' ? w.sort((a, b) => a.id.localeCompare(b.id)) : w;
+}
+function findings() {
+  const ids = ['rcpt', 'inv', 'bug', ...(S.refound ? ['stg'] : [])];
+  const fs = ids.filter((id) => !S.gone.has(id) && !(S.made && id === 'inv')).map((id) => {
+    const f = { ...FOUND[id], mark: FOUND[id].mark || 'found' };
+    if (S.refound && f.again) Object.assign(f, f.again);
+    if (S.cleared.has(id)) f.mark = 'found';
+    return f;
+  });
+  const bare = (t) => t.replace(/^[^A-Za-z]+/, '');
+  return fs.sort(S.sort === 'name' ? (a, b) => bare(a.t).localeCompare(bare(b.t)) : (a, b) => b.fd - a.fd || a.ls - b.ls);
+}
+function counts() {
+  const w = workflows();
+  const f = findings();
+  return { all: w.length + f.length, on: w.filter((x) => x.on === 'on').length, noton: w.filter((x) => x.on === 'noton').length, off: w.filter((x) => x.on === 'off').length, found: f.length };
+}
+const SHOW = [['all', 'All'], ['on', 'On'], ['noton', 'Not switched on'], ['off', 'Off'], ['found', 'Found by Discover']];
+
+// ── The list ───────────────────────────────────────────────────────────────────────────────────────────────────────
+function mi(on, label, data, c) {
+  return `<button class="k-mi" role="menuitemradio" aria-checked="${on}" ${data}><span class="ck">${on ? CHECK : ''}</span><span class="ml">${label}</span>${c === undefined ? '' : `<span class="mc">${c}</span>`}</button>`;
+}
+function showMenu() {
+  const c = counts();
+  // A choice with nothing in it is left out (All always stays).
+  const items = SHOW.filter(([k]) => k === 'all' || k === S.show || c[k] > 0);
+  return `<div class="k-menu" role="menu" aria-label="Show" style="left:34px;right:34px">${items.map(([k, l]) => `${k === 'found' ? '<hr>' : ''}${mi(S.show === k, l, `data-show="${k}"`, c[k])}`).join('')}</div>`;
+}
+function sortMenu() {
+  return `<div class="k-menu" role="menu" aria-label="Sort" style="right:0;width:190px">${mi(S.sort === 'latest', 'Latest first', 'data-sort="latest"')}${mi(S.sort === 'name', 'Name, A to Z', 'data-sort="name"')}</div>`;
+}
+function pagePop() {
+  return `<div class="k-pop" role="dialog" aria-label="About Workflows" style="top:34px;left:0"><b>Workflows</b>
+    <p>Found by Discover keeps what Discover found, under your workflows, until you make one a workflow or press Not useful.</p>
+    <p>Find looks through both by what they mean, not only their words.</p>
+    <p>After a later Discover, New and Found again stay on a row until you open it.</p></div>`;
+}
+function head() {
+  const c = counts();
+  const label = SHOW.find(([k]) => k === S.show)[1];
+  const ctl = S.find
+    ? `<label class="k-sf">${SEARCH}<input value="invoice" aria-label="Find workflows and found ones"><button class="k-ib" data-clear="1" aria-label="Clear" title="Clear">${X}</button></label>`
+    : `<button class="k-ib" data-find="1" aria-label="Find" title="Find">${SEARCH}</button>
+       <button class="k-mb" data-menu="show" aria-haspopup="menu" aria-expanded="${S.menu === 'show'}" title="Show"><span class="lb">${label}</span><span class="cnt">${c[S.show]}</span>${CHEV}</button>
+       <button class="k-ib" data-menu="sort" aria-haspopup="menu" aria-expanded="${S.menu === 'sort'}" aria-label="Sort" title="Sort">${SORT}</button>`;
+  return `<div class="k-lh"><div class="k-tr"><h1>Workflows</h1><button class="info" data-info="page" aria-expanded="${S.info === 'page'}" aria-label="About Workflows" title="About Workflows">i</button>${S.info === 'page' ? pagePop() : ''}
+      <span class="k-acts"><a class="k-ib au-plain" href="workflows-discover.html?state=choose" aria-label="Discover workflows" title="Discover workflows">${WAND}</a><a class="k-ib au-plain" href="describe.html" aria-label="New workflow…" title="New workflow…">${PLUS}</a></span></div>
+    <div class="k-ctl">${ctl}${S.menu === 'show' ? showMenu() : ''}${S.menu === 'sort' ? sortMenu() : ''}</div></div>`;
+}
+function wfRow(w) {
+  const href = w.id === MADE.id ? '?state=made' : 'workflows.html';
+  return `<a class="au-r au-plain" href="${href}" title="${w.id}" ${S.open === w.id ? 'aria-current="true"' : ''}>
+    <span class="l1"><span class="n">${w.id}</span><span class="w">${w.when}</span></span>
+    <span class="l2"><span class="m">${w.meta}</span>${AU.dot(w.st[0], w.st[1])}</span></a>`;
+}
+const MARK = { found: 'Found', again: 'Found again', new: 'New' };
+function fRow(f) {
+  return `<button class="au-r" data-f="${f.id}" title="${f.t}" ${S.open === f.id ? 'aria-current="true"' : ''}>
+    <span class="l1"><span class="n">${f.t}</span></span>
+    <span class="l2"><span class="m">${facts(f)}</span><span class="k-mk ${f.mark === 'found' ? '' : f.mark}">${MARK[f.mark]}</span></span></button>`;
+}
+function group(fs, sep) {
+  return fs.length ? `<div class="k-gh ${sep ? 'sep' : ''}">Found by Discover<span class="c">${fs.length}</span></div>${fs.map(fRow).join('')}` : '';
+}
+function rows() {
+  if (S.find) {
+    // By meaning: closest first, workflows before found ones. Without the local model only the word matches come back.
+    const w = workflows().filter((x) => x.id === 'invoices');
+    const f = ['inv', ...(S.words ? [] : ['rcpt'])].map((id) => findings().find((x) => x.id === id)).filter(Boolean);
+    return `${S.words ? '<div class="k-words" role="status">Matched words only · the local model isn’t running</div>' : ''}
+      ${w.length ? `<div class="k-gh">Workflows<span class="c">${w.length}</span></div>${w.map(wfRow).join('')}` : ''}${group(f, w.length > 0)}`;
+  }
+  const w = S.show === 'found' ? [] : workflows().filter((x) => S.show === 'all' || x.on === S.show);
+  const f = S.show === 'all' || S.show === 'found' ? findings() : [];
+  return w.map(wfRow).join('') + group(f, w.length > 0);
+}
+
+// ── Beside the list ────────────────────────────────────────────────────────────────────────────────────────────────
+function wrow([k, lines], f) {
+  const all = k === 'How often' ? [[`${pl(f.n, 'time', 'times')} · last ${f.last}`, ''], ...lines] : lines;
+  return `<div class="k-wr"><span class="k">${k}</span><ul>${all.map(([t, n]) => `<li><span>${t}</span>${n ? `<span class="n">${n}</span>` : ''}</li>`).join('')}</ul></div>`;
+}
+function withOften(f) {
+  // A finding whose write-up has no How often part still gets the app's line, after Who and where.
+  if (f.wu.some(([k]) => k === 'How often')) return f.wu;
+  const i = f.wu.findIndex(([k]) => k === 'Who and where') + 1;
+  return [...f.wu.slice(0, i), ['How often', []], ...f.wu.slice(i)];
+}
+function examples(f) {
+  const open = S.exOpen;
+  const list = `<div class="msgs">${f.ex.map(([who, where, when, tx, did]) => `<div class="mr"><span class="who">${who} · <span class="muted" style="font-weight:400">${where}</span></span><span class="when">${when}</span>
+      <span class="tx">${tx}</span><span class="did">${did}</span></div>`).join('')}
+    <div class="more"><span>${f.n - f.ex.length} more</span><button class="ag-link">Show all ${f.n}</button></div></div>`;
+  return `<div class="k-wr"><span class="k">Examples</span><div><button class="ev" data-ex="1" aria-expanded="${open}">${pl(f.n, 'real message', 'real messages')}<span class="cv">${CHEV}</span></button>${open ? list : ''}</div></div>`;
+}
+function findingPop() {
+  return `<div class="k-pop" role="dialog" aria-label="About this" style="top:44px;left:24px"><b>Found by Discover</b>
+    <p>Claude found it in your messages and wrote what was seen, as someone else’s words. It stays here until you make it a workflow.</p>
+    <p>Not useful removes it. A later Discover may find it again.</p></div>`;
+}
+function findingPane(f) {
+  return `<section class="au-detail" aria-label="${f.t}">
+    <div class="au-dh"><h2 class="k-t" title="${f.t}">${f.t}</h2><button class="info" data-info="finding" aria-expanded="${S.info === 'finding'}" aria-label="About this" title="About this">i</button><span class="k-gap"></span>
+      <div class="act"><button class="kb pri" data-make="${f.id}">Make it a workflow…</button><button class="kb" data-notuseful="${f.id}">Not useful</button></div>${S.info === 'finding' ? findingPop() : ''}</div>
+    <div class="au-meta"><span>${f.found}</span><span>${f.ch} · ${f.acct}</span></div>
+    <div class="au-body"><div class="k-read">${withOften(f).map((r) => wrow(r, f)).join('')}${examples(f)}</div></div></section>`;
+}
+function madePage() {
+  return `<section class="au-detail" aria-label="${MADE.id}"><div class="au-dh"><h2>${MADE.id}</h2><div class="act">
+      <a class="kb pri au-plain" href="workflow-review.html?state=first">Review and switch on…</a><a class="kb au-plain" href="designer.html">Edit…</a><button class="au-ib" title="More" aria-label="More">⋯</button></div></div>
+    <div class="au-meta">${AU.dot('warn', 'Not switched on')}<span>Gmail · acme/gmail</span><span>version 1, saved just now</span></div>
+    <div class="au-tabs" role="tablist"><button role="tab" aria-selected="true">Overview</button><button role="tab" aria-selected="false">Runs</button><button role="tab" aria-selected="false">Versions</button></div>
+    <div class="au-body" style="overflow:hidden;gap:10px"><div class="au-strip"><span>From Discover · 7 examples in Test</span><span>No runs yet</span></div>${AU.canvas('cv')}</div></section>`;
+}
+function detail() {
+  if (S.open === MADE.id) return madePage();
+  const f = S.open && findings().find((x) => x.id === S.open);
+  if (f) return findingPane(f);
+  return `<section class="au-detail k-nil" aria-label="Nothing open"><div class="k-none">${S.noWf ? 'Choose one' : 'Choose a workflow'}</div></section>`;
+}
+
+// ── Describe it's start page, and What was seen from the suggestion ───────────────────────────────────────────────
+function describePage() {
+  const f = FOUND.inv;
+  const pop = S.info === 'sug' ? `<div class="k-pop" role="dialog" aria-label="About this suggestion"><b>Discover found this</b>
+      <p>Close to what you wrote. Use what was seen starts from what Discover saw, with its ${f.n} messages as test cases, and keeps your words.</p>
+      <p>Not this hides it here. It stays in Workflows.</p></div>` : '';
+  const card = S.card ? `<div class="k-sug" role="group" aria-label="Discover found this">
+      <span class="cap">${WAND}Discover found this<button class="info" data-info="sug" aria-expanded="${S.info === 'sug'}" aria-label="About this suggestion" title="About this suggestion">i</button></span>${pop}
+      <span class="tt">${f.t}</span><span class="fx">${facts(f)}</span>
+      <div class="k-row"><button class="kb pri" data-use="inv">Use what was seen</button><button class="kb" data-notthis="1">Not this</button></div></div>` : '';
+  return `<div class="au-ed"><div class="au-tb"><a class="au-ib au-plain" href="?state=list" title="Back to Workflows">←</a><h1>New workflow</h1>
+      <span class="q">Describe it · Claude</span><span class="sp"></span><a class="kb au-plain" href="?state=list">Cancel</a></div>
+    <div class="au-conv"><div class="au-col" style="padding-top:48px;gap:14px">
+      <div class="ph"><h1 style="font-size:20px">Describe your workflow</h1><button class="info" title="What Describe it does, and what it reads">i</button></div>
+      <div class="au-ta" style="min-height:96px">${TYPED}</div>
+      ${card}
+      <div class="au-strip">Looks things up in <button class="au-link">Acme’s Gmail and Slack ▾</button><span>·</span>Drafts with <button class="au-link">Claude ▾</button></div>
+      <div class="k-row" style="margin-left:-7px"><button class="kb pri lg">Start</button><a class="kb lg au-plain" href="designer.html?state=settings">Start from scratch</a></div>
+    </div></div></div>`;
+}
+function seenPage() {
+  const f = FOUND.inv;
+  const you = `<div class="k-wr"><span class="k">You wrote</span><ul><li><span>${TYPED}</span></li></ul></div>`;
+  return `<div class="au-ed"><div class="au-tb"><a class="au-ib au-plain" href="?state=describe-suggest" title="Back to Describe it">←</a><h1>New workflow</h1>
+      <span class="q">Describe it · Claude</span><span class="sp"></span><a class="kb au-plain" href="?state=describe-suggest">Cancel</a></div>
+    <div class="au-conv"><div class="au-col" style="padding-top:28px;gap:14px;width:min(720px,100% - 32px)">
+      <div class="wh"><h1>What was seen</h1><span class="chipx">From Discover</span><button class="info" title="About this write-up">i</button></div>
+      <div class="wsub">${f.t} · ${facts(f)} · by Claude</div>
+      <div class="wu">${you}${withOften(f).map((r) => wrow(r, f)).join('')}${examples(f)}</div>
+      <div class="au-strip">Looks things up in <button class="au-link">Acme’s Gmail and Linear ▾</button><span>·</span>Drafts with <button class="au-link">Claude ▾</button></div>
+      <div class="k-row" style="margin-left:-7px"><a class="kb pri lg au-plain" href="workflows-discover-handover.html?state=describe">Start</a><a class="kb lg au-plain" href="workflows-discover-handover.html?state=editing">Edit</a></div>
+    </div></div></div>`;
+}
+
+function render() {
+  const m = AU.main();
+  const nav = document.querySelector('.nav');
+  if (nav) nav.classList.toggle('folded', S.k === 'seen');
+  m.classList.remove('k-open');
+  if (S.k === 'describe-suggest') { m.innerHTML = describePage(); return; }
+  if (S.k === 'seen') { m.innerHTML = seenPage(); return; }
+  m.classList.toggle('k-open', !!S.open);
+  const toast = S.toast ? `<div class="ag-toast" role="status">Removed.<button class="kb pri" data-undo="${S.toast}">Undo</button></div>` : '';
+  m.innerHTML = `<section class="k-list" aria-label="Workflows">${head()}<div class="k-rows">${rows()}</div></section>${detail()}${toast}`;
+  if (S.open === MADE.id) AU.flow('cv', SUPPLIER, { show: ['when', 'tell'] });
+}
+
+function apply(k) {
+  clearTimeout(timer);
+  S = fresh(k);
+  if (k === 'show') S.menu = 'show';
+  if (k === 'finding') S.open = 'inv';
+  if (k === 'find' || k === 'find-words') S.find = true;
+  if (k === 'find-words') S.words = true;
+  if (k === 'refound') S.refound = true;
+  if (k === 'removed') { S.gone.add('inv'); S.toast = 'inv'; }
+  if (k === 'made') { S.made = true; S.open = MADE.id; }
+  if (k === 'only-found') S.noWf = true;
+  render();
+}
+
+// ── Moving through it (a state picked from the menu stays still; only a press starts the Undo's few seconds) ────────
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button, a, input');
+  if (!t) { if (S.menu || S.info) { S.menu = null; S.info = null; render(); } return; }
+  const d = t.dataset;
+  if (d.menu) { S.menu = S.menu === d.menu ? null : d.menu; S.info = null; render(); return; }
+  if (d.show) { S.show = d.show; S.menu = null; render(); return; }
+  if (d.sort) { S.sort = d.sort; S.menu = null; render(); return; }
+  if (d.info) { S.info = S.info === d.info ? null : d.info; S.menu = null; render(); return; }
+  if (d.find) { AU.go('find'); return; }
+  if (d.clear) { AU.go('list'); return; }
+  if (d.f) { S.open = d.f; S.cleared.add(d.f); S.exOpen = false; S.menu = null; S.info = null; render(); return; }
+  if (d.ex) { S.exOpen = !S.exOpen; render(); return; }
+  if (d.notuseful) {
+    // No question first: the row goes, Removed. Undo stands for 8 seconds.
+    clearTimeout(timer);
+    S.gone.add(d.notuseful); S.open = null; S.info = null; S.toast = d.notuseful; render();
+    timer = setTimeout(() => { S.toast = null; render(); }, 8000);
+    return;
+  }
+  if (d.undo) { clearTimeout(timer); S.gone.delete(d.undo); S.toast = null; S.open = d.undo; render(); return; }
+  if (d.make || d.use) { AU.go('seen'); return; }
+  if (d.notthis) { S.card = false; S.info = null; render(); return; }
+  if (t.tagName !== 'INPUT' && (S.menu || S.info)) { S.menu = null; S.info = null; render(); }
+});
+
+AU.boot({
+  board: 'workflows-kept-findings',
+  title: 'Workflows · Kept findings',
+  active: 'workflows',
+  note: '<b>Kept findings</b> (23 Nov): Discover’s findings stay in Workflows as <b>Found by Discover</b> until made into a workflow or removed with Not useful. Find searches both by meaning; Describe it offers a close one. Notes: <code>workflows-kept-findings.notes.md</code> · <a href="workflows-discover.html?state=results">Discover workflows</a>.',
+  states: [
+    ['list', 'The list, with Found by Discover'], ['show', 'Show menu open'], ['finding', 'A found one open'],
+    ['find', 'Find “invoice”, by meaning'], ['find-words', 'Find, words only'], ['refound', 'After a later Discover'],
+    ['removed', 'After Not useful'], ['describe-suggest', 'Describe it suggests a found one'], ['seen', 'Use what was seen'],
+    ['made', 'Made into a workflow'], ['only-found', 'No workflows, only found ones'],
+  ],
+  render: apply,
+});
+</script>
+</body>
+</html>

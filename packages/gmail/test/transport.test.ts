@@ -6,7 +6,7 @@ import { SCOPES, scopesFor } from '../src/auth/scopes.ts';
 import { TokenSource } from '../src/auth/session.ts';
 import { describeGoogleError, isRetryable, mapGoogleError, parseRetryAfter } from '../src/gmail-api/errors.ts';
 import { createLimiter, withRetry } from '../src/gmail-api/retry.ts';
-import { GoogleGmailTransport, providerId } from '../src/gmail-api/transport.ts';
+import { GoogleGmailTransport, providerId, THREAD_HEADER_FIELDS } from '../src/gmail-api/transport.ts';
 import { gmailHandoffs, locatedGmailLine } from './support/handoffs.ts';
 import { type Harness, newHarness, TEST_CLIENT_ID, TEST_CLIENT_SECRET } from './support/harness.ts';
 
@@ -85,6 +85,59 @@ test('the transport reads the profile, labels and send-as addresses through the 
   assert.ok(harness.google.requests.some((r) => r.path === '/gmail/v1/users/me/profile'));
 });
 
+test('a thread’s headers read brings back the headers named and the message times, and no snippet or label', async () => {
+  // Made-up mail. The fake answers `format=metadata` as Gmail does — snippet and labels included — unless `fields` says.
+  const harness = await newHarness({
+    accounts: [
+      {
+        sub: 'sub-1',
+        email: 'jo@example.test',
+        messages: {
+          m1: {
+            threadId: 't1',
+            labelIds: ['SENT', 'Label_7'],
+            snippet: 'The first words nobody may see',
+            internalDate: '1763600000000',
+            payload: {
+              partId: '',
+              mimeType: 'text/plain',
+              headers: [
+                { name: 'From', value: 'Jo Example <jo@example.test>' },
+                { name: 'To', value: 'Dana Reyes <dana@acme.example>' },
+                { name: 'Subject', value: 'A subject nobody may see' },
+              ],
+              body: { size: 4, data: Buffer.from('body').toString('base64url') },
+            },
+          },
+        },
+      },
+    ],
+  });
+  const { transport } = await connect(harness);
+  const thread = await transport.getThreadHeaders('t1', ['From', 'To', 'Cc', 'List-Id', 'Date']);
+
+  const read = harness.google.requests.find((request) => request.path === '/gmail/v1/users/me/threads/t1');
+  assert.equal(read?.params.format, 'metadata');
+  assert.equal(read?.params.fields, THREAD_HEADER_FIELDS);
+  assert.deepEqual(thread, {
+    id: 't1',
+    messages: [
+      {
+        id: 'm1',
+        threadId: 't1',
+        internalDate: '1763600000000',
+        payload: {
+          headers: [
+            { name: 'From', value: 'Jo Example <jo@example.test>' },
+            { name: 'To', value: 'Dana Reyes <dana@acme.example>' },
+          ],
+        },
+      },
+    ],
+  });
+  assert.doesNotMatch(JSON.stringify(thread), /snippet|labelIds|nobody may see|SENT/);
+});
+
 test('a rate-limited call is retried and then succeeds; Retry-After is honoured', async () => {
   const harness = await newHarness({ accounts: [{ sub: 'sub-1', email: 'jo@example.test' }] });
   const { transport } = await connect(harness);
@@ -117,7 +170,11 @@ test('a disabled API names the console URL from the error; a missing scope names
   await assert.rejects(transport.getProfile(), (error: unknown) => {
     assert.ok(error instanceof CommsError);
     assert.equal(error.code, 'CONFIG');
-    assert.match(error.hint ?? '', /console\.developers\.google\.com\/apis\/api\/gmail/);
+    // The link Google gave, to its own console: read as a URL, so its host is the host and not a part of one.
+    const hint = error.hint ?? '';
+    const link = new URL(hint.slice(hint.indexOf('https://')));
+    assert.equal(link.host, 'console.developers.google.com');
+    assert.equal(link.pathname, '/apis/api/gmail.googleapis.com/overview');
     return true;
   });
 

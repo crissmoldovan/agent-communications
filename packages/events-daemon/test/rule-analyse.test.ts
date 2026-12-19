@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
-import { CommsError, canonicalJson, type DesktopOrigin, sha256Hex } from '@agentcomms/core';
+import { CommsError, canonicalJson, type DesktopOrigin, emptyConfig, sha256Hex } from '@agentcomms/core';
 import { type EventsCliStreams, run } from '../src/cli/program.ts';
+import { EventControlClient } from '../src/control/client.ts';
 import type { AnalyseProvider } from '../src/domain/analyse-model.ts';
 import type { EventSecretProvider } from '../src/domain/providers.ts';
 import type { RuleAnalyseResultV1 } from '../src/domain/rule-analyse.ts';
@@ -102,7 +104,7 @@ function seedDecision(
     readonly senderDomain?: string;
     readonly item?: 'open' | 'done' | 'dismissed';
   },
-): void {
+): { readonly decisionId: string; readonly eventId: string } {
   sequence += 1;
   const eventId = sequence.toString(16).padStart(32, '0');
   const observedAt = input.observedAt ?? NOW - DAY;
@@ -178,7 +180,7 @@ function seedDecision(
          VALUES (?, ?, 1, ?, ?)`,
       )
       .run(decisionId, RULE, observedAt + 7 * DAY, Buffer.from(input.senderDomain));
-  if (input.item === undefined) return;
+  if (input.item === undefined) return { decisionId, eventId };
   const deliveryId = `delivery-analyse-${sequence}`;
   database
     .prepare(
@@ -219,6 +221,7 @@ function seedDecision(
         }),
       ),
     );
+  return { decisionId, eventId };
 }
 
 function storeRule(store: EventDatabase, document: Record<string, unknown>, state = 'active'): void {
@@ -267,11 +270,22 @@ async function withStore(work: (store: EventDatabase) => Promise<void>): Promise
   }
 }
 
+/** The workflow's account in `acme`, and both providers enabled there (workspaces design WS20.3). */
+const configWith = (aiAccounts: unknown) => ({
+  load: async () =>
+    ({ inboxes: { 'acme/gmail': { id: ACCOUNT, provider: 'gmail' } }, accounts: {}, aiAccounts }) as never,
+});
+const ALL_ENABLED = configWith({ openrouter: { in: 'all' }, anthropic: { in: 'all' } });
+
 const KEYS: Record<AnalyseProvider, string> = { openrouter: 'fake-or-analyse', anthropic: 'fake-an-analyse' };
 
 function service(
   store: EventDatabase,
-  options: { readonly keys?: readonly AnalyseProvider[]; readonly fake?: FakeModelProvider } = {},
+  options: {
+    readonly keys?: readonly AnalyseProvider[];
+    readonly fake?: FakeModelProvider;
+    readonly config?: { load(): Promise<never> };
+  } = {},
 ): RuleAnalyseService {
   const keys = new Set<EventSecretProvider>(options.keys ?? []);
   return new RuleAnalyseService({
@@ -279,7 +293,8 @@ function service(
     cipher: PLAIN,
     keyPresence: () =>
       (['typesafe', 'openrouter', 'anthropic'] as const).map((provider) => ({ provider, hasKey: keys.has(provider) })),
-    keyFor: async (provider) => (keys.has(provider) ? KEYS[provider] : null),
+    keyFor: async ({ provider }) => (keys.has(provider) ? KEYS[provider] : null),
+    config: options.config ?? ALL_ENABLED,
     transport: options.fake?.transport() ?? {
       call: async () => assert.fail('no model call is made without a key'),
     },
@@ -344,7 +359,7 @@ test('ANALYSE-E: the counts and the suggestions made without a model, from a see
       ran: false,
       reason: 'NO_KEY',
       noKey: ['openrouter', 'anthropic'],
-      sent: "The workflow's own text — its question, a session's text and a Linear title as you wrote them, and its condition with each address and domain replaced by <address> or <domain> — and content-free counts of its last 30 days. Never a message or anything from one: no sender, subject, body or address.",
+      sent: "The workflow's own text — its judges' questions, a session's text and a Linear title as you wrote them, and its condition with each address and domain replaced by <address> or <domain> — and content-free counts of its last 30 days, how its steps answered among them. Never a message or anything from one: no sender, subject, body or address.",
       parts: [
         { part: 'judge.question', at: {}, outcome: 'not-run' },
         { part: 'session.context', at: { targetId: 'billing-session', contextIndex: 0 }, outcome: 'not-run' },
@@ -622,7 +637,7 @@ test('ANALYSE-CLI: rule analyse refuses inside the event service’s MCP server 
     });
     assert.equal(refused.code, 10, refused.stderr);
     assert.match(refused.stderr, /analysing a workflow is for a person, at a terminal or in the app/u);
-    assert.match(refused.stderr, /press Analyse on the workflow in the app: Events → Workflows\./u);
+    assert.match(refused.stderr, /press Analyse on the workflow in the app: Workflows\./u);
     // It runs on the person's own key when they press it: an agent's shell is refused too, before anything is read.
     for (const marker of ['CLAUDECODE', 'CODEX_SANDBOX', 'CURSOR_AGENT']) {
       const agent = await cli(['--state-dir', stateDir, 'rule', 'analyse', RULE, '--json'], { env: { [marker]: '1' } });
@@ -631,7 +646,7 @@ test('ANALYSE-CLI: rule analyse refuses inside the event service’s MCP server 
         agent.stderr,
         /only a person can analyse a workflow, in the app or at their terminal, not an agent/u,
       );
-      assert.match(agent.stderr, /Ask the person to do it in the app: Events → Workflows, Analyse\./u);
+      assert.match(agent.stderr, /Ask the person to do it in the app: Workflows, Analyse\./u);
     }
     for (const [args, stdin] of [
       [['rule', 'analyse', RULE, '--provider', 'typesafe'], ''],
@@ -654,6 +669,27 @@ test('ANALYSE-OWNER: through a real owner, a draft on stdin is analysed on the p
   const stateDir = await shortTempDir('aev-analyse-owner-');
   const fake = await startFakeModelProvider();
   const configDir = await emptyConfigDir(stateDir);
+  // The draft's account, with OpenRouter enabled in its workspace (workspaces design WS20.3).
+  const config = {
+    ...emptyConfig(),
+    aiAccounts: { openrouter: { in: ['acme'] } },
+    inboxes: {
+      'acme/gmail': {
+        id: ACCOUNT,
+        provider: 'gmail',
+        email: 'jo@example.com',
+        identity: 'oidc',
+        client: 'client-1',
+        tier: 'read',
+        contacts: false,
+        grantedScopes: [],
+        secretRef: `gmail:none:${ACCOUNT}`,
+        internalDomains: [],
+        createdAt: '2026-11-06T00:00:00.000Z',
+      },
+    },
+  };
+  await writeFile(join(configDir, 'config.json'), `${JSON.stringify(config)}\n`);
   const opened = await openEventDatabase({ stateDir });
   await selectEventSecretStore(opened.database, 'file');
   opened.close();
@@ -694,9 +730,451 @@ test('ANALYSE-OWNER: through a real owner, a draft on stdin is analysed on the p
     assert.equal(analysed.stdout.includes(KEYS.openrouter), false, 'the key is never printed');
     const unknown = await cli(['--state-dir', stateDir, '--json', 'rule', 'analyse', 'no-such-rule']);
     assert.equal(unknown.code, 66, unknown.stderr);
+    // From anything but the person's origin — a control client that names none — it is refused before it reads or
+    // asks anything (security review of 43e51afb, LOW 3).
+    const asked = fake.requests.length;
+    await assert.rejects(
+      new EventControlClient({ stateDir }).request('rule-analyse', { ruleId: 'new-invoices', draft }),
+      (error: unknown) =>
+        error instanceof CommsError &&
+        error.code === 'APPROVAL_REQUIRED' &&
+        (error.details as { reason?: unknown } | undefined)?.reason === 'PERSON_SETUP_ONLY',
+    );
+    assert.equal(fake.requests.length, asked, 'no model was asked');
   } finally {
     await owner.stop();
     await fake.close();
     await rm(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('Analyse with its account not enabled in the workflow’s workspace is not run, and no key is read', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withStore(async (store) => {
+    const service = new RuleAnalyseService({
+      store,
+      cipher: PLAIN,
+      keyPresence: () => [{ provider: 'openrouter', hasKey: true }],
+      keyFor: async () => assert.fail('no key is read'),
+      config: configWith({ openrouter: { in: ['northwind'] } }),
+      transport: { call: async () => assert.fail('no model is asked') },
+      now: () => NOW,
+    });
+    const { model } = await service.analyse({ ruleId: RULE });
+    assert.equal(model.ran, false);
+    assert.equal(model.reason, 'AI_ACCOUNT_NOT_ENABLED');
+  });
+});
+
+test('WS28: Analyse takes the job first, and refuses another not enabled', { skip: WINDOWS_SKIP }, async () => {
+  await withStore(async (store) => {
+    const asked: string[] = [];
+    const configOf = (aiAccounts: unknown) => ({
+      load: async () =>
+        ({
+          inboxes: { 'acme/gmail': { id: ACCOUNT, provider: 'gmail' } },
+          accounts: {},
+          tenants: { acme: { label: 'Acme', createdAt: 'x', jobs: { analyse: 'anthropic' } } },
+          aiAccounts,
+        }) as never,
+    });
+    const serviceOf = (config: ReturnType<typeof configOf>) =>
+      new RuleAnalyseService({
+        store,
+        cipher: PLAIN,
+        keyPresence: () => [
+          { provider: 'openrouter', hasKey: true },
+          { provider: 'anthropic', hasKey: true },
+        ],
+        keyFor: async ({ tenant, provider }) => {
+          asked.push(`${tenant}:${provider}`);
+          return null;
+        },
+        config,
+        transport: { call: async () => assert.fail('no model is asked') },
+        now: () => NOW,
+      });
+    const both = serviceOf(configOf({ anthropic: { in: ['acme'] }, openrouter: { in: ['acme'] } }));
+    const byJob = await both.analyse({ ruleId: RULE });
+    assert.deepEqual(asked, ['acme:anthropic'], 'the job, though OpenRouter comes first, has a key and is enabled');
+    assert.equal(byJob.model.provider, 'anthropic');
+    const service = serviceOf(configOf({ anthropic: { in: ['acme'] }, openrouter: { in: ['northwind'] } }));
+    const named = await service.analyse({ ruleId: RULE, provider: 'openrouter' });
+    assert.equal(named.model.ran, false);
+    assert.equal(named.model.reason, 'AI_ACCOUNT_NOT_ENABLED');
+    assert.deepEqual(asked, ['acme:anthropic'], 'no key read for the one refused');
+  });
+});
+
+test('WS13: a draft with no accounts takes the workspace named; named against its accounts, no model is asked', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withStore(async (store) => {
+    const asked: string[] = [];
+    const service = new RuleAnalyseService({
+      store,
+      cipher: PLAIN,
+      keyPresence: () => [{ provider: 'openrouter', hasKey: true }],
+      keyFor: async ({ tenant }) => {
+        asked.push(String(tenant));
+        return null;
+      },
+      config: configWith({ openrouter: { in: ['acme'] } }),
+      transport: { call: async () => assert.fail('no model is asked') },
+      now: () => NOW,
+    });
+    const stored = (await service.analyse({ ruleId: RULE, tenant: 'northwind' })).model;
+    assert.equal(stored.reason, 'AI_ACCOUNT_NOT_ENABLED', 'its accounts are in acme, and it was named as northwind');
+    assert.deepEqual(asked, []);
+    const draft = ruleDocument({ ruleId: 'a-draft', source: { channel: 'gmail', accountIds: [], options: {} } });
+    assert.equal((await service.analyse({ ruleId: 'a-draft', draft })).model.reason, 'AI_ACCOUNT_NOT_ENABLED');
+    await service.analyse({ ruleId: 'a-draft', draft, tenant: 'acme' });
+    assert.deepEqual(asked, ['acme']);
+  });
+});
+
+test('WS20.3: a draft of a stored workflow can’t carry that workflow’s counts to another workspace’s AI account', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withStore(async (store) => {
+    const asked: string[] = [];
+    const service = new RuleAnalyseService({
+      store,
+      cipher: PLAIN,
+      keyPresence: () => [{ provider: 'openrouter', hasKey: true }],
+      keyFor: async ({ tenant }) => {
+        asked.push(String(tenant));
+        return null;
+      },
+      config: configWith({ openrouter: { in: ['northwind'] } }),
+      transport: { call: async () => assert.fail('no model is asked') },
+      now: () => NOW,
+    });
+    // The stored workflow is in acme. Its history is what's counted, however the draft says it elsewhere.
+    for (const accountIds of [[], ['ibx_NORTHNORTHNORTHN']]) {
+      const draft = ruleDocument({ source: { channel: 'gmail', accountIds, options: {} } });
+      const { model } = await service.analyse({ ruleId: RULE, draft, tenant: 'northwind' });
+      assert.equal(model.ran, false, JSON.stringify(accountIds));
+      assert.equal(model.reason, 'AI_ACCOUNT_NOT_ENABLED', JSON.stringify(accountIds));
+    }
+    assert.deepEqual(asked, [], 'no key read');
+    // With no stored workflow there is nothing else to count: the name it was given stands, as before.
+    const fresh = ruleDocument({ ruleId: 'a-draft', source: { channel: 'gmail', accountIds: [], options: {} } });
+    await service.analyse({ ruleId: 'a-draft', draft: fresh, tenant: 'northwind' });
+    assert.deepEqual(asked, ['northwind']);
+  });
+});
+
+test('WS28: changing Judging changes no approved workflow: nothing that runs reads it', async () => {
+  const { readdir, readFile } = await import('node:fs/promises');
+  const root = join(import.meta.dirname, '../src');
+  let judging = 0;
+  let analysing = 0;
+  for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.ts')) continue;
+    const text = await readFile(join(entry.parentPath, entry.name), 'utf8');
+    judging += (text.match(/\.judging\b/gu) ?? []).length;
+    analysing += (text.match(/\.analyse\b(?!\()/gu) ?? []).length;
+  }
+  assert.equal(judging, 0);
+  assert.ok(analysing > 0, 'a control: the same search finds the job that is read');
+});
+
+/*
+ * A branched workflow (design 2026-10-29-describe-test-bench §4.4): Analyse reads its judge, route and condition steps,
+ * counts each step's closed outcomes in the runs of the last 30 days from `workflow_steps`, reads a judge step's number
+ * and nothing else of any step's output, and names the step of each suggestion about one.
+ */
+
+const STEP_QUESTION = 'Is the sender asking about a bill they sent?';
+const AGENTIC = ruleDocument().agentic as Record<string, unknown>;
+
+/** The flow: a condition, a judge, a route by judge, a session, and a wait. Each label is one a model must not see. */
+function flowDocument(version = 1, extraSteps: Record<string, unknown> = {}): Record<string, unknown> {
+  return ruleDocument({
+    version,
+    flow: {
+      flowVersion: 1,
+      start: 'gate-check',
+      steps: {
+        'gate-check': {
+          kind: 'condition',
+          label: 'SENTINEL-LABEL',
+          when: { path: '/subject', op: 'exists' },
+          next: { yes: 'judge-billing', no: 'end' },
+        },
+        'judge-billing': {
+          kind: 'judge',
+          label: 'SENTINEL-LABEL',
+          ask: { ...AGENTIC, question: STEP_QUESTION, threshold: 0.6 },
+          next: { yes: 'pick-project', otherwise: 'end' },
+        },
+        'pick-project': {
+          kind: 'route',
+          candidates: [{ projectId: 'prj_one', name: 'One', folders: ['/tmp/one'], worktreeRoot: null }],
+          by: ['judge'],
+          judge: { ...AGENTIC, question: 'Never asked as written.' },
+          inputs: ['/subject'],
+          next: { chosen: 'begin', otherwise: 'end' },
+        },
+        begin: {
+          kind: 'start-session',
+          in: { project: 'pick-project' },
+          provider: 'claude',
+          mode: 'manual',
+          next: { started: 'hold-on' },
+        },
+        'hold-on': { kind: 'wait', for: { turnEnd: 'begin' }, timeoutMs: DAY, next: {} },
+        ...extraSteps,
+      },
+      limits: {
+        runsPerHour: 10,
+        concurrentRuns: 2,
+        sessionsPerHour: 2,
+        worktreesPerDay: 5,
+        linearWritesPerHour: 30,
+        eventsPerHour: 120,
+        runMs: 3 * DAY,
+      },
+    },
+  });
+}
+
+let runs = 0;
+
+/** One run of the workflow, on a decision of its own, and the steps it settled: id → [outcome, output]. */
+function seedRun(
+  store: EventDatabase,
+  input: {
+    readonly version?: number;
+    readonly startedAt?: number;
+    readonly item?: 'open' | 'done' | 'dismissed';
+    readonly steps: Readonly<Record<string, readonly [string, unknown]>>;
+  },
+): void {
+  const startedAt = input.startedAt ?? NOW - DAY;
+  const { decisionId, eventId } = seedDecision(store, {
+    observedAt: startedAt,
+    outcome: 'matched',
+    ...(input.item === undefined ? {} : { item: input.item }),
+  });
+  runs += 1;
+  const runId = `wfr_${String(runs).padStart(26, '0')}`;
+  store.database
+    .prepare(
+      `INSERT INTO workflow_runs (id, decision_id, rule_id, rule_version, account_id, event_id, state, started_at,
+         updated_at, expires_at, switch_generation)
+       VALUES (?, ?, ?, ?, ?, ?, 'done', ?, ?, ?, 1)`,
+    )
+    .run(runId, decisionId, RULE, input.version ?? 1, ACCOUNT, eventId, startedAt, startedAt, startedAt + 3 * DAY);
+  for (const [stepId, [outcome, output]] of Object.entries(input.steps))
+    store.database
+      .prepare(
+        `INSERT INTO workflow_steps (run_id, step_id, state, outcome, output, settled_at)
+         VALUES (?, ?, 'done', ?, ?, ?)`,
+      )
+      .run(runId, stepId, outcome, JSON.stringify(output), startedAt + 1_000);
+}
+
+/** A judge step's output, as steps/judge.ts settles it — with words beside it here, which must never be read. */
+const judged = (score: unknown) => ({ score, leaked: SENTINELS.body });
+/** A route's output: the project's name is the person's words; this one stands for words that must not be read. */
+const routed = { project: 'prj_one', projectName: SENTINELS.name, reason: 'judge', score: 0.9, profileHash: null };
+
+async function withFlowStore(work: (store: EventDatabase) => Promise<void>, document = flowDocument()): Promise<void> {
+  const stateDir = await shortTempDir('aev-analyse-flow-');
+  const store = await openEventDatabase({ stateDir });
+  try {
+    storeRule(store, document);
+    // A later version where judge-billing was a condition: its runs are not that judge's.
+    storeRule(
+      store,
+      ruleDocument({
+        version: 2,
+        flow: {
+          ...(flowDocument().flow as Record<string, unknown>),
+          steps: {
+            ...((flowDocument().flow as Record<string, unknown>).steps as Record<string, unknown>),
+            'judge-billing': { kind: 'condition', when: { path: '/subject', op: 'exists' }, next: {} },
+          },
+        },
+      }),
+      'superseded',
+    );
+    const passed = (score: number, item?: 'done' | 'dismissed') =>
+      seedRun(store, {
+        ...(item === undefined ? {} : { item }),
+        steps: {
+          'gate-check': ['yes', {}],
+          'judge-billing': ['yes', judged(score)],
+          'pick-project': ['chosen', routed],
+          'hold-on': ['completed', { for: 'turn-end', reported: SENTINELS.snippet }],
+        },
+      });
+    passed(0.91, 'done');
+    passed(0.86, 'done');
+    passed(0.74, 'dismissed');
+    passed(0.71, 'dismissed');
+    seedRun(store, { steps: { 'gate-check': ['yes', {}], 'judge-billing': ['no', judged(0.2)] } });
+    // A number that is not one is not read.
+    seedRun(store, { steps: { 'gate-check': ['yes', {}], 'judge-billing': ['unsure', judged(SENTINELS.subject)] } });
+    // Older than 30 days, and a run of version 2, whose judge-billing was another kind: neither is counted.
+    seedRun(store, { startedAt: NOW - 40 * DAY, steps: { 'gate-check': ['no', {}] } });
+    seedRun(store, { version: 2, steps: { 'gate-check': ['yes', {}], 'judge-billing': ['no', {}] } });
+    await work(store);
+  } finally {
+    store.close();
+    await rm(stateDir, { recursive: true, force: true });
+  }
+}
+
+test('ANALYSE-FLOW: each step’s answers are counted from its runs, a judge step’s number alone is read, and each suggestion names its step', {
+  skip: WINDOWS_SKIP,
+}, async (t) => {
+  await withFlowStore(async (store) => {
+    const result = await service(store).analyse({ ruleId: RULE });
+    t.diagnostic(`rule analyse (a flow): ${JSON.stringify(result)}`);
+    assert.deepEqual(result.counts.steps, [
+      { step: 'gate-check', kind: 'condition', runs: 7, outcomes: { yes: 7, no: 0 }, lowest: null, highest: null },
+      {
+        step: 'judge-billing',
+        kind: 'judge',
+        runs: 6,
+        outcomes: { yes: 4, no: 1, unsure: 1 },
+        lowest: 0.2,
+        highest: 0.91,
+      },
+      {
+        step: 'pick-project',
+        kind: 'route',
+        runs: 4,
+        outcomes: { chosen: 4, none: 0, unsure: 0 },
+        lowest: null,
+        highest: null,
+      },
+    ]);
+    const stepped = result.suggestions.filter((entry) => entry.step !== undefined);
+    assert.deepEqual(
+      stepped.map((entry) => [entry.step, entry.part, entry.before, entry.after]),
+      [
+        ['gate-check', 'general', null, null],
+        ['judge-billing', 'judge.threshold', 'yes at 0.6, if unsure drop', 'yes at 0.8, if unsure drop'],
+      ],
+    );
+    assert.match(stepped[0]?.why ?? '', /^This condition said yes on every one of the 7 runs/u);
+    assert.deepEqual(stepped[1]?.evidence, {
+      by: 'counts',
+      windowDays: 30,
+      kept: 2,
+      dismissed: 2,
+      lowestKept: 0.86,
+      highestDismissed: 0.74,
+      threshold: 0.6,
+    });
+    // Not one word of a step's output: no route's project name, no session's word, nothing beside a judge's number.
+    const text = JSON.stringify(result);
+    for (const value of Object.values(SENTINELS))
+      assert.equal(text.includes(value), false, `the result holds no ${value}`);
+    assert.equal(text.includes('SENTINEL-LABEL'), false);
+    // The model's parts: the top's three, then the judge step's question — never the route's written one.
+    assert.deepEqual(
+      result.model.parts.map((part) => [part.part, part.at]),
+      [
+        ['judge.question', {}],
+        ['session.context', { targetId: 'billing-session', contextIndex: 0 }],
+        ['linear.title', { targetId: 'billing-issue' }],
+        ['judge.question', { step: 'judge-billing' }],
+      ],
+    );
+    assert.equal(result.model.partsLeftOut, undefined, 'none was left out');
+    // A straight workflow's result has no steps at all, as before.
+    const straight = await service(store).analyse({ ruleId: RULE, draft: ruleDocument() });
+    assert.equal(straight.counts.steps, undefined);
+  });
+});
+
+test('ANALYSE-FLOW: a judge step’s question goes to the model with its own judge and counts, never its id or label, and the cap holds', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const fake = await startFakeModelProvider();
+  try {
+    // Three more judge steps no path reaches: seven parts in all, and the last, by id, is left out.
+    const extra = Object.fromEntries(
+      ['zeta-one', 'zeta-two', 'zeta-three'].map((id, index) => [
+        id,
+        { kind: 'judge', label: 'SENTINEL-LABEL', ask: { ...AGENTIC, question: `Is it number ${index}?` }, next: {} },
+      ]),
+    );
+    await withFlowStore(
+      async (store) => {
+        fake.respond((request) => {
+          const user = JSON.parse(
+            ((request.body.messages as { content: string }[])[1] as { content: string }).content,
+          ) as { now: string };
+          return httpResponse(200, openRouterAnswer(suggestion(`${user.now.slice(0, -1)}, today?`)));
+        });
+        const result = await service(store, { keys: ['openrouter'], fake }).analyse({ ruleId: RULE });
+        assert.equal(fake.requests.length, 6, 'six calls at most, the top’s and the steps’ together');
+        assert.equal(result.model.partsLeftOut, 1);
+        assert.deepEqual(
+          result.model.parts.map((part) => part.at.step ?? 'top'),
+          ['top', 'top', 'top', 'judge-billing', 'zeta-one', 'zeta-three'],
+        );
+        const step = result.suggestions.find(
+          (entry) => entry.step === 'judge-billing' && entry.evidence.by === 'model',
+        );
+        assert.deepEqual(
+          { ...step, why: undefined },
+          {
+            part: 'judge.question',
+            step: 'judge-billing',
+            before: STEP_QUESTION,
+            after: 'Is the sender asking about a bill they sent, today?',
+            why: undefined,
+            evidence: {
+              by: 'model',
+              provider: 'openrouter',
+              model: 'anthropic/claude-sonnet-5.5',
+              step: 'judge-billing',
+            },
+          },
+        );
+        // The calls run side by side: the one for the step is the one whose text is its question.
+        const users = fake.requests.map(
+          (request) =>
+            JSON.parse(((request.body.messages as { content: string }[])[1] as { content: string }).content) as {
+              rule: { judge: { question: string; yesAt: number } };
+              now: string;
+              counts: { step?: Record<string, unknown> };
+            },
+        );
+        const user = users.find((each) => each.now === STEP_QUESTION);
+        assert.ok(user !== undefined);
+        assert.equal(user.now, STEP_QUESTION);
+        assert.deepEqual(user.rule.judge, {
+          question: STEP_QUESTION,
+          looksAt: ['/subject'],
+          yesAt: 0.6,
+          ifUnsure: 'leave it out',
+        });
+        assert.deepEqual(user.counts.step, {
+          kind: 'judge',
+          runs: 6,
+          outcomes: { yes: 4, no: 1, unsure: 1 },
+          lowest: 0.2,
+          highest: 0.91,
+        });
+        for (const request of fake.requests) {
+          for (const never of ['judge-billing', 'gate-check', 'pick-project', 'zeta-', 'SENTINEL-LABEL', 'Never asked'])
+            assert.equal(request.raw.includes(never), false, `a model request holds ${never}`);
+          for (const [what, value] of Object.entries(SENTINELS))
+            assert.equal(request.raw.includes(value), false, `a model request holds the message's ${what}`);
+        }
+      },
+      flowDocument(1, extra),
+    );
+  } finally {
+    await fake.close();
   }
 });

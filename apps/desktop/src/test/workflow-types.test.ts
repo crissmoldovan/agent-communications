@@ -1,11 +1,14 @@
 // @vitest-environment node
 import { describe, expect, test } from 'vitest';
+import contract from '../../../../packages/events-daemon/test/fixtures/b3-control-contract-v1/seeded-results.json';
 import { supports } from '../gates.ts';
 import {
   readCheck,
   readDescribe,
   readProject,
+  readProjectFolder,
   readProjects,
+  readProjectUses,
   readRunShow,
   readRunsList,
   readScan,
@@ -147,6 +150,69 @@ describe("workflows' results, read (0.36.0, plan I8)", () => {
     expect(() => readProject({ projectId: 'acme-site' })).toThrow(UnknownShapeError);
   });
 
+  test('readProject takes a folder project from the event service’s own contract: repo null, kind folder, its workspace and problems', () => {
+    const results = contract as unknown as readonly { name: string; result: unknown }[];
+    const result = (name: string) => results.find((each) => each.name === name)?.result;
+    const moved = readProject(result('project-show-folder-moved-result'));
+    expect(moved.repo).toBeNull();
+    expect(moved.tenant).toBe('acme');
+    expect(moved.unplaced).toBe(true);
+    expect(moved.folders.map((folder) => folder.kind)).toEqual(['folder', 'folder', 'folder']);
+    expect(moved.folderProblems?.map((problem) => [problem.state, problem.leadsTo])).toEqual([
+      ['gone', null],
+      ['moved', '/example/home/work/acme-new'],
+      ['two-workspaces', null],
+    ]);
+    expect(readProject(result('project-move-result')).tenant).toBe('acme');
+    expect(readProjects(result('projects-list-result')).projects[0]?.tenant).toBe('personal');
+    // Before workspaces, a project names none, and nothing is made up for it.
+    expect(readProject(projectsFixture.projects[0]).tenant).toBeUndefined();
+    expect(() => readProject({ ...(result('project-show-folder-moved-result') as object), repo: 7 })).toThrow(
+      UnknownShapeError,
+    );
+    expect(() =>
+      readProject({
+        ...(result('project-show-folder-moved-result') as object),
+        folderProblems: [{ folder: '/a', state: 'lost', leadsTo: null }],
+      }),
+    ).toThrow(UnknownShapeError);
+  });
+
+  test('readProjectFolder reads every state the contract gives, and refuses one it does not know', () => {
+    const results = contract as unknown as readonly { name: string; result: unknown }[];
+    const result = (name: string) => results.find((each) => each.name === name)?.result;
+    expect(readProjectFolder(result('project-folder-result'))).toEqual({
+      state: 'checkout',
+      repo: 'github.com/example/acme-site',
+    });
+    expect(readProjectFolder(result('project-folder-moved-result'))).toEqual({
+      state: 'moved',
+      projectId: 'acme-site',
+      folder: '/example/home/work/acme-site',
+    });
+    expect(readProjectFolder(result('project-folder-not-placed-result'))).toEqual({
+      state: 'not-placed',
+      projectId: 'acme-site',
+    });
+    for (const state of [
+      { state: 'in-project', projectId: 'site' },
+      { state: 'other-workspace', project: 'site', tenant: 'northwind' },
+      { state: 'inside-checkout', checkout: '/example/home/work/tools', repo: 'github.com/example/tools' },
+      { state: 'plain' },
+      { state: 'outside-roots', relayRoots: true },
+      { state: 'not-allowed', why: 'holds-other-workspace' },
+    ])
+      expect(readProjectFolder(state)).toEqual(state);
+    expect(() => readProjectFolder({ state: 'somewhere' })).toThrow(UnknownShapeError);
+    expect(() => readProjectFolder({ state: 'not-allowed', why: 'too-big' })).toThrow(UnknownShapeError);
+    expect(() => readProjectFolder({ state: 'outside-roots' })).toThrow(UnknownShapeError);
+    expect(readProjectUses(result('project-uses-result'))).toEqual({
+      projectId: 'acme-site',
+      tenant: 'acme',
+      workflows: [{ ruleId: 'rule-1', version: 1 }],
+    });
+  });
+
   test('readProject reads the relay sessions working in a project, busy or idle, and refuses an unknown state', () => {
     expect(
       readProject(projectsFixture.projects[0]).sessions?.map((session) => [session.state, session.folder]),
@@ -212,6 +278,18 @@ describe("workflows' results, read (0.36.0, plan I8)", () => {
         }),
       ),
     ).toThrow(UnknownShapeError);
+  });
+
+  test('readSubscribers reads the workspace each is in, null for none, and nothing from a service before it said', () => {
+    const placed = ['acme', null, undefined];
+    const subscribers = readSubscribers(
+      subscribersFixture.map((entry, index) =>
+        placed[index] === undefined ? entry : { ...entry, tenant: placed[index] },
+      ),
+    );
+    expect(subscribers.map((each) => each.tenant)).toEqual(['acme', null, undefined]);
+    expect(Object.hasOwn(subscribers[2] ?? {}, 'tenant')).toBe(false);
+    expect(() => readSubscribers([{ ...subscribersFixture[0], tenant: 7 }])).toThrow(UnknownShapeError);
   });
 
   test('readSubscribers reads each version, live or webhook, given events or not, and refuses an unknown kind', () => {
@@ -294,11 +372,16 @@ describe("workflows' results, read (0.36.0, plan I8)", () => {
     expect(readProject(await data({ kind: 'eventsProjectShow', projectId: 'acme-site' })).projectId).toBe('acme-site');
     expect(readScan(await data({ kind: 'eventsProjectScan', roots: [] })).repos).toHaveLength(2);
     expect(readSubscribers(await data({ kind: 'eventsSubscribersList' }))).toHaveLength(3);
-    expect(
-      readDescribe(
-        await data({ kind: 'eventsWorkflowDescribe', request: { words: 'Open an issue.' }, provider: 'claude-cli' }),
-      ).text,
-    ).toContain('workflow client-asks');
+    // Describe it runs only as a streaming call (security review L5): plain `cli` refuses it, as Rust does.
+    const describeCall = {
+      kind: 'eventsWorkflowDescribe',
+      request: { words: 'Open an issue.' },
+      provider: 'claude-cli',
+    } as const;
+    expect(await bridge.cli(describeCall)).toMatchObject({ status: 'failed', code: 'APP_REFUSED' });
+    const streamed = await bridge.cliStream(describeCall, () => undefined).result;
+    if (streamed.status !== 'ok') throw new Error(`eventsWorkflowDescribe: ${streamed.status}`);
+    expect(readDescribe(streamed.data).text).toContain('workflow client-asks');
     expect(await data({ kind: 'eventsSubscriberEnable', subscriberId: 'events-dashboard', version: 2 })).toMatchObject({
       approvalId: expect.stringMatching(/^ap_/),
       binding: { digest: expect.stringMatching(/^[0-9a-f]{64}$/) },

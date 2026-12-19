@@ -28,6 +28,7 @@ const AGENT_MARKERS = [
   'CURSOR_AGENT',
   'GEMINI_CLI',
   'AGENT_COMMS_AGENT',
+  'CODEX_THREAD_ID',
 ];
 
 export function tempDir(prefix = 'agent-whatsapp-'): string {

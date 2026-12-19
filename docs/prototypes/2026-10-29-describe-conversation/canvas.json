@@ -1,0 +1,91 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-11-04T04:16:16Z"
+  },
+  "title": "Agent Comms 0.37 — Describe it as a conversation, and one app layout",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 900,
+      "title": "1 · Describe it, as a conversation (canvas split: now | draft)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Question.dc.html": {
+      "x": 1520,
+      "y": 0,
+      "w": 520,
+      "h": 900,
+      "title": "2 · A question, one at a time",
+      "is_interactive": true
+    },
+    "StepTalk.dc.html": {
+      "x": 0,
+      "y": 1020,
+      "w": 1440,
+      "h": 900,
+      "title": "3 · Talking about one step: you pick it, or the agent shows it",
+      "expand": "fill"
+    },
+    "Layout.dc.html": {
+      "x": 1520,
+      "y": 1020,
+      "w": 1440,
+      "h": 900,
+      "title": "4 · One layout for every page, the sidebar grouped, the service banner",
+      "expand": "fill"
+    },
+    "TestBench.dc.html": {
+      "x": 0,
+      "y": 2040,
+      "w": 1440,
+      "h": 900,
+      "title": "5 · Test cases: example messages run through the draft, nothing sent",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "RealExamples.dc.html": {
+      "x": 1520,
+      "y": 2040,
+      "w": 520,
+      "h": 900,
+      "title": "6 · Find real examples in your own messages",
+      "is_interactive": true
+    },
+    "Simplify.dc.html": {
+      "x": 2120,
+      "y": 2040,
+      "w": 1440,
+      "h": 900,
+      "title": "7 · A simpler version, offered only when every case still passes",
+      "expand": "fill"
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "Question.dc.html",
+    "StepTalk.dc.html",
+    "Layout.dc.html",
+    "TestBench.dc.html",
+    "RealExamples.dc.html",
+    "Simplify.dc.html"
+  ],
+  "notes": {
+    "t1": {
+      "x": 0,
+      "y": -300,
+      "text": "Describe it as a conversation — and one layout for the whole app",
+      "kind": "title1",
+      "maxW": 2960
+    }
+  },
+  "designSystems": []
+}

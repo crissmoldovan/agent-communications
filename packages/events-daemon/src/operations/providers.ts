@@ -1,5 +1,6 @@
 import { EventControlClient } from '../control/client.ts';
 import type { PersonSetupOrigin } from '../domain/judge-setup.ts';
+import { clearAiEnablement } from './ai-accounts.ts';
 
 type Options = { readonly stateDir?: string | undefined };
 
@@ -26,11 +27,19 @@ export function providerKeySet(
   );
 }
 
-/** Removes the provider's key, and the copy its Jev judges hold: they then refuse their calls until a key is added. */
-export function providerKeyRemove(
+/**
+ * Removes the provider's key, and the copy its Jev judges hold: they then refuse their calls until a key is added. What it
+ * was enabled in goes first, so a key added later starts enabled nowhere (workspaces design WS8).
+ */
+export async function providerKeyRemove(
   provider: string,
-  options: Options & { readonly origin: PersonSetupOrigin },
+  options: Options & {
+    readonly origin: PersonSetupOrigin;
+    readonly configDir?: string | undefined;
+    readonly env?: NodeJS.ProcessEnv | undefined;
+  },
 ): Promise<unknown> {
+  await clearAiEnablement(provider, options);
   return new EventControlClient({ stateDir: options.stateDir, clientName: options.origin }).request(
     'provider-key-remove',
     { provider },

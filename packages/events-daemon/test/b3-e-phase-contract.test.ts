@@ -34,6 +34,7 @@ test('E9 keeps B3 v1 unavailable fixtures isolated while the live producer start
         { kind: 'typesafe', state: 'disabled', version: null },
         { kind: 'laya', state: 'unavailable', code: 'E2_REQUIRED' },
         { kind: 'local-endpoint', state: 'disabled', version: null },
+        { kind: 'decision-model', state: 'disabled', version: null },
       ]);
       for (const operation of [
         'enableJudgeKind',

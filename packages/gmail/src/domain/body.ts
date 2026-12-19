@@ -104,7 +104,9 @@ export function collapseQuoted(text: string): { text: string; quoted: QuoteColla
   }
   if (cut === -1) return { text, quoted: { linesOmitted: 0, collapsed: false } };
 
-  const kept = lines.slice(0, cut).join('\n').replace(/\s+$/, '');
+  // `trimEnd`, not `/\s+$/`: the same white space, in one pass, where the pattern took seconds on a sender's long run
+  // of spaces above the quote.
+  const kept = lines.slice(0, cut).join('\n').trimEnd();
   const omitted = lines.length - cut;
   return {
     text: `${kept}\n\n[quoted: ${omitted} lines omitted — pass includeQuoted to see them]`,

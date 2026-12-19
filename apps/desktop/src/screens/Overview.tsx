@@ -1,430 +1,434 @@
-import { Button, Grid, InfoTip, Panel, Row, SectionHeader, StatusDot, type StatusTone } from '@cueplusplus/ui';
-import { type ReactNode, useId } from 'react';
+/**
+ * Overview (screens rework design 2026-11-16, §6; board `overview.html`): what waits for the person, each count a tile
+ * that opens its list — Approvals waiting opens Approvals; Waiting for you and In progress open Active work at those
+ * views — each saying the very number its list does (W4). Above them, while anything is left to set up, the set-up
+ * strip with the next step; under them, only when something is wrong, Needs a look, whose rows open Settings → Health or
+ * Updates. While the event service is stopped, the screen's banner says so.
+ */
+import { Button, Skeleton } from '@cueplusplus/ui';
+import { ChevronRight } from 'lucide-react';
+import { DEFAULT_WHEN, sessionsWorking, shownWork, workCounts } from '../active-work.ts';
 import type { DoctorProduct, DoctorView } from '../cli-types.ts';
-import { productLabel, readApprovals, When } from '../components/ApprovalCard.tsx';
-import { Gated } from '../components/NeedsNewerCli.tsx';
-import { ScreenState } from '../components/ScreenState.tsx';
+import { productLabel, readApprovals } from '../components/ApprovalCard.tsx';
+import { type MarkTone, StatusMark } from '../components/ListItems.tsx';
+import type { PageHelpContent } from '../components/PageHelp.tsx';
+import { BANNER_COPY } from '../components/ServiceBanner.tsx';
 import { UntrustedText } from '../components/UntrustedText.tsx';
 import { COPY, needsLine, type Screen } from '../copy.ts';
 import { type Loadable, useAppData } from '../data.tsx';
-import { GATES } from '../gates.ts';
-import { useCall } from '../hooks/use-call.ts';
+import { GATES, supports } from '../gates.ts';
 import { PRODUCTS } from '../ipc.ts';
-import { noQueueYet } from '../queue.ts';
-import { NOTHING_WAITING } from './Approvals.tsx';
-import { QUEUE_COPY } from './Queue.tsx';
+import { type Destination, NavigationProvider, useNavigate } from '../navigation.tsx';
+import { useActiveWork } from './ActiveWork.tsx';
 import { ScreenFrame } from './Screen.tsx';
+import { isQueueProblem, useQueueWaiting } from './tenant/queue-in-view.ts';
+import { type SetUpItem, setUpItems } from './tenant/set-up.ts';
+import { useTenantView } from './tenant/TenantProvider.tsx';
+import { useAiAccountList } from './tenant/use-ai-accounts.ts';
+import { useSetUpHere } from './tenant/use-set-up.ts';
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+export const OVERVIEW_COPY = {
+  title: 'Overview',
+  approvals: 'Approvals waiting',
+  waiting: 'Waiting for you',
+  progress: 'In progress',
+  nothingYes: 'Nothing waits for your yes',
+  nothingWaits: 'Nothing waits',
+  nothingRunning: 'Nothing running',
+  /** Under Waiting for you, when both wait: "3 open · 2 nobody took". */
+  openAndLate: (open: number, late: number, cut: boolean) => `${open}${cut ? '+' : ''} open · ${late} nobody took`,
+  elsewhere: (count: number) => (count === 1 ? '1 from another workspace' : `${count} from other workspaces`),
+  working: (count: number) => (count === 1 ? '1 session working' : `${count} sessions working`),
+  unreadable: 'Could not be read',
+  needsLook: 'Needs a look',
+  health: 'Health',
+  updates: 'Updates',
+  warnings: (product: string, count: number) => `${product} has ${count} ${count === 1 ? 'warning' : 'warnings'}`,
+  failing: (product: string, count: number) => `${product} has ${count} failing ${count === 1 ? 'check' : 'checks'}`,
+  notHealthy: (product: string) => `${product} is not healthy`,
+  couldNotCheck: (product: string) => `${product} could not be checked`,
+  ready: (version: string) => `${version} is ready to install`,
+  setUp: (name: string, done: number, of: number) => `${name} · ${done} of ${of} set up`,
+  workspaces: 'Your workspaces',
+  setUpJudging: 'Set up judging',
+  connectLinear: 'Connect Linear',
+  openSettings: 'Open settings',
+  /** A tile's name for a screen reader, with what it opens. */
+  opens: (label: string) => `${label}: open the list`,
+} as const;
 
-const textOf = (value: unknown): string | null => (typeof value === 'string' ? value : null);
-
-/** What each tone of dot says to a screen reader: the row beside it says the rest. */
-const DOT_LABELS: Readonly<Record<StatusTone, string>> = {
-  ok: 'healthy',
-  warn: 'warning',
-  danger: 'failing',
-  busy: 'checking',
-  idle: 'not run',
+/** The page's help (0.37 design §1): what Overview is for, and how to read it. */
+export const OVERVIEW_HELP: PageHelpContent = {
+  what: [
+    'What waits for you on this Mac: approvals, what waits in Active work, and the work in progress. Each tile opens its list.',
+  ],
+  steps: [
+    'Approvals waiting opens Approvals. Waiting for you and In progress open Active work at those views; Waiting for you is the count beside Active work in the sidebar.',
+    'While something is left to set up in the workspace, a strip above the tiles says what, and its next step.',
+    'Needs a look shows only when something is wrong: a part with warnings opens Settings → Health, and a release to install opens Settings → Updates.',
+  ],
 };
 
-/** Why Gmail's doctor waits to be asked: the hint beside its row. */
-export const GMAIL_WAITS = 'Runs only when you ask, from Doctor, because it calls Google.';
-
-/** A status dot that says its state, and carries its tone for anything that reads the page. */
-function Dot({ tone, size }: { tone: StatusTone; size?: number }) {
-  return size === undefined ? (
-    <StatusDot tone={tone} label={DOT_LABELS[tone]} data-tone={tone} />
-  ) : (
-    <StatusDot tone={tone} label={DOT_LABELS[tone]} size={size} data-tone={tone} />
-  );
-}
-
-/** A row of a block: what it is, then what it says, at the far end. */
-function Line({ name, children }: { name: ReactNode; children: ReactNode }) {
+export function Overview({ onScreen }: { onScreen?: (screen: Screen) => void }) {
   return (
-    <Row>
-      <span className="shrink-0 text-fg-muted">{name}</span>
-      <span className="ml-auto min-w-0 break-words text-right text-fg">{children}</span>
-    </Row>
+    <ScreenFrame filtered title={OVERVIEW_COPY.title} help={OVERVIEW_HELP} service={BANNER_COPY.consequences.overview}>
+      <NavigationProvider onScreen={onScreen}>
+        <div className="flex flex-col gap-(--cue-space-5)">
+          <SetUpStrip onScreen={onScreen} />
+          <Tiles onScreen={onScreen} />
+          <NeedsALook />
+        </div>
+      </NavigationProvider>
+    </ScreenFrame>
   );
 }
 
-/** A block's panel while its read is loading or failed, or its rows once it is there. */
-function Rows<T>({ value, children }: { value: Loadable<T>; children: (value: T) => ReactNode }) {
-  if (value.state === 'ready') return <>{children(value.value)}</>;
-  return (
-    <Row>
-      <ScreenState value={value}>{() => null}</ScreenState>
-    </Row>
-  );
-}
+// ── The tiles ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** A titled list of the Overview: the label stays when a newer CLI is needed, so the reader knows what is missing. */
-function Block({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <section aria-label={label}>
-      <SectionHeader label={label}>{children}</SectionHeader>
-    </section>
-  );
-}
+/** A tile's number and the line under it, or a placeholder while it is read, or that it could not be read. */
+type Reading =
+  | { state: 'loading' }
+  | { state: 'ready'; count: string; zero: boolean; sub: string | null }
+  | {
+      state: 'error';
+      message: string;
+    };
 
 /**
- * One of the Overview's headline readings (the mockup's tiles): what it is, the reading, and an action under it. The
- * tile is the region its label names.
+ * One tile (board `overview.html`): its name with a chevron, its number large, a short line under it; the whole tile
+ * opens its list.
  */
-function Tile({ label, action, children }: { label: string; action?: ReactNode; children: ReactNode }) {
-  const id = useId();
+function Tile({ label, reading, onOpen }: { label: string; reading: Reading; onOpen?: (() => void) | undefined }) {
+  const zero = reading.state === 'ready' && reading.zero;
   return (
-    <section aria-labelledby={id} className="min-w-0">
-      <Panel className="flex h-full flex-col gap-(--cue-space-2) p-(--cue-space-5)">
-        <span id={id} className="text-(length:--cue-text-ui) text-fg-muted">
-          {label}
-        </span>
-        {children}
-        {action === undefined ? null : <div className="mt-auto pt-(--cue-space-2)">{action}</div>}
-      </Panel>
-    </section>
-  );
-}
-
-/** A tile's reading: large, in the page's own face. */
-function Reading({ children }: { children: ReactNode }) {
-  return (
-    <span
-      data-slot="tile-reading"
-      className="flex min-w-0 items-start gap-(--cue-space-3) font-semibold text-(length:--cue-text-title) text-fg tabular-nums leading-tight tracking-tight"
+    <button
+      type="button"
+      data-slot="overview-tile"
+      data-tile={label}
+      aria-label={reading.state === 'ready' ? `${label}: ${reading.count}` : label}
+      disabled={onOpen === undefined}
+      onClick={onOpen}
+      className="flex min-w-0 cursor-pointer flex-col items-stretch gap-(--cue-space-1) rounded-surface border border-transparent bg-surface-1 px-(--cue-space-5) py-(--cue-space-4) text-left text-fg shadow-sm transition-colors duration-fast hover:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:cursor-default disabled:hover:border-transparent"
     >
-      {children}
-    </span>
-  );
-}
-
-/** A tile's line under its reading, or what it says when the reading is not there. */
-function Caption({ children }: { children: ReactNode }) {
-  return <span className="min-w-0 break-words text-(length:--cue-text-ui) text-fg-muted">{children}</span>;
-}
-
-/** A tile's reading once its read is there; until then, its loading or what went wrong, in the caption's place. */
-function TileState<T>({ value, children }: { value: Loadable<T>; children: (value: T) => ReactNode }) {
-  if (value.state === 'ready') return <>{children(value.value)}</>;
-  return (
-    <Caption>
-      <ScreenState value={value}>{() => null}</ScreenState>
-    </Caption>
-  );
-}
-
-/** The background job, in words, with its last run. */
-function jobWords(job: Record<string, unknown>): ReactNode {
-  const state = textOf(job.state);
-  const lastRun = textOf(job.lastRun);
-  if (state === 'installed') {
-    const prefix = job.working === false ? 'set up, but not working' : 'set up';
-    return lastRun === null ? (
-      `${prefix}; it has not run yet`
-    ) : (
-      <span>
-        {`${prefix}; last ran `}
-        <When iso={lastRun} />
+      <span className="flex items-center gap-(--cue-space-2) text-(length:--cue-text-ui) text-fg-muted">
+        {label}
+        <ChevronRight aria-hidden="true" className="ml-auto size-icon-sm text-fg-subtle" />
       </span>
-    );
-  }
-  if (state === 'not-set-up') return 'not set up';
-  if (state === 'unsupported') return 'not available on this system';
-  if (state === 'unreadable') return textOf(job.reason) ?? 'could not be read';
-  return state ?? 'unknown';
-}
-
-/** The update status (DA5.1): the level, the background job with its last run, and any pause. */
-function UpdateStatusRows() {
-  const { updateStatus } = useAppData();
-  if (updateStatus === 'unsupported') return null;
-  return (
-    <Panel>
-      <Rows value={updateStatus}>
-        {(status) => {
-          if (!isRecord(status)) return <Row>The update status could not be read.</Row>;
-          const pausedUntil = textOf(status.pausedUntil);
-          return (
-            <>
-              <Line name="Level">{textOf(status.level) ?? 'unknown'}</Line>
-              <Line name="Background job">{isRecord(status.job) ? jobWords(status.job) : 'unknown'}</Line>
-              <Line name="Update notices">
-                {pausedUntil === null ? (
-                  'not paused'
-                ) : (
-                  <span>
-                    {'paused until '}
-                    <When iso={pausedUntil} />
-                  </span>
-                )}
-              </Line>
-            </>
-          );
-        }}
-      </Rows>
-    </Panel>
-  );
-}
-
-const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
-
-/** A doctor's result, in a tone and a few words: danger on any failure, warn on any warning. */
-function doctorState(
-  product: DoctorProduct,
-  result: Loadable<DoctorView> | undefined,
-): { tone: StatusTone; words: ReactNode } {
-  if (result === undefined) {
-    return product === 'gmail'
-      ? {
-          tone: 'idle',
-          words: (
-            <span className="inline-flex items-center gap-(--cue-space-2)">
-              Only when you ask
-              <InfoTip text={GMAIL_WAITS} label="Why Gmail's doctor waits" />
-            </span>
-          ),
-        }
-      : { tone: 'idle', words: 'Not run yet.' };
-  }
-  if (result.state === 'loading') return { tone: 'busy', words: 'Checking…' };
-  if (result.state === 'error') return { tone: 'danger', words: <UntrustedText text={result.message} /> };
-  const { checks, healthy } = result.value;
-  const failing = checks.filter((check) => check.status === 'fail').length;
-  const warnings = checks.filter((check) => check.status === 'warn').length;
-  if (failing > 0) return { tone: 'danger', words: `${plural(failing, 'check', 'checks')} failing` };
-  if (!healthy) return { tone: 'danger', words: 'Not healthy' };
-  if (warnings > 0) return { tone: 'warn', words: plural(warnings, 'warning', 'warnings') };
-  return { tone: 'ok', words: checks.length === 1 ? '1 check passes' : `All ${checks.length} checks pass` };
-}
-
-/** A row per doctor of each product that is here, in the products' order. */
-function DoctorRows({ present }: { present: readonly DoctorProduct[] }) {
-  const { doctors } = useAppData();
-  return (
-    <Panel>
-      {PRODUCTS.filter((product) => present.includes(product)).map((product) => {
-        const { tone, words } = doctorState(product, doctors[product]);
-        return (
-          <Row key={product} data-product={product}>
-            <Dot tone={tone} />
-            <span className="text-fg">{productLabel(product)}</span>
-            <span className="ml-auto min-w-0 break-words text-right text-fg-muted">{words}</span>
-          </Row>
-        );
-      })}
-    </Panel>
-  );
-}
-
-/** How many approvals wait: the count, and the empty state's own line when there are none. */
-function ApprovalsWaiting() {
-  const { approvals } = useAppData();
-  return (
-    <TileState value={approvals}>
-      {(value) => {
-        const list = readApprovals(value);
-        if (list === null) return <Caption>The approvals list could not be read.</Caption>;
-        return (
-          <>
-            <Reading>{list.length}</Reading>
-            {list.length === 0 ? <Caption>{NOTHING_WAITING}</Caption> : null}
-          </>
-        );
-      }}
-    </TileState>
-  );
-}
-
-/**
- * How many items wait in the queue (design 2026-10-25-action-queue §4.6), from the counts the app shares: the count, and
- * the Queue screen's own empty lines when there are none; or what the events service needs first.
- */
-function QueueWaiting() {
-  const { queueCounts, eventsVersion } = useAppData();
-  if (queueCounts === 'absent') return null;
-  if (queueCounts === 'unsupported') {
-    const version = eventsVersion !== 'absent' && eventsVersion.state === 'ready' ? eventsVersion.value : null;
-    return <Caption>{needsLine(GATES.queue, version)}</Caption>;
-  }
-  return (
-    <TileState value={queueCounts}>
-      {(counts) => (
+      {reading.state === 'loading' ? (
+        <span role="status" aria-label={COPY.loading} className="flex flex-col gap-(--cue-space-2) py-(--cue-space-1)">
+          <Skeleton aria-hidden="true" className="h-7 w-10" />
+          <Skeleton aria-hidden="true" className="h-2.5 w-3/5" />
+        </span>
+      ) : reading.state === 'error' ? (
+        <span
+          role="alert"
+          className="min-w-0 break-words text-(length:--cue-text-ui) text-danger"
+          data-slot="tile-problem"
+        >
+          <UntrustedText text={reading.message} />
+        </span>
+      ) : (
         <>
-          <Reading>{counts.open}</Reading>
-          {counts.open > 0 ? null : (
-            <Caption>{noQueueYet(counts) ? QUEUE_COPY.noQueue : QUEUE_COPY.nothingWaiting}</Caption>
+          <span
+            data-slot="tile-reading"
+            className={`font-semibold text-(length:--cue-text-title) tabular-nums leading-tight ${zero ? 'text-fg-subtle' : 'text-fg'}`}
+          >
+            {reading.count}
+          </span>
+          {reading.sub === null ? null : (
+            <span data-slot="tile-sub" className="min-w-0 truncate text-(length:--cue-text-label) text-fg-subtle">
+              {reading.sub}
+            </span>
           )}
         </>
       )}
-    </TileState>
+    </button>
   );
 }
 
-/** Where a standing approval holds, in a few words: its conversations' ids, or the threads the account is in. */
-function placesWords(places: unknown): ReactNode {
-  if (!isRecord(places)) return null;
-  if (places.kind === 'threads-i-am-in') return <span className="text-fg-muted">threads I am in</span>;
-  if (places.kind !== 'exact' || !Array.isArray(places.places)) return null;
-  const ids = places.places.filter(isRecord).flatMap((place) => {
-    const id = textOf(place.id);
-    return id === null ? [] : [id];
-  });
-  return ids.length === 0 ? null : <span className="font-mono text-fg-muted">{ids.join(', ')}</span>;
-}
-
-/**
- * The standing approvals that are active (spec 3), read once when the Overview opens. `standing list` prints
- * `{ approvals: StandingView[] }`; one that waits for its approval, or has ended, is not active.
- */
-function StandingRows() {
-  const { result } = useCall<unknown>({ kind: 'standingList' });
-  return (
-    <Panel>
-      <Rows value={result}>
-        {(value) => {
-          if (!isRecord(value) || !Array.isArray(value.approvals)) {
-            return <Row>The standing approvals could not be read.</Row>;
-          }
-          const active = value.approvals.filter(isRecord).filter((standing) => standing.state === 'active');
-          if (active.length === 0) return <Row>No standing approval is active.</Row>;
-          return active.map((standing, index) => {
-            const places = placesWords(standing.places);
-            const expiresAt = textOf(standing.expiresAt);
-            const uses = typeof standing.usesToday === 'number' ? standing.usesToday : null;
-            return (
-              <Row key={textOf(standing.id) ?? index}>
-                <span className="text-fg">{textOf(standing.workspace) ?? 'a workspace'}</span>
-                {places}
-                <span className="ml-auto min-w-0 break-words text-right text-fg-muted">
-                  {expiresAt === null ? null : (
-                    <>
-                      {'until '}
-                      <When iso={expiresAt} />
-                    </>
-                  )}
-                  {uses === null
-                    ? null
-                    : `${expiresAt === null ? '' : '; '}used ${plural(uses, 'time', 'times')} today`}
-                </span>
-              </Row>
-            );
-          });
-        }}
-      </Rows>
-    </Panel>
-  );
-}
-
-/** The events service's state, from its bare status. */
-function eventsState(status: unknown): { tone: StatusTone; words: string } {
-  if (!isRecord(status)) return { tone: 'danger', words: "The events service's status could not be read." };
-  if (status.owner !== 'running') return { tone: 'idle', words: 'Not running' };
-  if (status.enabled === false) return { tone: 'idle', words: 'Running, switched off' };
-  if (status.paused === true) return { tone: 'warn', words: 'Running, paused' };
-  return { tone: 'ok', words: 'Running' };
-}
-
-function EventsReading() {
-  const { events } = useAppData();
-  if (events === 'absent') return null;
-  return (
-    <TileState value={events}>
-      {(status) => {
-        const { tone, words } = eventsState(status);
-        return isRecord(status) ? (
-          <Reading>
-            <span className="flex h-lh shrink-0 items-center">
-              <Dot tone={tone} size={8} />
-            </span>
-            <span className="min-w-0 text-balance break-words">{words}</span>
-          </Reading>
-        ) : (
-          <Caption>
-            <span className="inline-flex items-center gap-(--cue-space-2)">
-              <Dot tone={tone} />
-              {words}
-            </span>
-          </Caption>
-        );
-      }}
-    </TileState>
-  );
-}
-
-/**
- * The version, the update status, each doctor, what waits, standing approvals and the events service (DA5.1), from
- * the data the app shares. Only the standing approvals are read here, once. The readings a person looks for first are
- * tiles — the approvals waiting and, with the events service, the queue beside them (0.30.0, §4.6) — and the rest are
- * quiet lists under them.
- */
-export function Overview({ onScreen }: { onScreen?: (screen: Screen) => void }) {
-  const { installation } = useAppData();
-  const installed = installation.state === 'ready' ? installation.value : null;
-  const present = installed?.present ?? [];
-  const version = installed?.version ?? null;
+function Tiles({ onScreen }: { onScreen?: ((screen: Screen) => void) | undefined }) {
+  const { installation, eventsVersion } = useAppData();
+  const present = installation.state === 'ready' ? installation.value.present : [];
   const events = present.includes('events-daemon');
-
+  const version = eventsVersion !== 'absent' && eventsVersion.state === 'ready' ? eventsVersion.value : null;
+  const progress = events && supports(version, 'messages');
+  const versionOut = events && eventsVersion !== 'absent' && eventsVersion.state === 'loading';
   return (
-    <ScreenFrame title="Overview">
-      <div className="flex flex-col gap-(--cue-space-6)">
-        <Grid cols={events ? 4 : 2} gap={4}>
-          <Tile
-            label="Approvals waiting"
-            action={
-              onScreen === undefined ? undefined : (
-                <Button variant="secondary" size="sm" onClick={() => onScreen('approvals')}>
-                  Open Approvals
-                </Button>
-              )
-            }
-          >
-            <ApprovalsWaiting />
-          </Tile>
-          {events ? (
-            <Tile
-              label="Queue"
-              action={
-                onScreen === undefined ? undefined : (
-                  <Button variant="secondary" size="sm" onClick={() => onScreen('queue')}>
-                    Open Queue
-                  </Button>
-                )
-              }
+    <div data-slot="overview-tiles" className="grid grid-cols-1 gap-(--cue-space-3) sm:grid-cols-3">
+      <ApprovalsTile onScreen={onScreen} />
+      {events ? <WaitingTile /> : null}
+      {progress ? (
+        <ProgressTile />
+      ) : versionOut ? (
+        <Tile label={OVERVIEW_COPY.progress} reading={{ state: 'loading' }} />
+      ) : null}
+    </div>
+  );
+}
+
+/** Approvals waiting: how many wait in the workspace shown, and how many in the others. */
+function ApprovalsTile({ onScreen }: { onScreen?: ((screen: Screen) => void) | undefined }) {
+  const { approvals } = useAppData();
+  const { showsAccount } = useTenantView();
+  let reading: Reading;
+  if (approvals.state === 'loading') reading = { state: 'loading' };
+  else if (approvals.state === 'error') reading = { state: 'error', message: approvals.message };
+  else {
+    const read = readApprovals(approvals.value);
+    if (read === null) reading = { state: 'error', message: OVERVIEW_COPY.unreadable };
+    else {
+      const here = read.filter((approval) => showsAccount(approval.accountId)).length;
+      const elsewhere = read.length - here;
+      reading = {
+        state: 'ready',
+        count: String(here),
+        zero: here === 0,
+        sub: elsewhere > 0 ? OVERVIEW_COPY.elsewhere(elsewhere) : here === 0 ? OVERVIEW_COPY.nothingYes : null,
+      };
+    }
+  }
+  return (
+    <Tile
+      label={OVERVIEW_COPY.approvals}
+      reading={reading}
+      onOpen={onScreen === undefined ? undefined : () => onScreen('approvals')}
+    />
+  );
+}
+
+/**
+ * Waiting for you: what Active work's Waiting for you holds, the sidebar badge's count (W4) — the queue's open items and
+ * the messages nobody took, said under it when there are both.
+ */
+function WaitingTile() {
+  const { queueCounts, eventsVersion } = useAppData();
+  const navigate = useNavigate();
+  const { open, late, cut, inView } = useQueueWaiting();
+  const { view } = useTenantView();
+  let reading: Reading;
+  if (queueCounts === 'absent') return null;
+  if (queueCounts === 'unsupported') {
+    const version = eventsVersion !== 'absent' && eventsVersion.state === 'ready' ? eventsVersion.value : null;
+    reading = { state: 'error', message: needsLine(GATES.queue, version) };
+  } else if (queueCounts.state === 'error') reading = { state: 'error', message: queueCounts.message };
+  else if (isQueueProblem(inView)) reading = { state: 'error', message: inView.problem || OVERVIEW_COPY.unreadable };
+  else if (queueCounts.state === 'loading' || open === null) reading = { state: 'loading' };
+  else {
+    const waiting = open + late;
+    // In one workspace, what waits only in the others is counted, never hidden: it may need the person there.
+    const elsewhere = view.kind !== 'all' && waiting === 0 && !cut ? queueCounts.value.open : 0;
+    reading = {
+      state: 'ready',
+      count: cut ? `${waiting}+` : String(waiting),
+      zero: waiting === 0 && !cut,
+      sub:
+        open > 0 && late > 0
+          ? OVERVIEW_COPY.openAndLate(open, late, cut)
+          : elsewhere > 0
+            ? OVERVIEW_COPY.elsewhere(elsewhere)
+            : waiting === 0 && !cut
+              ? OVERVIEW_COPY.nothingWaits
+              : null,
+    };
+  }
+  return (
+    <Tile
+      label={OVERVIEW_COPY.waiting}
+      reading={reading}
+      onOpen={navigate === null ? undefined : () => navigate({ screen: 'active-work', show: 'waiting' })}
+    />
+  );
+}
+
+/** In progress: what Active work's In progress holds over its first 24 hours, and how many sessions work on it now. */
+function ProgressTile() {
+  const navigate = useNavigate();
+  const { items, failed, now } = useActiveWork();
+  let reading: Reading;
+  if (failed !== null) reading = { state: 'error', message: failed };
+  else if (items === null) reading = { state: 'loading' };
+  else {
+    const count = workCounts(items, DEFAULT_WHEN, now).progress;
+    const working = sessionsWorking(shownWork(items, 'progress', DEFAULT_WHEN, now));
+    reading = {
+      state: 'ready',
+      count: String(count),
+      zero: count === 0,
+      sub: working > 0 ? OVERVIEW_COPY.working(working) : count === 0 ? OVERVIEW_COPY.nothingRunning : null,
+    };
+  }
+  return (
+    <Tile
+      label={OVERVIEW_COPY.progress}
+      reading={reading}
+      onOpen={navigate === null ? undefined : () => navigate({ screen: 'active-work', show: 'progress' })}
+    />
+  );
+}
+
+// ── The set-up strip ───────────────────────────────────────────────────────────────────────────────────────────
+
+/** Where a step still to do is done: Judging in the workspace's AI part, Linear in its own, the rest in Set up. */
+function stepOf(item: SetUpItem): { label: string; part: string } {
+  if (item.key === 'judge') return { label: OVERVIEW_COPY.setUpJudging, part: 'ai' };
+  if (item.key === 'linear') return { label: OVERVIEW_COPY.connectLinear, part: 'linear' };
+  return { label: item.act?.word ?? item.name, part: 'setup' };
+}
+
+/**
+ * The set-up strip (board `overview.html`): while anything is left to set up in the workspace shown — in All, across
+ * every workspace — how far it is, a bar, the next step, and Open settings (the cog's settings). Gone once all is done,
+ * and while a read that could add to it is still out.
+ */
+function SetUpStrip({ onScreen }: { onScreen?: ((screen: Screen) => void) | undefined }) {
+  const { installation } = useAppData();
+  const navigate = useNavigate();
+  const present = installation.state === 'ready' ? installation.value.present : [];
+  const { supported, current, view, tenants } = useTenantView();
+  const all = view.kind === 'all';
+  const shown = !supported ? [] : all ? tenants : current === null ? [] : [current];
+  const ai = useAiAccountList({ off: shown.length === 0 || !present.includes('events-daemon') });
+  const setUpOf = useSetUpHere(shown, present, ai);
+  if (shown.length === 0) return null;
+  const items: SetUpItem[] = [];
+  for (const tenant of shown) {
+    const setUp = setUpOf(tenant);
+    if (setUp.out) return null;
+    items.push(...setUpItems(tenant, setUp.reads));
+  }
+  const done = items.filter((item) => item.done).length;
+  if (items.length === 0 || done === items.length) return null;
+  const next = items.find((item) => !item.done);
+  const step = next === undefined ? null : stepOf(next);
+  const name = all ? OVERVIEW_COPY.workspaces : (current?.label ?? '');
+  const words = OVERVIEW_COPY.setUp(name, done, items.length);
+  return (
+    <section
+      aria-label={words}
+      data-slot="set-up-strip"
+      className="flex flex-wrap items-center gap-(--cue-space-3) rounded-surface bg-surface-1 px-(--cue-space-4) py-(--cue-space-3) shadow-sm"
+    >
+      <StatusMark tone="warn">
+        <UntrustedText text={words} />
+      </StatusMark>
+      <span
+        aria-hidden="true"
+        data-slot="set-up-bar"
+        className="h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-surface-3"
+      >
+        <span className="block h-full bg-accent" style={{ width: `${Math.round((done / items.length) * 100)}%` }} />
+      </span>
+      {step === null || all || navigate === null ? null : (
+        <Button size="sm" variant="primary" onClick={() => navigate({ screen: 'workspace', part: step.part })}>
+          {step.label}
+        </Button>
+      )}
+      {onScreen === undefined ? null : (
+        <Button size="sm" variant="secondary" onClick={() => onScreen('workspace')}>
+          {OVERVIEW_COPY.openSettings}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+// ── Needs a look ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/** One thing that is wrong: what, where it is fixed, and the way there. */
+interface Look {
+  readonly key: string;
+  readonly tone: MarkTone;
+  readonly words: string;
+  readonly where: string;
+  readonly to: Destination;
+}
+
+/** What a part's own checks found wrong, if anything: failing checks, warnings, or that it could not run. */
+function doctorLook(product: DoctorProduct, result: Loadable<DoctorView> | undefined): Look | null {
+  if (result === undefined || result.state === 'loading') return null;
+  const name = productLabel(product);
+  const to: Destination = { screen: 'doctor', part: product };
+  if (result.state === 'error') {
+    return { key: product, tone: 'danger', words: OVERVIEW_COPY.couldNotCheck(name), where: OVERVIEW_COPY.health, to };
+  }
+  const { checks, healthy } = result.value;
+  const failing = checks.filter((check) => check.status === 'fail').length;
+  const warnings = checks.filter((check) => check.status === 'warn').length;
+  if (failing > 0)
+    return {
+      key: product,
+      tone: 'danger',
+      words: OVERVIEW_COPY.failing(name, failing),
+      where: OVERVIEW_COPY.health,
+      to,
+    };
+  if (!healthy)
+    return { key: product, tone: 'danger', words: OVERVIEW_COPY.notHealthy(name), where: OVERVIEW_COPY.health, to };
+  if (warnings > 0)
+    return {
+      key: product,
+      tone: 'warn',
+      words: OVERVIEW_COPY.warnings(name, warnings),
+      where: OVERVIEW_COPY.health,
+      to,
+    };
+  return null;
+}
+
+/**
+ * Needs a look (board `overview.html`): only when something is wrong — a part whose checks failed or warn, or could not
+ * run (Settings → Health, at that part), and a newer release to install (Settings → Updates). Nothing otherwise, not
+ * even its heading.
+ */
+function NeedsALook() {
+  const { installation, doctors, updateStatus } = useAppData();
+  const navigate = useNavigate();
+  const present = installation.state === 'ready' ? installation.value.present : [];
+  const looks: Look[] = PRODUCTS.filter((product) => present.includes(product)).flatMap(
+    (product) => doctorLook(product, doctors[product]) ?? [],
+  );
+  // A status read that answered with nothing (an older core, or a failed read) says nothing here, rather than breaking the
+  // page.
+  if (updateStatus !== 'unsupported' && updateStatus.state === 'ready' && updateStatus.value != null) {
+    const { latest, running } = updateStatus.value;
+    if (latest !== null && latest !== running) {
+      looks.push({
+        key: 'update',
+        tone: 'accent',
+        words: OVERVIEW_COPY.ready(latest),
+        where: OVERVIEW_COPY.updates,
+        to: { screen: 'updates' },
+      });
+    }
+  }
+  if (looks.length === 0) return null;
+  return (
+    <section
+      aria-label={OVERVIEW_COPY.needsLook}
+      data-slot="needs-a-look"
+      className="flex flex-col gap-(--cue-space-2)"
+    >
+      <h2 className="m-0 font-semibold text-(length:--cue-text-ui) text-fg-muted">{OVERVIEW_COPY.needsLook}</h2>
+      <ul className="m-0 flex list-none flex-col divide-y divide-border rounded-surface bg-surface-1 p-0 shadow-sm">
+        {looks.map((look) => (
+          <li key={look.key} data-look={look.key}>
+            <button
+              type="button"
+              disabled={navigate === null}
+              onClick={() => navigate?.(look.to)}
+              className="flex w-full min-w-0 cursor-pointer items-center gap-(--cue-space-3) border-0 bg-transparent px-(--cue-space-4) py-(--cue-space-3) text-left text-fg transition-colors duration-fast first:rounded-t-surface last:rounded-b-surface hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
             >
-              <QueueWaiting />
-            </Tile>
-          ) : null}
-          {events ? (
-            <Tile label="Event service">
-              <EventsReading />
-            </Tile>
-          ) : null}
-          <Tile label="agent-communications">
-            {version === null ? <Caption>{`at ${COPY.unreadableVersion}`}</Caption> : <Reading>{version}</Reading>}
-            {installed?.problem ? (
-              <Caption>
-                <UntrustedText text={installed.problem} />
-              </Caption>
-            ) : null}
-          </Tile>
-        </Grid>
-        <Block label="Doctor">
-          <DoctorRows present={present} />
-        </Block>
-        <Block label="Standing approvals">
-          <Gated feature="standing">
-            <StandingRows />
-          </Gated>
-        </Block>
-        <Block label="Updates">
-          <Gated feature="updateStatus">
-            <UpdateStatusRows />
-          </Gated>
-        </Block>
-      </div>
-    </ScreenFrame>
+              <StatusMark tone={look.tone}>
+                <span className="font-medium text-(length:--cue-text-body) text-fg">
+                  <UntrustedText text={look.words} />
+                </span>
+              </StatusMark>
+              <span className="ml-auto shrink-0 text-(length:--cue-text-ui) text-fg-subtle">{look.where}</span>
+              <ChevronRight aria-hidden="true" className="size-icon-sm shrink-0 text-fg-subtle" />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

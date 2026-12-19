@@ -6,6 +6,7 @@ import type { StepExecutor } from '../src/runtime/workflow/contracts.ts';
 import type { WorkflowFailpoint } from '../src/runtime/workflow/engine.ts';
 import { type LaneHarness, readDatabase, rule, withLaneOwner } from './support/lane-harness.ts';
 import { WINDOWS_SKIP } from './support/short-temp.ts';
+import { STAND_IN_FOLDER } from './support/wall-fixture.ts';
 
 assertLoopbackSeal();
 
@@ -92,7 +93,7 @@ for (const [point, effectsAfter] of [
           start: 'act',
           limits,
           steps: {
-            act: { kind: 'find-session', in: { folder: '/example/home/work/x' }, provider: 'claude', next: {} },
+            act: { kind: 'find-session', in: { folder: STAND_IN_FOLDER }, provider: 'claude', next: {} },
           },
         });
         harness.mailbox.send('crash me');

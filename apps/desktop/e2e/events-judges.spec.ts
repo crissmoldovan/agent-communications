@@ -6,10 +6,11 @@ import placeholder from '../src/test/fixtures/events-judge-model-status.unavaila
   type: 'json',
 };
 import { installMockIpc } from './support/mock-ipc.ts';
+import { openSection } from './support/sections.ts';
 
 /*
- * The Judges section (0.27.1) on the Events screen, against the built UI with Tauri's IPC mocked: Jev, Laya and a local
- * model server, each with where its messages go and its state, from the events daemon's own answers
+ * The Judges screen (0.27.1, a screen of its own since 0.37 test round 3), against the built UI with Tauri's IPC mocked: Jev,
+ * Laya and a local model server, each with where its messages go and its state, from the events daemon's own answers
  * (`desktop-contract-judges-v1.json`). A kind that is off turns on in the terminal; one that is on turns off at once,
  * once its dialog is answered. Nothing approves.
  */
@@ -71,10 +72,10 @@ async function calls(page: Page): Promise<Recorded[]> {
 
 async function openJudges(page: Page) {
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Events' }).click();
-  // The judges are the Events screen's second tab; the first is the event service.
-  await page.getByRole('tab', { name: /^Judges\b/ }).click();
-  return page.getByRole('region', { name: 'Judges' });
+  await openSection(page, /^Judges/);
+  const judges = page.getByRole('region', { name: 'Judges' });
+  await judges.waitFor({ state: 'attached' });
+  return judges;
 }
 
 test('Judges: the owner’s Mac, where Jev and a local model server are off and Laya is not offered', async ({
@@ -181,18 +182,35 @@ test('Judges: an events service older than judges asks for an update and reads n
   expect(kinds).not.toContain('judgesList');
 });
 
-test('Events: the screen opens on Service, and the Judges tab counts the kinds on with no judge', async ({ page }) => {
+test('Events is gone: Service is in Settings, each tab has its screen, and Judges says what a kind with no judge needs', async ({
+  page,
+}) => {
   await installMockIpc(page, scenario('typesafe-on'));
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Events' }).click();
-  // Service, Judges, Workflows, Deliveries and, from 0.36.0, Subscribers.
-  await expect(page.getByRole('tablist', { name: 'Events' }).getByRole('tab')).toHaveCount(5);
-  await expect(page.getByRole('tab', { name: 'Service', exact: true })).toHaveAttribute('aria-selected', 'true');
+  // Service, Judges, Workflows, Deliveries and Subscribers were Events' tabs until 0.37 test round 3 (spec §5.2).
+  const sections = page.getByRole('navigation', { name: 'Sections' });
+  await sections.getByRole('button', { name: /^Judges/ }).waitFor({ state: 'attached' });
+  await expect(sections.getByRole('button', { name: 'Events' })).toHaveCount(0);
+  await expect(page.getByRole('tablist', { name: 'Events' })).toHaveCount(0);
+  await expect(sections.getByRole('button', { name: /^Workflows/ })).toBeVisible();
+  // What Service held is Settings' Event service, the first part under Automations, and Judges isn't on the page until
+  // it is opened.
+  await openSection(page, /^Settings/);
+  await page
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('button', { name: /^Event service/ })
+    .click();
+  await expect(page.getByRole('region', { name: 'Run the event service' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Judges' })).toHaveCount(0);
-  // Jev is on with no judge: its tab says so while another is open, so nothing waits unseen behind it.
-  const judges = page.getByRole('tab', { name: 'Judges 1 to look at', exact: true });
-  await expect(judges).toBeVisible();
-  await judges.click();
+  // Deliveries has two tabs since the sub-navigation design: What was delivered, then Who gets events.
+  await openSection(page, /^Deliveries/);
+  await expect(page.getByRole('region', { name: 'What was delivered' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Who gets events' }).click();
+  await expect(page.getByRole('region', { name: 'Who gets events' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Judges' })).toHaveCount(0);
+  // Jev is on with no judge. A tab's count said so while another was open; it went with the tabs, and nothing outside this
+  // screen reads the kinds now, so this page is the one place that says it.
+  await openSection(page, /^Judges/);
   await expect(
     page.getByRole('region', { name: 'Judges' }).getByText('Next: add a judge and its key at the terminal.'),
   ).toBeVisible();

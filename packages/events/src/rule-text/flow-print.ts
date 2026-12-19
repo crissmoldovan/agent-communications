@@ -7,12 +7,15 @@
  */
 import { stepOrder } from '../flow/graph.ts';
 import {
+  FIND_ISSUE_WITHIN_DAYS_MAX,
   FLOW_BOUNDS,
   FLOW_LIMIT_DEFAULTS,
   type FlowDocumentV1,
   type FlowStep,
   STEP_KINDS,
   STEP_OUTCOMES,
+  TEAM_OUTCOME,
+  TEAM_RESERVED_OUTCOMES,
 } from '../flow/types.ts';
 import { canonicalJson, type JsonValue } from '../json.ts';
 import { PROVIDER_WORDS } from './session.ts';
@@ -42,6 +45,8 @@ export interface FlowPrintHelpers {
   readonly askLines: (agentic: JsonValue) => string[] | undefined;
   /** A target's lines at level 1, its options below; `  raw <JSON>` when the words cannot say it. */
   readonly targetLines: (target: JsonValue, inStep: boolean) => string[];
+  /** A Linear connection's line at level 2 (none for none), or undefined when it cannot be said (WS26). */
+  readonly connectionLines: (connection: JsonValue | undefined) => string[] | undefined;
 }
 
 /** The flow section's lines, and whether its steps say the workflow's targets; undefined when it cannot be said. */
@@ -104,6 +109,10 @@ function graphView(steps: Doc): Record<string, FlowStep> {
         branches,
         for: isRecord(step.for) ? step.for : {},
         ...(step.only === 'idle' ? { only: 'idle' } : {}),
+        // A team step's outcomes are its teams' words, so its arrows are followed in its teams' order.
+        ...(kind === 'team' && Array.isArray(step.candidates)
+          ? { candidates: step.candidates.filter((each) => isRecord(each) && typeof each.outcome === 'string') }
+          : {}),
       } as unknown as FlowStep,
       enumerable: true,
       writable: true,
@@ -204,7 +213,9 @@ const KIND_KEYS: Readonly<Record<string, readonly string[]>> = {
   condition: ['when'],
   judge: ['ask'],
   route: ['candidates', 'by', 'judge', 'inputs'],
+  team: ['candidates', 'judge', 'inputs'],
   'find-session': ['in', 'provider', 'only'],
+  'find-issue': ['in', 'withinDays'],
   'start-session': ['in', 'provider', 'mode'],
   worktree: ['project', 'base', 'branch', 'cleanup'],
   deliver: ['target', 'to', 'report'],
@@ -231,7 +242,7 @@ function stepLines(id: string, step: JsonValue, context: StepContext): string[] 
   if (said === undefined) return undefined;
   // A kind's own line the parser would read as the step's — an arrow, emits, a label — cannot be written as it is.
   if (said.lines.some((line) => /^ {4}\S/u.test(line) && isStepOwnLine(line.slice(4), kind))) return undefined;
-  const arrows = split ? [] : arrowLines(kind, step.next as JsonValue, context.next);
+  const arrows = split ? [] : arrowLines(outcomesWritten(kind, step), step.next as JsonValue, context.next);
   if (arrows === undefined) return undefined;
   return [
     `  step ${id}: ${said.head}`,
@@ -243,13 +254,22 @@ function stepLines(id: string, step: JsonValue, context: StepContext): string[] 
   ];
 }
 
+/** The outcomes a step's arrows may name, in order: its kind's, or a team step's teams' words and then its kind's. */
+function outcomesWritten(kind: string, step: Doc): readonly string[] {
+  if (kind === 'team' && Array.isArray(step.candidates))
+    return [
+      ...step.candidates.map((each) => (isRecord(each) && typeof each.outcome === 'string' ? each.outcome : '')),
+      ...STEP_OUTCOMES.team,
+    ];
+  return STEP_OUTCOMES[kind as keyof typeof STEP_OUTCOMES] ?? [];
+}
+
 /**
- * The step's arrows, in its kind's outcome order, then where its other outcomes go: left out when that is the next
- * step written, `then stop` when they go nowhere and another step follows.
+ * The step's arrows, in its outcomes' order, then where its other outcomes go: left out when that is the next step
+ * written, `then stop` when they go nowhere and another step follows.
  */
-function arrowLines(kind: string, next: JsonValue, following: string | undefined): string[] | undefined {
+function arrowLines(outcomes: readonly string[], next: JsonValue, following: string | undefined): string[] | undefined {
   if (!isRecord(next)) return undefined;
-  const outcomes = STEP_OUTCOMES[kind as keyof typeof STEP_OUTCOMES] ?? [];
   const keys = Object.keys(next);
   if (!keys.every((key) => key === 'otherwise' || outcomes.includes(key))) return undefined;
   if (!Object.values(next).every((target) => typeof target === 'string' && target !== '')) return undefined;
@@ -293,6 +313,25 @@ function kindLines(kind: string, step: Doc, context: StepContext): KindLines | u
     }
     case 'route':
       return routeLines(step, context.helpers);
+    case 'team':
+      return teamLines(step, context.helpers);
+    case 'find-issue': {
+      const { in: where, withinDays } = step;
+      if (!isRecord(where) || !hasKeys(where, ['team'], ['connection']) || !isCount(withinDays)) return undefined;
+      const { team } = where;
+      if (!isRecord(team) || !hasKeys(team, ['key'], ['id']) || typeof team.key !== 'string') return undefined;
+      if (team.id !== undefined && typeof team.id !== 'string') return undefined;
+      const connection = context.helpers.connectionLines(where.connection);
+      if (connection === undefined) return undefined;
+      const within =
+        withinDays === FIND_ISSUE_WITHIN_DAYS_MAX
+          ? ''
+          : `, in the last ${withinDays} ${withinDays === 1 ? 'day' : 'days'}`;
+      return {
+        head: `find the issue made for this conversation in team ${formatName(team.key)}${within}`,
+        lines: [...connection, ...(team.id === undefined ? [] : [`    team id ${formatName(team.id)}`])],
+      };
+    }
     case 'find-session': {
       const where = placeText(step.in, true);
       const provider = providerClause(step.provider);
@@ -428,6 +467,62 @@ function routeLines(step: Doc, helpers: FlowPrintHelpers): KindLines | undefined
             `    looking at ${inputs.length === 0 ? 'nothing' : inputs.map((input) => formatField(input as string)).join(', ')}`,
           ]),
       ...projects,
+      ...asking,
+    ],
+  };
+}
+
+/**
+ * Which team? (design 2026-11-22-describe-linear §6.1): its line with the teams' keys and its judge, the fields it
+ * looks at, each team's line with its connection under it, and the judge's lines under `asking`. An outcome `then`
+ * with an arrow of its own cannot be written — `then →` is where the other outcomes go — so such a step is raw.
+ */
+function teamLines(step: Doc, helpers: FlowPrintHelpers): KindLines | undefined {
+  const { candidates, judge, inputs, next } = step;
+  if (!Array.isArray(candidates) || candidates.length === 0) return undefined;
+  if (isRecord(next) && Object.hasOwn(next, 'then')) return undefined;
+  const keys: string[] = [];
+  const outcomes = new Set<string>();
+  const teams: string[] = [];
+  for (const candidate of candidates) {
+    if (!isRecord(candidate) || !hasKeys(candidate, ['outcome', 'team', 'about'], ['connection'])) return undefined;
+    const { outcome, team, about } = candidate;
+    if (typeof outcome !== 'string' || !TEAM_OUTCOME.test(outcome) || TEAM_RESERVED_OUTCOMES.includes(outcome))
+      return undefined;
+    if (outcomes.has(outcome) || typeof about !== 'string') return undefined;
+    if (!isRecord(team) || !hasKeys(team, ['id', 'key']) || typeof team.id !== 'string' || typeof team.key !== 'string')
+      return undefined;
+    const connection = helpers.connectionLines(candidate.connection);
+    if (connection === undefined) return undefined;
+    outcomes.add(outcome);
+    keys.push(team.key);
+    teams.push(
+      `    team ${formatName(team.key)} as ${outcome}, id ${formatName(team.id)}, ${JSON.stringify(about)}`,
+      ...deeper(connection),
+    );
+  }
+  if (inputs !== undefined && !(Array.isArray(inputs) && inputs.every(isFieldText))) return undefined;
+  let judged = '';
+  let asking: string[] = [];
+  if (judge !== undefined) {
+    if (!isRecord(judge) || !isRecord(judge.judge)) return undefined;
+    const lines = helpers.askLines(judge);
+    if (lines === undefined) return undefined;
+    const { judgeId, version, provider } = judge.judge;
+    judged = `, by ${formatName(judgeId as string)} version ${version as number}${
+      provider === undefined ? '' : ` via ${formatName(provider as string)}`
+    }`;
+    asking = lines.length > 1 ? ['    asking', ...deeper(lines.slice(1), '    ')] : [];
+  }
+  return {
+    head: `choose a Linear team among ${formatNames(keys)}${judged}`,
+    lines: [
+      ...(inputs === undefined
+        ? []
+        : [
+            `    looking at ${inputs.length === 0 ? 'nothing' : inputs.map((input) => formatField(input as string)).join(', ')}`,
+          ]),
+      ...teams,
       ...asking,
     ],
   };

@@ -17,6 +17,7 @@ import { useBridge } from '../../bridge-context.tsx';
 import { UntrustedText } from '../../components/UntrustedText.tsx';
 import { useAppData } from '../../data.tsx';
 import {
+  accountIdsOf,
   currentVersion,
   judgeLine,
   limitLine,
@@ -31,6 +32,7 @@ import {
 import { useCall } from '../../hooks/use-call.ts';
 import { readAgentSessions, readLinear } from '../../integrations.ts';
 import { type Call, errorMessage } from '../../ipc.ts';
+import { plainItemRefusal } from '../../item-refusals.ts';
 import { useNavigate } from '../../navigation.tsx';
 import { readJudgeShow, readListedJudges } from '../../providers.ts';
 import { blocking, type Check, draftChecks, parseChecks } from '../../rule-editor/checks.ts';
@@ -45,6 +47,9 @@ import {
   withStoredTargets,
 } from '../../rule-editor/submit.ts';
 import { parseRuleText, printRuleText } from '../../rule-text.ts';
+import { tenantOfAccountIds } from '../../tenants.ts';
+import type { DiscoverSeedV1 } from '../../workflows/discover-writeup-types.ts';
+import { useTenantView } from '../tenant/TenantProvider.tsx';
 import type { EventsLists } from './lists.ts';
 import { BackTo, Problem, Sentence } from './parts.tsx';
 import { RuleAnalyse } from './RuleAnalyse.tsx';
@@ -57,8 +62,45 @@ import { type JudgeChoice, RuleVisual } from './RuleVisual.tsx';
  * may start from the person's words, an empty canvas, or a copy of another; the rule editor reads none of them.
  */
 export type EditTarget =
-  | { kind: 'edit'; ruleId: string }
-  | { kind: 'new'; ruleId: string; from?: 'words' | 'empty' | { copy: string } };
+  | {
+      kind: 'edit';
+      ruleId: string;
+      /** A step to open on, selected: "Edit this step ›" from a workflow's page (screens rework, `workflows.html`). */
+      step?: string;
+      /** An older version to restore as the next draft: "Restore as a draft…" from that version's page (L7). */
+      restore?: number;
+      /** The side pane to open on: the test cases, from the review's "Add one ›" (board `workflow-review.html`). */
+      open?: 'test';
+    }
+  | {
+      kind: 'new';
+      ruleId: string;
+      /**
+       * A copy; `tenant` makes it a draft for another workspace, with nothing of the first (workspaces design WS23). Or a
+       * finding of Discover workflows (design 2026-11-22 §7): Describe it with its words and its messages waiting.
+       */
+      from?:
+        | 'words'
+        | 'empty'
+        /**
+         * `change`: Make a variation from Describe it (board `describe-already.html`): the person's words, waiting in
+         * Describe it's box beside the copy, to change it by.
+         */
+        | { copy: string; tenant?: string; change?: string }
+        | { discover: DiscoverSeedV1 };
+      /**
+       * Not named yet (0.37 round 4, design 2026-10-30 §1.1: "Name it later"): `ruleId` is a stand-in, and the name is
+       * asked when the workflow is first saved.
+       */
+      unnamed?: true;
+      /**
+       * The workspace it is for (workspaces design WS13): the one shown, or the one the person chose in All. Nothing keeps it
+       * but the open draft: once a version names an account, that account says (WS18).
+       */
+      tenant?: string;
+      /** Describe it's words, back in its box: Undo after It's the same dropped them (board `describe-already.html`). */
+      typed?: string;
+    };
 
 type Mode = 'visual' | 'text' | 'json';
 
@@ -152,6 +194,8 @@ export function RuleEditor({
   const bridge = useBridge();
   const navigate = useNavigate();
   const { installation } = useAppData();
+  const { view, choose, openSection, tenants } = useTenantView();
+  const shown = view.kind === 'one' ? view.word : null;
   const home = installation.state === 'ready' ? (installation.value.home ?? null) : null;
   const versions = useMemo(() => {
     const read = lists.versions.get(target.ruleId);
@@ -239,7 +283,18 @@ export function RuleEditor({
   const draft = target.kind === 'new' || changed;
   const checkContext = { accounts: lists.names, lanes: laneNames, linear, sessions, home };
   const checks = textErrors ?? draftChecks(document, checkContext);
-  const toIntegrations = navigate === null ? null : () => navigate({ screen: 'settings', section: 'integrations' });
+  const toIntegrations =
+    navigate === null
+      ? null
+      : (fix?: 'integrations' | 'linear') => {
+          if (fix === 'linear') {
+            // The workflow's own workspace, never the one last shown (owner, 2026-11-26).
+            const own = tenantOfAccountIds(accountIdsOf(document), tenants);
+            if (own !== null) choose({ kind: 'one', word: own });
+            openSection({ kind: 'linear' });
+            navigate({ screen: 'workspace' });
+          } else navigate({ screen: 'settings', section: 'integrations' });
+        };
 
   const toMode = (next: Mode) => {
     if (next === mode) return;
@@ -285,9 +340,16 @@ export function RuleEditor({
       }
       const steps = targetSteps(next, knownTargets(documents), targetVersions);
       const storedTargets = new Map<number, JsonObject>();
+      // A new target says the workspace of the rule's accounts (workspaces design WS19), when the app can say it.
+      const tenant = tenantOfAccountIds(accountIdsOf(next), tenants);
       for (const step of steps) {
-        const result = await bridge.cli({ kind: step.call, document: step.document });
-        if (result.status !== 'ok') return fail(result.status === 'failed' ? result.message : UNREADABLE);
+        const result = await bridge.cli(
+          step.call === 'eventsTargetAdd' && tenant !== null
+            ? { kind: step.call, document: step.document, tenant }
+            : { kind: step.call, document: step.document },
+        );
+        if (result.status !== 'ok')
+          return fail(result.status === 'failed' ? plainItemRefusal(result.message) : UNREADABLE);
         const made =
           isObject(result.data) && isObject(result.data.document)
             ? (result.data.document as JsonObject)
@@ -337,6 +399,7 @@ export function RuleEditor({
         ruleId={target.ruleId}
         document={document}
         draft={draft}
+        tenant={target.kind === 'new' ? (target.tenant ?? shown) : shown}
         names={lists.names}
         onBack={() => setAnalysing(false)}
         onApply={(applied, notApplied) => {
@@ -393,6 +456,7 @@ export function RuleEditor({
               context={{
                 names: lists.names,
                 judges: judgeChoices,
+                judgesLoading: judges.state === 'loading',
                 onChooseJudge: (choice) => void chooseJudge(choice),
                 judgeReading,
                 judgeProblem,

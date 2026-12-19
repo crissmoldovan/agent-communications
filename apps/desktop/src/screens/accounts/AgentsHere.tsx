@@ -1,9 +1,13 @@
 /**
- * One account's Agents here (0.34.0, spec 2026-10-26-desktop-0340 §B2, boards AccountSlack and AccountGmail): what
- * agents may do there, a switch per act, with the conversations (Slack) or the people and domains (mail) that allow less
- * or more; how their messages look there (Slack); and the replies approved in advance there (Slack). Every change that
- * only takes away applies at once; every one that lets an agent do more shows core's preview and is approved by the
- * person (`change-flow.tsx`). Making a standing approval stays at the terminal, with its code: the section says so.
+ * One account's agents' parts (0.34.0, spec 2026-10-26-desktop-0340 §B2; sub-navigation design 2026-11-11, board
+ * `Account`): what agents may do there, a switch per act; the conversations (Slack) or the people and domains (mail) that
+ * allow less or more; how their messages look there (Slack); and the replies approved in advance there (Slack). The
+ * account's page shows each as a part of its own, one at a time. What agents may do and how messages look change the
+ * page's one draft (`components/DraftKit.tsx`, the owner's decision of 2026-11-18), applied with its Review and approve.
+ * A line for a conversation or a person, and ending a reply approved in advance, still go through the change flow
+ * (`change-flow.tsx`): what only takes away applies at once, what lets an agent do more is approved there. Making a
+ * standing approval stays at the terminal, with its code: the part says so. What each act, each look and each change
+ * means is the page's help (`accountHelp`), not a line under it (screen text design T1, T3).
  */
 import {
   Avatar,
@@ -11,64 +15,74 @@ import {
   Checkbox,
   CheckboxGroup,
   Chip,
+  Dialog,
   EmptyState,
   Field,
   FieldDescription,
   FieldError,
   FieldLabel,
   Input,
-  Link,
+  Panel,
   Radio,
   RadioGroup,
   Row,
   Switch,
 } from '@cueplusplus/ui';
-import { type FormEvent, type ReactNode, useId, useState } from 'react';
-import type { BehaviourAct, BehaviourReport, LabelReport, StandingReport, StandingView } from '../../cli-types.ts';
+import { type FormEvent, type ReactNode, useState } from 'react';
+import { useBridge } from '../../bridge-context.tsx';
+import type {
+  BehaviourAct,
+  BehaviourReport,
+  LabelReport,
+  StandingReport,
+  StandingView,
+  WorkspaceView,
+} from '../../cli-types.ts';
+import { DraftMark, type DraftOp, onOff, useDraftPart } from '../../components/DraftKit.tsx';
 import { Fact, Facts } from '../../components/Facts.tsx';
+import { LoadingRows } from '../../components/Loading.tsx';
 import { Gated } from '../../components/NeedsNewerCli.tsx';
 import { ScreenState } from '../../components/ScreenState.tsx';
-import { SectionPanel } from '../../components/SectionPanel.tsx';
-import { TakingHere } from '../../components/TakingSettings.tsx';
 import { UntrustedText } from '../../components/UntrustedText.tsx';
 import type { Loadable } from '../../data.tsx';
 import { isApprovalId, isMailConversation, isSlackConversation } from '../../grammar.ts';
-import { useCall } from '../../hooks/use-call.ts';
-import { useReloadOnReturn } from '../../hooks/use-reload-on-return.ts';
+import { keptReading } from '../../hooks/use-call.ts';
 import type { Call } from '../../ipc.ts';
-import { useNavigate } from '../../navigation.tsx';
+import { partsOf, phraseOf } from '../../label-look.ts';
+import { accountsRead } from '../../screen-reads.ts';
 import type { Read } from '../Agent.tsx';
+import { TenantGroup } from '../tenant/TenantRow.tsx';
 import {
   ACTS,
   type ActingChannel,
   actsArgument,
   actsInWords,
-  actWords,
   allowedActs,
   approvedFor,
   hasAccountRule,
   mayInWords,
   overrideText,
-  placeWord,
-  switchCall,
 } from './acts.ts';
 import { type Flow, useFlow } from './change-flow.tsx';
 
 /** The page's words that are not a sentence about one change. */
 export const AGENTS_HERE_COPY = {
-  may: 'What agents may do here',
+  may: 'What agents may do',
+  /** The help's, with what each act means under its own heading. */
+  mayNote: 'Each send still waits for your yes.',
+  actsHeading: 'What each act is',
   mayIntro: 'Turning one off applies at once. Turning one on asks you to approve it.',
   unreadable: 'A rule this release cannot read holds this account to nothing:',
   notActing: 'Agents do nothing from this account through Agent Comms.',
   conversations: 'In one conversation',
-  conversationsIntro: (account: string) => `A conversation can allow less than the rest of ${account}, or more.`,
+  conversationsIntro: 'A conversation can allow less than the rest of the account, or more.',
   noConversations: (account: string) => `None: every conversation allows what ${account} allows.`,
   addConversation: 'Add a conversation…',
   people: 'For some people',
-  peopleIntro: (account: string) =>
-    `An address, or @ and a domain for everyone there, can allow less than the rest of ${account}, or more. An email goes only if everyone on it is allowed.`,
+  peopleIntro:
+    'An address, or @ and a domain for everyone there, can allow less than the rest of the account, or more. An email goes only if everyone on it is allowed.',
   noPeople: (account: string) => `None: agents may write to anyone ${account} may.`,
-  addPerson: 'Add a person or domain…',
+  addPerson: 'Add people…',
   conversation: 'Conversation',
   conversationHint:
     'Its id, as Slack shows it at the bottom of the conversation’s details: C… for a channel, G… or D… for a group or direct message, or U… for your direct messages with that person.',
@@ -76,14 +90,13 @@ export const AGENTS_HERE_COPY = {
   who: 'Address, or @ and a domain',
   whoProblem: 'Type an address, such as jo@client.test, or @ and a domain, such as @client.test, for everyone there.',
   agentsMay: 'Agents may',
-  addSlackHint: (account: string) =>
-    `Allowing less than the rest of ${account} applies at once. Allowing more asks you to approve it.`,
-  addMailHint: (account: string) =>
-    `Tick nothing to keep agents from writing to them at all. Allowing less than the rest of ${account} applies at once; allowing more asks you to approve it.`,
+  addSlackHint: 'Allowing less than the rest of the account applies at once. Allowing more asks you to approve it.',
+  addMailHint:
+    'Tick nothing to keep agents from writing to them at all. Allowing less than the rest of the account applies at once; allowing more asks you to approve it.',
   save: 'Save',
   cancel: 'Cancel',
   remove: 'Remove…',
-  look: 'How their messages look here',
+  look: 'How their messages look',
   asApp: 'As the Agent Comms app',
   asAppHint: 'Slack shows an APP badge beside it, which nobody can fake.',
   asYou: 'As you, tagged',
@@ -93,8 +106,7 @@ export const AGENTS_HERE_COPY = {
   appBadge: 'APP',
   whereNoApp: 'Where the app can’t post, such as a direct message, it goes as you, tagged.',
   lookHow: 'Choosing the app applies at once. Choosing “as you, tagged” asks you to approve it.',
-  exceptions: 'Exceptions, such as reactions sent as you, are in',
-  yourAgents: 'Your agents',
+  exceptions: 'Reactions and replies that go as you, untagged, are under Agents.',
   lookUnknown: 'This workspace’s look could not be read.',
   advance: 'Replies you approved in advance',
   advanceIntro:
@@ -102,6 +114,10 @@ export const AGENTS_HERE_COPY = {
   noAdvance: 'None. An agent can prepare one; you approve it at your terminal.',
   endOne: 'End',
   endAll: 'End all',
+  endAllTitle: 'End every reply approved in advance?',
+  endAllElsewhere: (count: number) =>
+    `End all also ends the ${count} in other workspaces: it ends every reply approved in advance on this computer.`,
+  keepThem: 'Keep them',
   endingApplies: 'Ending one applies at once.',
   picks:
     'The agent picks which new message to acknowledge, and with which of these. It never writes the words, and it can’t pick an old message or another channel.',
@@ -110,60 +126,89 @@ export const AGENTS_HERE_COPY = {
   ends: 'Ends',
   active: 'Active',
   pending: 'Waiting for your terminal',
-  fromLine: (phrase: string) => `How the From line looks, “${phrase}”, is set in`,
+  fromLine: 'How the From line looks is set in Settings → Your agents, under How agents sign.',
 } as const;
 
-/** The whole Agents here of one account. Nothing in it reads until it is shown. */
-export function AgentsHere({
-  channel,
-  account,
-  behaviour,
-  label,
-}: {
-  channel: ActingChannel;
-  account: string;
-  behaviour: Read<BehaviourReport>;
-  label: Read<LabelReport>;
-}) {
-  return (
-    <div className="flex flex-col gap-(--cue-space-5)">
-      <Gated feature="behaviour">
-        <MaySection channel={channel} account={account} read={behaviour} />
-      </Gated>
-      {/* Taking messages (0.35.0), as Settings has it for every account: shown once core takes messages. */}
-      <TakingHere account={account} />
-      {channel === 'slack' ? (
-        <>
-          <LookSection account={account} read={label} />
-          <Gated feature="standing">
-            <AdvanceSection account={account} />
-          </Gated>
-        </>
-      ) : (
-        <FromLine account={account} label={label.result} />
-      )}
-    </div>
-  );
-}
-
-/** A read's loading and error states, in the section's place. */
+/** A read's loading and error states, in the part's place: rows in the shape of its own while it is read. */
 function Pending<T>({ value, children }: { value: Loadable<T>; children: (value: T) => ReactNode }) {
+  if (value.state === 'loading') return <LoadingRows rows={2} />;
   if (value.state !== 'ready') return <ScreenState value={value}>{() => null}</ScreenState>;
   return <>{children(value.value)}</>;
 }
 
-/** A link to Your agents, where what spans every account is set. */
-function YourAgentsLink() {
-  const navigate = useNavigate();
-  if (navigate === null) return <span>{AGENTS_HERE_COPY.yourAgents}.</span>;
+/** This account's line in the rules, or what keeps it from having one. */
+function useAccountView(read: Read<BehaviourReport>, account: string) {
+  return read.result.state === 'ready'
+    ? read.result.value.accounts.find((each) => each.account === account)
+    : undefined;
+}
+
+// ── What agents may do ─────────────────────────────────────────────────────────────────────────────────────────────
+
+/** What agents may do: a switch per act. Gated on a core that has the rules. */
+export function MayPart({
+  channel,
+  account,
+  read,
+}: {
+  channel: ActingChannel;
+  account: string;
+  read: Read<BehaviourReport>;
+}) {
   return (
-    <Link variant="underline" render={<button type="button" />} onClick={() => navigate({ screen: 'agent' })}>
-      {AGENTS_HERE_COPY.yourAgents} ›
-    </Link>
+    <Gated feature="behaviour">
+      <MaySection channel={channel} account={account} read={read} />
+    </Gated>
   );
 }
 
-// ── What agents may do here ────────────────────────────────────────────────────────────────────────────────────────
+/** What the draft holds for each act: on, or off, where it differs from what is saved. */
+type MayDraft = Readonly<Partial<Record<BehaviourAct, boolean>>>;
+
+/**
+ * What the draft of What agents may do comes to (the owner's decision of 2026-11-18): what it turns off, at once, as one
+ * `behaviour allow` of what stays; then what it turns on, as one change core prepares — `behaviour clear` where every act
+ * is allowed again — approved with the page's set.
+ */
+export function mayOps(
+  channel: ActingChannel,
+  account: string,
+  report: BehaviourReport,
+  view: BehaviourReport['accounts'][number],
+  drafted: MayDraft,
+): DraftOp[] {
+  const saved = allowedActs(channel, view.allowed);
+  const offs = ACTS[channel].filter((each) => drafted[each.act] === false && saved.includes(each.act));
+  const ons = ACTS[channel].filter((each) => drafted[each.act] === true && !saved.includes(each.act));
+  const row = (each: (typeof ACTS)[ActingChannel][number], on: boolean) => ({
+    id: `may:${each.act}`,
+    group: 'may',
+    groupTitle: AGENTS_HERE_COPY.may,
+    title: each.label,
+    now: onOff(!on),
+    after: onOff(on),
+    waits: on,
+  });
+  const kept = saved.filter((act) => !offs.some((each) => each.act === act));
+  const ops: DraftOp[] = [];
+  if (offs.length > 0) {
+    ops.push({
+      id: 'may-off',
+      rows: offs.map((each) => row(each, false)),
+      prepare: { kind: 'behaviourAllow', account, acts: actsArgument(kept) },
+    });
+  }
+  if (ons.length > 0) {
+    const next = [...kept, ...ons.map((each) => each.act)];
+    const every = ACTS[channel].every((each) => next.includes(each.act));
+    const call: Extract<Call, { kind: 'behaviourAllow' | 'behaviourClear' }> =
+      every && (offs.length > 0 || hasAccountRule(report, account))
+        ? { kind: 'behaviourClear', account }
+        : { kind: 'behaviourAllow', account, acts: actsArgument(next) };
+    ops.push({ id: 'may-on', rows: ons.map((each) => row(each, true)), prepare: call, answer: approvedFor(call) });
+  }
+  return ops;
+}
 
 function MaySection({
   channel,
@@ -174,15 +219,28 @@ function MaySection({
   account: string;
   read: Read<BehaviourReport>;
 }) {
-  const flow = useFlow(read.reload);
+  const [drafted, setDrafted] = useState<MayDraft>({});
+  const report = read.result.state === 'ready' ? read.result.value : null;
+  const line = report?.accounts.find((each) => each.account === account);
+  useDraftPart('may', {
+    order: 10,
+    ops: report === null || line === undefined ? [] : mayOps(channel, account, report, line, drafted),
+    discard: () => setDrafted({}),
+    reload: read.reload,
+  });
   return (
-    <SectionPanel title={AGENTS_HERE_COPY.may}>
-      <p className="text-fg-muted">{AGENTS_HERE_COPY.mayIntro}</p>
+    <TenantGroup title={AGENTS_HERE_COPY.may}>
       <Pending value={read.result}>
         {(report) => {
           const view = report.accounts.find((each) => each.account === account);
-          if (view === undefined) return <p className="text-fg-muted">{AGENTS_HERE_COPY.notActing}</p>;
+          if (view === undefined)
+            return (
+              <Panel className="p-(--cue-space-4)">
+                <p className="text-fg-muted">{AGENTS_HERE_COPY.notActing}</p>
+              </Panel>
+            );
           const holding = report.unreadable.filter((each) => each.account === null || each.account === account);
+          const saved = allowedActs(channel, view.allowed);
           return (
             <>
               {holding.length === 0 ? null : (
@@ -193,88 +251,125 @@ function MaySection({
                   </p>
                 </div>
               )}
-              <Switches channel={channel} account={account} report={report} view={view} flow={flow} />
-              {channel === 'resend' ? null : <Overrides channel={channel} account={account} view={view} flow={flow} />}
+              <Panel>
+                <ul aria-label={AGENTS_HERE_COPY.may} className="flex flex-col">
+                  {ACTS[channel].map((each) => {
+                    const on = drafted[each.act] ?? saved.includes(each.act);
+                    return (
+                      <li key={each.act} data-act={each.act}>
+                        <Row className="items-center gap-(--cue-space-4)">
+                          <span className="min-w-0 flex-1 font-medium text-fg">{each.label}</span>
+                          {on === saved.includes(each.act) ? null : <DraftMark />}
+                          <Switch
+                            aria-label={each.label}
+                            checked={on}
+                            onCheckedChange={(next) =>
+                              setDrafted((now) => {
+                                const { [each.act]: _dropped, ...rest } = now;
+                                return next === saved.includes(each.act) ? rest : { ...rest, [each.act]: next };
+                              })
+                            }
+                          />
+                        </Row>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </Panel>
             </>
           );
         }}
       </Pending>
-      {flow.view}
-    </SectionPanel>
+    </TenantGroup>
   );
 }
 
-function Switches({
+/**
+ * The conversations (Slack), or the people and domains (mail), that allow less than the account, or more: a part of its
+ * own, "In one conversation" or "For some people", with Add… at its heading. Resend has none.
+ */
+export function ExceptionsPart({
   channel,
   account,
-  report,
-  view,
-  flow,
+  read,
 }: {
-  channel: ActingChannel;
+  channel: Exclude<ActingChannel, 'resend'>;
   account: string;
-  report: BehaviourReport;
-  view: BehaviourReport['accounts'][number];
-  flow: Flow;
+  read: Read<BehaviourReport>;
 }) {
-  const allowed = allowedActs(channel, view.allowed);
-  const where = `${placeWord(channel)} ${account}`;
-  const mail = channel !== 'slack';
-  const flip = (act: BehaviourAct, on: boolean) => {
-    const words = actWords(channel, act);
-    const call = switchCall(channel, account, view.allowed, act, on, hasAccountRule(report, account));
-    void flow.run(act, call, {
-      applied: on
-        ? `Agents may now ${words.verb} ${where}.`
-        : `Applied at once: agents may no longer ${words.verb} ${where}.`,
-      asking: on
-        ? {
-            title: `Let agents ${words.verb} ${where}? Approve it`,
-            body: mail
-              ? `Agents could then ${words.verb} ${where}. Each email still waits for your yes before it goes.${channel === 'gmail' ? ' The people and domains below keep their own line.' : ''}`
-              : `Agents could then ${words.verb} here. Each one still waits for your yes before it happens. A conversation with a line of its own below keeps it.`,
-            approved: `Approved. Agents may now ${words.verb} ${where}. ${mail ? 'Each email' : 'Each one'} still waits for your yes.`,
-            approve: approvedFor(call),
-          }
-        : undefined,
-    });
-  };
   return (
-    <ul aria-label={AGENTS_HERE_COPY.may} className="flex flex-col">
-      {ACTS[channel].map((each) => (
-        <li key={each.act}>
-          <Row className="items-center gap-(--cue-space-4)">
-            <span className="flex min-w-0 flex-1 flex-col gap-(--cue-space-1)">
-              <span className="font-medium text-fg">{each.label}</span>
-              <span className="text-(length:--cue-text-label) text-fg-muted">{each.hint}</span>
-            </span>
-            <Switch
-              aria-label={each.label}
-              checked={allowed.includes(each.act)}
-              disabled={flow.busy !== null}
-              onCheckedChange={(on) => flip(each.act, on)}
-            />
-          </Row>
-        </li>
-      ))}
-    </ul>
+    <Gated feature="behaviour">
+      <Exceptions channel={channel} account={account} read={read} />
+    </Gated>
   );
 }
 
-/** The conversations (Slack), or the people and domains (mail), that allow less than the account, or more. */
+function Exceptions({
+  channel,
+  account,
+  read,
+}: {
+  channel: Exclude<ActingChannel, 'resend'>;
+  account: string;
+  read: Read<BehaviourReport>;
+}) {
+  const flow = useFlow(read.reload);
+  const [adding, setAdding] = useState(false);
+  const slack = channel === 'slack';
+  const title = slack ? AGENTS_HERE_COPY.conversations : AGENTS_HERE_COPY.people;
+  const view = useAccountView(read, account);
+  return (
+    <TenantGroup
+      title={title}
+      action={
+        view === undefined ? undefined : (
+          <Button size="sm" variant="secondary" disabled={adding} onClick={() => setAdding(true)}>
+            {slack ? AGENTS_HERE_COPY.addConversation : AGENTS_HERE_COPY.addPerson}
+          </Button>
+        )
+      }
+    >
+      <Pending value={read.result}>
+        {() =>
+          view === undefined ? (
+            <Panel className="p-(--cue-space-4)">
+              <p className="text-fg-muted">{AGENTS_HERE_COPY.notActing}</p>
+            </Panel>
+          ) : (
+            <Overrides
+              channel={channel}
+              account={account}
+              view={view}
+              flow={flow}
+              adding={adding}
+              onAdding={setAdding}
+              title={title}
+            />
+          )
+        }
+      </Pending>
+      {flow.view}
+    </TenantGroup>
+  );
+}
+
 function Overrides({
   channel,
   account,
   view,
   flow,
+  adding,
+  onAdding,
+  title,
 }: {
   channel: Exclude<ActingChannel, 'resend'>;
   account: string;
   view: BehaviourReport['accounts'][number];
   flow: Flow;
+  adding: boolean;
+  onAdding: (adding: boolean) => void;
+  title: string;
 }) {
-  const [adding, setAdding] = useState(false);
-  const id = useId();
   const slack = channel === 'slack';
   const accountActs = allowedActs(channel, view.allowed);
   const remove = (place: string) => {
@@ -297,56 +392,48 @@ function Overrides({
     });
   };
   return (
-    <div className="flex flex-col gap-(--cue-space-3)">
-      <div className="flex flex-wrap items-center gap-(--cue-space-3)">
-        <h3 id={id} className="flex-1 font-semibold text-fg">
-          {slack ? AGENTS_HERE_COPY.conversations : AGENTS_HERE_COPY.people}
-        </h3>
-        <Button size="sm" disabled={adding} onClick={() => setAdding(true)}>
-          {slack ? AGENTS_HERE_COPY.addConversation : AGENTS_HERE_COPY.addPerson}
-        </Button>
-      </div>
-      <p className="text-(length:--cue-text-label) text-fg-muted">
-        {slack ? AGENTS_HERE_COPY.conversationsIntro(account) : AGENTS_HERE_COPY.peopleIntro(account)}
-      </p>
-      {view.conversations.length === 0 ? (
-        <p className="text-fg-muted">
-          {slack ? AGENTS_HERE_COPY.noConversations(account) : AGENTS_HERE_COPY.noPeople(account)}
-        </p>
-      ) : (
-        <ul aria-labelledby={id} className="flex flex-col">
-          {view.conversations.map((each) => (
-            <li key={each.conversation}>
-              <Row className="items-center gap-(--cue-space-4)">
-                <span className="min-w-0 font-mono text-fg">
-                  <UntrustedText text={each.conversation} />
-                </span>
-                <span className="min-w-0 flex-1 text-fg-muted">
-                  {overrideText(channel, each.conversation, each.allowed)}
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  aria-label={`Remove the line for ${each.conversation}`}
-                  loading={flow.busy === each.conversation}
-                  disabled={flow.busy !== null && flow.busy !== each.conversation}
-                  onClick={() => remove(each.conversation)}
-                >
-                  {AGENTS_HERE_COPY.remove}
-                </Button>
-              </Row>
-            </li>
-          ))}
-        </ul>
-      )}
+    <>
+      <Panel>
+        {view.conversations.length === 0 ? (
+          <p className="px-(--cue-pad-row-x) py-(--cue-space-3) text-fg-muted">
+            {slack ? AGENTS_HERE_COPY.noConversations(account) : AGENTS_HERE_COPY.noPeople(account)}
+          </p>
+        ) : (
+          <ul aria-label={title} className="flex flex-col">
+            {view.conversations.map((each) => (
+              <li key={each.conversation}>
+                <Row className="items-center gap-(--cue-space-4)">
+                  <span className="flex min-w-0 flex-1 flex-col gap-(--cue-space-1)">
+                    <span className="min-w-0 font-medium font-mono text-fg">
+                      <UntrustedText text={each.conversation} />
+                    </span>
+                    <span className="min-w-0 text-(length:--cue-text-label) text-fg-muted">
+                      {overrideText(channel, each.conversation, each.allowed)}
+                    </span>
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`Remove the line for ${each.conversation}`}
+                    loading={flow.busy === each.conversation}
+                    disabled={flow.busy !== null && flow.busy !== each.conversation}
+                    onClick={() => remove(each.conversation)}
+                  >
+                    {AGENTS_HERE_COPY.remove}
+                  </Button>
+                </Row>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
       {adding ? (
         <AddOverride
           channel={channel}
-          account={account}
           busy={flow.busy !== null}
-          onCancel={() => setAdding(false)}
+          onCancel={() => onAdding(false)}
           onSave={(place, acts) => {
-            setAdding(false);
+            onAdding(false);
             const call: Extract<Call, { kind: 'behaviourAllow' }> = {
               kind: 'behaviourAllow',
               account,
@@ -372,20 +459,18 @@ function Overrides({
           }}
         />
       ) : null}
-    </div>
+    </>
   );
 }
 
 /** Adding a line: the conversation, or the address or domain, and what agents may do there. Checked before it is sent. */
 function AddOverride({
   channel,
-  account,
   busy,
   onCancel,
   onSave,
 }: {
   channel: Exclude<ActingChannel, 'resend'>;
-  account: string;
   busy: boolean;
   onCancel: () => void;
   onSave: (place: string, acts: BehaviourAct[]) => void;
@@ -442,9 +527,6 @@ function AddOverride({
           ))}
         </CheckboxGroup>
       </Field>
-      <p className="text-(length:--cue-text-label) text-fg-muted">
-        {slack ? AGENTS_HERE_COPY.addSlackHint(account) : AGENTS_HERE_COPY.addMailHint(account)}
-      </p>
       <div className="flex gap-(--cue-space-2)">
         <Button type="submit" variant="primary" disabled={busy}>
           {AGENTS_HERE_COPY.save}
@@ -459,11 +541,6 @@ function AddOverride({
 
 // ── How their messages look here (Slack) ───────────────────────────────────────────────────────────────────────────
 
-/** The phrase recipients see: the account's, or the name and word as they would make it. */
-function phraseOf(report: LabelReport, view: LabelReport['accounts'][number] | undefined): string {
-  return view?.phrase ?? `${report.name ?? 'Your name'} (${report.word})`;
-}
-
 /** A person's initials, for the tagged preview's picture. */
 function initials(name: string): string {
   const letters = name
@@ -474,60 +551,93 @@ function initials(name: string): string {
   return [...letters].slice(0, 2).join('').toUpperCase();
 }
 
-function LookSection({ account, read }: { account: string; read: Read<LabelReport> }) {
-  const flow = useFlow(read.reload);
+/** The look a draft chose: as the app, at once; as the person, tagged, a change core prepares and the page's set approves. */
+function lookOp(account: string, saved: 'app' | 'labelled', style: 'app' | 'labelled'): DraftOp {
+  const said = (value: 'app' | 'labelled') => (value === 'app' ? AGENTS_HERE_COPY.asApp : AGENTS_HERE_COPY.asYou);
+  return {
+    id: 'look',
+    rows: [
+      {
+        id: 'look',
+        group: 'look',
+        groupTitle: AGENTS_HERE_COPY.look,
+        title: AGENTS_HERE_COPY.look,
+        now: said(saved),
+        after: said(style),
+        waits: style === 'labelled',
+      },
+    ],
+    prepare: { kind: 'labelStyle', account, style },
+    answer:
+      style === 'labelled'
+        ? (approvalId) => ({ kind: 'labelStyleApproved', account, style: 'labelled', approvalId })
+        : undefined,
+  };
+}
+
+/**
+ * How their messages look here (Slack): as the app, or as the person, tagged. Whether what goes as the person carries
+ * the name is the Name row of the account's tag, on its Agents part (L9): the tagged preview follows it. Both previews
+ * carry the label's icon (L7).
+ */
+export function LookPart({ account, read }: { account: string; read: Read<LabelReport> }) {
+  const [drafted, setDrafted] = useState<'app' | 'labelled' | null>(null);
+  // The workspace's name and the person's name in it, as the Accounts list read them: kept, not read again.
+  const kept = keptReading<WorkspaceView[]>(useBridge(), accountsRead('slack'))?.result;
+  const workspace =
+    kept?.state === 'ready' && Array.isArray(kept.value)
+      ? kept.value.find((each) => each.alias === account)
+      : undefined;
+  const saved =
+    read.result.state === 'ready'
+      ? read.result.value.accounts.find((each) => each.account === account)?.style
+      : undefined;
+  useDraftPart('look', {
+    order: 40,
+    ops: saved === undefined || drafted === null || drafted === saved ? [] : [lookOp(account, saved, drafted)],
+    discard: () => setDrafted(null),
+    reload: read.reload,
+  });
   return (
-    <SectionPanel title={AGENTS_HERE_COPY.look}>
+    <TenantGroup title={AGENTS_HERE_COPY.look}>
       <Pending value={read.result}>
         {(report) => {
           const view = report.accounts.find((each) => each.account === account);
-          if (view?.style === undefined) return <p className="text-fg-muted">{AGENTS_HERE_COPY.lookUnknown}</p>;
-          const phrase = phraseOf(report, view);
-          const name = report.name ?? 'You';
-          const choose = (style: string) => {
-            if (style === view.style) return;
-            if (style === 'app') {
-              void flow.run(
-                'style',
-                { kind: 'labelStyle', account, style: 'app' },
-                {
-                  applied: `Applied at once: agents’ messages in ${account} now come from the Agent Comms app, with Slack’s APP badge.`,
-                },
-              );
-              return;
-            }
-            void flow.run(
-              'style',
-              { kind: 'labelStyle', account, style: 'labelled' },
-              {
-                applied: `Agents’ messages in ${account} now go as you, tagged “${phrase}:”.`,
-                asking: {
-                  title: `Post as you, tagged, in ${account}? Approve it`,
-                  body: `People will see your own name, with “${phrase}:” at the start of each message, instead of Slack’s APP badge.`,
-                  approved: `Approved. Agents’ messages in ${account} now go as you, tagged “${phrase}:”.`,
-                  approve: (approvalId) => ({ kind: 'labelStyleApproved', account, style: 'labelled', approvalId }),
-                },
-              },
+          if (view?.style === undefined)
+            return (
+              <Panel className="p-(--cue-space-4)">
+                <p className="text-fg-muted">{AGENTS_HERE_COPY.lookUnknown}</p>
+              </Panel>
             );
+          const parts = partsOf(report);
+          const name = workspace?.you ?? report.name ?? 'You';
+          // The account's Name row (L9), as core reports it for what goes as the person.
+          const repeat = view.repeatName !== false;
+          const appPhrase = phraseOf(name, parts.word, parts.icon);
+          const youPhrase = phraseOf(repeat ? name : null, parts.word, parts.icon);
+          const style = drafted ?? view.style;
+          const choose = (value: string) => {
+            if (value !== 'app' && value !== 'labelled') return;
+            setDrafted(value === view.style ? null : value);
           };
           return (
             <>
+              {style === view.style ? null : <DraftMark />}
               <RadioGroup
                 aria-label={AGENTS_HERE_COPY.look}
                 className="grid gap-(--cue-space-3) sm:grid-cols-2"
-                value={view.style}
-                disabled={flow.busy !== null}
+                value={style}
                 onValueChange={(value) => choose(String(value))}
               >
                 <Radio
                   value="app"
                   label={
-                    <LookChoice title={AGENTS_HERE_COPY.asApp} hint={AGENTS_HERE_COPY.asAppHint}>
+                    <LookChoice title={AGENTS_HERE_COPY.asApp}>
                       <Avatar fallback="A" />
                       <span className="flex min-w-0 flex-col gap-(--cue-space-1)">
                         <span className="flex flex-wrap items-center gap-(--cue-space-2)">
-                          <span className="font-semibold text-fg">
-                            <UntrustedText text={phrase} />
+                          <span data-slot="look-app-name" className="font-semibold text-fg">
+                            <UntrustedText text={appPhrase} />
                           </span>
                           <Chip variant="tag">{AGENTS_HERE_COPY.appBadge}</Chip>
                           <span className="text-(length:--cue-text-label) text-fg-subtle">
@@ -542,7 +652,7 @@ function LookSection({ account, read }: { account: string; read: Read<LabelRepor
                 <Radio
                   value="labelled"
                   label={
-                    <LookChoice title={AGENTS_HERE_COPY.asYou} hint={AGENTS_HERE_COPY.asYouHint}>
+                    <LookChoice title={AGENTS_HERE_COPY.asYou}>
                       <Avatar fallback={initials(name)} />
                       <span className="flex min-w-0 flex-col gap-(--cue-space-1)">
                         <span className="flex flex-wrap items-center gap-(--cue-space-2)">
@@ -554,8 +664,8 @@ function LookSection({ account, read }: { account: string; read: Read<LabelRepor
                           </span>
                         </span>
                         <span className="text-fg">
-                          <span className="font-semibold">
-                            <UntrustedText text={`${phrase}:`} />
+                          <span data-slot="look-you-tag" className="font-semibold">
+                            <UntrustedText text={`${youPhrase}:`} />
                           </span>{' '}
                           {AGENTS_HERE_COPY.sample}
                         </span>
@@ -569,25 +679,19 @@ function LookSection({ account, read }: { account: string; read: Read<LabelRepor
                   <UntrustedText text={view.note} />
                 </p>
               ) : null}
-              <p className="text-fg-muted">{AGENTS_HERE_COPY.whereNoApp}</p>
-              <p className="text-(length:--cue-text-label) text-fg-muted">
-                {AGENTS_HERE_COPY.lookHow} {AGENTS_HERE_COPY.exceptions} <YourAgentsLink />
-              </p>
             </>
           );
         }}
       </Pending>
-      {flow.view}
-    </SectionPanel>
+    </TenantGroup>
   );
 }
 
-/** One way messages may look: its name, what it means, and a message drawn that way. */
-function LookChoice({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
+/** One way messages may look: its name, and a message drawn that way. What it means is the page's help. */
+function LookChoice({ title, children }: { title: string; children: ReactNode }) {
   return (
     <span className="flex min-w-0 flex-col gap-(--cue-space-2)">
       <span className="font-medium text-fg">{title}</span>
-      <span className="text-(length:--cue-text-label) text-fg-muted">{hint}</span>
       <span
         aria-hidden="true"
         className="flex items-start gap-(--cue-space-3) rounded-surface bg-surface-2 p-(--cue-space-3)"
@@ -595,17 +699,6 @@ function LookChoice({ title, hint, children }: { title: string; hint: string; ch
         {children}
       </span>
     </span>
-  );
-}
-
-/** Mail's From line is set where every account's label is: Your agents. */
-function FromLine({ account, label }: { account: string; label: Loadable<LabelReport> }) {
-  if (label.state !== 'ready') return null;
-  const view = label.value.accounts.find((each) => each.account === account);
-  return (
-    <p className="text-(length:--cue-text-label) text-fg-muted">
-      <UntrustedText text={AGENTS_HERE_COPY.fromLine(phraseOf(label.value, view))} /> <YourAgentsLink />
-    </p>
   );
 }
 
@@ -640,16 +733,35 @@ function partialOf(data: unknown): string[] {
   return Array.isArray(partial) ? partial.filter((note): note is string => typeof note === 'string') : [];
 }
 
-function AdvanceSection({ account }: { account: string }) {
-  const read = useCall<StandingReport>({ kind: 'standingList' });
-  useReloadOnReturn(read.reload);
+const live = (approval: StandingView) => approval.state !== 'ended';
+
+/** The replies approved in advance that still hold in `account`: the rail counts them. */
+export function advanceHere(result: Loadable<StandingReport>, account: string): readonly StandingView[] {
+  const all = result.state === 'ready' ? result.value.approvals : [];
+  return all.filter((approval) => approval.workspace === account && live(approval));
+}
+
+/**
+ * Replies approved in advance here (Slack), from the standing approvals the page reads once (`standingList`), so its rail
+ * can count them. Gated on a core that has them.
+ */
+export function AdvancePart({ account, read }: { account: string; read: Read<StandingReport> }) {
+  return (
+    <Gated feature="standing">
+      <AdvanceSection account={account} read={read} />
+    </Gated>
+  );
+}
+
+function AdvanceSection({ account, read }: { account: string; read: Read<StandingReport> }) {
   const flow = useFlow(read.reload);
   const all = read.result.state === 'ready' ? read.result.value.approvals : [];
-  const live = (approval: StandingView) => approval.state !== 'ended';
-  const here = all.filter((approval) => approval.workspace === account && live(approval));
+  const here = advanceHere(read.result, account);
   const elsewhere = all.filter((approval) => approval.workspace !== account && live(approval)).length;
   // Ending them all is offered whenever there may be one to end here: while the list could not be read, too.
   const offerOff = read.result.state === 'error' || here.length > 0;
+  // Where End all reaches past this account, it asks first, and says how far (screen text design T6).
+  const [confirming, setConfirming] = useState(false);
   const endAll = () =>
     void flow.run(
       'off',
@@ -678,96 +790,114 @@ function AdvanceSection({ account }: { account: string }) {
     );
   };
   return (
-    <SectionPanel
+    <TenantGroup
       title={AGENTS_HERE_COPY.advance}
-      actions={
+      action={
         <Button
           size="sm"
           variant="danger-outline"
           disabled={!offerOff || (flow.busy !== null && flow.busy !== 'off')}
           loading={flow.busy === 'off'}
-          onClick={endAll}
+          onClick={() => (elsewhere > 0 ? setConfirming(true) : endAll())}
         >
           {AGENTS_HERE_COPY.endAll}
         </Button>
       }
     >
-      <p className="text-fg-muted">{AGENTS_HERE_COPY.advanceIntro}</p>
       <Pending value={read.result}>
         {() =>
           here.length === 0 ? (
-            <EmptyState title={AGENTS_HERE_COPY.noAdvance} />
+            <Panel>
+              <EmptyState title={AGENTS_HERE_COPY.noAdvance} />
+            </Panel>
           ) : (
-            <ul aria-label={AGENTS_HERE_COPY.advance} className="flex flex-col gap-(--cue-space-3)">
-              {here.map((approval) => (
-                <li
-                  key={approval.id}
-                  className="flex flex-col gap-(--cue-space-3) rounded-surface bg-surface-2 p-(--cue-space-4)"
-                >
-                  <div className="flex flex-wrap items-center gap-(--cue-space-3)">
-                    <Chip tone={approval.state === 'active' ? 'ok' : 'info'}>
-                      {approval.state === 'active' ? AGENTS_HERE_COPY.active : AGENTS_HERE_COPY.pending}
-                    </Chip>
-                    <span className="min-w-0 flex-1 font-medium text-fg">
-                      <UntrustedText text={placesText(approval)} />
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`End the replies approved in advance ${placesText(approval).replace(/^In/u, 'in')}`}
-                      loading={flow.busy === approval.id}
-                      disabled={flow.busy !== null && flow.busy !== approval.id}
-                      onClick={() => endOne(approval)}
-                    >
-                      {AGENTS_HERE_COPY.endOne}
-                    </Button>
-                  </div>
-                  <Facts>
-                    <Fact name={AGENTS_HERE_COPY.answerWith}>
-                      <span className="flex flex-col gap-(--cue-space-1)">
-                        {approval.contents.map((content) => (
-                          <UntrustedText
-                            key={content.digest}
-                            text={content.kind === 'reaction' ? `a :${content.text}: reaction` : `“${content.text}”`}
-                          />
-                        ))}
+            <Panel>
+              <ul aria-label={AGENTS_HERE_COPY.advance} className="flex flex-col divide-y divide-border">
+                {here.map((approval) => (
+                  <li
+                    key={approval.id}
+                    className="flex flex-col gap-(--cue-space-3) px-(--cue-pad-row-x) py-(--cue-space-4)"
+                  >
+                    <div className="flex flex-wrap items-center gap-(--cue-space-3)">
+                      <Chip tone={approval.state === 'active' ? 'ok' : 'info'}>
+                        {approval.state === 'active' ? AGENTS_HERE_COPY.active : AGENTS_HERE_COPY.pending}
+                      </Chip>
+                      <span className="min-w-0 flex-1 font-medium text-fg">
+                        <UntrustedText text={placesText(approval)} />
                       </span>
-                    </Fact>
-                    <Fact name={AGENTS_HERE_COPY.howOften}>
-                      <span className="flex flex-col gap-(--cue-space-1)">
-                        <span>{`At most ${approval.limits.perHour} an hour`}</span>
-                        <span className="text-(length:--cue-text-label) text-fg-muted">
-                          {`${approval.limits.perDay} a day, ${approval.limits.perThread} in each thread · ${approval.usesToday} used today`}
-                        </span>
-                      </span>
-                    </Fact>
-                    <Fact name={AGENTS_HERE_COPY.ends}>
-                      {approval.expiresAt === null ? (
-                        `${approval.limits.expiresDays} days after you approve it`
-                      ) : (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`End the replies approved in advance ${placesText(approval).replace(/^In/u, 'in')}`}
+                        loading={flow.busy === approval.id}
+                        disabled={flow.busy !== null && flow.busy !== approval.id}
+                        onClick={() => endOne(approval)}
+                      >
+                        {AGENTS_HERE_COPY.endOne}
+                      </Button>
+                    </div>
+                    <Facts>
+                      <Fact name={AGENTS_HERE_COPY.answerWith}>
                         <span className="flex flex-col gap-(--cue-space-1)">
-                          <span>{endsIn(approval.expiresAt, Date.now())}</span>
+                          {approval.contents.map((content) => (
+                            <UntrustedText
+                              key={content.digest}
+                              text={content.kind === 'reaction' ? `a :${content.text}: reaction` : `“${content.text}”`}
+                            />
+                          ))}
+                        </span>
+                      </Fact>
+                      <Fact name={AGENTS_HERE_COPY.howOften}>
+                        <span className="flex flex-col gap-(--cue-space-1)">
+                          <span>{`At most ${approval.limits.perHour} an hour`}</span>
                           <span className="text-(length:--cue-text-label) text-fg-muted">
-                            {when(approval.expiresAt)}
+                            {`${approval.limits.perDay} a day, ${approval.limits.perThread} in each thread · ${approval.usesToday} used today`}
                           </span>
                         </span>
-                      )}
-                    </Fact>
-                  </Facts>
-                  <p className="text-(length:--cue-text-label) text-fg-muted">{AGENTS_HERE_COPY.picks}</p>
-                </li>
-              ))}
-            </ul>
+                      </Fact>
+                      <Fact name={AGENTS_HERE_COPY.ends}>
+                        {approval.expiresAt === null ? (
+                          `${approval.limits.expiresDays} days after you approve it`
+                        ) : (
+                          <span className="flex flex-col gap-(--cue-space-1)">
+                            <span>{endsIn(approval.expiresAt, Date.now())}</span>
+                            <span className="text-(length:--cue-text-label) text-fg-muted">
+                              {when(approval.expiresAt)}
+                            </span>
+                          </span>
+                        )}
+                      </Fact>
+                    </Facts>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
           )
         }
       </Pending>
-      <p className="text-(length:--cue-text-label) text-fg-muted">{AGENTS_HERE_COPY.endingApplies}</p>
-      {elsewhere > 0 ? (
-        <p className="text-(length:--cue-text-label) text-fg-muted">
-          {`End all also ends the ${elsewhere} in other workspaces: it ends every reply approved in advance on this computer.`}
-        </p>
+      {confirming ? (
+        <Dialog.Root open onOpenChange={(next) => setConfirming(next)}>
+          <Dialog.Content width="sm" showCloseButton={false}>
+            <Dialog.Title>{AGENTS_HERE_COPY.endAllTitle}</Dialog.Title>
+            <Dialog.Description>{AGENTS_HERE_COPY.endAllElsewhere(elsewhere)}</Dialog.Description>
+            <Dialog.Footer>
+              <Button variant="ghost" onClick={() => setConfirming(false)}>
+                {AGENTS_HERE_COPY.keepThem}
+              </Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setConfirming(false);
+                  endAll();
+                }}
+              >
+                {AGENTS_HERE_COPY.endAll}
+              </Button>
+            </Dialog.Footer>
+          </Dialog.Content>
+        </Dialog.Root>
       ) : null}
       {flow.view}
-    </SectionPanel>
+    </TenantGroup>
   );
 }

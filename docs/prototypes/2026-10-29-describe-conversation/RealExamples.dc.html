@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Find real examples</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#15151a}
+button:focus-visible{outline:2px solid #8b8cf8;outline-offset:2px}
+</style>
+</helmet>
+<div style="font-family: Inter, system-ui, sans-serif; color: #ececf1; background: #15151a; min-height: 900px; display: flex; flex-direction: column; font-size: 14px">
+  <div style="display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid #26262d">
+    <span style="font-weight: 600">Find real examples</span>
+    <span style="font-size: 12px; color: #9a9aa5">· work/slack, last 90 days</span>
+  </div>
+  <div style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
+    <div style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #9a9aa5">
+      <div>✓ Looked through Dana's messages in your DM and #reports</div>
+      <div>✓ Found 6 that might start this workflow, and 2 close ones that shouldn't</div>
+    </div>
+    <div style="font-size: 13px; color: #9a9aa5; line-height: 1.5">The messages stay on this Mac. Your Claude reads only the ones you say yes to, marked as someone else's words.</div>
+    <div style="background: #1c1c23; border: 1px solid #34344a; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+      <div style="font-size: 12px; color: #9a9aa5">Example {{ n }} of 8</div>
+      <div style="border-left: 3px solid #3a3a44; padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 4px">
+        <div style="font-size: 12px; color: #9a9aa5">{{ ex.who }} · {{ ex.where }} · {{ ex.when }}</div>
+        <div style="line-height: 1.5">{{ ex.text }}</div>
+        <div style="font-size: 12px; color: #9a9aa5">{{ ex.files }}</div>
+      </div>
+      <div style="font-weight: 500; line-height: 1.4">{{ ex.question }}</div>
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <button onClick="{{ yes }}" style="text-align: left; background: #18181d; color: #ececf1; border: 1px solid #2f2f37; border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 44px"><div style="font-weight: 500">Yes, it's one of those</div><div style="font-size: 12px; color: #9a9aa5">Add it as a case that should start the workflow</div></button>
+        <button onClick="{{ no }}" style="text-align: left; background: #18181d; color: #ececf1; border: 1px solid #2f2f37; border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 44px"><div style="font-weight: 500">No, it shouldn't start it</div><div style="font-size: 12px; color: #9a9aa5">Add it as a case that must not start the workflow</div></button>
+        <button onClick="{{ skip }}" style="text-align: left; background: transparent; color: #9a9aa5; border: 1px solid #26262d; border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 44px">Skip this one</button>
+      </div>
+    </div>
+    <div style="font-size: 13px; color: #9a9aa5">Added so far: {{ added }}</div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":520,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { i: 0, added: 0 }; }
+  renderVals() {
+    const list = [
+      { who: 'Dana', where: '#reports', when: '14 Oct', text: 'Hi, can you put the Q3 report live? Zip attached, password to follow.', files: 'q3-report.zip', question: 'Is this one of Dana’s requests to publish a report?' },
+      { who: 'Dana', where: 'DM', when: '2 Oct', text: 'Did the report go out yet?', files: 'no attachments', question: 'Should a follow-up like this start the workflow?' },
+      { who: 'Dana', where: '#reports', when: '21 Sep', text: 'Uploading the board pack now, takes a few minutes', files: 'no attachments', question: 'Is this one of Dana’s requests to publish a report?' },
+    ];
+    const ex = list[this.state.i % list.length];
+    const step = (add) => this.setState({ i: this.state.i + 1, added: this.state.added + add });
+    return { ex, n: (this.state.i % 8) + 1, added: this.state.added, yes: () => step(1), no: () => step(1), skip: () => step(0) };
+  }
+}
+</script>
+</body>
+</html>

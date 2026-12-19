@@ -15,6 +15,8 @@
 import { Button, Dialog, Field, FieldLabel, Input } from '@cueplusplus/ui';
 import { useEffect, useRef, useState } from 'react';
 import { useBridge } from '../../bridge-context.tsx';
+import { refusedAsUnattested } from '../../components/DoInTerminal.tsx';
+import { activationProblem, OwnerConfirming } from '../../components/OwnerConfirming.tsx';
 import { TerminalResult } from '../../components/TerminalResult.tsx';
 import { UntrustedText } from '../../components/UntrustedText.tsx';
 import { type Bridge, errorMessage, type TerminalOutcome } from '../../ipc.ts';
@@ -92,6 +94,7 @@ export function SubscriptionReview({
   const bridge = useBridge();
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [atTerminal, setAtTerminal] = useState(() => !isMac());
   const [opened, setOpened] = useState<TerminalOutcome | null>(null);
@@ -115,6 +118,8 @@ export function SubscriptionReview({
   const approve = async () => {
     if (typed !== subscriberId) return;
     setBusy(true);
+    // On a Mac, macOS asks for the device's owner first (`approval_set.rs`); declined, it stays waiting.
+    setAsking(isMac());
     setProblem(null);
     handled.current = true;
     try {
@@ -124,17 +129,14 @@ export function SubscriptionReview({
         return;
       }
       handled.current = false;
-      if (result.status === 'failed' && result.code === 'APPROVAL_REQUIRED') setAtTerminal(true);
-      setProblem(
-        result.status === 'failed'
-          ? [`${SUBSCRIPTION_COPY.notApproved}: ${result.message}`, result.hint].filter(Boolean).join(' ')
-          : SUBSCRIPTION_COPY.notApproved,
-      );
+      if (result.status === 'failed' && refusedAsUnattested(result.code)) setAtTerminal(true);
+      setProblem(activationProblem(SUBSCRIPTION_COPY.notApproved, result));
     } catch (error) {
       handled.current = false;
       setProblem(`${SUBSCRIPTION_COPY.notApproved}: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
+      setAsking(false);
     }
   };
 
@@ -212,6 +214,7 @@ export function SubscriptionReview({
               />
             </Field>
           )}
+          {asking ? <OwnerConfirming /> : null}
           {problem === null ? null : (
             <p role="alert" className="text-danger">
               <UntrustedText text={problem} />

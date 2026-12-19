@@ -286,6 +286,19 @@ test('P1: a reply to a recently observed Slack parent is admitted exactly once t
       [`${conversationId}/${parentTs}`, `${conversationId}/${replyTs}`],
       'the reply uses the ordinary Slack (conversationId, ts) identity',
     );
+    assert.deepEqual(
+      (
+        setup.store.database.prepare('SELECT dedupe_key, thread_key FROM ingest ORDER BY dedupe_key').all() as Array<{
+          dedupe_key: string;
+          thread_key: string | null;
+        }>
+      ).map((row) => [row.dedupe_key, row.thread_key]),
+      [
+        [`${conversationId}/${parentTs}`, `${conversationId}/${parentTs}`],
+        [`${conversationId}/${replyTs}`, `${conversationId}/${parentTs}`],
+      ],
+      'the parent starts the thread, and its reply is kept in the same one',
+    );
   } finally {
     await setup.close();
   }

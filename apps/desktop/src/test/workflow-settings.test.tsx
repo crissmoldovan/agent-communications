@@ -16,6 +16,7 @@ import {
   DESIGNER_SLOW,
   OWNER,
   openDesigner,
+  openEvents,
   polyfillCanvas,
   REMINDERS,
   select,
@@ -64,10 +65,10 @@ describe("each step's settings and the workflow's", () => {
     expect(ticks('deliver')).toEqual([]);
     expect(ticks('raise')).toEqual([]);
     // On the canvas: find's settings show each word, none of them ticked.
-    renderApp(workflowService().bridge, { screen: 'events' });
+    renderApp(workflowService().bridge, { screen: 'workflows' });
     const editor = await openDesigner('client-asks');
     const settings = await select(editor, 'find');
-    const events = within(settings).getByRole('region', { name: 'Events' });
+    const events = within(openEvents(settings)).getByRole('region', { name: 'Events' });
     const words = [...events.querySelectorAll<HTMLElement>('[data-event]')];
     expect(words.map((each) => each.dataset.event)).toEqual(ticks('find-session'));
     for (const word of words) expect(word.getAttribute('aria-pressed'), word.dataset.event).toBe('false');
@@ -87,13 +88,13 @@ describe("each step's settings and the workflow's", () => {
       expect(flowOf(ticked).steps.wait?.emit).toEqual(['elapsed']);
       // In the designer, ticked and saved.
       const service = workflowService();
-      renderApp(service.bridge, { screen: 'events' });
+      renderApp(service.bridge, { screen: 'workflows' });
       const editor = await openDesigner('reminders');
       const settings = await select(editor, 'wait');
-      const events = within(settings).getByRole('region', { name: 'Events' });
+      const events = within(openEvents(settings)).getByRole('region', { name: 'Events' });
       fireEvent.click(events.querySelector('[data-event="elapsed"]') as HTMLElement);
       await waitFor(() =>
-        expect(within(settings).getByRole('region', { name: 'Events' }).textContent).toContain(
+        expect(within(openEvents(settings)).getByRole('region', { name: 'Events' }).textContent).toContain(
           'acme.reminders.wait.<event>',
         ),
       );
@@ -108,10 +109,10 @@ describe("each step's settings and the workflow's", () => {
     const odd = { ...REMINDERS, ruleId: 'Reminders.Daily' };
     expect(tickEvent(odd as JsonObject, 'wait', 'elapsed', true, eventNames(odd as JsonObject, new Map()))).toBeNull();
     const service = workflowService([odd]);
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await openDesigner('Reminders.Daily');
     const settings = await select(editor, 'wait');
-    const events = within(settings).getByRole('region', { name: 'Events' });
+    const events = within(openEvents(settings)).getByRole('region', { name: 'Events' });
     const elapsed = events.querySelector<HTMLButtonElement>('[data-event="elapsed"]') as HTMLButtonElement;
     expect(elapsed.disabled).toBe(true);
     const name = within(events).getByRole('textbox', { name: 'Name its events' });
@@ -126,12 +127,15 @@ describe("each step's settings and the workflow's", () => {
 
   it("a Deliver's settings edit its target; Save makes a new target version", DESIGNER_SLOW, async () => {
     const service = workflowService();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await openDesigner('client-asks');
     const settings = await select(editor, 'issue');
-    const title = within(settings).getByRole('textbox', { name: 'Title' }) as HTMLInputElement;
-    expect(title.value).toBe('{{author.name}} asks about {{steps.route.project}}');
-    fireEvent.change(title, { target: { value: '{{author.name}}: {{steps.route.project}}' } });
+    const title = within(settings).getByRole('textbox', { name: 'Title' });
+    // Its slots are chips with their names, never `{{…}}` (W1); the words between them are the author's text.
+    expect(title.textContent).toBe("Author's name asks about Project");
+    const words = [...title.childNodes].find((node) => node.nodeType === Node.TEXT_NODE) as Text;
+    words.data = ': ';
+    fireEvent.input(title);
     await saveDraft(editor);
     const target = service.stored.find((each) => each.kind === 'eventsTargetUpdate')?.document as JsonObject;
     expect(target).toMatchObject({
@@ -176,21 +180,26 @@ describe("each step's settings and the workflow's", () => {
     expect(changed).toBeNull();
   });
 
-  it("Find this conversation's session sets in { thread: true } and offers Claude only", DESIGNER_SLOW, async () => {
+  it("Find this conversation's session sets in { thread: true }, with Claude Code", DESIGNER_SLOW, async () => {
     const service = workflowService();
-    renderApp(service.bridge, { screen: 'events' });
+    renderApp(service.bridge, { screen: 'workflows' });
     const editor = await openDesigner('client-asks');
     const settings = await select(editor, 'find');
-    const where = within(settings).getByRole('group', { name: 'Where' });
-    fireEvent.click(within(where).getByRole('button', { name: 'This conversation' }));
-    const provider = await waitFor(() => within(settings).getByRole('group', { name: 'With' }));
-    await waitFor(() =>
-      expect((within(provider).getByRole('button', { name: 'Codex' }) as HTMLButtonElement).disabled).toBe(true),
-    );
+    // Where is a select (more than three choices, board `designer.html`).
+    fireEvent.click(within(settings).getByRole('combobox', { name: 'Where' }));
+    const option = await screen.findByRole('option', { name: 'This conversation' });
+    fireEvent.pointerMove(option);
+    fireEvent.mouseMove(option);
+    fireEvent.click(option);
+    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    // With is Claude Code, the one choice of 0.37 (native sessions design 2026-11-21 §9.1).
+    const provider = await waitFor(() => within(settings).getByRole('combobox', { name: 'With' }));
+    expect(provider.textContent).toContain('Claude Code');
     expect(within(settings).getByText(/Only Claude Code records which session took a message/)).toBeTruthy();
-    expect(
-      within(editor).getByText('Find this conversation’s session', { selector: '[data-step="find"] *' }),
-    ).toBeTruthy();
+    // Its box says what it now does (0.37 round 3 §1.9).
+    expect(editor.querySelector('[data-step="find"] [data-slot="step-sentence"]')?.textContent).toBe(
+      'Look for the session that took an earlier message in this conversation, with Claude Code',
+    );
     await saveDraft(editor);
     const find = flowOf(lastSaved(service)).steps.find as JsonObject;
     expect(find.in).toEqual({ thread: true });

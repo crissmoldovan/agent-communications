@@ -9,6 +9,7 @@ import { ActivationRuntime, type PreparedActivation } from '../src/runtime/activ
 import { MailboxLock } from '../src/sources/mailbox-lock.ts';
 import { openEventDatabase } from '../src/store/database.ts';
 import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
+import { EVERY_AI_ACCOUNT } from './support/wall-fixture.ts';
 
 const target = { targetId: 'target-e1-race', version: 1, kind: 'dry-run' as const, retentionMs: 86_400_000 };
 const judge = {
@@ -88,6 +89,7 @@ async function fixture(
     internalDomains: [],
     createdAt: '2026-10-10T10:00:00.000Z',
   };
+  (config as { aiAccounts?: unknown }).aiAccounts = EVERY_AI_ACCOUNT;
   await writeFile(join(configDir, 'config.json'), `${JSON.stringify(config)}\n`);
   const store = await openEventDatabase({ stateDir });
   const configStore = new ConfigStore(configDir);

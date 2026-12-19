@@ -128,6 +128,20 @@
     }
   },
   {
+    "name": "delivery-resend-result",
+    "request": {
+      "operation": "delivery-resend",
+      "args": {
+        "deliveryId": "delivery-1"
+      }
+    },
+    "result": {
+      "kind": "delivery-resent",
+      "deliveryId": "delivery-1",
+      "nextAt": 1
+    }
+  },
+  {
     "name": "delivery-drop-result",
     "request": {
       "operation": "dropDelivery",
@@ -430,6 +444,7 @@
             "channel": "gmail",
             "messageId": "18c2f0a1b2c3d4e5"
           },
+          "thread": "18c2f0a1b2c3d000",
           "decisions": [
             {
               "ruleId": "invoices",
@@ -505,6 +520,7 @@
             "channelId": "C0123ABCD",
             "ts": "1792985903.367000"
           },
+          "thread": "C0123ABCD/1792985903.367000",
           "decisions": [
             {
               "ruleId": "david-on-slack",
@@ -541,6 +557,7 @@
           "channel": "gmail",
           "messageId": "18c2f0a1b2c3d4e5"
         },
+        "thread": "18c2f0a1b2c3d000",
         "decisions": [
           {
             "ruleId": "invoices",
@@ -613,6 +630,22 @@
     }
   },
   {
+    "name": "laya-setup-result",
+    "request": {
+      "operation": "laya-setup",
+      "args": {
+        "kind": "laya"
+      }
+    },
+    "result": {
+      "kind": "laya",
+      "enabled": true,
+      "enabledNow": true,
+      "destination": "This Mac only. macOS keeps Laya off the network; its runtime and model are downloaded once, when it is turned on.",
+      "approvedBy": "desktop-app"
+    }
+  },
+  {
     "name": "judge-setup-result",
     "request": {
       "operation": "judge-setup",
@@ -654,6 +687,413 @@
     }
   },
   {
+    "name": "ai-accounts-list-result",
+    "request": {
+      "operation": "ai-accounts-list",
+      "args": {}
+    },
+    "result": {
+      "accounts": [
+        {
+          "id": "claude",
+          "kind": "subscription",
+          "hasCredential": null,
+          "in": []
+        },
+        {
+          "id": "openrouter",
+          "kind": "key",
+          "hasCredential": true,
+          "in": ["acme"]
+        },
+        {
+          "id": "anthropic",
+          "kind": "key",
+          "hasCredential": false,
+          "in": "all"
+        }
+      ]
+    }
+  },
+  {
+    "name": "tenant-adopt-plan-result",
+    "request": {
+      "operation": "tenant-adopt-plan",
+      "args": {}
+    },
+    "result": {
+      "uses": [
+        {
+          "id": "openrouter",
+          "in": ["acme"]
+        }
+      ],
+      "keys": ["openrouter"]
+    }
+  },
+  {
+    "name": "ai-accounts-uses-result",
+    "request": {
+      "operation": "ai-accounts-uses",
+      "args": {
+        "account": "openrouter",
+        "tenant": "acme"
+      }
+    },
+    "result": {
+      "account": "openrouter",
+      "workflows": [
+        {
+          "ruleId": "acme-invoices",
+          "version": 2,
+          "tenant": "acme",
+          "uses": [
+            {
+              "via": "judge",
+              "step": "ask"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "name": "linear-connections-list-result",
+    "request": {
+      "operation": "linear-connections-list",
+      "args": {}
+    },
+    "result": {
+      "connections": [
+        {
+          "id": "lnc_AAAAAAAAAAAAAAAA",
+          "name": "example-north",
+          "tenant": "acme",
+          "organization": "example-north"
+        }
+      ]
+    }
+  },
+  {
+    "name": "linear-connections-list-person-result",
+    "request": {
+      "operation": "linear-connections-list",
+      "args": {
+        "teams": true
+      }
+    },
+    "result": {
+      "connections": [
+        {
+          "id": "lnc_AAAAAAAAAAAAAAAA",
+          "name": "example-north",
+          "tenant": "acme",
+          "organization": "example-north",
+          "teams": [
+            {
+              "id": "11111111-1111-4111-8111-111111111111",
+              "key": "NOR",
+              "name": "North"
+            }
+          ],
+          "organizationId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "organizationUrlKey": "example-north",
+          "viewer": {
+            "email": "mira@northwind.example",
+            "name": "Mira Lane"
+          },
+          "auth": "key",
+          "authState": "ready"
+        }
+      ]
+    }
+  },
+  {
+    "name": "linear-connection-check-result",
+    "request": {
+      "operation": "linear-connection-check",
+      "args": {}
+    },
+    "result": {
+      "organization": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "name": "example-north",
+        "urlKey": "example-north"
+      },
+      "teams": [
+        {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "key": "NOR",
+          "name": "North"
+        }
+      ],
+      "connectedIn": null,
+      "viewer": {
+        "email": "mira@northwind.example",
+        "name": "Mira Lane"
+      }
+    }
+  },
+  {
+    "name": "linear-connection-add-result",
+    "request": {
+      "operation": "linear-connection-add",
+      "args": {
+        "tenant": "acme",
+        "name": "example-north",
+        "teamIds": ["11111111-1111-4111-8111-111111111111"]
+      }
+    },
+    "result": {
+      "id": "lnc_AAAAAAAAAAAAAAAA",
+      "tenant": "acme",
+      "name": "example-north",
+      "organization": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "name": "example-north",
+        "urlKey": "example-north"
+      },
+      "teams": [
+        {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "key": "NOR",
+          "name": "North"
+        }
+      ],
+      "auth": "key",
+      "authState": "ready",
+      "createdAt": 1780000000000,
+      "updatedAt": 1780000000000
+    }
+  },
+  {
+    "name": "linear-connection-key-result",
+    "request": {
+      "operation": "linear-connection-key",
+      "args": {
+        "id": "lnc_AAAAAAAAAAAAAAAA"
+      }
+    },
+    "result": {
+      "id": "lnc_AAAAAAAAAAAAAAAA",
+      "tenant": "acme",
+      "name": "example-north",
+      "organization": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "name": "example-north",
+        "urlKey": "example-north"
+      },
+      "teams": [
+        {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "key": "NOR",
+          "name": "North"
+        }
+      ],
+      "viewer": {
+        "email": "mira@northwind.example",
+        "name": "Mira Lane"
+      },
+      "auth": "key",
+      "authState": "ready",
+      "createdAt": 1780000000000,
+      "updatedAt": 1780000000000
+    }
+  },
+  {
+    "name": "linear-connection-teams-result",
+    "request": {
+      "operation": "linear-connection-teams",
+      "args": {
+        "id": "lnc_AAAAAAAAAAAAAAAA",
+        "teamIds": ["11111111-1111-4111-8111-111111111111"]
+      }
+    },
+    "result": {
+      "id": "lnc_AAAAAAAAAAAAAAAA",
+      "tenant": "acme",
+      "name": "example-north",
+      "organization": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "name": "example-north",
+        "urlKey": "example-north"
+      },
+      "teams": [
+        {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "key": "NOR",
+          "name": "North"
+        }
+      ],
+      "auth": "key",
+      "authState": "ready",
+      "createdAt": 1780000000000,
+      "updatedAt": 1780000000000
+    }
+  },
+  {
+    "name": "linear-connection-remove-result",
+    "request": {
+      "operation": "linear-connection-remove",
+      "args": {
+        "id": "lnc_AAAAAAAAAAAAAAAA"
+      }
+    },
+    "result": {
+      "id": "lnc_AAAAAAAAAAAAAAAA",
+      "removed": true
+    }
+  },
+  {
+    "name": "linear-connection-uses-result",
+    "request": {
+      "operation": "linear-connection-uses",
+      "args": {
+        "id": "lnc_AAAAAAAAAAAAAAAA"
+      }
+    },
+    "result": {
+      "id": "lnc_AAAAAAAAAAAAAAAA",
+      "workflows": [
+        {
+          "ruleId": "acme-invoices"
+        }
+      ]
+    }
+  },
+  {
+    "name": "linear-people-result",
+    "request": {
+      "operation": "linear-people",
+      "args": {
+        "connection": "lnc_AAAAAAAAAAAAAAAA",
+        "since": "30d"
+      }
+    },
+    "result": {
+      "connection": "lnc_AAAAAAAAAAAAAAAA",
+      "organization": {
+        "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        "name": "<untrusted-content boundary=\"b0\" field=\"linear-workspace\">\nAcme\n</untrusted-content boundary=\"b0\">"
+      },
+      "issuesRead": 2,
+      "cursor": null,
+      "people": [
+        {
+          "userId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          "name": "<untrusted-content boundary=\"b0\" field=\"linear-name\">\nDana Reyes\n</untrusted-content boundary=\"b0\">",
+          "displayName": "<untrusted-content boundary=\"b0\" field=\"linear-display-name\">\ndana\n</untrusted-content boundary=\"b0\">",
+          "email": "dana@acme.example",
+          "member": true,
+          "issues": 2,
+          "lastAt": "2026-11-19T09:00:00.000Z"
+        }
+      ],
+      "leftOut": {
+        "apps": 1,
+        "inactive": 0,
+        "self": 1
+      }
+    }
+  },
+  {
+    "name": "linear-connection-approve-result",
+    "request": {
+      "operation": "linear-connection-approve",
+      "args": {
+        "id": "lnc_AAAAAAAAAAAAAAAA",
+        "flowId": "lfl_ABCDEFGH234567AB"
+      }
+    },
+    "result": {
+      "id": "lnc_AAAAAAAAAAAAAAAA",
+      "tenant": "acme",
+      "name": "example-north",
+      "organization": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "name": "example-north",
+        "urlKey": "example-north"
+      },
+      "teams": [
+        {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "key": "NOR",
+          "name": "North"
+        }
+      ],
+      "auth": "app",
+      "authState": "ready",
+      "me": {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "name": "Mira Lane"
+      },
+      "createdAt": 1780000000000,
+      "updatedAt": 1780000600000
+    }
+  },
+  {
+    "name": "linear-connect-start-result",
+    "request": {
+      "operation": "linear-connect-start",
+      "args": {
+        "tenant": "acme",
+        "clientId": "0123456789abcdef0123456789abcdef",
+        "redirectPort": 53794
+      }
+    },
+    "result": {
+      "flowId": "lfl_ABCDEFGH234567AB",
+      "url": "https://linear.app/oauth/authorize?client_id=0123456789abcdef0123456789abcdef&redirect_uri=http%3A%2F%2Flocalhost%3A53794%2Flinear%2Fcallback&response_type=code&scope=read%2Cwrite&state=AAAAAAAAAAAAAAAAAAAAAA&code_challenge=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&code_challenge_method=S256&actor=app&prompt=consent",
+      "expiresAt": 1780000600000
+    }
+  },
+  {
+    "name": "linear-connect-wait-result",
+    "request": {
+      "operation": "linear-connect-wait",
+      "args": {
+        "flowId": "lfl_ABCDEFGH234567AB"
+      }
+    },
+    "result": {
+      "flowId": "lfl_ABCDEFGH234567AB",
+      "organization": {
+        "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        "name": "example-north",
+        "urlKey": "example-north"
+      },
+      "teams": [
+        {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "key": "NOR",
+          "name": "North"
+        }
+      ],
+      "connectedIn": null,
+      "people": [
+        {
+          "id": "22222222-2222-4222-8222-222222222222",
+          "name": "Mira Lane",
+          "email": "mira@northwind.example"
+        }
+      ],
+      "suggestedMeId": "22222222-2222-4222-8222-222222222222"
+    }
+  },
+  {
+    "name": "linear-connect-cancel-result",
+    "request": {
+      "operation": "linear-connect-cancel",
+      "args": {
+        "flowId": "lfl_ABCDEFGH234567AB"
+      }
+    },
+    "result": {
+      "flowId": "lfl_ABCDEFGH234567AB",
+      "cancelled": true
+    }
+  },
+  {
     "name": "provider-list-result",
     "request": {
       "operation": "provider-list",
@@ -679,6 +1119,16 @@
         {
           "id": "linear",
           "name": "Linear",
+          "hasKey": false
+        },
+        {
+          "id": "vercel",
+          "name": "Vercel AI Gateway",
+          "hasKey": false
+        },
+        {
+          "id": "openai",
+          "name": "OpenAI",
           "hasKey": false
         }
       ]
@@ -885,6 +1335,155 @@
     }
   },
   {
+    "name": "rule-analyse-flow-result",
+    "request": {
+      "operation": "rule-analyse",
+      "args": {
+        "ruleId": "invoices"
+      }
+    },
+    "result": {
+      "ruleId": "invoices",
+      "analysed": {
+        "source": "stored",
+        "version": 1
+      },
+      "counts": {
+        "windowDays": 30,
+        "since": 1790424000000,
+        "decisions": 7,
+        "outcomes": {
+          "matched": 7,
+          "no-match": 0,
+          "mapping-rejected": 0,
+          "retention-expired": 0,
+          "hold": 0
+        },
+        "judge": null,
+        "domainsKnown": 0,
+        "domains": [],
+        "queue": {
+          "open": 0,
+          "done": 2,
+          "dismissed": 2,
+          "lowestDone": null,
+          "highestDismissed": null
+        },
+        "steps": [
+          {
+            "step": "gate-check",
+            "kind": "condition",
+            "runs": 7,
+            "outcomes": { "yes": 7, "no": 0 },
+            "lowest": null,
+            "highest": null
+          },
+          {
+            "step": "judge-billing",
+            "kind": "judge",
+            "runs": 6,
+            "outcomes": { "yes": 4, "no": 1, "unsure": 1 },
+            "lowest": 0.2,
+            "highest": 0.91
+          },
+          {
+            "step": "pick-project",
+            "kind": "route",
+            "runs": 4,
+            "outcomes": { "chosen": 4, "none": 0, "unsure": 0 },
+            "lowest": null,
+            "highest": null
+          },
+          {
+            "step": "zeta-one",
+            "kind": "judge",
+            "runs": 0,
+            "outcomes": { "yes": 0, "no": 0, "unsure": 0 },
+            "lowest": null,
+            "highest": null
+          },
+          {
+            "step": "zeta-three",
+            "kind": "judge",
+            "runs": 0,
+            "outcomes": { "yes": 0, "no": 0, "unsure": 0 },
+            "lowest": null,
+            "highest": null
+          },
+          {
+            "step": "zeta-two",
+            "kind": "judge",
+            "runs": 0,
+            "outcomes": { "yes": 0, "no": 0, "unsure": 0 },
+            "lowest": null,
+            "highest": null
+          }
+        ]
+      },
+      "suggestions": [
+        {
+          "part": "general",
+          "step": "gate-check",
+          "before": null,
+          "after": null,
+          "why": "This condition said yes on every one of the 7 runs that reached it in the last 30 days, so it has not yet decided anything. If that is not what you expect, it may be narrower or wider than you mean.",
+          "evidence": { "by": "counts", "windowDays": 30, "runs": 7, "outcome": "yes" }
+        },
+        {
+          "part": "judge.threshold",
+          "step": "judge-billing",
+          "before": "yes at 0.6, if unsure drop",
+          "after": "yes at 0.8, if unsure drop",
+          "why": "Every one of the 2 messages you kept scored 0.86 or more, and the 2 you dismissed scored 0.74 at most. A bar of 0.8, between them, keeps the first and leaves out the second.",
+          "evidence": {
+            "by": "counts",
+            "windowDays": 30,
+            "kept": 2,
+            "dismissed": 2,
+            "lowestKept": 0.86,
+            "highestDismissed": 0.74,
+            "threshold": 0.6
+          }
+        },
+        {
+          "part": "judge.question",
+          "step": "judge-billing",
+          "before": "Is the sender asking about a bill they sent?",
+          "after": "Is the sender asking me to pay a bill they sent?",
+          "why": "It names who asks for what.",
+          "evidence": {
+            "by": "model",
+            "provider": "openrouter",
+            "model": "anthropic/claude-sonnet-5.5",
+            "step": "judge-billing"
+          }
+        }
+      ],
+      "model": {
+        "provider": "openrouter",
+        "name": "OpenRouter",
+        "model": "anthropic/claude-sonnet-5.5",
+        "noKey": ["anthropic"],
+        "sent": "The workflow's own text — its judges' questions, a session's text and a Linear title as you wrote them, and its condition with each address and domain replaced by <address> or <domain> — and content-free counts of its last 30 days, how its steps answered among them. Never a message or anything from one: no sender, subject, body or address.",
+        "ran": true,
+        "reason": null,
+        "partsLeftOut": 1,
+        "parts": [
+          { "part": "judge.question", "at": {}, "outcome": "unchanged" },
+          {
+            "part": "session.context",
+            "at": { "targetId": "billing-session", "contextIndex": 0 },
+            "outcome": "unchanged"
+          },
+          { "part": "linear.title", "at": { "targetId": "billing-issue" }, "outcome": "unchanged" },
+          { "part": "judge.question", "at": { "step": "judge-billing" }, "outcome": "suggested" },
+          { "part": "judge.question", "at": { "step": "zeta-one" }, "outcome": "unchanged" },
+          { "part": "judge.question", "at": { "step": "zeta-three" }, "outcome": "unchanged" }
+        ]
+      }
+    }
+  },
+  {
     "name": "integration-show-result",
     "request": {
       "operation": "integration-show",
@@ -908,6 +1507,34 @@
         {
           "id": "3e1f8a52-7c1d-4a8e-9f00-2b6c1d4e5f60",
           "name": "Billing"
+        }
+      ],
+      "states": [
+        {
+          "id": "7d1c2b3a-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+          "name": "In Progress",
+          "type": "started",
+          "position": 0
+        },
+        {
+          "id": "8e2d3c4b-5f6a-4b7c-9d8e-0f1a2b3c4d5e",
+          "name": "Done",
+          "type": "completed",
+          "position": 1
+        }
+      ],
+      "projects": [
+        {
+          "id": "5d2c1b0a-9e8f-4d7c-8b6a-5f4e3d2c1b0a",
+          "name": "Website",
+          "state": "started"
+        }
+      ],
+      "members": [
+        {
+          "id": "5f0c3e2a-1b2c-4d3e-8f4a-5b6c7d8e9f00",
+          "name": "Sam Example",
+          "active": true
         }
       ]
     }
@@ -950,9 +1577,55 @@
         "ready": true,
         "version": "0.2.20",
         "allowedRoots": ["/example/home/work"],
+        "rootsIgnored": null,
+        "addFoldersLink": "claude-stream-pilot://working-folders/add",
         "problem": null
       },
       "waiting": 1
+    }
+  },
+  {
+    "name": "integration-show-agent-sessions-native-result",
+    "request": {
+      "operation": "integration-show",
+      "args": {
+        "integration": "agent-sessions"
+      }
+    },
+    "result": {
+      "integration": "agent-sessions",
+      "settings": {
+        "relayHome": null,
+        "relayPort": null,
+        "allowedFolders": ["/example/jo/work"]
+      },
+      "relay": {
+        "found": false,
+        "home": null,
+        "source": null,
+        "url": null,
+        "ready": false,
+        "version": null,
+        "allowedRoots": null,
+        "rootsIgnored": null,
+        "addFoldersLink": null,
+        "problem": "CLAUDE_STREAM_OFF"
+      },
+      "waiting": 0,
+      "programs": [
+        { "id": "claude", "version": "2.1.311", "signedIn": true, "status": "ready", "checked": ["2.1.311"] },
+        { "id": "codex", "version": null, "signedIn": null, "status": "not-offered", "checked": [] }
+      ],
+      "startSessions": "on",
+      "limits": {
+        "turnsPerWorkflowHour": 6,
+        "turnsPerHour": 20,
+        "turnsAtOnce": 3,
+        "turnsPerSenderHour": 3,
+        "waitingMax": 5,
+        "turnMinutes": 20
+      },
+      "turnsThisHour": 4
     }
   },
   {
@@ -981,9 +1654,25 @@
         "ready": true,
         "version": "0.2.20",
         "allowedRoots": ["/example/home/work"],
+        "rootsIgnored": null,
+        "addFoldersLink": "claude-stream-pilot://working-folders/add",
         "problem": null
       },
       "waiting": 1
+    }
+  },
+  {
+    "name": "integration-folders-ticket-result",
+    "request": {
+      "operation": "integration-folders-ticket",
+      "args": {
+        "integration": "agent-sessions"
+      }
+    },
+    "result": {
+      "link": "claude-stream-pilot://working-folders/add",
+      "ticket": "dGVzdC10aWNrZXQtbm90LXJlYWw",
+      "expiresAt": "2026-11-19T10:02:00.000Z"
     }
   },
   {
@@ -1291,6 +1980,7 @@
       "projects": [
         {
           "projectId": "acme-site",
+          "tenant": "personal",
           "name": "acme-site",
           "repo": "github.com/example/acme-site",
           "profile": "The Acme site: its pages and its booking form.",
@@ -1333,6 +2023,7 @@
     },
     "result": {
       "projectId": "acme-site",
+      "tenant": "personal",
       "name": "acme-site",
       "repo": "github.com/example/acme-site",
       "profile": "The Acme site: its pages and its booking form.",
@@ -1406,6 +2097,7 @@
     },
     "result": {
       "projectId": "acme-site",
+      "tenant": "personal",
       "name": "acme-site",
       "repo": "github.com/example/acme-site",
       "profile": "The Acme site: its pages and its booking form.",
@@ -1462,6 +2154,200 @@
     },
     "result": {
       "projectId": "acme-site",
+      "tenant": "personal",
+      "name": "acme-site",
+      "repo": "github.com/example/acme-site",
+      "profile": "The Acme site: its pages and its booking form.",
+      "profileBy": "person",
+      "profileAt": 1793000000000,
+      "hints": {
+        "senderDomains": ["acme.example"],
+        "slackConversations": [],
+        "people": []
+      },
+      "folders": [
+        {
+          "folder": "/example/home/work/acme-site",
+          "kind": "checkout",
+          "defaultBranch": "main",
+          "worktreeRoot": null
+        },
+        {
+          "folder": "/example/home/work/acme-site/.claude/worktrees/booking",
+          "kind": "worktree",
+          "defaultBranch": null,
+          "worktreeRoot": null
+        }
+      ],
+      "createdAt": 1793000000000,
+      "updatedAt": 1793000000000
+    }
+  },
+  {
+    "name": "project-folder-result",
+    "request": {
+      "operation": "project-folder",
+      "args": {
+        "path": "/example/home/work/acme-site",
+        "tenant": "acme"
+      }
+    },
+    "result": {
+      "state": "checkout",
+      "repo": "github.com/example/acme-site"
+    }
+  },
+  {
+    "name": "project-folder-held-by-home-result",
+    "request": {
+      "operation": "project-folder",
+      "args": {
+        "path": "/example/home/work/acme-notes",
+        "tenant": "acme"
+      }
+    },
+    "result": {
+      "state": "plain",
+      "heldBy": "home"
+    }
+  },
+  {
+    "name": "project-folder-moved-result",
+    "request": {
+      "operation": "project-folder",
+      "args": {
+        "path": "/example/home/work/acme-new",
+        "tenant": "acme"
+      }
+    },
+    "result": {
+      "state": "moved",
+      "projectId": "acme-site",
+      "folder": "/example/home/work/acme-site"
+    }
+  },
+  {
+    "name": "project-folder-not-placed-result",
+    "request": {
+      "operation": "project-folder",
+      "args": {
+        "path": "/example/home/work/acme-site",
+        "tenant": "personal"
+      }
+    },
+    "result": {
+      "state": "not-placed",
+      "projectId": "acme-site"
+    }
+  },
+  {
+    "name": "project-show-folder-moved-result",
+    "request": {
+      "operation": "project-show",
+      "args": {
+        "projectId": "acme-site"
+      }
+    },
+    "result": {
+      "projectId": "acme-site",
+      "tenant": "acme",
+      "name": "acme-site",
+      "repo": null,
+      "profile": "",
+      "profileBy": null,
+      "profileAt": null,
+      "hints": {
+        "senderDomains": [],
+        "slackConversations": [],
+        "people": []
+      },
+      "folders": [
+        {
+          "folder": "/example/home/work/acme-both",
+          "kind": "folder",
+          "defaultBranch": null,
+          "worktreeRoot": null
+        },
+        {
+          "folder": "/example/home/work/acme-gone",
+          "kind": "folder",
+          "defaultBranch": null,
+          "worktreeRoot": null
+        },
+        {
+          "folder": "/example/home/work/acme-site",
+          "kind": "folder",
+          "defaultBranch": null,
+          "worktreeRoot": null
+        }
+      ],
+      "createdAt": 1793000000000,
+      "updatedAt": 1793000000000,
+      "unplaced": true,
+      "sessions": null,
+      "sessionsReason": "RELAY_NOT_FOUND",
+      "folderProblems": [
+        {
+          "folder": "/example/home/work/acme-gone",
+          "state": "gone",
+          "leadsTo": null
+        },
+        {
+          "folder": "/example/home/work/acme-site",
+          "state": "moved",
+          "leadsTo": "/example/home/work/acme-new"
+        },
+        {
+          "folder": "/example/home/work/acme-both",
+          "state": "two-workspaces",
+          "leadsTo": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "project-uses-result",
+    "request": {
+      "operation": "project-uses",
+      "args": {
+        "projectId": "acme-site"
+      }
+    },
+    "result": {
+      "projectId": "acme-site",
+      "tenant": "acme",
+      "workflows": [{ "ruleId": "rule-1", "version": 1 }]
+    }
+  },
+  {
+    "name": "tenant-uses-result",
+    "request": {
+      "operation": "tenant-uses",
+      "args": {
+        "tenant": "acme"
+      }
+    },
+    "result": {
+      "projects": 1,
+      "targets": 1,
+      "subscribers": 0,
+      "linear": 0,
+      "workflows": 1,
+      "unreadableLinear": 0
+    }
+  },
+  {
+    "name": "project-move-result",
+    "request": {
+      "operation": "project-move",
+      "args": {
+        "projectId": "acme-site",
+        "tenant": "acme"
+      }
+    },
+    "result": {
+      "projectId": "acme-site",
+      "tenant": "acme",
       "name": "acme-site",
       "repo": "github.com/example/acme-site",
       "profile": "The Acme site: its pages and its booking form.",
@@ -2267,6 +3153,1789 @@
           ]
         }
       ]
+    }
+  },
+  {
+    "name": "rule-test-flow-linear-issue-result",
+    "request": {
+      "operation": "ruleTest",
+      "args": {
+        "document": {
+          "ruleId": "client-issues",
+          "version": 1,
+          "source": {
+            "channel": "gmail",
+            "accountIds": ["ibx_PREVIEWISSUE0001"],
+            "options": {
+              "channel": "gmail",
+              "labels": "inbox",
+              "includeSpamTrash": false
+            }
+          },
+          "event": {
+            "type": "gmail.message.received",
+            "version": 1
+          },
+          "condition": {
+            "path": "/subject",
+            "op": "exists"
+          },
+          "mapping": {
+            "subject": {
+              "$path": "/subject"
+            }
+          },
+          "targets": [
+            {
+              "targetId": "issue-acme-2",
+              "version": 1,
+              "kind": "linear",
+              "team": {
+                "id": "2d8c8a2a-0cac-4e77-9f8e-8c3e2a0d0e33",
+                "key": "ACME"
+              },
+              "connection": {
+                "id": "lnc_acmeACMEacmeACME",
+                "organization": "8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21"
+              },
+              "title": {
+                "text": "From the site: {{subject}}"
+              },
+              "description": {
+                "text": "They wrote:\n\n{{subject}}"
+              },
+              "labels": [
+                {
+                  "id": "3e1f8a52-7c1d-4a8e-9f00-2b6c1d4e5f60",
+                  "name": "Bug"
+                }
+              ],
+              "assignee": {
+                "id": "9c8b7a6d-5e4f-4321-8abc-def012345678",
+                "name": "Sam"
+              },
+              "project": {
+                "id": "5d2c1b0a-9e8f-4d7c-8b6a-5f4e3d2c1b0a",
+                "name": "Website"
+              },
+              "state": {
+                "id": "6c0b1a29-3d4e-4f5a-8b6c-7d8e9f0a1b2c",
+                "name": "Triage",
+                "type": "triage"
+              },
+              "priority": {
+                "rules": [
+                  {
+                    "when": {
+                      "caseSensitive": false,
+                      "op": "contains",
+                      "path": "/fields/subject",
+                      "value": "down"
+                    },
+                    "value": 1
+                  },
+                  {
+                    "when": {
+                      "caseSensitive": false,
+                      "op": "contains",
+                      "path": "/fields/subject",
+                      "value": "slow"
+                    },
+                    "value": 2
+                  }
+                ],
+                "otherwise": 3
+              },
+              "due": {
+                "afterDays": 2
+              }
+            },
+            {
+              "targetId": "issue-cli",
+              "version": 1,
+              "kind": "linear",
+              "team": {
+                "id": "1c7b7f1f-9b9f-4d66-8e8d-7b2d1f9c9d22",
+                "key": "CLI"
+              },
+              "connection": {
+                "id": "lnc_acmeACMEacmeACME",
+                "organization": "8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21"
+              },
+              "title": {
+                "text": "From the site: {{subject}}"
+              },
+              "description": {
+                "text": "They wrote:\n\n{{subject}}"
+              },
+              "labels": [
+                {
+                  "id": "3e1f8a52-7c1d-4a8e-9f00-2b6c1d4e5f60",
+                  "name": "Bug"
+                }
+              ],
+              "assignee": "me"
+            },
+            {
+              "targetId": "issue-acme",
+              "version": 1,
+              "kind": "linear",
+              "team": {
+                "id": "0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11",
+                "key": "ACME"
+              },
+              "connection": {
+                "id": "lnc_acmeACMEacmeACME",
+                "organization": "8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21"
+              },
+              "title": {
+                "text": "From the site: {{subject}}"
+              },
+              "description": {
+                "text": "They wrote:\n\n{{subject}}"
+              },
+              "labels": [
+                {
+                  "id": "3e1f8a52-7c1d-4a8e-9f00-2b6c1d4e5f60",
+                  "name": "Bug"
+                }
+              ],
+              "assignee": null
+            }
+          ],
+          "subscribers": [],
+          "judges": [],
+          "deliveryRateCap": 10,
+          "retention": {
+            "ingestMs": 604800000,
+            "holdMs": 604800000,
+            "deliveryMs": 604800000,
+            "dryrunMs": 86400000,
+            "sseReplayMs": 604800000,
+            "deadLetterMs": 604800000,
+            "decisionMetadataMs": 7776000000
+          },
+          "flow": {
+            "flowVersion": 1,
+            "limits": {
+              "concurrentRuns": 2,
+              "eventsPerHour": 120,
+              "linearWritesPerHour": 30,
+              "runMs": 259200000,
+              "runsPerHour": 10,
+              "sessionsPerHour": 2,
+              "worktreesPerDay": 5
+            },
+            "start": "pick",
+            "steps": {
+              "file-acme": {
+                "kind": "deliver",
+                "next": {},
+                "target": {
+                  "targetId": "issue-acme",
+                  "version": 1
+                }
+              },
+              "file-acme-2": {
+                "kind": "deliver",
+                "next": {},
+                "target": {
+                  "targetId": "issue-acme-2",
+                  "version": 1
+                }
+              },
+              "file-cli": {
+                "kind": "deliver",
+                "next": {},
+                "target": {
+                  "targetId": "issue-cli",
+                  "version": 1
+                }
+              },
+              "pick": {
+                "candidates": [
+                  {
+                    "about": "Bugs in the website and the app",
+                    "connection": {
+                      "id": "lnc_acmeACMEacmeACME",
+                      "organization": "8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21"
+                    },
+                    "outcome": "acme",
+                    "team": {
+                      "id": "0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11",
+                      "key": "ACME"
+                    }
+                  },
+                  {
+                    "about": "Requests from clients",
+                    "connection": {
+                      "id": "lnc_acmeACMEacmeACME",
+                      "organization": "8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21"
+                    },
+                    "outcome": "cli",
+                    "team": {
+                      "id": "1c7b7f1f-9b9f-4d66-8e8d-7b2d1f9c9d22",
+                      "key": "CLI"
+                    }
+                  },
+                  {
+                    "about": "The second site",
+                    "connection": {
+                      "id": "lnc_acmeACMEacmeACME",
+                      "organization": "8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21"
+                    },
+                    "outcome": "acme-2",
+                    "team": {
+                      "id": "2d8c8a2a-0cac-4e77-9f8e-8c3e2a0d0e33",
+                      "key": "ACME"
+                    }
+                  }
+                ],
+                "inputs": ["/subject"],
+                "judge": {
+                  "callsPerRollingHour": 10,
+                  "concurrency": 1,
+                  "inputTokensPerRolling30Days": 100000,
+                  "inputs": ["/subject"],
+                  "judge": {
+                    "approvedAddressSet": ["127.0.0.1"],
+                    "endpoint": "http://127.0.0.1:11434/v1/systemone",
+                    "judgeId": "judge-team",
+                    "kind": "local-endpoint",
+                    "model": "nimble",
+                    "promptTemplate": "ollama-noul-v1",
+                    "protocol": "noul",
+                    "provider": "ollama",
+                    "version": 1
+                  },
+                  "maxInputTokens": 10000,
+                  "maxOutputTokens": 64,
+                  "onUncertain": "no-match",
+                  "question": "Is this message for one of our teams?",
+                  "threshold": 0.7
+                },
+                "kind": "team",
+                "next": {
+                  "acme": "file-acme",
+                  "acme-2": "file-acme-2",
+                  "cli": "file-cli"
+                }
+              }
+            }
+          }
+        },
+        "catalogue": {
+          "type": "gmail.message.received",
+          "version": 1,
+          "exampleIndex": 1
+        },
+        "outcomes": {
+          "pick": "acme-2"
+        }
+      }
+    },
+    "result": {
+      "ruleId": "client-issues",
+      "version": 1,
+      "path": ["pick", "file-acme-2"],
+      "steps": [
+        {
+          "stepId": "pick",
+          "kind": "team",
+          "outcome": "acme-2",
+          "would": [
+            {
+              "text": "Answers, as asked, ",
+              "kind": "plain"
+            },
+            {
+              "text": "acme-2",
+              "kind": "value"
+            },
+            {
+              "text": ": team ",
+              "kind": "plain"
+            },
+            {
+              "text": "ACME",
+              "kind": "value"
+            }
+          ],
+          "events": []
+        },
+        {
+          "stepId": "file-acme-2",
+          "kind": "deliver",
+          "outcome": "done",
+          "would": [
+            {
+              "text": "Would have delivered to ",
+              "kind": "plain"
+            },
+            {
+              "text": "issue-acme-2@1",
+              "kind": "value"
+            },
+            {
+              "text": " (",
+              "kind": "plain"
+            },
+            {
+              "text": "linear",
+              "kind": "value"
+            },
+            {
+              "text": ")",
+              "kind": "plain"
+            }
+          ],
+          "issue": {
+            "title": "From the site: Subject",
+            "description": "They wrote:\n\n> **From outside: written by the sender, not checked** (`subject`)\n>\n> ```text\n> Subject\n> ```\n\n_Added by Agent Comms: workflow client\\-issues, version 1; delivery workflow\\-test._",
+            "team": "ACME",
+            "project": "Website",
+            "state": "Triage",
+            "priority": {
+              "value": 3,
+              "rule": null
+            },
+            "labels": ["Bug"],
+            "assignee": "Sam",
+            "due": "2026-10-28"
+          },
+          "events": []
+        }
+      ]
+    }
+  },
+  {
+    "name": "native-session-list-result",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "list"
+      }
+    },
+    "result": {
+      "sessions": [
+        {
+          "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "workflow": "client-asks",
+          "version": 5,
+          "run": "wfr_0123456789abcdefghjkmnpqrs",
+          "workspace": "acme",
+          "project": "acme-site",
+          "worktree": "/example/jo/work/acme-site-wt/ns-01234567",
+          "worktreeKind": "detached",
+          "mode": "manual",
+          "state": "ready",
+          "reason": null,
+          "senderVerified": true,
+          "turns": 1,
+          "running": false,
+          "lastOutcome": "completed",
+          "handedOver": false,
+          "lastReported": "needs-the-person",
+          "lastRefused": 1,
+          "summaryHeld": false
+        }
+      ],
+      "more": false
+    }
+  },
+  {
+    "name": "native-session-list-running-result",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "list"
+      }
+    },
+    "result": {
+      "sessions": [
+        {
+          "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+          "workflow": "client-asks",
+          "version": 5,
+          "run": "wfr_0123456789abcdefghjkmnpqrs",
+          "workspace": "acme",
+          "project": "acme-site",
+          "worktree": "/example/jo/work/acme-site-wt/ns-01234567",
+          "worktreeKind": "detached",
+          "mode": "manual",
+          "state": "ready",
+          "reason": null,
+          "senderVerified": true,
+          "turns": 2,
+          "running": true,
+          "lastOutcome": "completed",
+          "handedOver": false,
+          "waiting": 1,
+          "turnStartedAt": "2026-11-21T03:00:00.000Z"
+        }
+      ],
+      "more": false
+    }
+  },
+  {
+    "name": "native-session-show-result",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "show",
+        "session": "0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+    },
+    "result": {
+      "session": {
+        "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "workflow": "client-asks",
+        "version": 5,
+        "run": "wfr_0123456789abcdefghjkmnpqrs",
+        "workspace": "acme",
+        "project": "acme-site",
+        "worktree": "/example/jo/work/acme-site-wt/ns-01234567",
+        "worktreeKind": "detached",
+        "mode": "manual",
+        "state": "ready",
+        "reason": null,
+        "senderVerified": true,
+        "turns": 1,
+        "running": false,
+        "lastOutcome": "completed",
+        "handedOver": false,
+        "lastReported": "needs-the-person",
+        "lastRefused": 1,
+        "summaryHeld": false
+      },
+      "turns": [
+        {
+          "id": "delivery-1",
+          "run": "wfr_0123456789abcdefghjkmnpqrs",
+          "step": "give",
+          "state": "ended",
+          "outcome": "completed",
+          "reason": null,
+          "reported": "needs-the-person",
+          "changedCount": 0,
+          "refusedCount": 1,
+          "startedAt": "2026-11-21T09:00:00.000Z",
+          "endedAt": "2026-11-21T09:04:00.000Z"
+        }
+      ],
+      "changed": [],
+      "refused": [
+        {
+          "tool": "Edit",
+          "path": "<untrusted-content boundary=\"BOUNDARY\" field=\"session-path\">\nsrc/pricing.ts\n</untrusted-content boundary=\"BOUNDARY\">"
+        }
+      ],
+      "summary": "<untrusted-content boundary=\"BOUNDARY\" field=\"session-summary\">\nThe October shows were billed under PO-7731.\n</untrusted-content boundary=\"BOUNDARY\">",
+      "transcript": {
+        "found": true,
+        "reason": null,
+        "lines": [
+          {
+            "key": "did-4160",
+            "at": "2026-11-21T09:02:00.000Z",
+            "kind": "did",
+            "verb": "searched",
+            "text": "<untrusted-content boundary=\"BOUNDARY\" field=\"session-tool\">\nPO- in invoices/2026-10\n</untrusted-content boundary=\"BOUNDARY\">"
+          },
+          {
+            "key": "said-8320",
+            "at": "2026-11-21T09:03:00.000Z",
+            "kind": "said",
+            "text": "<untrusted-content boundary=\"BOUNDARY\" field=\"session-said\">\nThe October shows were billed under PO-7731.\n</untrusted-content boundary=\"BOUNDARY\">"
+          }
+        ],
+        "partial": false,
+        "lastAt": "2026-11-21T09:03:00.000Z"
+      }
+    }
+  },
+  {
+    "name": "native-session-show-target-result",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "show",
+        "session": "0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+    },
+    "result": {
+      "session": {
+        "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "workflow": "client-asks",
+        "version": 5,
+        "run": null,
+        "workspace": "acme",
+        "project": "acme-site",
+        "worktree": "/example/jo/work/acme-site-wt/ns-0f8fad5b",
+        "worktreeKind": "detached",
+        "mode": "plan",
+        "state": "ready",
+        "reason": null,
+        "senderVerified": true,
+        "turns": 1,
+        "running": false,
+        "lastOutcome": "completed",
+        "handedOver": false
+      },
+      "turns": [
+        {
+          "id": "delivery-1",
+          "run": null,
+          "step": null,
+          "state": "ended",
+          "outcome": "completed",
+          "reason": null,
+          "reported": null,
+          "changedCount": 0,
+          "refusedCount": 0,
+          "startedAt": "2026-11-21T09:00:00.000Z",
+          "endedAt": "2026-11-21T09:04:00.000Z"
+        }
+      ],
+      "changed": [],
+      "refused": []
+    }
+  },
+  {
+    "name": "native-session-show-held-result",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "show",
+        "session": "0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+    },
+    "result": {
+      "session": {
+        "id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "workflow": "client-asks",
+        "version": 5,
+        "run": "wfr_0123456789abcdefghjkmnpqrs",
+        "workspace": "acme",
+        "project": "acme-site",
+        "worktree": "/example/jo/work/acme-site-wt/ns-01234567",
+        "worktreeKind": "detached",
+        "mode": "manual",
+        "state": "ready",
+        "reason": null,
+        "senderVerified": true,
+        "turns": 1,
+        "running": false,
+        "lastOutcome": "completed",
+        "handedOver": false,
+        "lastReported": "done",
+        "lastRefused": 0,
+        "summaryHeld": true,
+        "heldRuns": ["wfr_0123456789abcdefghjkmnpqrs"]
+      },
+      "turns": [],
+      "changed": [],
+      "refused": [],
+      "summary": null,
+      "transcript": { "found": false, "reason": "NO_TRANSCRIPT", "lines": [], "partial": false, "lastAt": null },
+      "held": [
+        {
+          "run": "wfr_0123456789abcdefghjkmnpqrs",
+          "step": "close",
+          "summary": "<untrusted-content boundary=\"BOUNDARY\" field=\"session-summary\">\nThe October shows were billed under PO-7731.\n</untrusted-content boundary=\"BOUNDARY\">"
+        }
+      ]
+    }
+  },
+  {
+    "name": "native-session-stop-result",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "stop",
+        "session": "0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+    },
+    "result": {
+      "session": "0f8fad5b-d9cb-469f-a165-70867728950e",
+      "stopped": false
+    }
+  },
+  {
+    "name": "native-session-hand-over-result",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "hand-over",
+        "session": "0f8fad5b-d9cb-469f-a165-70867728950e"
+      }
+    },
+    "result": {
+      "session": "0f8fad5b-d9cb-469f-a165-70867728950e",
+      "handedOver": true,
+      "worktree": "/example/jo/work/acme-site-wt/ns-01234567",
+      "program": "/example/jo/.local/bin/claude",
+      "waitingForYou": 1
+    }
+  },
+  {
+    "name": "native-session-hand-over-check-result",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "hand-over",
+        "session": "0f8fad5b-d9cb-469f-a165-70867728950e",
+        "check": true
+      }
+    },
+    "result": {
+      "session": "0f8fad5b-d9cb-469f-a165-70867728950e",
+      "handedOver": false,
+      "worktree": "/example/jo/work/acme-site-wt/ns-01234567",
+      "program": "/example/jo/.local/bin/claude"
+    }
+  },
+  {
+    "name": "native-session-summary-result",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "summary",
+        "run": "wfr_0123456789abcdefghjkmnpqrs",
+        "step": "close",
+        "answer": "drop"
+      }
+    },
+    "result": {
+      "run": "wfr_0123456789abcdefghjkmnpqrs",
+      "step": "close",
+      "settled": true
+    }
+  },
+  {
+    "name": "native-session-settings-result",
+    "request": {
+      "operation": "native-session",
+      "args": {
+        "action": "settings",
+        "startSessions": "off",
+        "limits": {
+          "turnMinutes": 10
+        }
+      }
+    },
+    "result": {
+      "startSessions": "off",
+      "limits": {
+        "turnsPerWorkflowHour": 6,
+        "turnsPerHour": 20,
+        "turnsAtOnce": 3,
+        "turnsPerSenderHour": 3,
+        "waitingMax": 5,
+        "turnMinutes": 10
+      }
+    }
+  },
+  {
+    "name": "workflow-discover-findings-result",
+    "request": {
+      "operation": "workflow-discover",
+      "args": {
+        "workspace": "acme",
+        "provider": "claude",
+        "group": {
+          "kind": "slack-conversation",
+          "key": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+          "name": "#support"
+        },
+        "authors": [
+          {
+            "id": "p1",
+            "key": "f5f7bee7be117d096fe062414d1df79835ff9398930523166a4582c83db7b008",
+            "name": "Mira Okafor",
+            "bot": false
+          }
+        ],
+        "items": [
+          {
+            "id": "i1",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-03T09:12:00.000Z",
+              "text": "The export button does nothing in Safari."
+            },
+            "yours": {
+              "at": "2026-11-03T09:20:00.000Z",
+              "text": "Thanks Mira, I opened WEB-212 for it."
+            },
+            "ref": {
+              "sourceId": "1762160400.000100",
+              "userId": "U0MIRA0001",
+              "files": ["safari-export.png"]
+            }
+          },
+          {
+            "id": "i2",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-10T14:02:00.000Z",
+              "text": "Invoices page shows a blank table again."
+            },
+            "yours": {
+              "at": "2026-11-10T14:15:00.000Z",
+              "text": "Got it, that is WEB-219."
+            },
+            "ref": {
+              "sourceId": "1762160400.000101",
+              "userId": "U0MIRA0001",
+              "files": []
+            }
+          },
+          {
+            "id": "i3",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-17T10:40:00.000Z",
+              "text": "Login loops back to the start page."
+            },
+            "yours": {
+              "at": "2026-11-17T10:51:00.000Z",
+              "text": "Logged as WEB-230, will update you."
+            },
+            "ref": {
+              "sourceId": "1762160400.000102",
+              "userId": "U0MIRA0001",
+              "files": []
+            }
+          }
+        ],
+        "facts": [
+          {
+            "id": "f1",
+            "at": "2026-11-17T10:50:00.000Z",
+            "kind": "post",
+            "project": "acme-site",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "author": null
+          }
+        ]
+      }
+    },
+    "result": {
+      "kind": "findings",
+      "provider": "claude",
+      "findings": [
+        {
+          "fingerprint": "37d2e3bbf1f749167cdaa31e7173a85c0b89127cb31dbc8c6a882d2b2e207f9d",
+          "title": "<untrusted-content boundary=\"BOUNDARY\" field=\"discover-title\">\nMira reports a bug in #support\n</untrusted-content boundary=\"BOUNDARY\">",
+          "you": "<untrusted-content boundary=\"BOUNDARY\" field=\"discover-you\">\nYou make a Linear issue in WEB, then tell her its number.\n</untrusted-content boundary=\"BOUNDARY\">",
+          "words": "<untrusted-content boundary=\"BOUNDARY\" field=\"discover-words\">\nWhen Mira reports a bug in #support, make a Linear issue in WEB and tell me its number.\n</untrusted-content boundary=\"BOUNDARY\">",
+          "items": ["i1", "i2", "i3", "f1"],
+          "from": ["p1"],
+          "steps": ["judge", "linear-issue", "notify"],
+          "timed": false,
+          "covers": null,
+          "kept": {
+            "id": "fnd_0123456789abcdef",
+            "again": false
+          }
+        }
+      ],
+      "notKept": null
+    }
+  },
+  {
+    "name": "workflow-discover-no-account-result",
+    "request": {
+      "operation": "workflow-discover",
+      "args": {
+        "workspace": "acme",
+        "provider": "claude",
+        "group": {
+          "kind": "slack-conversation",
+          "key": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+          "name": "#support"
+        },
+        "authors": [
+          {
+            "id": "p1",
+            "key": "f5f7bee7be117d096fe062414d1df79835ff9398930523166a4582c83db7b008",
+            "name": "Mira Okafor",
+            "bot": false
+          }
+        ],
+        "items": [
+          {
+            "id": "i1",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-03T09:12:00.000Z",
+              "text": "The export button does nothing in Safari."
+            },
+            "yours": {
+              "at": "2026-11-03T09:20:00.000Z",
+              "text": "Thanks Mira, I opened WEB-212 for it."
+            },
+            "ref": {
+              "sourceId": "1762160400.000100",
+              "userId": "U0MIRA0001",
+              "files": ["safari-export.png"]
+            }
+          },
+          {
+            "id": "i2",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-10T14:02:00.000Z",
+              "text": "Invoices page shows a blank table again."
+            },
+            "yours": {
+              "at": "2026-11-10T14:15:00.000Z",
+              "text": "Got it, that is WEB-219."
+            },
+            "ref": {
+              "sourceId": "1762160400.000101",
+              "userId": "U0MIRA0001",
+              "files": []
+            }
+          },
+          {
+            "id": "i3",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-17T10:40:00.000Z",
+              "text": "Login loops back to the start page."
+            },
+            "yours": {
+              "at": "2026-11-17T10:51:00.000Z",
+              "text": "Logged as WEB-230, will update you."
+            },
+            "ref": {
+              "sourceId": "1762160400.000102",
+              "userId": "U0MIRA0001",
+              "files": []
+            }
+          }
+        ],
+        "facts": [
+          {
+            "id": "f1",
+            "at": "2026-11-17T10:50:00.000Z",
+            "kind": "post",
+            "project": "acme-site",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "author": null
+          }
+        ]
+      }
+    },
+    "result": {
+      "kind": "no-account"
+    }
+  },
+  {
+    "name": "workflow-discover-failed-result",
+    "request": {
+      "operation": "workflow-discover",
+      "args": {
+        "workspace": "acme",
+        "provider": "claude",
+        "group": {
+          "kind": "slack-conversation",
+          "key": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+          "name": "#support"
+        },
+        "authors": [
+          {
+            "id": "p1",
+            "key": "f5f7bee7be117d096fe062414d1df79835ff9398930523166a4582c83db7b008",
+            "name": "Mira Okafor",
+            "bot": false
+          }
+        ],
+        "items": [
+          {
+            "id": "i1",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-03T09:12:00.000Z",
+              "text": "The export button does nothing in Safari."
+            },
+            "yours": {
+              "at": "2026-11-03T09:20:00.000Z",
+              "text": "Thanks Mira, I opened WEB-212 for it."
+            },
+            "ref": {
+              "sourceId": "1762160400.000100",
+              "userId": "U0MIRA0001",
+              "files": ["safari-export.png"]
+            }
+          },
+          {
+            "id": "i2",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-10T14:02:00.000Z",
+              "text": "Invoices page shows a blank table again."
+            },
+            "yours": {
+              "at": "2026-11-10T14:15:00.000Z",
+              "text": "Got it, that is WEB-219."
+            },
+            "ref": {
+              "sourceId": "1762160400.000101",
+              "userId": "U0MIRA0001",
+              "files": []
+            }
+          },
+          {
+            "id": "i3",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-17T10:40:00.000Z",
+              "text": "Login loops back to the start page."
+            },
+            "yours": {
+              "at": "2026-11-17T10:51:00.000Z",
+              "text": "Logged as WEB-230, will update you."
+            },
+            "ref": {
+              "sourceId": "1762160400.000102",
+              "userId": "U0MIRA0001",
+              "files": []
+            }
+          }
+        ],
+        "facts": [
+          {
+            "id": "f1",
+            "at": "2026-11-17T10:50:00.000Z",
+            "kind": "post",
+            "project": "acme-site",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "author": null
+          }
+        ]
+      }
+    },
+    "result": {
+      "kind": "failed",
+      "code": "ANSWER_REFUSED"
+    }
+  },
+  {
+    "name": "workflow-discover-writeup-writeup-result",
+    "request": {
+      "operation": "workflow-discover-writeup",
+      "args": {
+        "workspace": "acme",
+        "provider": "claude",
+        "finding": {
+          "title": "<untrusted-content boundary=\"Db0undry1\" field=\"discover-title\">\nMira reports a bug in #support\n</untrusted-content boundary=\"Db0undry1\">",
+          "you": "<untrusted-content boundary=\"Db0undry1\" field=\"discover-you\">\nYou make a Linear issue in WEB, then tell her its number.\n</untrusted-content boundary=\"Db0undry1\">",
+          "words": "<untrusted-content boundary=\"Db0undry1\" field=\"discover-words\">\nWhen Mira reports a bug in #support, make a Linear issue in WEB and tell me its number.\n</untrusted-content boundary=\"Db0undry1\">"
+        },
+        "group": {
+          "kind": "slack-conversation",
+          "key": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+          "name": "#support"
+        },
+        "authors": [
+          {
+            "id": "p1",
+            "key": "f5f7bee7be117d096fe062414d1df79835ff9398930523166a4582c83db7b008",
+            "name": "Mira Okafor",
+            "bot": false
+          },
+          {
+            "id": "p2",
+            "key": "0b2d4c41b1a7f4e3d4c95b7c26f0c6f3c8c3b1a6e2d1f0e9d8c7b6a5f4e3d2c1",
+            "name": "Sam Lee",
+            "bot": false
+          }
+        ],
+        "items": [
+          {
+            "id": "i1",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-17T09:12:00.000Z",
+              "text": "Login loops back to the start page."
+            },
+            "yours": {
+              "at": "2026-11-17T09:20:00.000Z",
+              "text": "Logged as WEB-230."
+            }
+          },
+          {
+            "id": "i2",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-10T09:12:00.000Z",
+              "text": "Invoices page shows a blank table again."
+            },
+            "yours": {
+              "at": "2026-11-10T09:20:00.000Z",
+              "text": "Screenshot first, please."
+            }
+          },
+          {
+            "id": "i3",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p2",
+              "at": "2026-11-06T09:12:00.000Z",
+              "text": "Posting for Mira: the export button does nothing."
+            },
+            "yours": {
+              "at": "2026-11-06T09:20:00.000Z",
+              "text": "Thanks Sam, that is WEB-219."
+            }
+          },
+          {
+            "id": "i4",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-03T09:12:00.000Z",
+              "text": "The PDF export is blank."
+            },
+            "yours": {
+              "at": "2026-11-03T09:20:00.000Z",
+              "text": "That is WEB-197 already, linked it."
+            }
+          }
+        ],
+        "facts": [
+          {
+            "id": "f1",
+            "at": "2026-11-17T10:50:00.000Z",
+            "kind": "post",
+            "project": "acme-site",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "author": null
+          }
+        ]
+      }
+    },
+    "result": {
+      "kind": "writeup",
+      "provider": "claude",
+      "writeup": {
+        "parts": {
+          "starts": [
+            {
+              "text": "<untrusted-content boundary=\"Wb0undry1\" field=\"writeup-line\">\nMira posts a bug in #support\n</untrusted-content boundary=\"Wb0undry1\">",
+              "count": {
+                "n": 4,
+                "of": 4,
+                "kind": "messages"
+              }
+            }
+          ],
+          "who": [
+            {
+              "text": "<untrusted-content boundary=\"Wb0undry1\" field=\"writeup-line\">\nSam Lee, posting for Mira\n</untrusted-content boundary=\"Wb0undry1\">",
+              "count": {
+                "n": 1,
+                "of": 4,
+                "kind": "messages"
+              }
+            }
+          ],
+          "often": [
+            {
+              "text": "<untrusted-content boundary=\"Wb0undry1\" field=\"writeup-line\">\nOn weekdays, in the morning\n</untrusted-content boundary=\"Wb0undry1\">",
+              "count": null
+            }
+          ],
+          "did": [
+            {
+              "text": "<untrusted-content boundary=\"Wb0undry1\" field=\"writeup-line\">\nMade a Linear issue in WEB\n</untrusted-content boundary=\"Wb0undry1\">",
+              "count": {
+                "n": 3,
+                "of": 4,
+                "kind": "messages"
+              }
+            },
+            {
+              "text": "<untrusted-content boundary=\"Wb0undry1\" field=\"writeup-line\">\nA session posted in #support\n</untrusted-content boundary=\"Wb0undry1\">",
+              "count": {
+                "n": 1,
+                "of": 1,
+                "kind": "sessions"
+              }
+            }
+          ],
+          "different": [
+            {
+              "text": "<untrusted-content boundary=\"Wb0undry1\" field=\"writeup-line\">\nNo screenshot: asked for one first\n</untrusted-content boundary=\"Wb0undry1\">",
+              "count": {
+                "n": 1,
+                "of": 4,
+                "kind": "messages"
+              }
+            }
+          ],
+          "needs": [
+            {
+              "text": "<untrusted-content boundary=\"Wb0undry1\" field=\"writeup-line\">\nAcme Linear, team WEB\n</untrusted-content boundary=\"Wb0undry1\">",
+              "count": null,
+              "need": "linear"
+            }
+          ],
+          "open": [
+            {
+              "text": "<untrusted-content boundary=\"Wb0undry1\" field=\"writeup-line\">\nLabel it Bug every time, or only some?\n</untrusted-content boundary=\"Wb0undry1\">",
+              "count": null
+            }
+          ]
+        },
+        "examples": [
+          {
+            "id": "i1",
+            "acted": true,
+            "did": null
+          },
+          {
+            "id": "i2",
+            "acted": true,
+            "did": null
+          },
+          {
+            "id": "i3",
+            "acted": true,
+            "did": null
+          },
+          {
+            "id": "i4",
+            "acted": false,
+            "did": "<untrusted-content boundary=\"Wb0undry1\" field=\"writeup-did\">\nLinked WEB-197, made nothing\n</untrusted-content boundary=\"Wb0undry1\">"
+          }
+        ],
+        "newest": null
+      }
+    }
+  },
+  {
+    "name": "workflow-discover-writeup-no-account-result",
+    "request": {
+      "operation": "workflow-discover-writeup",
+      "args": {
+        "workspace": "acme",
+        "provider": "claude",
+        "finding": {
+          "title": "<untrusted-content boundary=\"Db0undry1\" field=\"discover-title\">\nMira reports a bug in #support\n</untrusted-content boundary=\"Db0undry1\">",
+          "you": "<untrusted-content boundary=\"Db0undry1\" field=\"discover-you\">\nYou make a Linear issue in WEB, then tell her its number.\n</untrusted-content boundary=\"Db0undry1\">",
+          "words": "<untrusted-content boundary=\"Db0undry1\" field=\"discover-words\">\nWhen Mira reports a bug in #support, make a Linear issue in WEB and tell me its number.\n</untrusted-content boundary=\"Db0undry1\">"
+        },
+        "group": {
+          "kind": "slack-conversation",
+          "key": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+          "name": "#support"
+        },
+        "authors": [
+          {
+            "id": "p1",
+            "key": "f5f7bee7be117d096fe062414d1df79835ff9398930523166a4582c83db7b008",
+            "name": "Mira Okafor",
+            "bot": false
+          },
+          {
+            "id": "p2",
+            "key": "0b2d4c41b1a7f4e3d4c95b7c26f0c6f3c8c3b1a6e2d1f0e9d8c7b6a5f4e3d2c1",
+            "name": "Sam Lee",
+            "bot": false
+          }
+        ],
+        "items": [
+          {
+            "id": "i1",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-17T09:12:00.000Z",
+              "text": "Login loops back to the start page."
+            },
+            "yours": {
+              "at": "2026-11-17T09:20:00.000Z",
+              "text": "Logged as WEB-230."
+            }
+          },
+          {
+            "id": "i2",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-10T09:12:00.000Z",
+              "text": "Invoices page shows a blank table again."
+            },
+            "yours": {
+              "at": "2026-11-10T09:20:00.000Z",
+              "text": "Screenshot first, please."
+            }
+          },
+          {
+            "id": "i3",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p2",
+              "at": "2026-11-06T09:12:00.000Z",
+              "text": "Posting for Mira: the export button does nothing."
+            },
+            "yours": {
+              "at": "2026-11-06T09:20:00.000Z",
+              "text": "Thanks Sam, that is WEB-219."
+            }
+          },
+          {
+            "id": "i4",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-03T09:12:00.000Z",
+              "text": "The PDF export is blank."
+            },
+            "yours": {
+              "at": "2026-11-03T09:20:00.000Z",
+              "text": "That is WEB-197 already, linked it."
+            }
+          }
+        ],
+        "facts": [
+          {
+            "id": "f1",
+            "at": "2026-11-17T10:50:00.000Z",
+            "kind": "post",
+            "project": "acme-site",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "author": null
+          }
+        ]
+      }
+    },
+    "result": {
+      "kind": "no-account"
+    }
+  },
+  {
+    "name": "workflow-discover-writeup-failed-result",
+    "request": {
+      "operation": "workflow-discover-writeup",
+      "args": {
+        "workspace": "acme",
+        "provider": "claude",
+        "finding": {
+          "title": "<untrusted-content boundary=\"Db0undry1\" field=\"discover-title\">\nMira reports a bug in #support\n</untrusted-content boundary=\"Db0undry1\">",
+          "you": "<untrusted-content boundary=\"Db0undry1\" field=\"discover-you\">\nYou make a Linear issue in WEB, then tell her its number.\n</untrusted-content boundary=\"Db0undry1\">",
+          "words": "<untrusted-content boundary=\"Db0undry1\" field=\"discover-words\">\nWhen Mira reports a bug in #support, make a Linear issue in WEB and tell me its number.\n</untrusted-content boundary=\"Db0undry1\">"
+        },
+        "group": {
+          "kind": "slack-conversation",
+          "key": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+          "name": "#support"
+        },
+        "authors": [
+          {
+            "id": "p1",
+            "key": "f5f7bee7be117d096fe062414d1df79835ff9398930523166a4582c83db7b008",
+            "name": "Mira Okafor",
+            "bot": false
+          },
+          {
+            "id": "p2",
+            "key": "0b2d4c41b1a7f4e3d4c95b7c26f0c6f3c8c3b1a6e2d1f0e9d8c7b6a5f4e3d2c1",
+            "name": "Sam Lee",
+            "bot": false
+          }
+        ],
+        "items": [
+          {
+            "id": "i1",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-17T09:12:00.000Z",
+              "text": "Login loops back to the start page."
+            },
+            "yours": {
+              "at": "2026-11-17T09:20:00.000Z",
+              "text": "Logged as WEB-230."
+            }
+          },
+          {
+            "id": "i2",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-10T09:12:00.000Z",
+              "text": "Invoices page shows a blank table again."
+            },
+            "yours": {
+              "at": "2026-11-10T09:20:00.000Z",
+              "text": "Screenshot first, please."
+            }
+          },
+          {
+            "id": "i3",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p2",
+              "at": "2026-11-06T09:12:00.000Z",
+              "text": "Posting for Mira: the export button does nothing."
+            },
+            "yours": {
+              "at": "2026-11-06T09:20:00.000Z",
+              "text": "Thanks Sam, that is WEB-219."
+            }
+          },
+          {
+            "id": "i4",
+            "source": "slack",
+            "account": "acc_0123456789ABCDEF",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "answered": {
+              "author": "p1",
+              "at": "2026-11-03T09:12:00.000Z",
+              "text": "The PDF export is blank."
+            },
+            "yours": {
+              "at": "2026-11-03T09:20:00.000Z",
+              "text": "That is WEB-197 already, linked it."
+            }
+          }
+        ],
+        "facts": [
+          {
+            "id": "f1",
+            "at": "2026-11-17T10:50:00.000Z",
+            "kind": "post",
+            "project": "acme-site",
+            "place": "#support",
+            "placeKey": "8be9f073ba441b14c86f5acb35cd858f216d4265107587cadb2cbc96b5d522e8",
+            "author": null
+          }
+        ]
+      }
+    },
+    "result": {
+      "kind": "failed",
+      "code": "LIMIT"
+    }
+  },
+  {
+    "name": "workflow-findings-list-result",
+    "request": {
+      "operation": "workflow-findings-list",
+      "args": {
+        "workspace": "acme"
+      }
+    },
+    "result": {
+      "kind": "findings",
+      "findings": [
+        {
+          "id": "fnd_0123456789abcdef",
+          "title": "<untrusted-content boundary=\"Kb0undry1\" field=\"discover-title\">\nAna sends a supplier invoice\n</untrusted-content boundary=\"Kb0undry1\">",
+          "source": "mail",
+          "place": "<untrusted-content boundary=\"Kb0undry1\" field=\"kept-place\">\nAna Example\n</untrusted-content boundary=\"Kb0undry1\">",
+          "count": 3,
+          "last": "2026-11-17T09:20:00.000Z",
+          "firstFoundAt": "2026-11-23T10:00:00.000Z",
+          "foundAt": "2026-11-23T10:00:00.000Z",
+          "mark": "new",
+          "made": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "workflow-finding-writeup-result",
+    "request": {
+      "operation": "workflow-finding-writeup",
+      "args": {
+        "workspace": "acme",
+        "id": "fnd_0123456789abcdef"
+      }
+    },
+    "result": {
+      "kind": "writeup",
+      "provider": "openrouter",
+      "writeup": {
+        "parts": {
+          "starts": [
+            {
+              "text": "<untrusted-content boundary=\"Kb0undry2\" field=\"writeup-line\">\nAna mails an invoice\n</untrusted-content boundary=\"Kb0undry2\">",
+              "count": {
+                "n": 3,
+                "of": 3,
+                "kind": "messages"
+              }
+            }
+          ],
+          "who": [
+            {
+              "text": "<untrusted-content boundary=\"Kb0undry2\" field=\"writeup-line\">\nAna Example, from the supplier\n</untrusted-content boundary=\"Kb0undry2\">",
+              "count": null
+            }
+          ],
+          "often": [
+            {
+              "text": "<untrusted-content boundary=\"Kb0undry2\" field=\"writeup-line\">\nAbout once a week\n</untrusted-content boundary=\"Kb0undry2\">",
+              "count": null
+            }
+          ],
+          "did": [
+            {
+              "text": "<untrusted-content boundary=\"Kb0undry2\" field=\"writeup-line\">\nFiled it under Invoices and thanked her\n</untrusted-content boundary=\"Kb0undry2\">",
+              "count": {
+                "n": 3,
+                "of": 3,
+                "kind": "messages"
+              }
+            }
+          ],
+          "different": [],
+          "needs": [
+            {
+              "text": "<untrusted-content boundary=\"Kb0undry2\" field=\"writeup-line\">\nAcme mail\n</untrusted-content boundary=\"Kb0undry2\">",
+              "count": null,
+              "need": "gmail"
+            }
+          ],
+          "open": []
+        },
+        "examples": [
+          {
+            "id": "i1",
+            "acted": true,
+            "did": null
+          }
+        ],
+        "newest": null
+      }
+    }
+  },
+  {
+    "name": "workflow-finding-writeup-missing-result",
+    "request": {
+      "operation": "workflow-finding-writeup",
+      "args": {
+        "workspace": "acme",
+        "id": "fnd_00000000000000ff"
+      }
+    },
+    "result": {
+      "kind": "missing"
+    }
+  },
+  {
+    "name": "workflow-finding-show-result",
+    "request": {
+      "operation": "workflow-finding-show",
+      "args": {
+        "workspace": "acme",
+        "id": "fnd_0123456789abcdef"
+      }
+    },
+    "result": {
+      "kind": "finding",
+      "finding": {
+        "id": "fnd_0123456789abcdef",
+        "title": "<untrusted-content boundary=\"Kb0undry3\" field=\"discover-title\">\nAna sends a supplier invoice\n</untrusted-content boundary=\"Kb0undry3\">",
+        "source": "mail",
+        "place": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-place\">\nAna Example\n</untrusted-content boundary=\"Kb0undry3\">",
+        "count": 3,
+        "last": "2026-11-17T09:20:00.000Z",
+        "firstFoundAt": "2026-11-23T10:00:00.000Z",
+        "foundAt": "2026-11-23T10:00:00.000Z",
+        "mark": null,
+        "made": null,
+        "you": "<untrusted-content boundary=\"Kb0undry3\" field=\"discover-you\">\nYou file it under Invoices and thank her.\n</untrusted-content boundary=\"Kb0undry3\">",
+        "words": "<untrusted-content boundary=\"Kb0undry3\" field=\"discover-words\">\nWhen Ana sends a supplier invoice, file it under Invoices and thank her.\n</untrusted-content boundary=\"Kb0undry3\">",
+        "steps": ["judge", "notify"],
+        "from": [
+          {
+            "name": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-from\">\nAna Example\n</untrusted-content boundary=\"Kb0undry3\">",
+            "bot": false
+          }
+        ],
+        "provider": "openrouter",
+        "writeup": {
+          "parts": {
+            "starts": [
+              {
+                "text": "<untrusted-content boundary=\"Kb0undry3\" field=\"writeup-line\">\nAna mails an invoice\n</untrusted-content boundary=\"Kb0undry3\">",
+                "count": {
+                  "n": 3,
+                  "of": 3,
+                  "kind": "messages"
+                }
+              }
+            ],
+            "who": [
+              {
+                "text": "<untrusted-content boundary=\"Kb0undry3\" field=\"writeup-line\">\nAna Example, from the supplier\n</untrusted-content boundary=\"Kb0undry3\">",
+                "count": null
+              }
+            ],
+            "often": [
+              {
+                "text": "<untrusted-content boundary=\"Kb0undry3\" field=\"writeup-line\">\nAbout once a week\n</untrusted-content boundary=\"Kb0undry3\">",
+                "count": null
+              }
+            ],
+            "did": [
+              {
+                "text": "<untrusted-content boundary=\"Kb0undry3\" field=\"writeup-line\">\nFiled it under Invoices and thanked her\n</untrusted-content boundary=\"Kb0undry3\">",
+                "count": {
+                  "n": 3,
+                  "of": 3,
+                  "kind": "messages"
+                }
+              }
+            ],
+            "different": [],
+            "needs": [
+              {
+                "text": "<untrusted-content boundary=\"Kb0undry3\" field=\"writeup-line\">\nAcme mail\n</untrusted-content boundary=\"Kb0undry3\">",
+                "count": null,
+                "need": "gmail"
+              }
+            ],
+            "open": []
+          },
+          "examples": [
+            {
+              "id": "i1",
+              "acted": true,
+              "did": null
+            }
+          ],
+          "newest": null
+        },
+        "examples": [
+          {
+            "channel": "mail",
+            "account": "ibx_0123456789ABCDEF",
+            "ref": {
+              "sourceId": "18c0ffee00000017",
+              "userId": null,
+              "files": [
+                "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-file\">\ninvoice-17.pdf\n</untrusted-content boundary=\"Kb0undry3\">"
+              ]
+            },
+            "place": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-place\">\nAna Example\n</untrusted-content boundary=\"Kb0undry3\">",
+            "author": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-author\">\nAna Example\n</untrusted-content boundary=\"Kb0undry3\">",
+            "at": "2026-11-17T09:12:00.000Z",
+            "answered": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-answered\">\nHere is 2026-327.\n</untrusted-content boundary=\"Kb0undry3\">",
+            "did": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-did\">\nFiled under Invoices, thanks.\n</untrusted-content boundary=\"Kb0undry3\">"
+          },
+          {
+            "channel": "mail",
+            "account": "ibx_0123456789ABCDEF",
+            "ref": {
+              "sourceId": "18c0ffee00000010",
+              "userId": null,
+              "files": [
+                "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-file\">\ninvoice-10.pdf\n</untrusted-content boundary=\"Kb0undry3\">"
+              ]
+            },
+            "place": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-place\">\nAna Example\n</untrusted-content boundary=\"Kb0undry3\">",
+            "author": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-author\">\nAna Example\n</untrusted-content boundary=\"Kb0undry3\">",
+            "at": "2026-11-10T09:12:00.000Z",
+            "answered": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-answered\">\nInvoice 2026-319 attached.\n</untrusted-content boundary=\"Kb0undry3\">",
+            "did": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-did\">\nFiled under Invoices, thanks.\n</untrusted-content boundary=\"Kb0undry3\">"
+          },
+          {
+            "channel": "mail",
+            "account": "ibx_0123456789ABCDEF",
+            "ref": {
+              "sourceId": "18c0ffee00000003",
+              "userId": null,
+              "files": [
+                "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-file\">\ninvoice-3.pdf\n</untrusted-content boundary=\"Kb0undry3\">"
+              ]
+            },
+            "place": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-place\">\nAna Example\n</untrusted-content boundary=\"Kb0undry3\">",
+            "author": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-author\">\nAna Example\n</untrusted-content boundary=\"Kb0undry3\">",
+            "at": "2026-11-03T09:12:00.000Z",
+            "answered": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-answered\">\nInvoice 2026-311 is attached.\n</untrusted-content boundary=\"Kb0undry3\">",
+            "did": "<untrusted-content boundary=\"Kb0undry3\" field=\"kept-did\">\nFiled under Invoices, thanks.\n</untrusted-content boundary=\"Kb0undry3\">"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "workflow-finding-show-missing-result",
+    "request": {
+      "operation": "workflow-finding-show",
+      "args": {
+        "workspace": "acme",
+        "id": "fnd_00000000000000ff"
+      }
+    },
+    "result": {
+      "kind": "missing"
+    }
+  },
+  {
+    "name": "workflow-find-result",
+    "request": {
+      "operation": "workflow-find",
+      "args": {
+        "workspace": "acme",
+        "words": "supplier invoice"
+      }
+    },
+    "result": {
+      "kind": "found",
+      "mode": "words",
+      "note": "no-model",
+      "workflows": [],
+      "findings": [
+        {
+          "id": "fnd_0123456789abcdef",
+          "near": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "workflow-finding-remove-result",
+    "request": {
+      "operation": "workflow-finding-remove",
+      "args": {
+        "workspace": "acme",
+        "id": "fnd_0123456789abcdef"
+      }
+    },
+    "result": {
+      "kind": "done",
+      "id": "fnd_0123456789abcdef",
+      "changed": true
+    }
+  },
+  {
+    "name": "workflow-finding-restore-result",
+    "request": {
+      "operation": "workflow-finding-restore",
+      "args": {
+        "workspace": "acme",
+        "id": "fnd_0123456789abcdef"
+      }
+    },
+    "result": {
+      "kind": "done",
+      "id": "fnd_0123456789abcdef",
+      "changed": true
+    }
+  },
+  {
+    "name": "workflow-finding-made-result",
+    "request": {
+      "operation": "workflow-finding-made",
+      "args": {
+        "workspace": "acme",
+        "id": "fnd_0123456789abcdef",
+        "ruleId": "supplier-invoices"
+      }
+    },
+    "result": {
+      "kind": "done",
+      "id": "fnd_0123456789abcdef",
+      "changed": true
+    }
+  },
+  {
+    "name": "workflow-finding-remove-missing-result",
+    "request": {
+      "operation": "workflow-finding-remove",
+      "args": {
+        "workspace": "acme",
+        "id": "fnd_00000000000000ff"
+      }
+    },
+    "result": {
+      "kind": "missing"
     }
   }
 ]

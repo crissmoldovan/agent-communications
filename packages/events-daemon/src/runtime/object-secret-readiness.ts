@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { JUDGE_KIND_TYPESAFE } from '../domain/lifecycle.ts';
+import { subscriptionRouteOfJudge } from '../domain/judge-routes.ts';
+import { isHostedJudgeKind } from '../domain/lifecycle.ts';
 import type { EventSecretOwner, EventSecretPurpose, EventSecretStore } from '../store/event-secrets.ts';
 import type { EventRecordCipher } from '../store/records.ts';
 
@@ -29,7 +30,13 @@ function expectedSlots(
     .prepare(`SELECT document, digest, revoked_at FROM ${table} WHERE ${idColumn} = ? AND version = ?`)
     .get(owner.id, owner.version) as { document: string; digest: string; revoked_at: number | null } | undefined;
   if (row === undefined || row.revoked_at !== null) throw new ObjectSecretReadinessError();
-  const document = JSON.parse(row.document) as { kind?: unknown; url?: { kind?: unknown } };
+  const document = JSON.parse(row.document) as {
+    kind?: unknown;
+    url?: { kind?: unknown };
+    provider?: unknown;
+    model?: unknown;
+    endpoint?: unknown;
+  };
   if (owner.kind === 'target') {
     if (document.kind !== 'webhook') return { owner: { ...owner, digest: row.digest }, slots: [] };
     return {
@@ -40,7 +47,8 @@ function expectedSlots(
   if (owner.kind === 'subscriber') return { owner: { ...owner, digest: row.digest }, slots: ['sse-bearer'] };
   return {
     owner: { ...owner, digest: row.digest },
-    slots: document.kind === JUDGE_KIND_TYPESAFE ? ['judge-key'] : [],
+    // A judge on the person's own subscription holds no key: its program signs in itself (owner decision 2026-11-18).
+    slots: isHostedJudgeKind(document.kind) && subscriptionRouteOfJudge(document) === undefined ? ['judge-key'] : [],
   };
 }
 

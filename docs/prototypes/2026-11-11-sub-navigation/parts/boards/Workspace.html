@@ -1,0 +1,90 @@
+<sc-if value="{{isAll}}">
+<div class="pg">
+  <div class="hd"><span class="wt w-all" aria-hidden="true" style="width:28px;height:28px;border-radius:8px;font-size:13px">∗</span><h1 class="h1">All workspaces</h1>%%INFO%%<span class="grow"></span><button type="button" class="btn p" onClick="{{addWs}}">Add workspace…</button></div>
+  <sc-if value="{{said}}"><p role="status" class="said">{{said}}</p></sc-if>
+  <div class="list" aria-label="Workspaces">
+    <sc-for list="{{allRows}}" as="r"><div class="rw"><span class="tile {{r.tone}}" aria-hidden="true">{{r.ini}}</span><div class="who"><span class="nm">{{r.name}}</span><span class="faint">{{r.sub}}</span></div><div class="st"><span class="chip {{r.cls}}">{{r.chip}}</span></div><div class="act"><button type="button" class="btn" onClick="{{r.open}}">Open ›</button></div></div></sc-for>
+  </div>
+  <p class="faint m0">Open one to see its parts, one at a time.</p>
+</div>
+</sc-if>
+
+<sc-if value="{{isOne}}">
+<div class="pg">
+  <div class="hd"><span class="wt {{curTone}}" aria-hidden="true" style="width:28px;height:28px;border-radius:8px;font-size:13px">{{curIni}}</span><h1 class="h1">{{curName}}</h1>%%INFO%%<span class="grow"></span><button type="button" class="btn p" onClick="{{addAcc}}">Add an account…</button></div>
+  %%RAILMENU%%
+  <sc-if value="{{said}}"><p role="status" class="said">{{said}}</p></sc-if>
+  <div class="sub">
+    %%RAIL:Parts of this workspace%%
+    <div class="pane read">
+
+    <sc-if value="{{isSetup}}">
+      <div class="sh"><h2 class="h2">Set up</h2><span class="faint">{{leftWord}}</span></div>
+      <div class="list">
+        <sc-for list="{{leftRows}}" as="l"><div class="rw"><div class="who"><span class="nm">{{l.name}}</span><span class="faint">{{l.sub}}</span></div><div class="st"><span class="chip c-warn">Still to do</span></div><div class="act"><button type="button" class="btn p" onClick="{{l.go}}">{{l.act}}</button></div></div></sc-for>
+      </div>
+      <div class="gh"><h3 class="gt">Done</h3></div>
+      <div class="list">
+        <sc-for list="{{doneRows}}" as="d"><div class="rw"><div class="who"><span class="nm">{{d.name}}</span><span class="faint">{{d.sub}}</span></div><div class="st"><span class="chip c-ok">Done</span></div></div></sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isAccounts}}">
+      <div class="sh"><h2 class="h2">Accounts</h2><span class="faint">Mail and Slack that belong to {{curName}}</span></div>
+      <div class="list">
+        <sc-for list="{{accRows}}" as="r"><div class="rw"><span class="tile" aria-hidden="true">{{r.tile}}</span><div class="who"><span class="nm">{{r.name}}</span><span class="faint">{{r.sub}}</span></div><div class="st"><span class="chip {{r.cls}}">{{r.chip}}</span></div><div class="act"><sc-if value="{{r.fix}}"><button type="button" class="btn p" onClick="{{r.fixIt}}">{{r.fix}}</button></sc-if><button type="button" class="btn" onClick="{{r.open}}">{{r.act}}</button><sc-if value="{{r.menu}}"><button type="button" class="more" aria-label="More for {{r.name}}" aria-haspopup="menu" aria-expanded="{{r.on}}" onClick="{{r.toggle}}">⋯</button></sc-if></div>
+          <sc-if value="{{r.on}}"><div class="menu" role="menu" aria-label="{{r.name}}"><sc-for list="{{r.items}}" as="m"><button type="button" class="mi {{m.cls}}" role="menuitem" onClick="{{m.pick}}">{{m.name}}</button></sc-for></div></sc-if></div></sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isLinear}}">
+      <div class="sh"><h2 class="h2">Linear</h2><span class="grow"></span><sc-if value="{{hasLin}}"><button type="button" class="btn q" onClick="{{connectLin}}">Connect another…</button></sc-if></div>
+      <div class="list">
+        <sc-for list="{{linRows}}" as="r"><div class="rw"><span class="tile" aria-hidden="true">{{r.tile}}</span><div class="who"><span class="nm">{{r.name}}</span><span class="faint">{{r.sub}}</span></div><div class="st"><span class="chip {{r.cls}}">{{r.chip}}</span></div><div class="act"><button type="button" class="btn" onClick="{{r.open}}">{{r.act}}</button><sc-if value="{{r.menu}}"><button type="button" class="more" aria-label="More for {{r.name}}" aria-haspopup="menu" aria-expanded="{{r.on}}" onClick="{{r.toggle}}">⋯</button></sc-if></div>
+          <sc-if value="{{r.on}}"><div class="menu" role="menu" aria-label="{{r.name}}"><sc-for list="{{r.items}}" as="m"><button type="button" class="mi {{m.cls}}" role="menuitem" onClick="{{m.pick}}">{{m.name}}</button></sc-for></div></sc-if></div></sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isAi}}">
+      <div class="sh"><h2 class="h2">AI accounts</h2><span class="faint">From this Mac, the ones {{curName}} may use</span><span class="grow"></span><button type="button" class="btn q" onClick="{{enableAi}}">Enable another…</button></div>
+      <div class="list">
+        <sc-for list="{{aiRows}}" as="r"><div class="rw"><span class="tile" aria-hidden="true">{{r.tile}}</span><div class="who"><span class="nm">{{r.name}}</span><span class="faint">{{r.sub}}</span></div><div class="st"><span class="chip {{r.cls}}">{{r.chip}}</span><sc-if value="{{r.share}}"><span class="chip c-acc">{{r.share}}</span></sc-if></div><div class="act"><button type="button" class="btn" onClick="{{r.open}}">{{r.act}}</button><sc-if value="{{r.menu}}"><button type="button" class="more" aria-label="More for {{r.name}}" aria-haspopup="menu" aria-expanded="{{r.on}}" onClick="{{r.toggle}}">⋯</button></sc-if></div>
+          <sc-if value="{{r.on}}"><div class="menu" role="menu" aria-label="{{r.name}}"><sc-for list="{{r.items}}" as="m"><button type="button" class="mi {{m.cls}}" role="menuitem" onClick="{{m.pick}}">{{m.name}}</button></sc-for></div></sc-if></div></sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isJobs}}">
+      <div class="sh"><h2 class="h2">What each job uses</h2><span class="faint">Only AI accounts available in {{curName}} are offered</span></div>
+      <div class="list">
+        <sc-for list="{{jobRows}}" as="j"><div class="rw"><div class="who"><span class="nm">{{j.name}}</span><span class="faint">{{j.sub}}</span></div><div class="act">
+          <sc-if value="{{j.has}}"><div class="tabs" role="radiogroup" aria-label="{{j.name}} runs on"><sc-for list="{{j.opts}}" as="o"><button type="button" class="tab {{o.cls}}" role="radio" aria-checked="{{o.on}}" onClick="{{o.pick}}">{{o.name}}</button></sc-for></div></sc-if>
+          <sc-if value="{{j.none}}"><span class="chip c-warn">Nothing available</span><button type="button" class="btn p" onClick="{{j.enable}}">Enable one…</button></sc-if>
+        </div></div></sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isProfile}}">
+      <div class="sh"><h2 class="h2">Profile</h2><span class="grow"></span><sc-if value="{{hasProf}}"><button type="button" class="btn q" onClick="{{newFile}}">Use a newer file…</button></sc-if></div>
+      <div class="list"><div class="rw"><div class="who"><span class="nm">{{profSay}}</span><span class="faint">{{profSub}}</span></div><div class="st"><span class="chip {{profCls}}">{{profChip}}</span></div><div class="act"><button type="button" class="btn {{profBtn}}" onClick="{{profGo}}">{{profAct}}</button></div></div></div>
+      <sc-if value="{{hasProf}}">
+        <div class="gh"><h3 class="gt">What it set up</h3></div>
+        <div class="card"><dl class="kv"><dt>The file</dt><dd>{{profFile}}, from ~/Documents</dd><dt>Fingerprint</dt><dd class="mono">{{profFp}}</dd><dt>Google sign-in</dt><dd>{{curName}}’s own Google app</dd><dt>Slack apps</dt><dd>One to read and one to post, in the {{curName}} Slack</dd><dt>Linear</dt><dd>Suggests the Linear workspace {{curName}}</dd><dt>Secrets</dt><dd>In this Mac’s keychain, never shown</dd></dl></div>
+        <div class="list"><div class="rw"><div class="who"><span class="nm">Remove this profile</span><span class="faint">{{curName}} stays, like a workspace made by hand</span></div><div class="act"><button type="button" class="btn d" onClick="{{dropProf}}">Remove…</button></div></div></div>
+      </sc-if>
+    </sc-if>
+
+    </div>
+  </div>
+</div>
+</sc-if>
+<sc-if value="{{info}}">
+<div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="inf">
+  <div class="row"><h2 id="inf" class="h2 grow">Workspace</h2><button type="button" class="btn q" onClick="{{closeInfo}}">Close</button></div>
+  <h3 class="h3">What this page is for</h3>
+  <p class="muted">A workspace is one organisation. Its mail and Slack accounts belong to it, and a workflow can only use what is in its own workspace. Pick a part on the left; only that part shows.</p>
+  <h3 class="h3">The parts</h3>
+  <ol><li>Set up: what is still left to connect. It shows only until everything is done.</li><li>Accounts: the mail and Slack accounts that belong to this workspace.</li><li>Linear: the Linear workspaces agents may add issues to from here.</li><li>AI accounts: they live on this Mac. These are the ones this workspace may use.</li><li>What each job uses: Judging answers a workflow’s yes or no about a message, Describe it turns your words into a workflow, and Analyse suggests how to improve one.</li><li>Profile: the file your organisation gave you, and whether this Mac still matches it.</li></ol>
+  <h3 class="h3">Another workspace</h3>
+  <p class="muted">Change it with the switcher at the top of the sidebar; this page follows it. All workspaces lists every one, each with how it stands.</p>
+</aside></div>
+</sc-if>

@@ -1,0 +1,1107 @@
+[
+  {
+    "name": "workflow-cases-list-request",
+    "request": {
+      "operation": "workflow-cases-list",
+      "args": {
+        "ruleId": "client-asks"
+      }
+    }
+  },
+  {
+    "name": "workflow-case-show-request",
+    "request": {
+      "operation": "workflow-case-show",
+      "args": {
+        "caseId": "c_0123456789abcdef"
+      }
+    }
+  },
+  {
+    "name": "workflow-case-add-request",
+    "request": {
+      "operation": "workflow-case-add",
+      "args": {
+        "ruleId": "client-asks",
+        "input": {
+          "name": "Sam asks for the invoice",
+          "message": {
+            "type": "gmail.message.received",
+            "from": "sam@example.com",
+            "where": null,
+            "subject": "The invoice",
+            "text": "Could you send the March invoice again?",
+            "attachments": ["march.pdf"],
+            "account": null
+          },
+          "answers": {
+            "route": "chosen"
+          },
+          "realJudges": false,
+          "expect": {
+            "kind": "ends-at",
+            "step": "give",
+            "through": ["route"]
+          },
+          "source": {
+            "kind": "written"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "workflow-case-update-request",
+    "request": {
+      "operation": "workflow-case-update",
+      "args": {
+        "caseId": "c_0123456789abcdef",
+        "input": {
+          "name": "Sam asks for the invoice",
+          "message": {
+            "type": "gmail.message.received",
+            "from": "sam@example.com",
+            "where": null,
+            "subject": "The invoice",
+            "text": "Could you send the March invoice again?",
+            "attachments": ["march.pdf"],
+            "account": null
+          },
+          "answers": {
+            "route": "chosen"
+          },
+          "realJudges": false,
+          "expect": {
+            "kind": "ends-at",
+            "step": "give",
+            "through": ["route"]
+          },
+          "source": {
+            "kind": "written"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "workflow-case-remove-request",
+    "request": {
+      "operation": "workflow-case-remove",
+      "args": {
+        "caseId": "c_0123456789abcdef"
+      }
+    }
+  },
+  {
+    "name": "workflow-cases-forget-real-request",
+    "request": {
+      "operation": "workflow-cases-forget-real",
+      "args": {
+        "ruleId": "client-asks"
+      }
+    }
+  },
+  {
+    "name": "workflow-cases-run-request",
+    "request": {
+      "operation": "workflow-cases-run",
+      "args": {
+        "ruleId": "client-asks",
+        "request": {
+          "document": null,
+          "caseIds": ["c_0123456789abcdef"],
+          "cases": null,
+          "realJudges": false,
+          "keep": true
+        }
+      }
+    }
+  },
+  {
+    "name": "workflow-examples-request",
+    "request": {
+      "operation": "workflow-examples",
+      "args": {
+        "request": {
+          "document": {
+            "ruleId": "client-asks"
+          },
+          "words": "site",
+          "since": "90d",
+          "limit": 20,
+          "hits": null
+        }
+      }
+    }
+  },
+  {
+    "name": "workflow-simplify-request",
+    "request": {
+      "operation": "workflow-simplify",
+      "args": {
+        "document": {
+          "ruleId": "invoices",
+          "version": 1,
+          "source": {
+            "channel": "gmail",
+            "accountIds": ["ibx_ABCDEFGHIJKLMNOP"],
+            "options": {
+              "channel": "gmail",
+              "labels": "inbox",
+              "includeSpamTrash": false
+            }
+          },
+          "event": {
+            "type": "gmail.message.received",
+            "version": 1
+          },
+          "condition": {
+            "path": "/subject",
+            "op": "exists"
+          },
+          "mapping": {
+            "subject": {
+              "$path": "/subject"
+            }
+          },
+          "targets": [
+            {
+              "targetId": "dry-invoices",
+              "version": 1,
+              "kind": "dry-run",
+              "retentionMs": 86400000
+            }
+          ],
+          "subscribers": [],
+          "judges": [],
+          "deliveryRateCap": 60,
+          "retention": {
+            "ingestMs": 604800000,
+            "holdMs": 604800000,
+            "deliveryMs": 604800000,
+            "dryrunMs": 86400000,
+            "sseReplayMs": 604800000,
+            "deadLetterMs": 604800000,
+            "decisionMetadataMs": 7776000000
+          },
+          "flow": {
+            "events": {
+              "namespace": "acme",
+              "workflow": "invoices"
+            },
+            "flowVersion": 1,
+            "limits": {
+              "concurrentRuns": 2,
+              "eventsPerHour": 120,
+              "linearWritesPerHour": 30,
+              "runMs": 259200000,
+              "runsPerHour": 10,
+              "sessionsPerHour": 2,
+              "worktreesPerDay": 5
+            },
+            "start": "always",
+            "steps": {
+              "check": {
+                "kind": "condition",
+                "next": {
+                  "no": "tell",
+                  "yes": "found"
+                },
+                "when": {
+                  "caseSensitive": false,
+                  "op": "contains",
+                  "path": "/fields/subject",
+                  "value": "invoice"
+                }
+              },
+              "found": {
+                "kind": "raise",
+                "name": "invoice-seen",
+                "next": {
+                  "raised": "out"
+                }
+              },
+              "out": {
+                "emit": ["succeeded"],
+                "kind": "deliver",
+                "next": {},
+                "target": {
+                  "targetId": "dry-invoices",
+                  "version": 1
+                }
+              },
+              "tell": {
+                "kind": "notify",
+                "next": {},
+                "text": "A mail that is not an invoice"
+              },
+              "always": {
+                "kind": "condition",
+                "when": {
+                  "path": "/fields/text",
+                  "op": "exists"
+                },
+                "next": {
+                  "yes": "check",
+                  "no": "check"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "workflow-cases-list-result",
+    "request": {
+      "operation": "workflow-cases-list",
+      "args": {
+        "ruleId": "client-asks"
+      }
+    },
+    "result": {
+      "ruleId": "client-asks",
+      "cases": [
+        {
+          "id": "c_0123456789abcdef",
+          "ruleId": "client-asks",
+          "name": "Sam asks for the invoice",
+          "message": {
+            "type": "gmail.message.received",
+            "from": "sam@example.com",
+            "where": null,
+            "subject": "The invoice",
+            "text": "Could you send the March invoice again?",
+            "attachments": ["march.pdf"],
+            "account": null
+          },
+          "answers": {
+            "route": "chosen"
+          },
+          "realJudges": false,
+          "expect": {
+            "kind": "ends-at",
+            "step": "give",
+            "through": ["route"]
+          },
+          "source": {
+            "kind": "written"
+          },
+          "createdAt": "2026-10-29T10:00:00.000Z",
+          "updatedAt": "2026-10-29T10:00:00.000Z",
+          "last": {
+            "caseId": "c_0123456789abcdef",
+            "name": "Sam asks for the invoice",
+            "ranOn": {
+              "version": 2,
+              "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "started": true,
+            "path": ["route", "give"],
+            "steps": [
+              {
+                "stepId": "route",
+                "kind": "route",
+                "outcome": "chosen",
+                "would": [
+                  {
+                    "text": "Answers, as asked, ",
+                    "kind": "plain"
+                  },
+                  {
+                    "text": "chosen",
+                    "kind": "value"
+                  }
+                ],
+                "events": []
+              },
+              {
+                "stepId": "give",
+                "kind": "deliver",
+                "outcome": "done",
+                "would": [
+                  {
+                    "text": "Would have delivered to ",
+                    "kind": "plain"
+                  },
+                  {
+                    "text": "acme-session@1",
+                    "kind": "value"
+                  }
+                ],
+                "events": []
+              }
+            ],
+            "passed": true,
+            "wentWrongAt": null,
+            "error": null,
+            "realJudgeCalls": 0
+          }
+        },
+        {
+          "id": "c_fedcba9876543210",
+          "ruleId": "client-asks",
+          "name": "A real ask from Sam",
+          "message": {
+            "type": "gmail.message.received",
+            "from": "sam@example.com",
+            "where": null,
+            "subject": "The invoice",
+            "text": "Could you send the March invoice again?",
+            "attachments": ["march.pdf"],
+            "account": null
+          },
+          "answers": {},
+          "realJudges": false,
+          "expect": {
+            "kind": "not-started"
+          },
+          "source": {
+            "kind": "real",
+            "channel": "slack",
+            "account": "wsp_EXAMPLE0001",
+            "sourceId": "C0123456789:1761730000.000100",
+            "at": "2026-10-28T09:00:00.000Z"
+          },
+          "createdAt": "2026-10-29T10:00:00.000Z",
+          "updatedAt": "2026-10-29T10:00:00.000Z",
+          "last": null
+        }
+      ]
+    }
+  },
+  {
+    "name": "workflow-case-show-result",
+    "request": {
+      "operation": "workflow-case-show",
+      "args": {
+        "caseId": "c_0123456789abcdef"
+      }
+    },
+    "result": {
+      "id": "c_0123456789abcdef",
+      "ruleId": "client-asks",
+      "name": "Sam asks for the invoice",
+      "message": {
+        "type": "gmail.message.received",
+        "from": "sam@example.com",
+        "where": null,
+        "subject": "The invoice",
+        "text": "Could you send the March invoice again?",
+        "attachments": ["march.pdf"],
+        "account": null
+      },
+      "answers": {
+        "route": "chosen"
+      },
+      "realJudges": false,
+      "expect": {
+        "kind": "ends-at",
+        "step": "give",
+        "through": ["route"]
+      },
+      "source": {
+        "kind": "written"
+      },
+      "createdAt": "2026-10-29T10:00:00.000Z",
+      "updatedAt": "2026-10-29T10:00:00.000Z",
+      "last": {
+        "caseId": "c_0123456789abcdef",
+        "name": "Sam asks for the invoice",
+        "ranOn": {
+          "version": 2,
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "started": true,
+        "path": ["route", "give"],
+        "steps": [
+          {
+            "stepId": "route",
+            "kind": "route",
+            "outcome": "chosen",
+            "would": [
+              {
+                "text": "Answers, as asked, ",
+                "kind": "plain"
+              },
+              {
+                "text": "chosen",
+                "kind": "value"
+              }
+            ],
+            "events": []
+          },
+          {
+            "stepId": "give",
+            "kind": "deliver",
+            "outcome": "done",
+            "would": [
+              {
+                "text": "Would have delivered to ",
+                "kind": "plain"
+              },
+              {
+                "text": "acme-session@1",
+                "kind": "value"
+              }
+            ],
+            "events": []
+          }
+        ],
+        "passed": true,
+        "wentWrongAt": null,
+        "error": null,
+        "realJudgeCalls": 0
+      }
+    }
+  },
+  {
+    "name": "workflow-case-add-result",
+    "request": {
+      "operation": "workflow-case-add",
+      "args": {
+        "ruleId": "client-asks",
+        "input": {
+          "name": "Sam asks for the invoice",
+          "message": {
+            "type": "gmail.message.received",
+            "from": "sam@example.com",
+            "where": null,
+            "subject": "The invoice",
+            "text": "Could you send the March invoice again?",
+            "attachments": ["march.pdf"],
+            "account": null
+          },
+          "answers": {
+            "route": "chosen"
+          },
+          "realJudges": false,
+          "expect": {
+            "kind": "ends-at",
+            "step": "give",
+            "through": ["route"]
+          },
+          "source": {
+            "kind": "written"
+          }
+        }
+      }
+    },
+    "result": {
+      "id": "c_0123456789abcdef",
+      "ruleId": "client-asks",
+      "name": "Sam asks for the invoice",
+      "message": {
+        "type": "gmail.message.received",
+        "from": "sam@example.com",
+        "where": null,
+        "subject": "The invoice",
+        "text": "Could you send the March invoice again?",
+        "attachments": ["march.pdf"],
+        "account": null
+      },
+      "answers": {
+        "route": "chosen"
+      },
+      "realJudges": false,
+      "expect": {
+        "kind": "ends-at",
+        "step": "give",
+        "through": ["route"]
+      },
+      "source": {
+        "kind": "written"
+      },
+      "createdAt": "2026-10-29T10:00:00.000Z",
+      "updatedAt": "2026-10-29T10:00:00.000Z",
+      "last": null
+    }
+  },
+  {
+    "name": "workflow-case-update-result",
+    "request": {
+      "operation": "workflow-case-update",
+      "args": {
+        "caseId": "c_0123456789abcdef",
+        "input": {
+          "name": "Sam asks for the invoice",
+          "message": {
+            "type": "gmail.message.received",
+            "from": "sam@example.com",
+            "where": null,
+            "subject": "The invoice",
+            "text": "Could you send the March invoice again?",
+            "attachments": ["march.pdf"],
+            "account": null
+          },
+          "answers": {
+            "route": "chosen"
+          },
+          "realJudges": false,
+          "expect": {
+            "kind": "ends-at",
+            "step": "give",
+            "through": ["route"]
+          },
+          "source": {
+            "kind": "written"
+          }
+        }
+      }
+    },
+    "result": {
+      "id": "c_0123456789abcdef",
+      "ruleId": "client-asks",
+      "name": "Sam asks for the invoice",
+      "message": {
+        "type": "gmail.message.received",
+        "from": "sam@example.com",
+        "where": null,
+        "subject": "The invoice",
+        "text": "Could you send the March invoice again?",
+        "attachments": ["march.pdf"],
+        "account": null
+      },
+      "answers": {
+        "route": "chosen"
+      },
+      "realJudges": false,
+      "expect": {
+        "kind": "ends-at",
+        "step": "give",
+        "through": ["route"]
+      },
+      "source": {
+        "kind": "written"
+      },
+      "createdAt": "2026-10-29T10:00:00.000Z",
+      "updatedAt": "2026-10-29T10:00:00.000Z",
+      "last": null
+    }
+  },
+  {
+    "name": "workflow-case-remove-result",
+    "request": {
+      "operation": "workflow-case-remove",
+      "args": {
+        "caseId": "c_0123456789abcdef"
+      }
+    },
+    "result": {
+      "caseId": "c_0123456789abcdef",
+      "removed": true
+    }
+  },
+  {
+    "name": "workflow-cases-forget-real-result",
+    "request": {
+      "operation": "workflow-cases-forget-real",
+      "args": {
+        "ruleId": "client-asks"
+      }
+    },
+    "result": {
+      "ruleId": "client-asks",
+      "forgotten": 1
+    }
+  },
+  {
+    "name": "workflow-cases-run-result",
+    "request": {
+      "operation": "workflow-cases-run",
+      "args": {
+        "request": {
+          "document": {
+            "ruleId": "client-asks"
+          },
+          "caseIds": null,
+          "cases": [
+            {
+              "name": "Sam asks for the invoice",
+              "message": {
+                "type": "gmail.message.received",
+                "from": "sam@example.com",
+                "where": null,
+                "subject": "The invoice",
+                "text": "Could you send the March invoice again?",
+                "attachments": ["march.pdf"],
+                "account": null
+              },
+              "answers": {
+                "route": "chosen"
+              },
+              "realJudges": false,
+              "expect": {
+                "kind": "ends-at",
+                "step": "give",
+                "through": ["route"]
+              },
+              "source": {
+                "kind": "written"
+              }
+            }
+          ],
+          "realJudges": false,
+          "keep": false
+        }
+      }
+    },
+    "result": {
+      "results": [
+        {
+          "caseId": "c_0123456789abcdef",
+          "name": "Sam asks for the invoice",
+          "ranOn": {
+            "version": 2,
+            "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "started": true,
+          "path": ["route", "give"],
+          "steps": [
+            {
+              "stepId": "route",
+              "kind": "route",
+              "outcome": "chosen",
+              "would": [
+                {
+                  "text": "Answers, as asked, ",
+                  "kind": "plain"
+                },
+                {
+                  "text": "chosen",
+                  "kind": "value"
+                }
+              ],
+              "events": []
+            },
+            {
+              "stepId": "give",
+              "kind": "deliver",
+              "outcome": "done",
+              "would": [
+                {
+                  "text": "Would have delivered to ",
+                  "kind": "plain"
+                },
+                {
+                  "text": "acme-session@1",
+                  "kind": "value"
+                }
+              ],
+              "events": []
+            }
+          ],
+          "passed": true,
+          "wentWrongAt": null,
+          "error": null,
+          "realJudgeCalls": 0
+        },
+        {
+          "caseId": null,
+          "name": "Sam asks for the invoice",
+          "ranOn": {
+            "version": null,
+            "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "started": false,
+          "path": [],
+          "steps": [],
+          "passed": false,
+          "wentWrongAt": null,
+          "error": "This workflow starts on gmail.message.received messages, and this case is a slack.message.posted message.",
+          "realJudgeCalls": 0
+        }
+      ],
+      "passed": 1,
+      "failed": 1,
+      "realJudgeCalls": 0
+    }
+  },
+  {
+    "name": "workflow-examples-result",
+    "request": {
+      "operation": "workflow-examples",
+      "args": {
+        "request": {
+          "document": {
+            "ruleId": "client-asks"
+          },
+          "words": null,
+          "since": "90d",
+          "limit": 20,
+          "hits": [
+            {
+              "message": {
+                "type": "slack.message.posted",
+                "from": "Sam",
+                "where": "acme-site",
+                "subject": null,
+                "text": "Could you look at the site?",
+                "attachments": [],
+                "account": "wsp_EXAMPLE0001"
+              },
+              "source": {
+                "kind": "real",
+                "channel": "slack",
+                "account": "wsp_EXAMPLE0001",
+                "sourceId": "C0123456789/1761730000.000100",
+                "at": "2026-10-28T09:00:00.000Z"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "result": {
+      "candidates": [
+        {
+          "message": {
+            "type": "slack.message.posted",
+            "from": "Sam",
+            "where": "acme-site",
+            "subject": null,
+            "text": "Could you look at the site?",
+            "attachments": [],
+            "account": "wsp_EXAMPLE0001"
+          },
+          "source": {
+            "kind": "real",
+            "channel": "slack",
+            "account": "wsp_EXAMPLE0001",
+            "sourceId": "C0123456789/1761730000.000100",
+            "at": "2026-10-28T09:00:00.000Z"
+          },
+          "kind": "might-start"
+        }
+      ],
+      "looked": "the 1 message your search found"
+    }
+  },
+  {
+    "name": "workflow-simplify-result",
+    "request": {
+      "operation": "workflow-simplify",
+      "args": {
+        "document": {
+          "ruleId": "invoices",
+          "version": 1,
+          "source": {
+            "channel": "gmail",
+            "accountIds": ["ibx_ABCDEFGHIJKLMNOP"],
+            "options": {
+              "channel": "gmail",
+              "labels": "inbox",
+              "includeSpamTrash": false
+            }
+          },
+          "event": {
+            "type": "gmail.message.received",
+            "version": 1
+          },
+          "condition": {
+            "path": "/subject",
+            "op": "exists"
+          },
+          "mapping": {
+            "subject": {
+              "$path": "/subject"
+            }
+          },
+          "targets": [
+            {
+              "targetId": "dry-invoices",
+              "version": 1,
+              "kind": "dry-run",
+              "retentionMs": 86400000
+            }
+          ],
+          "subscribers": [],
+          "judges": [],
+          "deliveryRateCap": 60,
+          "retention": {
+            "ingestMs": 604800000,
+            "holdMs": 604800000,
+            "deliveryMs": 604800000,
+            "dryrunMs": 86400000,
+            "sseReplayMs": 604800000,
+            "deadLetterMs": 604800000,
+            "decisionMetadataMs": 7776000000
+          },
+          "flow": {
+            "events": {
+              "namespace": "acme",
+              "workflow": "invoices"
+            },
+            "flowVersion": 1,
+            "limits": {
+              "concurrentRuns": 2,
+              "eventsPerHour": 120,
+              "linearWritesPerHour": 30,
+              "runMs": 259200000,
+              "runsPerHour": 10,
+              "sessionsPerHour": 2,
+              "worktreesPerDay": 5
+            },
+            "start": "always",
+            "steps": {
+              "check": {
+                "kind": "condition",
+                "next": {
+                  "no": "tell",
+                  "yes": "found"
+                },
+                "when": {
+                  "caseSensitive": false,
+                  "op": "contains",
+                  "path": "/fields/subject",
+                  "value": "invoice"
+                }
+              },
+              "found": {
+                "kind": "raise",
+                "name": "invoice-seen",
+                "next": {
+                  "raised": "out"
+                }
+              },
+              "out": {
+                "emit": ["succeeded"],
+                "kind": "deliver",
+                "next": {},
+                "target": {
+                  "targetId": "dry-invoices",
+                  "version": 1
+                }
+              },
+              "tell": {
+                "kind": "notify",
+                "next": {},
+                "text": "A mail that is not an invoice"
+              },
+              "always": {
+                "kind": "condition",
+                "when": {
+                  "path": "/fields/text",
+                  "op": "exists"
+                },
+                "next": {
+                  "yes": "check",
+                  "no": "check"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "result": {
+      "proposals": [
+        {
+          "id": "p1",
+          "rule": "decides-nothing",
+          "steps": ["always"],
+          "why": "\"Check whether /text is present\" goes on to \"Check whether the subject contains 'invoice'\" whatever it answers, so it decides nothing.",
+          "document": {
+            "ruleId": "invoices",
+            "version": 1,
+            "source": {
+              "channel": "gmail",
+              "accountIds": ["ibx_ABCDEFGHIJKLMNOP"],
+              "options": {
+                "channel": "gmail",
+                "labels": "inbox",
+                "includeSpamTrash": false
+              }
+            },
+            "event": {
+              "type": "gmail.message.received",
+              "version": 1
+            },
+            "condition": {
+              "path": "/subject",
+              "op": "exists"
+            },
+            "mapping": {
+              "subject": {
+                "$path": "/subject"
+              }
+            },
+            "targets": [
+              {
+                "targetId": "dry-invoices",
+                "version": 1,
+                "kind": "dry-run",
+                "retentionMs": 86400000
+              }
+            ],
+            "subscribers": [],
+            "judges": [],
+            "deliveryRateCap": 60,
+            "retention": {
+              "ingestMs": 604800000,
+              "holdMs": 604800000,
+              "deliveryMs": 604800000,
+              "dryrunMs": 86400000,
+              "sseReplayMs": 604800000,
+              "deadLetterMs": 604800000,
+              "decisionMetadataMs": 7776000000
+            },
+            "flow": {
+              "events": {
+                "namespace": "acme",
+                "workflow": "invoices"
+              },
+              "flowVersion": 1,
+              "limits": {
+                "concurrentRuns": 2,
+                "eventsPerHour": 120,
+                "linearWritesPerHour": 30,
+                "runMs": 259200000,
+                "runsPerHour": 10,
+                "sessionsPerHour": 2,
+                "worktreesPerDay": 5
+              },
+              "start": "check",
+              "steps": {
+                "check": {
+                  "kind": "condition",
+                  "next": {
+                    "no": "tell",
+                    "yes": "found"
+                  },
+                  "when": {
+                    "caseSensitive": false,
+                    "op": "contains",
+                    "path": "/fields/subject",
+                    "value": "invoice"
+                  }
+                },
+                "found": {
+                  "kind": "raise",
+                  "name": "invoice-seen",
+                  "next": {
+                    "raised": "out"
+                  }
+                },
+                "out": {
+                  "emit": ["succeeded"],
+                  "kind": "deliver",
+                  "next": {},
+                  "target": {
+                    "targetId": "dry-invoices",
+                    "version": 1
+                  }
+                },
+                "tell": {
+                  "kind": "notify",
+                  "next": {},
+                  "text": "A mail that is not an invoice"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "all": {
+        "ruleId": "invoices",
+        "version": 1,
+        "source": {
+          "channel": "gmail",
+          "accountIds": ["ibx_ABCDEFGHIJKLMNOP"],
+          "options": {
+            "channel": "gmail",
+            "labels": "inbox",
+            "includeSpamTrash": false
+          }
+        },
+        "event": {
+          "type": "gmail.message.received",
+          "version": 1
+        },
+        "condition": {
+          "path": "/subject",
+          "op": "exists"
+        },
+        "mapping": {
+          "subject": {
+            "$path": "/subject"
+          }
+        },
+        "targets": [
+          {
+            "targetId": "dry-invoices",
+            "version": 1,
+            "kind": "dry-run",
+            "retentionMs": 86400000
+          }
+        ],
+        "subscribers": [],
+        "judges": [],
+        "deliveryRateCap": 60,
+        "retention": {
+          "ingestMs": 604800000,
+          "holdMs": 604800000,
+          "deliveryMs": 604800000,
+          "dryrunMs": 86400000,
+          "sseReplayMs": 604800000,
+          "deadLetterMs": 604800000,
+          "decisionMetadataMs": 7776000000
+        },
+        "flow": {
+          "events": {
+            "namespace": "acme",
+            "workflow": "invoices"
+          },
+          "flowVersion": 1,
+          "limits": {
+            "concurrentRuns": 2,
+            "eventsPerHour": 120,
+            "linearWritesPerHour": 30,
+            "runMs": 259200000,
+            "runsPerHour": 10,
+            "sessionsPerHour": 2,
+            "worktreesPerDay": 5
+          },
+          "start": "check",
+          "steps": {
+            "check": {
+              "kind": "condition",
+              "next": {
+                "no": "tell",
+                "yes": "found"
+              },
+              "when": {
+                "caseSensitive": false,
+                "op": "contains",
+                "path": "/fields/subject",
+                "value": "invoice"
+              }
+            },
+            "found": {
+              "kind": "raise",
+              "name": "invoice-seen",
+              "next": {
+                "raised": "out"
+              }
+            },
+            "out": {
+              "emit": ["succeeded"],
+              "kind": "deliver",
+              "next": {},
+              "target": {
+                "targetId": "dry-invoices",
+                "version": 1
+              }
+            },
+            "tell": {
+              "kind": "notify",
+              "next": {},
+              "text": "A mail that is not an invoice"
+            }
+          }
+        }
+      }
+    }
+  }
+]

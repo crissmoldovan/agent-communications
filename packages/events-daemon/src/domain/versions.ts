@@ -12,6 +12,7 @@ import {
   targetLane,
 } from './activation-documents.ts';
 import { assertFlowEventNameFree, flowJudgeDocuments } from './flow.ts';
+import { subscriptionRouteOfJudge } from './judge-routes.ts';
 import {
   assertCreatableLayaJudge,
   assertLayaJudgeKindAvailable,
@@ -27,7 +28,14 @@ import {
   layaEnablementInputsFor,
 } from './judges.ts';
 import { sqlTargetLane } from './lanes.ts';
-import { assertJudgeKindEnabled, EventDomainError, isJudgeKind, JUDGE_KINDS } from './lifecycle.ts';
+import {
+  assertJudgeKindEnabled,
+  EventDomainError,
+  isJudgeKind,
+  JUDGE_KIND_DECISION_MODEL,
+  JUDGE_KINDS,
+} from './lifecycle.ts';
+import { assertPlainUrlHoldsNoSecret } from './webhook-target.ts';
 
 export type ActiveVersionKind = 'rule' | 'judge-budget' | 'judge-kind';
 
@@ -55,6 +63,20 @@ export interface PendingVersion {
  */
 export type SubscriberVersion = Omit<PendingVersion, 'state'> & { readonly state: null | 'inert' };
 
+/** What a removed workflow's name answers when it is created again (0.37.0): it stays the removed one's. */
+export const WORKFLOW_REMOVED_NAME = 'A removed workflow had this name. Choose another.';
+/** What a removed workflow answers when it is switched on again (0.37.0). */
+export const WORKFLOW_REMOVED = 'This workflow was removed.';
+
+/**
+ * Refuses a workflow `workflow remove` recorded (migration 36, `store/workflow-removals.ts`) with `message`: a removed
+ * workflow's versions stay for its history, and none of them, nor a new one, is made or switched on again.
+ */
+export function assertWorkflowNotRemoved(database: DatabaseSync, ruleId: string, message: string): void {
+  if (database.prepare('SELECT 1 AS found FROM workflow_removals WHERE rule_id = ?').get(ruleId) !== undefined)
+    throw new EventDomainError('WORKFLOW_REMOVED', message);
+}
+
 function versionId(objectId: string, version: number): string {
   return `${objectId}@${version}`;
 }
@@ -81,12 +103,19 @@ export class ImmutableVersions {
     return versions;
   }
 
-  createRule(input: unknown): PendingVersion {
+  /**
+   * Stores a rule's next version, inert. `savedAt` is when it was saved, in ms on the owner's clock, which `rule create`
+   * and `rule update` give (migration 44) and `rule show` says; a version stored without one says nothing of when.
+   */
+  createRule(input: unknown, savedAt?: number): PendingVersion {
     const document = canonicalFullRuleDocument(input);
+    assertWorkflowNotRemoved(this.#database, document.ruleId, WORKFLOW_REMOVED_NAME);
     if (this.#judgeContract === 'b3-control-v3') assertCreatableLayaJudge(document.agentic?.judge, this.#layaInputs);
     else this.#assertLayaRuleOffered(document);
     this.assertEmbeddedVersions(document);
-    return this.insert('rule_versions', 'rule', document.ruleId, document.version, document);
+    if (savedAt !== undefined && (!Number.isSafeInteger(savedAt) || savedAt < 0))
+      throw new EventDomainError('VERSION_DOCUMENT_INVALID', 'a version is saved at a time in whole milliseconds');
+    return this.insert('rule_versions', 'rule', document.ruleId, document.version, document, savedAt);
   }
 
   createTarget(input: unknown): PendingVersion {
@@ -97,6 +126,7 @@ export class ImmutableVersions {
         'a secret webhook URL is completed only by the internal human-secret factory',
       );
     }
+    if (document.kind === 'webhook') assertPlainUrlHoldsNoSecret(document.url, '`target url set`');
     return this.insertTarget(document);
   }
 
@@ -111,6 +141,7 @@ export class ImmutableVersions {
 
   createSubscriber(input: SubscriberDocument): SubscriberVersion {
     const document = canonicalSubscriber(input);
+    if (document.kind === 'webhook') assertPlainUrlHoldsNoSecret(document.url, '`subscriber url set`');
     const created = this.insert('subscriber_versions', 'subscriber', document.subscriberId, document.version, document);
     // A version given events receives none until the person approves its subscription (0.36.0, W29), and its answer
     // says so, as the list does.
@@ -229,6 +260,26 @@ export class ImmutableVersions {
     return this.insert('judge_kind_versions', 'judge-kind', document.kind, document.version, document);
   }
 
+  /**
+   * Whether the active decision-model enablement covers the person's own subscriptions (security review of 2026-11-18,
+   * item 3): a judge on Claude Code or Codex is asked only under an enablement approved with them named.
+   */
+  subscriptionJudgingEnabled(): boolean {
+    const active = this.activeVersion('judge-kind', JUDGE_KIND_DECISION_MODEL);
+    if (active === null) return false;
+    const enablement = this.loadJudgeKind(JUDGE_KIND_DECISION_MODEL, active.version);
+    return 'subscriptions' in enablement && enablement.subscriptions === true;
+  }
+
+  /** A judge on a subscription's route is refused unless the decision-model enablement covers subscriptions. */
+  #assertSubscriptionCovered(judge: { readonly kind: unknown }): void {
+    if (subscriptionRouteOfJudge(judge) === undefined || this.subscriptionJudgingEnabled()) return;
+    throw new EventDomainError(
+      'JUDGE_KIND_DISABLED',
+      'judging on your own subscription is not turned on: set it up again, which asks you to approve it',
+    );
+  }
+
   activeVersion(
     kind: ActiveVersionKind,
     objectId: string,
@@ -239,8 +290,12 @@ export class ImmutableVersions {
     return row === undefined ? null : { version: row.version, currentCutoverId: row.current_cutover_id };
   }
 
-  /** Plans a rule's exact activation authority without creating a pointer or provider side effect. */
+  /**
+   * Plans a rule's exact activation authority without creating a pointer or provider side effect. Every authority gate
+   * re-plans through here, so a workflow removed while its activation waited is refused at each of them too.
+   */
   prepareRule(ruleId: string, version: number): Extract<ActivationDocumentV1, { kind: 'rule' }> {
+    assertWorkflowNotRemoved(this.#database, ruleId, WORKFLOW_REMOVED);
     const row = this.#database
       .prepare('SELECT document FROM rule_versions WHERE rule_id = ? AND version = ?')
       .get(ruleId, version) as { document: string } | undefined;
@@ -254,12 +309,14 @@ export class ImmutableVersions {
         rule.agentic.judge.kind,
         this.activeVersion('judge-kind', rule.agentic.judge.kind) !== null,
       );
+      this.#assertSubscriptionCovered(rule.agentic.judge);
     }
     this.#assertLanesFree(rule);
     // A judge a workflow's flow asks is held to its kind as the gate's judge is: offered here, and enabled (plan B3).
     for (const judge of flowJudgeDocuments(rule)) {
       if (judge.kind === JUDGE_KINDS[1]) assertLayaRuleJudgeOffered(this.#layaInputs);
       assertJudgeKindEnabled(judge.kind, this.activeVersion('judge-kind', judge.kind) !== null);
+      this.#assertSubscriptionCovered(judge);
     }
     // A workflow's events are named as it alone (W24), across active workflows, as a lane is.
     assertFlowEventNameFree(this.#database, rule);
@@ -410,6 +467,8 @@ export class ImmutableVersions {
     objectId: string,
     version: number,
     document: unknown,
+    /** A rule version's save time (migration 44), written with the row; no other table has one. */
+    savedAt?: number,
   ): PendingVersion {
     const id = versionId(objectId, version);
     const persisted = documentRecord(document);
@@ -431,6 +490,12 @@ export class ImmutableVersions {
       this.#database
         .prepare(`INSERT INTO ${table} (id, version, document, digest) VALUES (?, ?, ?, ?)`)
         .run(id, version, canonical, digest);
+    } else if (table === 'rule_versions' && savedAt !== undefined) {
+      this.#database
+        .prepare(
+          'INSERT INTO rule_versions (id, rule_id, version, document, digest, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+        )
+        .run(id, objectId, version, canonical, digest, savedAt);
     } else {
       this.#database
         .prepare(`INSERT INTO ${table} (id, ${objectColumn}, version, document, digest) VALUES (?, ?, ?, ?, ?)`)

@@ -247,6 +247,10 @@ function disclosureShape(raw: Record<string, unknown>): UnreadableReason | null 
     'change',
     'download',
     'contentDigest',
+    'otherWorkspaceLine',
+    'bodyExcerpt',
+    'preparedSessionId',
+    'preparedSessionKey',
   ] as const) {
     if (Object.hasOwn(raw, field)) return 'wrong-shape';
   }
@@ -278,6 +282,10 @@ function v2Shape(raw: Record<string, unknown>): UnreadableReason | null {
     'revokedAt',
     'expiredAt',
     'preparedBy',
+    'otherWorkspaceLine',
+    'bodyExcerpt',
+    'preparedSessionId',
+    'preparedSessionKey',
   ] as const) {
     if (!optional(raw[field], isString)) return 'wrong-shape';
   }

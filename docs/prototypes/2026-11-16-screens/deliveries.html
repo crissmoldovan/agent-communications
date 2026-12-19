@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Deliveries — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// Deliveries: one-row list header, the dry-run log as one of Show's choices, actions that fit each state, plain
+// sections. Event subscribers left for the workspace's settings (S2).
+const MSG = {
+  invoice: ['Supplier Billing', '“Invoice 2026-114 for October”', 'Gmail · acme/gmail · 2:27 AM', 'Open in Gmail ↗'],
+  build: ['CI', '“Build 1482 failed on main”', 'Gmail · acme/gmail · 2:21 AM', 'Open in Gmail ↗'],
+  david: ['David Example', '“Can you look at the staging deploy?”', 'Slack · acme/slack · 2:01 AM', 'Open in Slack ↗'],
+};
+const D = {
+  waiting: { wf: 'invoices', to: 'Queue, lane billing', when: '2:28 AM', meta: 'Gmail · acme/gmail', st: ['', 'Waiting'], msg: 'invoice',
+    head: [AU.dot('', 'Waiting'), 'not tried yet', '2:28 AM'], act: '<button class="btn sm">Cancel…</button>', more: ['Copy its id'],
+    why: ['invoices, version 2: the subject contains invoice or payment', 'Jev: yes (74%)'], where: 'Queue, lane billing', tries: 'Not tried yet' },
+  retry: { wf: 'build-alerts', to: 'Webhook, hooks.ci.example', when: '2:22 AM', meta: 'Gmail · acme/gmail · try 3 of 5', st: ['warn', 'Will try again'], msg: 'build',
+    head: [AU.dot('warn', 'Will try again at 2:40 AM'), 'try 3 of 5'], act: '<button class="btn sm pri">Try now</button>', more: ['Stop trying…', 'Copy its id'],
+    why: ['build-alerts, version 1: the sender is at ci.example', 'No judge'], where: 'hooks.ci.example, signed', tries: '3 of 5 · the last answer: 503, the server was unavailable · next at 2:40 AM' },
+  delivered: { wf: 'invoices', to: 'Queue, lane billing', when: '2:10 AM', meta: 'Gmail · acme/gmail', st: ['ok', 'Delivered'], msg: 'invoice',
+    head: [AU.dot('ok', 'Delivered'), '2:10 AM', 'first try'], act: '', more: ['Copy its id'],
+    why: ['invoices, version 2: the subject contains invoice or payment', 'Jev: yes (86%)'], where: 'Queue, lane billing', tries: 'Delivered on the first try' },
+  david: { wf: 'david-on-slack', to: 'Queue, lane david', when: '2:01 AM', meta: 'Slack · acme/slack', st: ['ok', 'Delivered'], msg: 'david',
+    head: [AU.dot('ok', 'Delivered'), '2:01 AM', 'first try'], act: '', more: ['Copy its id'],
+    why: ['david-on-slack, version 1: a direct message from David Example', 'No judge'], where: 'Queue, lane david', tries: 'Delivered on the first try' },
+  failed: { wf: 'build-alerts', to: 'Webhook, hooks.ci.example', when: '15 Nov', meta: 'Gmail · acme/gmail · 5 tries', st: ['bad', 'Failed'], msg: 'build',
+    head: [AU.dot('bad', 'Failed'), 'gave up after 5 tries', '15 Nov, 11:30 PM'], act: '<button class="btn sm pri">Try again</button>', more: ['Remove…', 'Copy its id'],
+    why: ['build-alerts, version 1: the sender is at ci.example', 'No judge'], where: 'hooks.ci.example, signed', tries: '5 of 5 · the last answer: 500, the server failed · gave up at 11:30 PM' },
+};
+const ALL = ['waiting', 'retry', 'delivered', 'david', 'failed'];
+const LOG = [
+  { id: 'log1', when: '2:30 AM', subj: '“Invoice 2026-118 for November”' },
+  { id: 'log2', when: '1:12 AM', subj: '“Payment received, thank you”' },
+  { id: 'log3', when: 'Yesterday', subj: '“Your invoice is overdue”' },
+];
+const SHOW = [['all', 'All', 5], ['waiting', 'Waiting', 1], ['retry', 'Will try again', 1], ['failed', 'Failed', 1], ['done', 'Delivered', 2]];
+
+function header(k, open) {
+  const filtered = k === 'filtered';
+  const label = k === 'dryrun' ? 'Dry-run log <span class="c">3</span>' : `All <span class="c">${filtered ? 2 : 5}</span>`;
+  const menu = open ? `<div class="au-menu r" style="min-width:220px">${SHOW.map(([v, n, c]) => `<button><span class="ck">${v === 'all' ? '✓' : ''}</span>${n}<span class="c">${c}</span></button>`).join('')}
+    <hr><button data-go="dryrun"><span class="ck"></span>Dry-run log<span class="au-d acc" title="invoices-preview writes here instead of delivering" style="margin-left:6px"></span><span class="c">3</span></button></div>` : '';
+  return `<div class="au-lh"><h1>Deliveries</h1><button class="info" title="What this page is for">i</button><span class="sp"></span>
+    ${filtered ? '<a class="au-chipx au-plain" href="?state=waiting" title="Show every workflow’s">invoices <span>×</span></a>' : ''}
+    <span class="au-rel"><button class="au-mb ${k === 'dryrun' ? 'on' : ''}" id="show" title="Show">${label}${k === 'dryrun' ? '' : '<span class="au-d acc" title="A workflow here is in dry run" style="width:6px;height:6px;flex-basis:6px"></span>'} ▾</button>${menu}</span></div>`;
+}
+function rows(k, open) {
+  if (k === 'dryrun') return LOG.map((r, i) => `<button class="au-r" ${i === 0 ? 'aria-current="true"' : ''}><span class="l1"><span class="n">invoices-preview → Dry-run log</span><span class="w">${r.when}</span></span>
+    <span class="l2"><span class="m">Gmail · acme/gmail</span>${AU.dot('acc', 'In the log')}</span></button>`).join('');
+  const ids = k === 'filtered' ? ['waiting', 'delivered'] : ALL;
+  return ids.map((id) => { const d = D[id]; return `<button class="au-r" data-d="${id}" ${id === open ? 'aria-current="true"' : ''}><span class="l1"><span class="n">${d.wf} → ${d.to}</span><span class="w">${d.when}</span></span>
+    <span class="l2"><span class="m">${d.meta}</span>${AU.dot(d.st[0], d.st[1])}</span></button>`; }).join('');
+}
+function detail(id) {
+  if (id === 'log') {
+    return `<div class="au-dh"><h2>invoices-preview → Dry-run log</h2><div class="act"><span class="au-rel"><button class="au-ib" data-more="1" title="More">⋯</button></span></div></div>
+      <div class="au-meta">${AU.dot('acc', 'In the log')}<span>2:30 AM</span><span>kept until 2:30 AM tomorrow</span></div>
+      <div class="au-body">
+        <div class="au-sec"><h4>What it would have delivered</h4><p><b>Supplier Billing</b> · “Invoice 2026-118 for November”</p><p class="q2">billing@supplier.example · Gmail · acme/gmail · 2:29 AM</p><p style="color:var(--text2)">Please find attached the invoice for November. Payment is due within 30 days.</p></div>
+        <div class="au-sec"><h4>Why</h4><p>invoices-preview, version 1: the subject contains invoice</p><p class="q2">No judge</p></div>
+        <div class="au-sec"><h4>Where it would have gone</h4><p>Queue, lane billing</p></div>
+      </div>`;
+  }
+  const d = D[id];
+  const m = MSG[d.msg];
+  return `<div class="au-dh"><h2>${d.wf} → ${d.to}</h2><div class="act">${d.act}<span class="au-rel"><button class="au-ib" data-more="1" title="More">⋯</button></span></div></div>
+    <div class="au-meta">${d.head.map((x) => `<span>${x}</span>`).join('')}</div>
+    <div class="au-body">
+      <div class="au-sec"><h4>Message</h4><p><b>${m[0]}</b> · ${m[1]}</p><p class="q2">${m[2]}</p>
+        <div style="display:flex;gap:14px;margin-top:2px"><a class="au-link" href="#">${m[3]}</a><a class="au-link" href="messages.html">Its story ›</a></div></div>
+      <div class="au-sec"><h4>Why</h4><p>${d.why[0]}</p><p class="q2">${d.why[1]}</p></div>
+      <div class="au-sec"><h4>Where</h4><p>${d.where}</p></div>
+      <div class="au-sec"><h4>Tries</h4><p>${d.tries}</p></div>
+    </div>`;
+}
+let openId = null;
+function render(k) {
+  const menuOpen = k === 'menu';
+  const id = openId || ({ waiting: 'waiting', retry: 'retry', failed: 'failed', delivered: 'delivered', menu: 'waiting', filtered: 'waiting', dryrun: 'log' }[k]);
+  AU.main().innerHTML = `<section class="au-list" aria-label="Deliveries">${header(k, menuOpen)}<div class="au-rows">${rows(k, id)}</div></section>
+    <section class="au-detail" aria-label="The delivery">${detail(id)}</section>`;
+}
+document.addEventListener('click', (e) => {
+  const r = e.target.closest('[data-d]');
+  if (r) { openId = r.dataset.d; render(AU.state); return; }
+  const g = e.target.closest('[data-go]');
+  if (g) { openId = null; AU.go(g.dataset.go); return; }
+  if (e.target.closest('#show')) { openId = openId || null; const st = AU.state === 'menu' ? 'waiting' : 'menu'; AU.go(st); return; }
+  const m = e.target.closest('[data-more]');
+  if (m) {
+    const had = m.parentElement.querySelector('.au-menu');
+    if (had) { had.remove(); return; }
+    const id = openId || ({ waiting: 'waiting', retry: 'retry', failed: 'failed', delivered: 'delivered', menu: 'waiting', filtered: 'waiting' }[AU.state]);
+    const items = id && D[id] ? D[id].more : ['Copy its id'];
+    m.insertAdjacentHTML('afterend', `<div class="au-menu r">${items.map((x) => `<button class="${/Stop|Remove/.test(x) ? 'au-danger' : ''}">${x}</button>`).join('')}</div>`);
+  }
+});
+AU.boot({
+  board: 'deliveries',
+  title: 'Deliveries',
+  active: 'deliveries',
+  note: '<b>Deliveries.</b> One-row header: Show is one menu, the dry-run log one of its choices, a workflow’s filter a chip beside it (L2). Each state has its own actions; the detail is plain sections, the message named (L3, L5). Event subscribers moved to the workspace’s settings (S2).',
+  states: [['waiting', 'Waiting'], ['retry', 'Will try again'], ['failed', 'Failed'], ['delivered', 'Delivered'], ['dryrun', 'Dry-run log'], ['menu', 'Show menu open'], ['filtered', 'Filtered to one workflow']],
+  render: (k) => { openId = null; render(k); },
+});
+</script>
+</body>
+</html>

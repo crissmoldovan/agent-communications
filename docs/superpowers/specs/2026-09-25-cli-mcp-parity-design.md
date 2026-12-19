@@ -35,9 +35,19 @@ approving that exact content. What changes is where a *loosening* may be approve
 | Read | search, read, list, doctor, paths, audit tail, mode report | nothing |
 | Local and reversible | drafts, labels, organise (undoable), prune `--dry-run` | nothing |
 | Outward | send mail, post, react, upload | the existing gate: a prepared message, its preview, approval of that exact content (`chat`, `confirm` or `never` per account) — unchanged |
-| Loosening | connect an account in `send`, widen a Slack workspace or a Gmail tier, loosen a send policy, add an internal domain, add an OAuth client, register an MCP server, loosen the change policy itself | a **change approval** (§3.2) |
+| Loosening | connect an account in `send`, widen a Slack workspace or a Gmail tier, loosen a send policy, add an internal domain, add an OAuth client, register an MCP server, loosen the change policy itself, move an account in no workspace into one (2026-11-16: `workspace move`, `comms_tenant_move`) | a **change approval** (§3.2) |
 | Tightening | narrow a mode, tighten a policy, remove an MCP registration | nothing; always allowed |
+| First install | core's `install` (2026-11-16, the desktop app's first run): core's verified runtime and its launcher where neither is, no server registered | nothing: it creates the first install and changes nothing that exists, and is refused wherever a launcher or its pointer is there already — pointing one elsewhere is an update, which needs a change approval |
 | Destructive | remove an account, prune runtimes, names migrate, secrets migrate | a change approval — not because they loosen anything, but because they cannot be taken back |
+| Channel install | `channel install <channel>` and `comms_channel_install` (2026-11-17, the desktop app's Add an account): one declared channel's verified runtime and its launcher on a machine that has Agent Comms already, no server registered | a change approval, every time: unlike the first `install`, it fetches code and puts a program on a machine that has Agent Comms, which the app and later registrations start. It shares every step that writes with `install` (`placeVerified` in `tools-install.ts`), so neither verifies less; it is refused where that channel's launcher or pointer is there already. In the app on a Mac it is approved with `--app-approval`, after macOS confirms the device's owner |
+
+**Moving an account into a workspace (2026-11-16, screens rework design §4a).** Only an account in no workspace moves:
+one whose name has no organisation word and that no stamp places, which every check reads as `personal`'s by default.
+Into any workspace it is a change approval under the account's change policy — a loosening, since that workspace's
+workflows, projects and agents may then use it, and in every case an act that can't be taken back, since a placed account
+stays where it is (workspaces design WS3). Into `personal`, where nothing widens, it is approved for that second reason.
+In the app on a Mac it is approved with `--app-approval`, as every change the app prepares is. Nothing takes an account
+out of a workspace, so there is no tightening of it to apply at once.
 
 ### 3.2 Change approvals
 

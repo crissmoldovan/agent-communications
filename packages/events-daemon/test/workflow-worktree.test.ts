@@ -91,6 +91,7 @@ async function withTree(
       project: (projectId) => readProject(store.database, projectId),
       sessionRoots: async () => [workFolder],
       deniedFolders: () => [join(root, 'state')],
+      keptOutFolders: async () => [join(root, 'state')],
     };
     await work({ root, work: workFolder, checkout, env, store, git, deps, rule });
   } finally {

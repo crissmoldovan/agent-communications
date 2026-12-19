@@ -16,11 +16,11 @@ import {
   whatsKept,
   whereTheyGo,
 } from '../events-rules.ts';
+import type { JudgeRouteRow } from '../providers.ts';
 import { canonical, isObject, type JsonObject, targetsIn } from './model.ts';
 import { contextPart, linearView, SESSION_MODE_WORDS, sessionView, templateOf } from './targets.ts';
 
 const plain = (text: string): RulePart => ({ text, kind: 'plain' });
-const value = (text: string): RulePart => ({ text, kind: 'value' });
 const authored = (text: string): RulePart => ({ text, kind: 'untrusted' });
 
 /** `targets list --json`: each target id's highest version. Null when it is not that answer. */
@@ -270,10 +270,88 @@ const MODEL_ROUTES: Readonly<Record<string, string>> = {
   anthropic: 'Anthropic (api.anthropic.com)',
 };
 
-const JEV_ROUTES: Readonly<Record<string, string>> = {
-  openrouter: 'OpenRouter (openrouter.ai), which passes it to TypeSafe',
+/** Who a hosted judge's provider is, and its host: the judge's document binds both (J1). */
+const HOSTED_ROUTES: Readonly<Record<string, string>> = {
+  openrouter: 'OpenRouter (openrouter.ai)',
   typesafe: 'TypeSafe (api.typesafe.ai)',
+  vercel: 'Vercel AI Gateway (ai-gateway.vercel.sh)',
+  openai: 'OpenAI (api.openai.com)',
+  // The person's own subscriptions (owner decision 2026-11-18): the program on this Mac, and whose plan it uses.
+  claude: 'Anthropic, through Claude Code on this Mac, on your Claude plan',
+  codex: 'OpenAI, through Codex on this Mac, on your ChatGPT plan',
 };
+
+/** The company a gateway passes a model's request to, read from the model's own id. */
+const MODEL_MAKERS: Readonly<Record<string, string>> = { perplexity: 'Perplexity', upstage: 'Upstage' };
+
+/** Where a hosted judge sends its fields, in words: its provider, and the company a gateway passes them to. */
+function hostedRoute(judge: JsonObject): string {
+  const route = HOSTED_ROUTES[String(judge.provider)];
+  if (route === undefined) return 'the judge’s provider';
+  if (judge.provider === judge.kind) return route;
+  const maker = judge.kind === 'typesafe' ? 'TypeSafe' : MODEL_MAKERS[String(judge.model).split('/')[0] ?? ''];
+  return maker === undefined ? route : `${route}, which passes it to ${maker}`;
+}
+
+/** A judge a workflow asks, and every field it is given, wherever in the workflow it is asked. */
+interface AskedJudge {
+  readonly judge: JsonObject;
+  readonly inputs: readonly string[];
+}
+
+const textsIn = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : [];
+
+/**
+ * Every judge a workflow asks, each once: the gate's own in `agentic`, then each judge step's and route step's in its
+ * flow, as `flowJudgeDocuments` lists them for the event service.
+ */
+export function judgesAsked(rule: JsonObject): readonly AskedJudge[] {
+  const found: { judge: unknown; inputs: unknown }[] = [];
+  if (isObject(rule.agentic)) found.push({ judge: rule.agentic.judge, inputs: rule.agentic.inputs });
+  const steps = isObject(rule.flow) && isObject(rule.flow.steps) ? rule.flow.steps : {};
+  for (const id of Object.keys(steps).sort()) {
+    const step = steps[id];
+    if (!isObject(step)) continue;
+    if (step.kind === 'judge' && isObject(step.ask)) found.push({ judge: step.ask.judge, inputs: step.ask.inputs });
+    if (step.kind === 'route' && isObject(step.judge))
+      found.push({ judge: step.judge.judge, inputs: step.judge.inputs ?? step.inputs });
+  }
+  const asked = new Map<string, { judge: JsonObject; inputs: string[] }>();
+  for (const { judge, inputs } of found) {
+    if (!isObject(judge)) continue;
+    const key = `${String(judge.judgeId)}@${String(judge.version)}`;
+    const entry = asked.get(key) ?? { judge, inputs: [] };
+    entry.inputs = [...new Set([...entry.inputs, ...textsIn(inputs)])];
+    asked.set(key, entry);
+  }
+  return [...asked.values()];
+}
+
+/** The kinds of judge that run on this Mac: all a workflow's judges may be and have nothing leave it. */
+const STAYS_HERE: ReadonlySet<unknown> = new Set(['local-endpoint', 'laya']);
+
+/** Whether a workflow asks a judge that sends anything off this Mac. */
+export function asksHostedJudge(rule: JsonObject): boolean {
+  return judgesAsked(rule).some(({ judge }) => !STAYS_HERE.has(judge.kind));
+}
+
+/**
+ * What one judge's asking takes off this Mac: the fields and where they go, then what is kept there, from the event
+ * service's own `judge routes`. Without that list the lines still say where the fields go, and that the rest is unread.
+ */
+function judgeLines({ judge, inputs }: AskedJudge, routes: readonly JudgeRouteRow[] | null): RulePart[][] {
+  if (judge.kind !== 'typesafe' && judge.kind !== 'decision-model')
+    return [[plain('A judge the app cannot describe, as written: '), authored(written(judge))]];
+  const row = routes?.find((each) => each.provider === judge.provider && each.model === judge.model);
+  const keeps = row === undefined ? [] : row.keeps;
+  return [
+    [plain('To judge them: '), ...fieldList(inputs), plain(` of matching mail go to ${hostedRoute(judge)}.`)],
+    ...(row === undefined
+      ? [[plain('What is kept there could not be read. That company’s own terms apply.')]]
+      : keeps.map((line) => [plain(line)])),
+  ];
+}
 
 /**
  * "What leaves this Mac": each place a match's fields go, with which fields; or that nothing leaves it. Read from the
@@ -281,21 +359,14 @@ const JEV_ROUTES: Readonly<Record<string, string>> = {
  * does (`renderB3ApprovalPreviewV1`), it says all a session target is given — whether one is started, what happens
  * while it is busy, every context part and the instruction it is told last — and all a Linear issue carries: its team,
  * title and description, labels and assignee. Whatever an author wrote is author text; a part the app cannot read is
- * shown as written, never left out.
+ * shown as written, never left out. It names every judge the workflow asks, in `agentic` and in its flow, so "Nothing
+ * leaves" is said only when nothing does.
  */
-export function whatLeaves(rule: JsonObject): RulePart[][] {
+export function whatLeaves(rule: JsonObject, routes: readonly JudgeRouteRow[] | null = null): RulePart[][] {
   const lines: RulePart[][] = [];
   const kept = mappedFields(rule.mapping);
-  const agentic = isObject(rule.agentic) ? rule.agentic : null;
-  if (agentic !== null && isObject(agentic.judge) && agentic.judge.kind === 'typesafe') {
-    const inputs = Array.isArray(agentic.inputs) ? agentic.inputs.filter((each) => typeof each === 'string') : [];
-    const route = JEV_ROUTES[String(agentic.judge.provider)] ?? 'the judge’s provider';
-    lines.push([
-      plain('To judge them: '),
-      ...fieldList(inputs as string[]),
-      plain(` of matching mail go to ${route}.`),
-    ]);
-  }
+  for (const asked of judgesAsked(rule))
+    if (!STAYS_HERE.has(asked.judge.kind)) lines.push(...judgeLines(asked, routes));
   for (const target of targetsIn(rule)) {
     const fields = fieldList(kept);
     switch (target.kind) {
@@ -367,51 +438,54 @@ function generated(
   ];
 }
 
-/** What the relay keeps, as the terminal's preview says it (`sessionDisclosure`): outside Agent Comms' retention. */
-const JOURNAL =
-  "claude-stream keeps each prompt it is sent, the sender's words included, in its own journal, for as long as claude-stream keeps its journal; Agent Comms' retention does not reach it.";
+/**
+ * What the session's own conversation keeps, as the terminal's preview says it (`sessionDisclosure`; native sessions
+ * design 2026-11-21 §2): outside Agent Comms' retention.
+ */
+function kept(provider: 'claude' | 'codex'): string {
+  const name = provider === 'codex' ? 'Codex' : 'Claude Code';
+  return `${name} keeps what the session is given, the sender's words included, in the session's own conversation on this Mac, until you delete it or ${name}'s own cleanup removes it; Agent Comms' retention does not reach it.`;
+}
 
-function sessionLines(target: JsonObject, fields: RulePart[], mapping: unknown): RulePart[][] {
+/** What a session Agent Comms starts for a folder target may do (native sessions design 2026-11-21 §7.1). */
+const NATIVE_MODE_WORDS: Readonly<Record<'manual' | 'acceptEdits' | 'plan', string>> = {
+  plan: 'it only reads, and changes nothing',
+  manual: 'it only reads: whatever it would ask you first is refused, and listed when its turn ends',
+  acceptEdits: 'it may change files in that worktree',
+};
+
+/**
+ * A workflow's session target, the session its steps found or started (`find: { flow: true }`), now a native session
+ * (design 2026-11-21 §9.2, board `native-sessions.html` `#approve`): Claude Code's row, on this Mac, given its context
+ * through Agent Comms. Claude Stream's journal is not used, and the steps, not the target, decide when one starts; what
+ * the session it starts may do is the approval view's own part, The session it starts.
+ */
+function flowSessionLines(target: JsonObject, mapping: unknown): RulePart[][] {
   const session = sessionView(target);
   if (session === null) return [];
-  if (session.windowOnly)
-    return [
-      [
-        ...fields,
-        plain(' wake the agent window bound to lane '),
-        authored(session.where),
-        plain(', which reads them.'),
-      ],
-      [plain(JOURNAL)],
-    ];
-  const who = session.provider === 'codex' ? 'a Codex session' : 'a Claude Code session';
   const lines: RulePart[][] = [
     [
-      ...fields,
-      plain(` and the context below go to ${who} `),
-      ...(session.findBy === 'lane'
-        ? [plain('bound to lane '), authored(session.where)]
-        : [plain('in '), authored(session.where)]),
-      plain(`, a coding agent there, which may act: ${SESSION_MODE_WORDS[session.mode]}.`),
-    ],
-    [plain(JOURNAL)],
-    [
       plain(
-        session.ifNone === 'start'
-          ? session.findBy === 'lane'
-            ? 'If the bound window is not a session claude-stream runs, the match is a lane item in that lane.'
-            : 'If there is no such session, one is started in that folder.'
-          : 'If there is no such session, the match is left in the Queue.',
+        `${session.provider === 'codex' ? 'Codex' : 'Claude Code'} on this Mac: the context below, read through Agent Comms, in the session the steps found or started.`,
       ),
     ],
     [
       plain(
         session.ifBusy === 'queue'
-          ? 'While the session is busy, the match waits for it, and goes when its run ends.'
-          : 'While the session is busy, the match is left in the Queue.',
+          ? 'While the session is busy, the match waits for it, and goes when its turn ends.'
+          : 'While the session is busy, the match waits for you.',
       ),
     ],
   ];
+  lines.push(...contextLines(target, mapping));
+  if (session.instruction !== null) lines.push([plain('It is told last: '), authored(session.instruction)]);
+  lines.push(...otherFields(target, SESSION_FIELDS));
+  return lines;
+}
+
+/** A session target's context parts, each in words: what it is given. */
+function contextLines(target: JsonObject, mapping: unknown): RulePart[][] {
+  const lines: RulePart[][] = [];
   const parts = Array.isArray(target.context) ? target.context : [];
   parts.forEach((raw, index) => {
     const label = plain(`Context part ${index + 1}: `);
@@ -428,6 +502,63 @@ function sessionLines(target: JsonObject, fields: RulePart[], mapping: unknown):
       ]);
     else lines.push([label, ...generated(mapping, part), plain('.')]);
   });
+  return lines;
+}
+
+function sessionLines(target: JsonObject, fields: RulePart[], mapping: unknown): RulePart[][] {
+  if (isObject(target.find) && target.find.flow === true) return flowSessionLines(target, mapping);
+  const session = sessionView(target);
+  if (session === null) return [];
+  if (session.windowOnly)
+    return [
+      [
+        ...fields,
+        plain(' wake the agent session bound to lane '),
+        authored(session.where),
+        plain(', which reads them.'),
+      ],
+      [plain(kept(session.provider))],
+    ];
+  const who = session.provider === 'codex' ? 'a Codex session' : 'a Claude Code session';
+  // A folder target that starts one is a native session's (design 2026-11-21 §5.1): in a fresh worktree of its project.
+  const native = session.findBy === 'folder' && session.ifNone === 'start';
+  const lines: RulePart[][] = [
+    native
+      ? [
+          ...fields,
+          plain(` and the context below go to ${who} in a fresh worktree of the project `),
+          authored(session.where),
+          plain(` is in, on this Mac: ${NATIVE_MODE_WORDS[session.mode]}.`),
+        ]
+      : [
+          ...fields,
+          plain(` and the context below go to ${who} `),
+          ...(session.findBy === 'lane'
+            ? [plain('bound to lane '), authored(session.where)]
+            : [plain('in '), authored(session.where)]),
+          plain(`, a coding agent there, which may act: ${SESSION_MODE_WORDS[session.mode]}.`),
+        ],
+    [plain(kept(session.provider))],
+    [
+      plain(
+        native
+          ? 'A session it started takes a later match of the same thread from the same verified sender; any other match starts a new one.'
+          : session.findBy === 'lane'
+            ? 'The match is a lane item in that lane, which the session bound to it reads.'
+            : 'If there is no such session, the match is left in the Queue.',
+      ),
+    ],
+    [
+      plain(
+        session.ifBusy === 'queue'
+          ? `While the session is busy, the match waits for it, and goes when its ${native ? 'turn' : 'run'} ends.`
+          : native
+            ? 'While the session is busy, the match waits for you.'
+            : 'While the session is busy, the match is left in the Queue.',
+      ),
+    ],
+  ];
+  lines.push(...contextLines(target, mapping));
   if (session.instruction !== null) lines.push([plain('It is told last: '), authored(session.instruction)]);
   lines.push(...otherFields(target, SESSION_FIELDS));
   return lines;

@@ -50,7 +50,7 @@ function updateOut(harness: Harness, current: { registered: string[]; global: st
 
 /** An approval this machine holds, prepared before the update was found — as a post approved moments before is. */
 async function heldApproval(harness: Harness): Promise<string> {
-  const prepared = await gatedChange(harness.core, updateLevelChange(harness.core, 'never'), {
+  const prepared = await gatedChange(harness.core, updateLevelChange(harness.core, 'never', { env: harness.env }), {
     channel: 'slack',
     surface: 'mcp',
   });

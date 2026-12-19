@@ -1,17 +1,18 @@
-import { CommsError } from '@agentcomms/core';
+import { CommsError, type ConfigStore } from '@agentcomms/core';
 import { ACTIVATION_FAILURE } from '../domain/activation-failure-codes.ts';
 import { canonicalJudge, canonicalJudgeBudget, JUDGE_BUDGET_ID, JUDGE_KIND_DEFINITIONS } from '../domain/judges.ts';
-import {
-  JUDGE_KIND_LAYA,
-  type JUDGE_KIND_LOCAL_ENDPOINT,
-  JUDGE_KIND_TYPESAFE,
-  JUDGE_KINDS,
-  type JudgeKind,
-} from '../domain/lifecycle.ts';
+import { JUDGE_KIND_LAYA, JUDGE_KIND_TYPESAFE, JUDGE_KINDS, type JudgeKind } from '../domain/lifecycle.ts';
 import { normaliseSourceOptions, type SourceOptions } from '../domain/source-options.ts';
 import { ImmutableVersions } from '../domain/versions.ts';
 import type { B3OwnerRequest, B3OwnerService } from '../operations/b3-contract.ts';
 import type { EventDatabase } from '../store/database.ts';
+import {
+  assertAddCanPlace,
+  assertUpdateKnowsItem,
+  chooseTenant,
+  forgetItemWithNoVersions,
+  placeItem,
+} from '../store/tenant-items.ts';
 import type { ActivationRuntime } from './activations.ts';
 import type { B3ControlPorts } from './b3-control-ports.ts';
 import { judgeUnavailable } from './b3-judge-unavailable.ts';
@@ -70,6 +71,8 @@ export class B3OperatorControl implements B3OwnerService {
    * keeps B3 v1's frozen typed `E2_REQUIRED` answers and v1's judge documents, which have no Laya variant.
    */
   readonly #laya: LayaArtifactManager | undefined;
+  /** The configuration, for the workspaces a new subscriber may go in. Without it nothing is placed unless it says where. */
+  readonly #config: Pick<ConfigStore, 'load'> | undefined;
 
   constructor(input: {
     readonly store: EventDatabase;
@@ -90,6 +93,7 @@ export class B3OperatorControl implements B3OwnerService {
     readonly judgeTest?: Pick<JudgeTestControl, 'test'> | undefined;
     readonly holdResolver?: Pick<HoldResolver, 'resolve'> | undefined;
     readonly laya?: LayaArtifactManager | undefined;
+    readonly config?: Pick<ConfigStore, 'load'> | undefined;
   }) {
     this.#store = input.store;
     this.#ports = input.ports;
@@ -98,6 +102,7 @@ export class B3OperatorControl implements B3OwnerService {
     this.#judgeTest = input.judgeTest;
     this.#holdResolver = input.holdResolver;
     this.#laya = input.laya;
+    this.#config = input.config;
   }
 
   async handle(request: B3OwnerRequest): Promise<unknown> {
@@ -115,12 +120,34 @@ export class B3OperatorControl implements B3OwnerService {
     switch (request.operation) {
       case 'subscribersList':
         return this.subscribersList();
-      case 'addSubscriber':
+      case 'addSubscriber': {
+        const given = request.args.tenant;
+        const tenant = this.#config === undefined ? given : chooseTenant(await this.#config.load(), given);
+        return this.#ports.quiescer.withShared(async () =>
+          this.#store.immediate(() => {
+            // Before its own version is stored, which is the one thing about it that is not from before.
+            const { subscriberId } = (request.args.document ?? {}) as { readonly subscriberId?: unknown };
+            if (typeof tenant === 'string' && typeof subscriberId === 'string')
+              assertAddCanPlace(this.#store.database, 'subscriber', subscriberId);
+            const created = new ImmutableVersions(this.#store.database).createSubscriber(
+              request.args.document as never,
+            );
+            // Beside its versions, so that its document and digest don't move (WS19).
+            if (typeof tenant === 'string')
+              placeItem(this.#store.database, 'subscriber', created.objectId, tenant, this.#now());
+            return created;
+          }),
+        );
+      }
       case 'updateSubscriber':
         return this.#ports.quiescer.withShared(async () =>
-          this.#store.immediate(() =>
-            new ImmutableVersions(this.#store.database).createSubscriber(request.args.document as never),
-          ),
+          this.#store.immediate(() => {
+            const { subscriberId } = (request.args.document ?? {}) as { readonly subscriberId?: unknown };
+            // One with no id at all is `createSubscriber`'s to refuse, in its own words.
+            if (typeof subscriberId === 'string')
+              assertUpdateKnowsItem(this.#store.database, 'subscriber', subscriberId, true);
+            return new ImmutableVersions(this.#store.database).createSubscriber(request.args.document as never);
+          }),
         );
       case 'removeSubscriber':
         return this.#ports.quiescer.withShared(async () =>
@@ -239,7 +266,7 @@ export class B3OperatorControl implements B3OwnerService {
 
   judgeKindsList(): readonly (
     | {
-        readonly kind: typeof JUDGE_KIND_TYPESAFE | typeof JUDGE_KIND_LOCAL_ENDPOINT;
+        readonly kind: Exclude<JudgeKind, typeof JUDGE_KIND_LAYA>;
         readonly state: 'disabled' | 'enabled';
         readonly version: number | null;
       }
@@ -253,7 +280,7 @@ export class B3OperatorControl implements B3OwnerService {
         return { kind: JUDGE_KIND_LAYA, state: 'unavailable' as const, code: 'E2_REQUIRED' as const };
       const active = new ImmutableVersions(this.#store.database).activeVersion('judge-kind', kind);
       return {
-        kind: kind as typeof JUDGE_KIND_TYPESAFE | typeof JUDGE_KIND_LOCAL_ENDPOINT,
+        kind: kind as Exclude<JudgeKind, typeof JUDGE_KIND_LAYA>,
         state: active === null ? ('disabled' as const) : ('enabled' as const),
         version: active?.version ?? null,
       };
@@ -289,7 +316,7 @@ export class B3OperatorControl implements B3OwnerService {
       const document =
         available === JUDGE_KIND_TYPESAFE
           ? { id: 'judge-kind:typesafe', kind: available, version: 1, endpoint: 'https://api.typesafe.ai/v1/systemone' }
-          : { id: 'judge-kind:local-endpoint', kind: available, version: 1 };
+          : { id: `judge-kind:${available}`, kind: available, version: 1 };
       return new ImmutableVersions(this.#store.database).createJudgeKind(document).version;
     });
     // This is deliberately preparation only. The shared activation runtime remains the sole human approval/claim and
@@ -433,7 +460,7 @@ export class B3OperatorControl implements B3OwnerService {
 
   /**
    * Every subscriber version: today's metadata, and from 0.36.0 its kind, what it is given, its state, its listener and
-   * its backlog (plan I6, `SubscriberEntryV2`). Content-free.
+   * its backlog (plan I6, `SubscriberEntryV2`); from 0.37 the workspace it is in, or null (WS19). Content-free.
    */
   subscribersList(): readonly SubscriberEntryV2[] {
     return subscriberEntries(this.#store.database, this.#ports.subscriberListening);
@@ -473,6 +500,61 @@ export class B3OperatorControl implements B3OwnerService {
     });
   }
 
+  /**
+   * Sends again a webhook delivery that gave up (screens rework §8; events design D7's note of 2026-11-16): the person's
+   * own act, which the owner takes only from their origins (`JudgeSetupService.resendDelivery`), once per delivery: the
+   * same transaction records when (`resent_at`, migration 43), and a second resend is refused (`DELIVERY_ALREADY_RESENT`;
+   * security review of phase 7b, M4), so a delivery gets at most one try past its retry limit. In the one fenced
+   * transaction `delivery retry` uses — every live authority checked again — a `dead-lettered` delivery whose retained
+   * payload, delivery deadline and dead-letter deadline all still stand goes back to `retryable`, due now, its deadline
+   * the earlier of the two. It keeps its attempts, its dead-letter deadline, its bound versions, its content and its
+   * switch generation, so it gets exactly one more try: a failure gives up again at once, and its payload still goes at
+   * its first dead-letter deadline. Nothing is lengthened. A subscriber's event delivery, a reset notice and any other
+   * target's delivery are refused.
+   */
+  async resendDelivery(deliveryId: string): Promise<{
+    readonly kind: 'delivery-resent';
+    readonly deliveryId: string;
+    readonly nextAt: number;
+  }> {
+    if (parseEventDeliveryKey(deliveryId) !== null)
+      throw voided('only a workflow’s webhook delivery that gave up can be sent again');
+    const candidate = this.#deliveryRow(deliveryId);
+    return this.#withDeliveryWriteFence(candidate, 'retry', () => {
+      const row = this.#deliveryRow(deliveryId);
+      const now = this.#now();
+      const kept = this.#store.database
+        .prepare(
+          `SELECT encrypted_record IS NOT NULL AS retained, dead_letter_expires_at, resent_at
+             FROM deliveries WHERE id = ?`,
+        )
+        .get(row.id) as
+        | { retained: number; dead_letter_expires_at: number | null; resent_at: number | null }
+        | undefined;
+      this.#assertResendable(row, kept, now);
+      // Its try ends by the earlier of its two deadlines: it never outlives what it had as a dead letter.
+      const changed = this.#store.database
+        .prepare(
+          `UPDATE deliveries
+              SET state = 'retryable', next_at = ?, lease_until = NULL, expires_at = MIN(expires_at, dead_letter_expires_at),
+                  resent_at = ?
+            WHERE id = ? AND state = 'dead-lettered' AND attempts = ? AND expires_at = ? AND switch_generation = ?
+              AND encrypted_record IS NOT NULL AND dead_letter_expires_at = ? AND resent_at IS NULL`,
+        )
+        .run(
+          now,
+          now,
+          row.id,
+          row.attempts,
+          row.expires_at,
+          row.switch_generation,
+          kept?.dead_letter_expires_at ?? null,
+        ).changes;
+      if (changed !== 1) throw voided('the delivery changed before it could be sent again');
+      return { kind: 'delivery-resent', deliveryId, nextAt: now };
+    });
+  }
+
   removeSubscriber(subscriberId: string): { readonly subscriberId: string; readonly removed: true } {
     const closeSubscriberStreams = this.#ports.closeSubscriberStreams;
     if (closeSubscriberStreams === undefined)
@@ -500,6 +582,7 @@ export class B3OperatorControl implements B3OwnerService {
           )
           .run(now, subscriberId, row.version);
       }
+      forgetItemWithNoVersions(this.#store.database, 'subscriber', subscriberId);
       this.#cancelSubscriberActivationIntents(subscriberId, removedVersions, now);
       // Its undelivered events go at once (W29), and no version of it receives events any more.
       cancelEventDeliveriesInTransaction(this.#store.database, { subscriberId }, now, 'SUBSCRIBER_REMOVED');
@@ -629,6 +712,29 @@ export class B3OperatorControl implements B3OwnerService {
     if (row.attempts >= retryLimit(row.target_document))
       throw voided('the delivery has reached its original attempt limit');
     if (row.expires_at <= this.#now()) throw voided('the delivery retention deadline has passed');
+  }
+
+  /** What sending again needs: a webhook's dead letter, still kept, inside both of its deadlines. */
+  #assertResendable(
+    row: DeliveryFenceRow,
+    kept:
+      | {
+          readonly retained: number;
+          readonly dead_letter_expires_at: number | null;
+          readonly resent_at: number | null;
+        }
+      | undefined,
+    now: number,
+  ): void {
+    // Once only, in whatever state it is now: a resent delivery that failed again stays given up (M4).
+    if (kept !== undefined && kept.resent_at !== null) throw alreadyResent();
+    if (row.state !== 'dead-lettered') throw voided('only a delivery that gave up can be sent again');
+    if (targetKind(row.target_document) !== 'webhook')
+      throw voided('only a workflow’s webhook delivery that gave up can be sent again');
+    if (kept === undefined || kept.retained !== 1 || kept.dead_letter_expires_at === null)
+      throw voided('what this delivery kept is gone, so it cannot be sent again');
+    if (kept.dead_letter_expires_at <= now) throw voided('what this delivery kept has reached its end');
+    if (row.expires_at <= now) throw voided('the delivery retention deadline has passed');
   }
 
   #cancelSubscriberActivationIntents(subscriberId: string, removedVersions: ReadonlySet<number>, now: number): void {
@@ -779,6 +885,16 @@ function retryLimit(document: string): number {
   return retryLimit as number;
 }
 
+/** A target version's kind, from its stored document; null when it names none. */
+function targetKind(document: string): string | null {
+  try {
+    const kind = (JSON.parse(document) as { kind?: unknown }).kind;
+    return typeof kind === 'string' ? kind : null;
+  } catch {
+    return null;
+  }
+}
+
 function requiredText(value: unknown, name: string): string {
   if (typeof value !== 'string' || value.length === 0) throw new CommsError('USAGE', `${name} is required`);
   return value;
@@ -804,6 +920,13 @@ function availableJudgeKind(kind: string): Exclude<JudgeKind, typeof JUDGE_KIND_
 
 function voided(message: string): CommsError {
   return new CommsError('APPROVAL_VOID', message);
+}
+
+/** A delivery the person already sent again once (M4): its closed reason, which the app shows as Already sent again. */
+function alreadyResent(): CommsError {
+  return new CommsError('APPROVAL_VOID', 'this delivery was already sent again once, so it is not sent again', {
+    details: { reason: 'DELIVERY_ALREADY_RESENT' },
+  });
 }
 
 /** A delivery a dispatcher holds right now cannot be stopped mid-attempt; its reason says so, for the app. */

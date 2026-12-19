@@ -14,7 +14,9 @@ import {
 } from '../src/connections.ts';
 import { type Core, openCore } from '../src/core.ts';
 import { CORE_CALLER } from '../src/handoffs.ts';
+import { switchPointer } from '../src/launcher.ts';
 import { createCoreMcpServer } from '../src/mcp/server.ts';
+import { managedRuntimeDir, managedRuntimeEntry } from '../src/mcp-install.ts';
 import {
   type ConnectionAddResult,
   type ConnectionChangeResult,
@@ -35,6 +37,7 @@ import { VERSION } from '../src/version.ts';
 import { asPartOf, partEnv } from './helpers/gateway/as-part.ts';
 import { fakeClaude } from './helpers/gateway/fake-claude.ts';
 import { runMain } from './helpers/main-in-process.ts';
+import { registryOf, testReleaseVerifier } from './helpers/provenance-fixture.ts';
 import { tempDir } from './helpers/temp.ts';
 
 /*
@@ -820,6 +823,40 @@ test(
     assert.equal(existsSync(join(m.env.AGENT_COMMS_STATE_DIR as string, 'approvals')), false, 'nothing prepared');
   },
 );
+
+test('a managed connection installs no runtime for a part whose launcher starts a local build of this release', async () => {
+  // 2026-11-17: core's launcher pointed on purpose at `<release>+live-core`; making a connection moved it back to the
+  // packaged copy of the same release. Now the part needs nothing installed, as when it starts the release already.
+  const m = machine();
+  const data = m.env.AGENT_COMMS_DATA_DIR as string;
+  const runtime = (version: string) => {
+    const entry = managedRuntimeEntry(data, '@agentcomms/core', version);
+    mkdirSync(join(entry, '..'), { recursive: true });
+    writeFileSync(entry, '');
+    writeFileSync(join(entry, '..', '..', 'package.json'), JSON.stringify({ name: '@agentcomms/core', version }));
+    writeFileSync(
+      join(managedRuntimeDir(data, '@agentcomms/core', version), 'package.json'),
+      JSON.stringify({ private: true, dependencies: { '@agentcomms/core': version } }),
+    );
+    return managedRuntimeDir(data, '@agentcomms/core', version);
+  };
+  runtime(VERSION);
+  const local = runtime(`${VERSION}+live`);
+  const effects = async () =>
+    (
+      await connectionAddChange(
+        m.core,
+        m.env,
+        { app: 'manual', name: 'Here', parts: [{ server: 'core' }], launcher: 'managed', noVerify: true },
+        'cli',
+        { platform: 'darwin', registry: registryOf(() => VERSION), verifyRelease: testReleaseVerifier() },
+      ).plan(await m.core.config.load())
+    ).effects?.join('\n') ?? '';
+  // No pointer yet: the part's runtime is installed and the launcher pointed at it.
+  assert.match(await effects(), /points the stable launcher .*core/);
+  await switchPointer(data, 'core', local);
+  assert.doesNotMatch(await effects(), /stable launcher/);
+});
 
 test(
   'D17 over MCP: comms_connection_change with `add` and `app` puts the part in, approved; `add` beside `parts`, or without `app`, is refused',

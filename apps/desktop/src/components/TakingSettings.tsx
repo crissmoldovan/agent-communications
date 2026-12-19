@@ -1,33 +1,38 @@
 /**
- * Settings → Taking messages (0.35.0, design 2026-10-26-taking-messages §9, board SettingsTaking), mirrored in each
- * account's Agents here: per account, whether a session must take a message before it acts on it; what a take says
- * to the sender (Slack's 👀, under a reply approved in advance, or nothing); and when a message nobody takes counts —
- * reminded, or only shown under the Queue's Not taken.
+ * Taking messages on an account's page (0.35.0, design 2026-10-26-taking-messages §9; its Taking tab): whether a session
+ * must take a message before it acts on it; what a take says to the sender (Slack's 👀, under a reply approved in
+ * advance, or nothing); and when a message nobody takes counts — reminded, or only shown under the Queue's Not taken.
+ * Settings had a Taking messages part listing every account until the screens rework (design 2026-11-16, S2): each
+ * account is its one home now.
  *
- * Each change is core's `taking <account> …` through the one change flow (`change-flow.tsx`): requiring a take, saying
- * nothing, a shorter wait and a reminder apply at once; letting sessions act without taking, a 👀 on taking, a longer
- * wait and no reminder loosen, and are approved in the app — in Terminal where nothing attests the app. Core judges a
- * wait by the one in force, so a change of it always carries the words for asking. The 👀 is never posted by this setting itself: it is
- * made only under a standing approval the person made at their terminal (§7), and the line beside it names the one it
- * would use. The reminder is the event service's, and says so when it is not running.
+ * Each change is core's `taking <account> …`, held in the account page's one draft (`DraftKit.tsx`, the owner's decision
+ * of 2026-11-18) until its Review and approve: requiring a take, saying nothing, a shorter wait and a reminder apply at
+ * once; letting sessions act without taking, a 👀 on taking, a longer wait and no reminder loosen, and are approved with
+ * the page's set — in Terminal where nothing attests the app. Core judges a wait by the one in force, so a change of it
+ * always carries its answer. The 👀 is never posted by this setting itself: it is made only under a standing approval the
+ * person made at their terminal (§7), and the line beside it names the one it would use. The reminder is the event
+ * service's, and says so when it is not running.
+ *
+ * The rows show the settings and nothing that explains them (screen text design 2026-11-13, T1): what each means is in
+ * the part's help, How it works, beside its name on an account's page.
  */
-import { Chip, Panel, PanelHeader, Radio, RadioGroup, Row, SectionHeader, Select, Switch } from '@cueplusplus/ui';
-import { type ReactNode, useId } from 'react';
+import { Chip, Radio, RadioGroup, Row, Select, Switch } from '@cueplusplus/ui';
+import { type ReactNode, useId, useState } from 'react';
 import type { StandingReport, StandingView } from '../cli-types.ts';
-import { COPY, needsLine } from '../copy.ts';
-import { useAppData } from '../data.tsx';
-import { GATES, supports } from '../gates.ts';
+import { type Loadable, useAppData } from '../data.tsx';
+import { supports } from '../gates.ts';
 import { useCall } from '../hooks/use-call.ts';
 import { useReloadOnReturn } from '../hooks/use-reload-on-return.ts';
 import type { Call, TakingSetting } from '../ipc.ts';
 import { eyesLine } from '../messages/eyes.ts';
 import { readTaking, type TakingRead, type TakingSettingView } from '../messages/read.ts';
-import { type Flow, useFlow } from '../screens/accounts/change-flow.tsx';
+import { STANDING_LIST as STANDING, TAKING_READ as TAKING } from '../screen-reads.ts';
+import { DraftMark, type DraftOp, type DraftRow, useDraftPart } from './DraftKit.tsx';
+import { LoadingPanelRows } from './Loading.tsx';
+import { PartHelp } from './PartHeading.tsx';
 import { ScreenState } from './ScreenState.tsx';
 import { SectionPanel } from './SectionPanel.tsx';
 import { UntrustedText } from './UntrustedText.tsx';
-
-type TakingChannel = TakingSettingView['channel'];
 
 export const TAKING_COPY = {
   title: 'Taking messages',
@@ -45,15 +50,13 @@ export const TAKING_COPY = {
     ['Waiting to be taken again', 'warn'],
   ] as const,
   or: 'or',
+  forWhich: 'Taking is for Gmail mailboxes, and Slack and Resend accounts.',
   must: 'A session must take a message before it acts on it',
-  mustHint: {
-    slack:
-      'Reading stays open to every session. Reacting, replying or marking a message done needs that session to take it first.',
-    gmail:
-      'Reading stays open to every session. Drafting a reply, sending it or marking an email done needs that session to take it first.',
-    resend:
-      'Reading stays open to every session. Sending a reply or marking an email done needs that session to take it first.',
-  } satisfies Record<TakingChannel, string>,
+  mustTerm: 'Must take first',
+  mustMeans:
+    'Reading stays open to every session. Reacting, replying, drafting, sending or marking a message done needs that session to take it first.',
+  gives:
+    'Off unless you turn it on. Turned on, a session takes a message before it replies, so Agent Comms knows which message the reply answers. If that message is in another workspace, you are asked first.',
   says: 'When a session takes one',
   eyes: 'Say so to the sender with 👀',
   eyesHint:
@@ -61,6 +64,7 @@ export const TAKING_COPY = {
   nothing: 'Say nothing',
   nothingHint: 'The sender sees nothing until a reply comes.',
   mailSays: 'Says nothing to the sender.',
+  mailTerm: 'Email',
   mailSaysHint:
     'Email has no reactions, so taking an email tells its sender nothing. They hear back when you approve a reply.',
   noEyesApproval:
@@ -76,10 +80,12 @@ export const TAKING_COPY = {
   needsService: 'Reminders come from the event service.',
   serviceAbsent: 'The event service isn’t installed, so nobody is reminded and Not taken stays empty.',
   serviceOff:
-    'The event service isn’t running now: until it runs, nobody is reminded. Switch it on in Events → Service.',
+    'The event service isn’t running now: until it runs, nobody is reminded. Switch it on in Settings → Event service.',
   serviceWindows: 'The event service doesn’t run on this computer, so nobody is reminded here.',
   problems: 'Some taking settings could not be read, so they count as the stricter value:',
-  none: 'No account here takes messages: taking is for Gmail mailboxes, and Slack and Resend accounts.',
+  none: 'No account here takes messages.',
+  howItWorks: 'How taking works',
+  settingsMean: 'What the settings mean',
   sessions: 'What sessions can do with a message',
   sessionWords: [
     ['Take it', 'The answer is “taken”, or that another session or you have it. Only one session gets “taken”.'],
@@ -102,60 +108,99 @@ function waitWords(minutes: number): string {
   return `${minutes} minutes`;
 }
 
-/** What one account's change says, applied or asked for. */
-function wordsFor(view: TakingSettingView, change: TakingSetting, standing: string | null) {
-  const { account } = view;
-  const mail = view.channel !== 'slack';
-  switch (change.setting) {
-    case 'require':
-      return change.on
-        ? { applied: `Applied at once: in ${account}, a session must take a message before it acts on it.` }
-        : {
-            applied: `In ${account}, a session no longer needs to take a message before it acts on it.`,
-            asking: {
-              title: `Let sessions act without taking, in ${account}? Approve it`,
-              body: mail
-                ? 'Any session could then draft or send a reply without taking the email first, so two sessions could answer the same email.'
-                : 'Any session could then react, reply or mark a message done without taking it first, so two sessions could answer the same message.',
-              approved: `Approved. In ${account}, a session no longer needs to take a message before it acts on it.`,
-            },
-          };
-    case 'acknowledge':
-      return change.acknowledge === 'nothing'
-        ? { applied: `Applied at once: taking a message in ${account} says nothing to its sender.` }
-        : {
-            applied: `When a session takes a message in ${account}, it says so with 👀.`,
-            asking: {
-              title: `Say so with 👀 when a session takes a message in ${account}? Approve it`,
-              body: `A 👀 goes under the message, as the Agent Comms app, once per message — only under a reply you approved in advance at your terminal, and within its limits. ${standing ?? TAKING_COPY.noEyesApproval}`,
-              approved: `Approved. When a session takes a message in ${account}, it says so with 👀, under a reply you approved in advance.`,
-            },
-          };
-    case 'unclaimed':
-      // A longer wait lets a message nobody took go unnoticed for longer, so core asks first (security review of
-      // 0.35.0); a shorter one applies at once.
-      return {
-        applied: `Saved: in ${account}, a message nobody takes within ${waitWords(change.minutes)} counts as not taken${view.unclaimed.notify ? ', and you’re reminded' : ''}.`,
-        asking: {
-          title: `Wait ${waitWords(change.minutes)} before a message nobody takes counts, in ${account}? Approve it`,
-          body: `A message no session takes would wait ${waitWords(change.minutes)}, not ${waitWords(view.unclaimed.afterMinutes)}, before it shows under Queue → Not taken${view.unclaimed.notify ? ' and you’re reminded' : ''}.`,
-          approved: `Approved. In ${account}, a message nobody takes within ${waitWords(change.minutes)} counts as not taken.`,
-        },
-      };
-    case 'notify':
-      return change.on
-        ? {
-            applied: `Saved: in ${account}, you’re reminded of a message nobody takes within ${waitWords(view.unclaimed.afterMinutes)}.`,
-          }
-        : {
-            applied: `Saved: in ${account}, a message nobody takes waits under Queue → Not taken, with no notice.`,
-            asking: {
-              title: `Stop reminding you of a message nobody takes, in ${account}? Approve it`,
-              body: 'No notice would come on this Mac: a message no session takes would only wait under Queue → Not taken, and Messages’ Nobody took it.',
-              approved: `Approved. In ${account}, a message nobody takes waits under Queue → Not taken, with no notice.`,
-            },
-          };
+/** What the draft holds for one account: each setting, where it differs from what is saved. */
+interface TakingDraft {
+  readonly require?: boolean;
+  readonly acknowledge?: 'eyes' | 'nothing';
+  readonly unclaimed?: number;
+  readonly notify?: boolean;
+}
+
+/** The account's settings as the draft would leave them. */
+function drafted(view: TakingSettingView, draft: TakingDraft): TakingSettingView {
+  return {
+    ...view,
+    required: draft.require ?? view.required,
+    acknowledge: draft.acknowledge ?? view.acknowledge,
+    unclaimed: {
+      ...view.unclaimed,
+      afterMinutes: draft.unclaimed ?? view.unclaimed.afterMinutes,
+      notify: draft.notify ?? view.unclaimed.notify,
+    },
+  };
+}
+
+/**
+ * What the draft comes to, a change per setting in the rows' order, each `taking <account> …`: one that loosens — no take
+ * required, a 👀, any wait (core judges it by the one in force), no reminder — carries its answer for the page's set.
+ */
+function takingOps(view: TakingSettingView, draft: TakingDraft): DraftOp[] {
+  const account = view.account;
+  const op = (
+    setting: TakingSetting,
+    row: Omit<DraftRow, 'id' | 'group' | 'groupTitle'>,
+    loosens: boolean,
+  ): DraftOp => {
+    const call: Extract<Call, { kind: 'takingChange' }> = { kind: 'takingChange', account, change: setting };
+    return {
+      id: `taking:${setting.setting}`,
+      rows: [{ id: `taking:${setting.setting}`, group: 'taking', groupTitle: TAKING_COPY.title, ...row }],
+      prepare: call,
+      answer: loosens ? (approvalId) => ({ ...call, appApproval: approvalId }) : undefined,
+    };
+  };
+  const ops: DraftOp[] = [];
+  if (draft.require !== undefined && draft.require !== view.required) {
+    const said = (on: boolean) => (on ? TAKING_ROW_COPY.required : TAKING_ROW_COPY.notRequired);
+    ops.push(
+      op(
+        { setting: 'require', on: draft.require },
+        { title: TAKING_COPY.must, now: said(view.required), after: said(draft.require), waits: !draft.require },
+        !draft.require,
+      ),
+    );
   }
+  if (draft.acknowledge !== undefined && draft.acknowledge !== view.acknowledge) {
+    const said = (value: string) => (value === 'eyes' ? TAKING_COPY.eyes : TAKING_COPY.nothing);
+    const eyes = draft.acknowledge === 'eyes';
+    ops.push(
+      op(
+        { setting: 'acknowledge', acknowledge: draft.acknowledge },
+        { title: TAKING_COPY.says, now: said(view.acknowledge), after: said(draft.acknowledge), waits: eyes },
+        eyes,
+      ),
+    );
+  }
+  if (draft.unclaimed !== undefined && draft.unclaimed !== view.unclaimed.afterMinutes) {
+    ops.push(
+      op(
+        { setting: 'unclaimed', minutes: draft.unclaimed },
+        {
+          title: `${TAKING_COPY.nobody}: ${TAKING_COPY.within.toLowerCase()}`,
+          now: waitWords(view.unclaimed.afterMinutes),
+          after: waitWords(draft.unclaimed),
+          waits: draft.unclaimed > view.unclaimed.afterMinutes,
+        },
+        true,
+      ),
+    );
+  }
+  if (draft.notify !== undefined && draft.notify !== view.unclaimed.notify) {
+    const said = (on: boolean) => (on ? TAKING_COPY.remind : TAKING_COPY.queue);
+    ops.push(
+      op(
+        { setting: 'notify', on: draft.notify },
+        {
+          title: `${TAKING_COPY.nobody}: ${TAKING_COPY.thenWord}`,
+          now: said(view.unclaimed.notify),
+          after: said(draft.notify),
+          waits: !draft.notify,
+        },
+        !draft.notify,
+      ),
+    );
+  }
+  return ops;
 }
 
 /** Where the event service stands, for the reminder's line. */
@@ -170,151 +215,154 @@ function useServiceLine(): string | null {
     : TAKING_COPY.serviceOff;
 }
 
-/** One account's three settings: each a row, with what it means beside it. */
-function TakingAccount({
+/** One setting changed in the draft: back to what is saved, it is no change. */
+type Change = (setting: TakingSetting) => void;
+
+/** When a session takes one: Slack's 👀 or nothing; mail, which says nothing. */
+function WhenTaken({
   view,
+  saved,
   standing,
-  flow,
+  eyes,
+  change,
 }: {
   view: TakingSettingView;
+  saved: TakingSettingView;
   standing: readonly StandingView[] | null;
-  flow: Flow;
+  eyes: string | null;
+  change: Change;
+}) {
+  return (
+    <span className="flex min-w-0 flex-1 flex-col gap-(--cue-space-2)">
+      <span className="flex flex-wrap items-center gap-(--cue-space-2)">
+        <span className="font-medium text-fg">{TAKING_COPY.says}</span>
+        {view.acknowledge === saved.acknowledge ? null : <DraftMark />}
+      </span>
+      {view.channel === 'slack' ? (
+        <>
+          <RadioGroup
+            aria-label={`${TAKING_COPY.says}, in ${view.account}`}
+            className="flex flex-col gap-(--cue-space-2)"
+            value={view.acknowledge}
+            onValueChange={(value) =>
+              change({ setting: 'acknowledge', acknowledge: value === 'eyes' ? 'eyes' : 'nothing' })
+            }
+          >
+            <Radio value="eyes" label={TAKING_COPY.eyes} />
+            <Radio value="nothing" label={TAKING_COPY.nothing} />
+          </RadioGroup>
+          {standing === null ? null : (
+            <span className="text-(length:--cue-text-label) text-fg-muted" data-slot="eyes-approval">
+              <UntrustedText text={eyes ?? TAKING_COPY.noEyesApproval} />
+            </span>
+          )}
+        </>
+      ) : (
+        <span className="text-fg-muted">{TAKING_COPY.mailSays}</span>
+      )}
+    </span>
+  );
+}
+
+/** A message nobody takes: within how long, then a reminder or only the Queue; and what the reminder needs, if missing. */
+function NobodyTakes({
+  view,
+  saved,
+  change,
+  title = TAKING_COPY.nobody,
+}: {
+  view: TakingSettingView;
+  saved: TakingSettingView;
+  change: Change;
+  title?: string;
+}) {
+  const service = useServiceLine();
+  const waits = [...new Set<number>([...WAITS, saved.unclaimed.afterMinutes, view.unclaimed.afterMinutes])].sort(
+    (a, b) => a - b,
+  );
+  const moved =
+    view.unclaimed.afterMinutes !== saved.unclaimed.afterMinutes || view.unclaimed.notify !== saved.unclaimed.notify;
+  return (
+    <span className="flex min-w-0 flex-1 flex-col gap-(--cue-space-2)">
+      <span className="flex flex-wrap items-center gap-(--cue-space-2)">
+        <span className="font-medium text-fg">{title}</span>
+        {moved ? <DraftMark /> : null}
+      </span>
+      <span className="flex flex-wrap items-center gap-(--cue-space-2)">
+        <span className="text-fg-muted">{TAKING_COPY.within}</span>
+        <Select
+          aria-label={`How long, in ${view.account}`}
+          size="sm"
+          className="w-auto"
+          items={waits.map((minutes) => ({ value: String(minutes), label: waitWords(minutes) }))}
+          value={String(view.unclaimed.afterMinutes)}
+          onValueChange={(value) => {
+            const minutes = Number(value);
+            if (Number.isInteger(minutes)) change({ setting: 'unclaimed', minutes });
+          }}
+        />
+        <span className="text-fg-muted">{TAKING_COPY.thenWord}</span>
+        <Select
+          aria-label={`Then, in ${view.account}`}
+          size="sm"
+          className="w-auto"
+          items={[
+            { value: 'remind', label: TAKING_COPY.remind },
+            { value: 'queue', label: TAKING_COPY.queue },
+          ]}
+          value={view.unclaimed.notify ? 'remind' : 'queue'}
+          onValueChange={(value) => change({ setting: 'notify', on: value === 'remind' })}
+        />
+      </span>
+      {service === null ? null : (
+        <span className="text-(length:--cue-text-label) text-warn" data-slot="needs-service">
+          {`${TAKING_COPY.needsService} ${service}`}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** One account's three settings, each a row, as the draft would leave them: what they mean is in the part's help. */
+function TakingAccount({
+  view,
+  saved,
+  standing,
+  change,
+}: {
+  view: TakingSettingView;
+  saved: TakingSettingView;
+  standing: readonly StandingView[] | null;
+  change: Change;
 }) {
   const mustId = useId();
-  const service = useServiceLine();
   const eyes = standing === null ? null : eyesLine(standing, view.account);
-  const change = (key: string, setting: TakingSetting) => {
-    const call: Extract<Call, { kind: 'takingChange' }> = {
-      kind: 'takingChange',
-      account: view.account,
-      change: setting,
-    };
-    const words = wordsFor(view, setting, eyes);
-    void flow.run(key, call, {
-      applied: words.applied,
-      asking:
-        'asking' in words && words.asking !== undefined
-          ? { ...words.asking, approve: (approvalId: string) => ({ ...call, appApproval: approvalId }) }
-          : undefined,
-    });
-  };
-  const waits = [...new Set<number>([...WAITS, view.unclaimed.afterMinutes])].sort((a, b) => a - b);
   return (
     <div className="flex flex-col" data-account={view.account}>
       <Row className="items-start gap-(--cue-space-4) py-(--cue-space-3)">
-        <span className="flex min-w-0 flex-1 flex-col gap-(--cue-space-1)">
-          <span id={mustId} className="font-medium text-fg">
-            {TAKING_COPY.must}
-          </span>
-          <span className="text-(length:--cue-text-label) text-fg-muted">{TAKING_COPY.mustHint[view.channel]}</span>
+        <span id={mustId} className="min-w-0 flex-1 font-medium text-fg">
+          {TAKING_COPY.must}
         </span>
+        {view.required === saved.required ? null : <DraftMark />}
         <Switch
           aria-labelledby={mustId}
           checked={view.required}
-          disabled={flow.busy !== null}
-          onCheckedChange={(on) => change('require', { setting: 'require', on })}
+          onCheckedChange={(on) => change({ setting: 'require', on })}
         />
       </Row>
       <Row className="items-start gap-(--cue-space-4) py-(--cue-space-3)">
-        <span className="flex min-w-0 flex-1 flex-col gap-(--cue-space-2)">
-          <span className="font-medium text-fg">{TAKING_COPY.says}</span>
-          {view.channel === 'slack' ? (
-            <>
-              <RadioGroup
-                aria-label={`${TAKING_COPY.says}, in ${view.account}`}
-                className="flex flex-col gap-(--cue-space-2)"
-                value={view.acknowledge}
-                disabled={flow.busy !== null}
-                onValueChange={(value) => {
-                  if (value === view.acknowledge) return;
-                  change('acknowledge', {
-                    setting: 'acknowledge',
-                    acknowledge: value === 'eyes' ? 'eyes' : 'nothing',
-                  });
-                }}
-              >
-                <Radio value="eyes" label={<Choice title={TAKING_COPY.eyes} hint={TAKING_COPY.eyesHint} />} />
-                <Radio value="nothing" label={<Choice title={TAKING_COPY.nothing} hint={TAKING_COPY.nothingHint} />} />
-              </RadioGroup>
-              {standing === null ? null : (
-                <span className="text-(length:--cue-text-label) text-fg-muted" data-slot="eyes-approval">
-                  <UntrustedText text={eyes ?? TAKING_COPY.noEyesApproval} />
-                </span>
-              )}
-            </>
-          ) : (
-            <>
-              <span className="text-fg-muted">{TAKING_COPY.mailSays}</span>
-              <span className="text-(length:--cue-text-label) text-fg-muted">{TAKING_COPY.mailSaysHint}</span>
-            </>
-          )}
-        </span>
+        <WhenTaken view={view} saved={saved} standing={standing} eyes={eyes} change={change} />
       </Row>
       <Row className="items-start gap-(--cue-space-4) py-(--cue-space-3)">
-        <span className="flex min-w-0 flex-1 flex-col gap-(--cue-space-2)">
-          <span className="font-medium text-fg">{TAKING_COPY.nobody}</span>
-          <span className="flex flex-wrap items-center gap-(--cue-space-2)">
-            <span className="text-fg-muted">{TAKING_COPY.within}</span>
-            <Select
-              aria-label={`How long, in ${view.account}`}
-              size="sm"
-              items={waits.map((minutes) => ({ value: String(minutes), label: waitWords(minutes) }))}
-              value={String(view.unclaimed.afterMinutes)}
-              disabled={flow.busy !== null}
-              onValueChange={(value) => {
-                const minutes = Number(value);
-                if (!Number.isInteger(minutes) || minutes === view.unclaimed.afterMinutes) return;
-                change('unclaimed', { setting: 'unclaimed', minutes });
-              }}
-            />
-            <span className="text-fg-muted">{TAKING_COPY.thenWord}</span>
-            <Select
-              aria-label={`Then, in ${view.account}`}
-              size="sm"
-              items={[
-                { value: 'remind', label: TAKING_COPY.remind },
-                { value: 'queue', label: TAKING_COPY.queue },
-              ]}
-              value={view.unclaimed.notify ? 'remind' : 'queue'}
-              disabled={flow.busy !== null}
-              onValueChange={(value) => {
-                const on = value === 'remind';
-                if (on === view.unclaimed.notify) return;
-                change('notify', { setting: 'notify', on });
-              }}
-            />
-          </span>
-          <span className="text-(length:--cue-text-label) text-fg-muted">{TAKING_COPY.nobodyHint}</span>
-          {view.required ? null : (
-            <span className="text-(length:--cue-text-label) text-fg-muted">{TAKING_COPY.onlyWhenMust}</span>
-          )}
-          {service === null ? null : (
-            <span className="text-(length:--cue-text-label) text-warn" data-slot="needs-service">
-              {`${TAKING_COPY.needsService} ${service}`}
-            </span>
-          )}
-        </span>
+        <NobodyTakes view={view} saved={saved} change={change} />
       </Row>
     </div>
   );
 }
 
-/** A choice's name and what it means. */
-function Choice({ title, hint }: { title: string; hint: string }) {
-  return (
-    <span className="flex min-w-0 flex-col gap-(--cue-space-1)">
-      <span className="text-fg">{title}</span>
-      <span className="text-(length:--cue-text-label) text-fg-muted">{hint}</span>
-    </span>
-  );
-}
-
-const TAKING: Call = { kind: 'taking' };
-const STANDING: Call = { kind: 'standingList' };
-
-/** Core's `taking`, read: what the screen shows, or what went wrong. */
-function useTaking() {
-  const read = useCall<unknown>(TAKING);
+/** Core's `taking`, read: what the screen shows, or what went wrong. `enabled` once core takes messages. */
+export function useTaking(enabled = true): { result: Loadable<TakingRead>; reload: () => Promise<void> } {
+  const read = useCall<unknown>(enabled ? TAKING : null);
   useReloadOnReturn(read.reload);
   const result =
     read.result.state === 'ready'
@@ -374,91 +422,62 @@ function FlowChips({
   );
 }
 
+/** The words of How it works and of what follows when nobody takes a message (board `Settings`, Taking messages). */
+export const TAKING_ROW_COPY = {
+  help: 'How it works',
+  change: 'Change…',
+  done: 'Done',
+  required: 'Required',
+  notRequired: 'Not required',
+  nobody: 'If nobody takes it',
+  mustSay: 'A session must take a message first',
+  mayActSay: 'A session can act on a message without taking it',
+  remindSay: 'you’re reminded',
+  queueSay: 'it goes to the Queue',
+} as const;
+
+/** Terms and what each means, each meaning a paragraph or more. */
+function Meanings({ words }: { words: readonly (readonly [string, readonly string[]])[] }) {
+  return (
+    <dl className="grid grid-cols-[minmax(0,8rem)_minmax(0,1fr)] gap-x-(--cue-space-4) gap-y-(--cue-space-2)">
+      {words.map(([term, meaning]) => (
+        <div key={term} className="contents">
+          <dt className="font-medium text-fg">{term}</dt>
+          <dd className="flex flex-col gap-(--cue-space-1) text-fg-muted">
+            {meaning.map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 /**
- * Settings → Taking messages: what taking is, each account's settings, and what sessions can do with a message. Nothing
- * runs before core is installed; an older core gets the update line, and nothing is read.
+ * What taking is, what sessions can do with a message, and what each setting means: behind a quiet button beside the
+ * part's name, on an account's page.
  */
-export function TakingMessages() {
-  const { installation } = useAppData();
-  const installed = installation.state === 'ready' && installation.value.installed ? installation.value : null;
-  if (installed === null) return null;
+function SessionsHelp() {
+  const settings: readonly (readonly [string, readonly string[]])[] = [
+    [TAKING_COPY.mustTerm, [TAKING_COPY.mustMeans, TAKING_COPY.gives]],
+    [TAKING_COPY.eyes, [TAKING_COPY.eyesHint]],
+    [TAKING_COPY.nothing, [TAKING_COPY.nothingHint]],
+    [TAKING_COPY.mailTerm, [TAKING_COPY.mailSaysHint]],
+    [TAKING_ROW_COPY.nobody, [TAKING_COPY.nobodyHint, TAKING_COPY.onlyWhenMust]],
+  ];
   return (
-    <section aria-label={TAKING_COPY.title} className="flex flex-col gap-(--cue-space-3)">
-      <SectionHeader label={TAKING_COPY.title}>
-        <div className="flex flex-col gap-(--cue-space-3)">
-          <p className="text-fg-muted">{TAKING_COPY.intro}</p>
-          <FlowChips steps={TAKING_COPY.flowTaken} />
-          <FlowChips steps={TAKING_COPY.flowBack} lead={<span className="text-fg-subtle">{TAKING_COPY.or}</span>} />
-          {supports(installed.version, 'taking') ? (
-            <EveryAccount />
-          ) : (
-            <Panel className="flex flex-col gap-(--cue-space-2) p-(--cue-space-4)">
-              <p className="text-fg">{COPY.updateToUse}</p>
-              <p className="text-fg-muted">{needsLine(GATES.taking, installed.version)}</p>
-            </Panel>
-          )}
-        </div>
-      </SectionHeader>
-    </section>
-  );
-}
-
-function EveryAccount() {
-  const { result, reload } = useTaking();
-  const slack = result.state === 'ready' && result.value.accounts.some((account) => account.channel === 'slack');
-  const standing = useStanding(slack);
-  return (
-    <ScreenState value={result}>
-      {(report) => (
-        <div className="flex flex-col gap-(--cue-space-4)">
-          <Problems report={report} />
-          {report.accounts.length === 0 ? <p className="text-fg-muted">{TAKING_COPY.none}</p> : null}
-          {report.accounts.map((view) => (
-            <AccountPanel key={view.account} view={view} standing={standing} reload={reload} />
-          ))}
-          <SectionPanel title={TAKING_COPY.sessions}>
-            <dl className="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)] gap-x-(--cue-space-4) gap-y-(--cue-space-2)">
-              {TAKING_COPY.sessionWords.map(([term, meaning]) => (
-                <div key={term} className="contents">
-                  <dt className="font-medium text-fg">{term}</dt>
-                  <dd className="text-fg-muted">{meaning}</dd>
-                </div>
-              ))}
-            </dl>
-            <p className="text-(length:--cue-text-label) text-fg-muted">{TAKING_COPY.sessionsFoot}</p>
-          </SectionPanel>
-        </div>
-      )}
-    </ScreenState>
-  );
-}
-
-const CHANNEL_NAMES: Readonly<Record<TakingChannel, string>> = { gmail: 'Gmail', slack: 'Slack', resend: 'Resend' };
-
-function AccountPanel({
-  view,
-  standing,
-  reload,
-}: {
-  view: TakingSettingView;
-  standing: readonly StandingView[] | null;
-  reload: () => Promise<void>;
-}) {
-  const flow = useFlow(reload);
-  const id = useId();
-  return (
-    <section aria-labelledby={id}>
-      <Panel>
-        <PanelHeader
-          title={<span id={id}>{view.account}</span>}
-          actions={<span className="text-(length:--cue-text-label) text-fg-muted">{CHANNEL_NAMES[view.channel]}</span>}
-        />
-        <div className="flex flex-col gap-(--cue-space-3) px-(--cue-space-4) pb-(--cue-space-4)">
-          <TakingAccount view={view} standing={standing} flow={flow} />
-          {flow.view}
-        </div>
-      </Panel>
-    </section>
+    <PartHelp label={TAKING_ROW_COPY.help} title={TAKING_COPY.howItWorks}>
+      <p className="text-fg-muted">{TAKING_COPY.intro}</p>
+      <FlowChips steps={TAKING_COPY.flowTaken} />
+      <FlowChips steps={TAKING_COPY.flowBack} lead={<span className="text-fg-subtle">{TAKING_COPY.or}</span>} />
+      <p className="text-fg-muted">{TAKING_COPY.forWhich}</p>
+      <h3 className="font-semibold text-fg">{TAKING_COPY.sessions}</h3>
+      <Meanings words={TAKING_COPY.sessionWords.map(([term, meaning]) => [term, [meaning]] as const)} />
+      <p className="text-(length:--cue-text-label) text-fg-muted">{TAKING_COPY.sessionsFoot}</p>
+      <h3 className="font-semibold text-fg">{TAKING_COPY.settingsMean}</h3>
+      <Meanings words={settings} />
+    </PartHelp>
   );
 }
 
@@ -466,32 +485,98 @@ function AccountPanel({
  * One account's Taking messages, in its Agents here (0.34.0 B2's mirror): the same three settings, the same flow. Shown
  * only once core takes messages; nothing is read before.
  */
-export function TakingHere({ account }: { account: string }) {
+export function TakingHere({
+  account,
+  taking,
+  note,
+}: {
+  account: string;
+  /** The page's own read, when it has one (an account page's rail says from it whether taking is required). */
+  taking?: { result: Loadable<TakingRead>; reload: () => Promise<void> } | undefined;
+  /** A quiet line beside the heading: the account page's "The same as in Settings → Taking messages". */
+  note?: string | undefined;
+}) {
   const { installation } = useAppData();
   const version = installation.state === 'ready' ? installation.value.version : null;
   if (!supports(version, 'taking')) return null;
-  return <TakingHereRead account={account} />;
+  return taking === undefined ? (
+    <TakingHereOwnRead account={account} note={note} />
+  ) : (
+    <TakingHereRead account={account} taking={taking} note={note} />
+  );
 }
 
-function TakingHereRead({ account }: { account: string }) {
-  const { result, reload } = useTaking();
+function TakingHereOwnRead({ account, note }: { account: string; note: string | undefined }) {
+  return <TakingHereRead account={account} taking={useTaking(true)} note={note} />;
+}
+
+function TakingHereRead({
+  account,
+  taking,
+  note,
+}: {
+  account: string;
+  taking: { result: Loadable<TakingRead>; reload: () => Promise<void> };
+  note: string | undefined;
+}) {
+  const { result, reload } = taking;
   const view = result.state === 'ready' ? result.value.accounts.find((each) => each.account === account) : undefined;
   const standing = useStanding(view?.channel === 'slack');
-  const flow = useFlow(reload);
+  const [draft, setDraft] = useState<TakingDraft>({});
+  useDraftPart('taking', {
+    order: 50,
+    ops: view === undefined ? [] : takingOps(view, draft),
+    discard: () => setDraft({}),
+    reload,
+  });
+  const change: Change = (setting) => {
+    if (view === undefined) return;
+    setDraft((now) => {
+      switch (setting.setting) {
+        case 'require': {
+          const { require: _dropped, ...rest } = now;
+          return setting.on === view.required ? rest : { ...rest, require: setting.on };
+        }
+        case 'acknowledge': {
+          const { acknowledge: _dropped, ...rest } = now;
+          return setting.acknowledge === view.acknowledge ? rest : { ...rest, acknowledge: setting.acknowledge };
+        }
+        case 'unclaimed': {
+          const { unclaimed: _dropped, ...rest } = now;
+          return setting.minutes === view.unclaimed.afterMinutes ? rest : { ...rest, unclaimed: setting.minutes };
+        }
+        case 'notify': {
+          const { notify: _dropped, ...rest } = now;
+          return setting.on === view.unclaimed.notify ? rest : { ...rest, notify: setting.on };
+        }
+      }
+    });
+  };
   if (result.state === 'ready' && view === undefined) return null;
   return (
-    <SectionPanel title={TAKING_COPY.title}>
-      <ScreenState value={result}>
+    <SectionPanel
+      title={TAKING_COPY.title}
+      actions={
+        <>
+          {note === undefined ? null : <span className="text-(length:--cue-text-label) text-fg-subtle">{note}</span>}
+          <SessionsHelp />
+        </>
+      }
+    >
+      <ScreenState
+        value={result}
+        // The account's three settings' rows while they are read.
+        loading={<LoadingPanelRows rows={3} end="switch" />}
+      >
         {(report) =>
           view === undefined ? null : (
             <>
               <Problems report={report} />
-              <TakingAccount view={view} standing={standing} flow={flow} />
+              <TakingAccount view={drafted(view, draft)} saved={view} standing={standing} change={change} />
             </>
           )
         }
       </ScreenState>
-      {flow.view}
     </SectionPanel>
   );
 }

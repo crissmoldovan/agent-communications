@@ -257,6 +257,7 @@ function evaluatorFor(
 ) {
   let sequence = 0;
   const coordinator = new JudgeCoordinator({
+    judgeAccount: async () => undefined,
     store: setup.store,
     now: () => NOW,
     newId: () => `reservation-scenario-${++sequence}`,
@@ -281,7 +282,14 @@ test('E7: deterministic false creates no judge provenance, taint, reservation, o
   try {
     const observed: Parameters<EventTaintRecorder['record']>[0][] = [];
     const taint = productionTaintRecorder(setup.stateDir, observed);
-    const evaluator = new EventEvaluator({ store: setup.store, cipher: setup.cipher, now: () => NOW, fence, taint });
+    // The judge has to be askable here. An evaluator with no configuration refuses every judge before its taint and its
+    // reservation, so with that default this test would still pass with the deterministic check gone.
+    const requests: Buffer[] = [];
+    const evaluator = evaluatorFor(
+      setup,
+      new JudgeTransport({ tcpConnect: async () => respondingSocket(requests) as never }),
+      taint,
+    );
     assert.equal(
       await evaluator.admit({
         event: setup.event,
@@ -293,6 +301,7 @@ test('E7: deterministic false creates no judge provenance, taint, reservation, o
       'terminal',
     );
     assert.equal(observed.length, 0);
+    assert.equal(requests.length, 0);
     for (const table of ['judge_budget_reservations', 'deliveries'] as const)
       assert.equal(
         (setup.store.database.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get() as { count: number }).count,
@@ -314,6 +323,7 @@ test('E7: evaluator taints exact judge input, reserves, uses sealed transport, a
     let sequence = 0;
     const taint = productionTaintRecorder(setup.stateDir, taintInputs);
     const coordinator = new JudgeCoordinator({
+      judgeAccount: async () => undefined,
       store: setup.store,
       now: () => NOW,
       newId: () => `reservation-${++sequence}`,
@@ -921,6 +931,7 @@ test('E7: a post-I/O decision failpoint recovers once as content-free judge-io-u
     let sequence = 0;
     const taint = productionTaintRecorder(setup.stateDir);
     const coordinator = new JudgeCoordinator({
+      judgeAccount: async () => undefined,
       store: setup.store,
       now: () => NOW,
       newId: () => `reservation-crash-${++sequence}`,
@@ -988,6 +999,7 @@ test('E7: every post-I/O atomic-decision failpoint recovers one charge, one term
         let sequence = 0;
         const taint = productionTaintRecorder(setup.stateDir);
         const coordinator = new JudgeCoordinator({
+          judgeAccount: async () => undefined,
           store: setup.store,
           now: () => NOW,
           newId: () => `reservation-atomic-${++sequence}`,

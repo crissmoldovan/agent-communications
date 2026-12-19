@@ -46,6 +46,21 @@ workspace here already uses, and puts it in both the manifest and the `workspace
 then the app's, and every later sign-in reuses it. `--port` still sets one yourself. If a sign-in finds the port held
 by another program, it says so: close whatever uses it, or run `manifest` again for a new app.
 
+Connecting also reads who you are there: your own Slack name (your display name, else your full name, else your
+username), with the `users:read` permission every workspace already grants, and keeps it as `you` beside the
+workspace's name. `workspace list`, `workspace show` and their tools give it, and `doctor` reads it again — so a
+workspace connected before this release fills it in on its next `agent-slack doctor`, which reports what it did before;
+`doctor --offline` asks nothing. It is text
+anyone can edit about themselves, so it is kept on one line and neutralised, as the workspace's name is. If Slack does
+not say, the name is left out and the sign-in still succeeds.
+
+Both manifests also ask for `users:read.email`, so Slack gives people with their email addresses, for the person's own
+Discover people in the app; `people` and `slack_people` still answer no email, so an agent gains nothing from it. A
+workspace connected before has none until it signs in again: it works as before, `workspace show` says
+`emails: false`, and `doctor` warns with the fix. For your own app, save its manifest first: `manifest --workspace
+<name>` (with `--mode send` for a send workspace) prints it and links its page. An organisation's app is updated once,
+by its administrator. Then `workspace reauth <name>`, which says whether emails came.
+
 ## Changing a workspace, and who approves it
 
 Connecting a workspace, signing it in again, moving it between `read` and `send`, setting its policies and removing
@@ -68,6 +83,13 @@ folders pinned, whether core is installed beside Slack or only inside it.
 `agent-slack workspace policy <name> --change confirm` switches to that; moving back to `chat` is itself approved
 under `confirm`. An agent that runs the command without your approval gets the preview and an approval id, exits 10,
 and runs it again with `--approval <id>` once you have agreed.
+
+In the Agent Comms app on macOS (`workspace remove`, a looser `workspace policy`, `workspace mode … send`, and `workspace add|reauth` in `send`, from 0.37.0) the person approves the change in the app instead: the app
+prepares it as above, shows its preview, and on the person's press runs the same command with `--app-approval <id>`,
+which core's change flow checks as it checks its own commands' — the approval must be the one prepared for exactly this
+change, and the process must have been started by the app itself (codesign). Refused to an agent's shell, inside an
+MCP server's process, beside `--approval`, and where nothing attests the app (Windows and Linux), where the person
+approves at their terminal; no tool takes it.
 
 Every sign-in stops at Slack's own consent screen, which is yours to approve, and the app's manifest is yours to
 change.
@@ -101,10 +123,19 @@ agent-slack channels --workspace acme/slack
 agent-slack read C024BE7LR --workspace acme/slack --limit 50
 agent-slack thread C024BE7LR 1700000000.000100 --workspace acme/slack
 agent-slack search 'in:#engineering invoice' --workspace acme/slack
+agent-slack people --workspace acme/slack --ids U0EXAMPLE1,U0EXAMPLE2
+agent-slack channels --workspace acme/slack --ids C0EXAMPLE1,D0EXAMPLE2
 ```
 
 Every read is bounded and says so: `complete: false` means a page remained, and a short list is not a quiet
 channel.
+
+`people` lists the workspace's members; with `--ids` (`ids` on `slack_people`) it reads only the people named — 1 to 50
+Slack user ids, each with one `users.info` call — and leaves out anyone Slack does not know, rather than failing. Their
+names are what they set for themselves, and come back as untrusted fields like every other name. `channels --ids`
+(`ids` on `slack_channels`) does the same for conversations: 1 to 50 conversation ids (`C…`, `G…`, `D…`), each with one
+`conversations.info` call, and none that Slack does not know or this account cannot see. A direct message has no name;
+its `withUserId` says whose it is.
 
 ### Saving files
 
@@ -288,6 +319,12 @@ choosing it: nobody can fake Slack's APP tag, but anyone can type words at the s
 badge with the Slack CLI's `icon make` (MCP `slack_icon_make`), upload it at your workspace's emoji page, and record
 its name with the core's `label icon <workspace> :name:` (MCP `comms_label`), which you approve. Nothing is published outside Slack.
 
+**An emoji in the label, and your name once.** The core's `label --icon 🤖` (MCP `comms_label` with `labelIcon`) puts
+one emoji before your name in the label: the app posts as `🤖 Jo Example (agent)`, and what goes out as you begins
+`🤖 Jo Example (agent): `. Where a post goes out as you, Slack shows your name beside it already, so
+`label --repeat-name off --account <workspace>` (MCP `repeatName`), which you approve, leaves it out of the label there:
+`🤖 (agent): `. The app's own posts keep your name, since their name is the only place a reader sees whose agent it is.
+
 #### Giving a workspace its app's bot token
 
 The ordinary sign-in is PKCE, and Slack does not let a PKCE sign-in on `localhost` ask for bot scopes ("Desktop
@@ -340,6 +377,11 @@ redirects are not allowed to request bot scopes"). So a `send` workspace is in o
    secret without asking. Slack's OAuth page says a redirect URL "must use HTTPS"; whether Slack takes this sign-in's
    `http://localhost` one is not yet confirmed. If Slack refuses it (`bad_redirect_uri`), sign in the ordinary way and
    paste the bot token instead.
+
+   Once it is connected, every manifest printed for it keeps PKCE off: `manifest --workspace <name>`, `app update`, and
+   the steps of a mode change and of Slack's emails, which name the workspace. Slack never turns PKCE off again once it
+   is on, and with it on this app's sign-in could no longer bring back the bot token. Paste only a manifest printed for
+   the workspace on its app, never a new app's.
 
 Narrowing to `read` or removing the workspace deletes this machine's copy of the bot token, and never revokes it.
 

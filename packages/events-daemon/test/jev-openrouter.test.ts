@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { assertLoopbackSeal } from '../../../test/helpers/loopback-seal-preload.mjs';
-import {
-  canonicalJudge,
-  JEV_PROVIDER_ROUTES,
-  OPENROUTER_SYSTEM_ONE_ENDPOINT,
-  TYPESAFE_SYSTEM_ONE_ENDPOINT,
-} from '../src/domain/judges.ts';
+import { defaultJudgeRoute, JUDGE_ROUTES } from '../src/domain/judge-routes.ts';
+import { canonicalJudge, TYPESAFE_SYSTEM_ONE_ENDPOINT } from '../src/domain/judges.ts';
 import { preparePinnedConnection } from '../src/network/pinned-connection.ts';
 import { JudgeTransport, prepareJudgeTransportRequest } from '../src/runtime/judge-transport.ts';
+
+const OPENROUTER_SYSTEM_ONE_ENDPOINT = 'https://openrouter.ai/api/v1/systemone';
 
 assertLoopbackSeal();
 
@@ -43,16 +41,16 @@ function nativeJev() {
 test('Jev provider: OpenRouter fixes its endpoint and concrete model; TypeSafeâ€™s own document is unchanged', () => {
   assert.deepEqual(canonicalJudge(openRouterJev()), openRouterJev());
   assert.deepEqual(canonicalJudge(nativeJev()), nativeJev(), 'a native Jev document keeps its exact canonical form');
-  assert.deepEqual(JEV_PROVIDER_ROUTES.openrouter, {
-    endpoint: OPENROUTER_SYSTEM_ONE_ENDPOINT,
-    model: 'typesafe/jev-1.14',
-    name: 'OpenRouter',
-  });
-  assert.deepEqual(JEV_PROVIDER_ROUTES.typesafe, {
-    endpoint: TYPESAFE_SYSTEM_ONE_ENDPOINT,
-    model: 'jev-1.13.0',
-    name: 'TypeSafe',
-  });
+  const openRouter = defaultJudgeRoute('openrouter');
+  assert.deepEqual(
+    [openRouter.endpoint, openRouter.model, openRouter.routeName],
+    [OPENROUTER_SYSTEM_ONE_ENDPOINT, 'typesafe/jev-1.14', 'OpenRouter'],
+  );
+  const typeSafe = defaultJudgeRoute('typesafe');
+  assert.deepEqual(
+    [typeSafe.endpoint, typeSafe.model, typeSafe.routeName],
+    [TYPESAFE_SYSTEM_ONE_ENDPOINT, 'jev-1.13.0', 'TypeSafe'],
+  );
   for (const [what, overrides] of [
     ['a moving alias', { model: '~typesafe/jev-latest' }],
     ['an older model OpenRouter lists', { model: 'typesafe/jev-1.13' }],
@@ -65,7 +63,7 @@ test('Jev provider: OpenRouter fixes its endpoint and concrete model; TypeSafeâ€
     assert.throws(() => canonicalJudge(openRouterJev(overrides)), /judge/u, `refuses ${what}`);
   assert.throws(
     () => canonicalJudge({ ...nativeJev(), endpoint: OPENROUTER_SYSTEM_ONE_ENDPOINT }),
-    /fixed System One endpoint/u,
+    /fixed endpoint/u,
     'a native Jev document cannot borrow the OpenRouter endpoint',
   );
 });
@@ -188,4 +186,21 @@ test('Jev provider: an OpenRouter judge sends the same System One request to Ope
       code: 'ADAPTER_REFERENCE_BLOCKED',
       preIo: true,
     });
+});
+
+test('J1: the routes table has one row per provider, model and endpoint, and each is exact', () => {
+  const keys = JUDGE_ROUTES.map((route) => `${route.provider} ${route.model} ${route.endpoint}`);
+  assert.equal(new Set(keys).size, keys.length);
+  assert.equal(new Set(JUDGE_ROUTES.map((route) => route.id)).size, JUDGE_ROUTES.length);
+  for (const route of JUDGE_ROUTES) {
+    const url = new URL(route.endpoint);
+    assert.equal(url.href, route.endpoint, 'an endpoint is one exact URL');
+    assert.equal(url.protocol, 'https:');
+    assert.equal(url.port, '');
+    assert.equal(url.hostname, route.host, 'the host a preview names is the host called');
+    assert.ok(route.disclosure.includes(route.host), 'the preview names the host');
+    assert.ok(route.destination.includes(route.host), 'setup names the host');
+  }
+  assert.ok(Object.isFrozen(JUDGE_ROUTES));
+  assert.ok(JUDGE_ROUTES.every(Object.isFrozen));
 });

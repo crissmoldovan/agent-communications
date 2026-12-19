@@ -2,6 +2,8 @@ import { execFile, spawn } from 'node:child_process';
 import { access, constants, lstat, mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { refuseWhileRestoreNotePending } from './backups.ts';
+import { serverFacts } from './channel-servers.ts';
 import { inlineCommand } from './cli-runtime.ts';
 import { externalCommand } from './command-brands.ts';
 import { CommsError, type ErrorCode, EXIT_CODES } from './errors.ts';
@@ -723,7 +725,8 @@ async function buildEntry(
    * `--print` installs nothing. It used to run the whole `npm install` before looking at whether it was only
    * printing, so "show me what you would write" downloaded a package into the data directory and left it there.
    * The entry is the same either way, because it is computed rather than discovered; it starts something only when
-   * the launcher is there and points at exactly this release's runtime.
+   * the launcher is there and points at exactly this release's runtime, or at a local build of it the install keeps
+   * (`keptLocalBuild`).
    */
   const { dataDir } = context.core.paths;
   const entry = { ...managedEntryShape(context, product, node, [...pathArgs, 'mcp', ...serverArgs]), env };
@@ -732,9 +735,9 @@ async function buildEntry(
     const ready = await reusableRuntime(dataDir, product.packageName, product.version);
     const pointer = await readPointer(dataDir, name).catch(() => undefined);
     const pointed =
-      ready !== null &&
       (await launcherExists(dataDir, name)) &&
-      pointer?.current === managedRuntimeDir(dataDir, product.packageName, product.version);
+      ((ready !== null && pointer?.current === managedRuntimeDir(dataDir, product.packageName, product.version)) ||
+        (await keptLocalBuild(dataDir, product.packageName, product.version, pointer)) !== null);
     return { entry, launcher, runtimeMissing: !pointed };
   }
   // The launcher and its pointer are written by `mcpInstall` once nothing can refuse the install any more.
@@ -743,21 +746,54 @@ async function buildEntry(
 }
 
 /**
+ * The local build of exactly this release that the stable launcher starts, or null: a runtime folder named
+ * `<version>+<tag>-<name>` — `0.37.0+live-core` — whose `<version>` is `version` itself and whose CLI is there.
+ *
+ * Someone pointed the launcher there on purpose, at a build of the release with work the packaged copy lacks; an
+ * install of the same release moved it back to the packaged copy, which then refused the newer commands the app asks
+ * for (2026-11-17, `workspaces list`). Such a pointer is kept. Another version, a CLI that is not there, or the plain
+ * `<version>-<name>` folder is not one. `pointer` is the launcher's pointer when the caller has read it already.
+ */
+export async function keptLocalBuild(
+  dataDir: string,
+  packageName: string,
+  version: string,
+  pointer?: LauncherPointer,
+): Promise<string | null> {
+  const name = launcherName(packageName);
+  const current = pointer ?? (await readPointer(dataDir, name).catch(() => undefined));
+  if (current === undefined) return null;
+  const pinned = launcherRuntimeVersion(current.current, name);
+  if (pinned === null || !pinned.startsWith(`${version}+`) || pinned.length === version.length + 1) return null;
+  return (await launcherCanStart(current.current, name)) ? current.current : null;
+}
+
+/**
  * Points this product's stable launcher at the runtime of the release being installed — every registration of it on
  * this machine starts that from its next start — and writes the launcher afresh, with the Node the preview named.
  * Returns how to put the pointer back (`restorePointer`) if what comes after does not land.
+ *
+ * A local build of the same release the launcher starts stays current (`keptLocalBuild`): the pointer is not switched,
+ * and `before` is the pointer as it is, so putting it back changes nothing. `kept` says so.
  */
 async function pointLauncher(
   context: InstallContext,
   product: Pick<McpProduct, 'packageName' | 'version'>,
   node: string,
-): Promise<{ name: string; runtime: string; before: LauncherPointer | undefined }> {
+): Promise<{ name: string; runtime: string; before: LauncherPointer | undefined; kept: boolean }> {
   const { dataDir } = context.core.paths;
   const name = launcherName(product.packageName);
   const runtime = managedRuntimeDir(dataDir, product.packageName, product.version);
+  // While a restore's note waits, only an event service that reads it goes in (design 2026-11-20 §4).
+  if (product.packageName === serverFacts('events').packageName) {
+    await refuseWhileRestoreNotePending(context.core.paths.stateDir, 'installing this event service', runtime);
+  }
   await writeLauncher(dataDir, name, node, { platform: platformOf(context) });
+  const now = await readPointer(dataDir, name).catch(() => undefined);
+  const local = await keptLocalBuild(dataDir, product.packageName, product.version, now);
+  if (local !== null && now !== undefined) return { name, runtime: local, before: now, kept: true };
   const before = await exchangePointer(dataDir, name, runtime);
-  return { name, runtime, before };
+  return { name, runtime, before, kept: false };
 }
 
 /**
@@ -1574,7 +1610,7 @@ export async function mcpInstall(
    * A managed entry starts the stable launcher, so from here on that launcher points at this release's runtime — for
    * every registration of the product on this machine, which is what an install of a release means. If the entry does
    * not land, or lands and does not start, the pointer goes back to what it was: an install that failed leaves the
-   * other clients starting what they started before.
+   * other clients starting what they started before. A local build of this release it starts stays (`keptLocalBuild`).
    */
   const pointed = launcher === 'managed' && apply ? await pointLauncher(context, product, preflight.node) : null;
   const unpoint = async (): Promise<boolean> =>
@@ -1724,7 +1760,8 @@ export async function mcpInstall(
       verified = check.ok;
       verification = check.ok ? 'passed' : 'failed';
       verifyDetail = check.detail;
-      if (!check.ok && pointed !== null && (await unpoint())) {
+      // A kept local build was never switched away from, so there is nothing to say was put back.
+      if (!check.ok && pointed !== null && !pointed.kept && (await unpoint())) {
         verifyDetail =
           pointed.before === undefined
             ? `${check.detail}; so the stable launcher's pointer was taken away again, as there was none before this install`

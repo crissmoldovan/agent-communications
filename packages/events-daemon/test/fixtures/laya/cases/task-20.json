@@ -1,0 +1,282 @@
+{
+  "schemaVersion": 1,
+  "task": 20,
+  "owners": [
+    {
+      "id": "task-20"
+    }
+  ],
+  "section5": [],
+  "traceability": [],
+  "awaits": [],
+  "fixtures": [
+    {
+      "path": "task-20.json",
+      "owner": "task-20"
+    }
+  ],
+  "externalSources": [],
+  "mutations": [
+    {
+      "id": "e2-t20-app-disable-for-idle",
+      "kind": "production",
+      "leg": "vitest",
+      "owner": "task-20",
+      "source": "apps/desktop/src/screens/Judges.tsx",
+      "testFile": "apps/desktop/src/test/events.test.tsx",
+      "testName": "E2 desktop Laya contract: Enable shows only for idle and Disable only for an enabled kind",
+      "testPattern": "E2 desktop Laya contract: Enable shows only for idle and Disable only for an enabled kind",
+      "before": "    case 'idle':\n      return 'enable';",
+      "after": "    case 'idle':\n      return 'disable';"
+    },
+    {
+      "id": "e2-t20-app-enable-for-an-enabled-kind",
+      "kind": "production",
+      "leg": "vitest",
+      "owner": "task-20",
+      "source": "apps/desktop/src/screens/Judges.tsx",
+      "testFile": "apps/desktop/src/test/events.test.tsx",
+      "testName": "E2 desktop Laya contract: Enable shows only for idle and Disable only for an enabled kind",
+      "testPattern": "E2 desktop Laya contract: Enable shows only for idle and Disable only for an enabled kind",
+      "before": "      return 'disable';\n    case 'unavailable':",
+      "after": "      return 'enable';\n    case 'unavailable':"
+    },
+    {
+      "id": "e2-t20-app-button-for-unavailable",
+      "kind": "production",
+      "leg": "vitest",
+      "owner": "task-20",
+      "source": "apps/desktop/src/screens/Judges.tsx",
+      "testFile": "apps/desktop/src/test/events.test.tsx",
+      "testName": "E2 desktop Laya contract: Enable shows only for idle and Disable only for an enabled kind",
+      "testPattern": "E2 desktop Laya contract: Enable shows only for idle and Disable only for an enabled kind",
+      "before": "    case 'unavailable':\n      return null;",
+      "after": "    case 'unavailable':\n      return 'disable';"
+    },
+    {
+      "id": "e2-t20-app-derives-progress",
+      "kind": "production",
+      "leg": "vitest",
+      "owner": "task-20",
+      "source": "apps/desktop/src/screens/Judges.tsx",
+      "testFile": "apps/desktop/src/test/events.test.tsx",
+      "testName": "E2 desktop Laya contract: each state is shown as the daemon sent it, with its byte progress",
+      "testPattern": "E2 desktop Laya contract: each state is shown as the daemon sent it, with its byte progress",
+      "before": "{`${status.bytesVerified} of ${status.totalBytes} bytes`}",
+      "after": "{`${status.totalBytes} of ${status.totalBytes} bytes`}"
+    },
+    {
+      "id": "e2-t20-app-derives-a-state",
+      "kind": "production",
+      "leg": "vitest",
+      "owner": "task-20",
+      "source": "apps/desktop/src/screens/Judges.tsx",
+      "testFile": "apps/desktop/src/test/events.test.tsx",
+      "testName": "E2 desktop Laya contract: each state is shown as the daemon sent it, with its byte progress",
+      "testPattern": "E2 desktop Laya contract: each state is shown as the daemon sent it, with its byte progress",
+      "before": "<DescriptionList.Detail>{status.state}</DescriptionList.Detail>",
+      "after": "<DescriptionList.Detail>{status.bytesVerified === status.totalBytes ? 'ready' : status.state}</DescriptionList.Detail>"
+    },
+    {
+      "id": "e2-t20-app-omits-the-reason",
+      "kind": "production",
+      "leg": "vitest",
+      "owner": "task-20",
+      "source": "apps/desktop/src/screens/Judges.tsx",
+      "testFile": "apps/desktop/src/test/events.test.tsx",
+      "testName": "E2 desktop Laya contract: every failure code and reason is shown as plain text",
+      "testPattern": "E2 desktop Laya contract: every failure code and reason is shown as plain text",
+      "before": "      {status.reason === null ? null : (",
+      "after": "      {true ? null : ("
+    },
+    {
+      "id": "e2-t20-app-omits-the-failure-code",
+      "kind": "production",
+      "leg": "vitest",
+      "owner": "task-20",
+      "source": "apps/desktop/src/screens/Judges.tsx",
+      "testFile": "apps/desktop/src/test/events.test.tsx",
+      "testName": "E2 desktop Laya contract: every failure code and reason is shown as plain text",
+      "testPattern": "E2 desktop Laya contract: every failure code and reason is shown as plain text",
+      "before": "      {status.failureCode === null ? null : (",
+      "after": "      {true ? null : ("
+    },
+    {
+      "id": "e2-t20-app-placeholder-not-said",
+      "kind": "production",
+      "leg": "vitest",
+      "owner": "task-20",
+      "source": "apps/desktop/src/screens/Judges.tsx",
+      "testFile": "apps/desktop/src/test/events.test.tsx",
+      "testName": "E2 desktop Laya contract: every failure code and reason is shown as plain text",
+      "testPattern": "E2 desktop Laya contract: every failure code and reason is shown as plain text",
+      "before": "  E2_EXTERNAL_REFERENCE_BLOCKED: \"Laya isn't offered in this release.\",",
+      "after": "  E2_EXTERNAL_REFERENCE_BLOCKED: 'Laya is not ready yet.',"
+    },
+    {
+      "id": "e2-t20-app-takes-an-unknown-field",
+      "kind": "production",
+      "leg": "vitest",
+      "owner": "task-20",
+      "source": "apps/desktop/src/screens/Judges.tsx",
+      "testFile": "apps/desktop/src/test/events.test.tsx",
+      "testName": "E2 desktop Laya contract: an unknown state, field or code is refused, not guessed at",
+      "testPattern": "E2 desktop Laya contract: an unknown state, field or code is refused, not guessed at",
+      "before": "  if (keys.length !== LAYA_FIELDS.length || !LAYA_FIELDS.every((key) => Object.hasOwn(value, key))) return UNREADABLE;",
+      "after": "  if (!LAYA_FIELDS.every((key) => Object.hasOwn(value, key))) return UNREADABLE;"
+    },
+    {
+      "id": "e2-t20-app-enable-approves",
+      "kind": "production",
+      "leg": "vitest",
+      "owner": "task-20",
+      "source": "apps/desktop/src/screens/Judges.tsx",
+      "testFile": "apps/desktop/src/test/events.test.tsx",
+      "testName": "E2 desktop Laya contract: Enable opens the terminal with the terminal-only shape and approves nothing",
+      "testPattern": "E2 desktop Laya contract: Enable opens the terminal with the terminal-only shape and approves nothing",
+      "before": "      setOpened(await bridge.openInTerminal({ kind: 'eventsJudgeKindEnable' }));",
+      "after": "      setOpened(await bridge.openInTerminal({ kind: 'approve', product: 'events-daemon', approvalId: 'ap_0123456789ABCDEFGHJKMNPQRS' }));"
+    },
+    {
+      "id": "e2-t20-app-ungated",
+      "kind": "production",
+      "leg": "vitest",
+      "owner": "task-20",
+      "source": "apps/desktop/src/screens/Judges.tsx",
+      "testFile": "apps/desktop/src/test/events.test.tsx",
+      "testName": "E2 desktop Laya contract: an events service older than E2 asks for an update and calls nothing",
+      "testPattern": "E2 desktop Laya contract: an events service older than E2 asks for an update and calls nothing",
+      "before": "  const supported = version.state === 'ready' && supports(version.value, 'layaJudge');",
+      "after": "  const supported = version.state === 'ready';"
+    },
+    {
+      "id": "e2-t20-row-t11-disable-reads-status-again",
+      "kind": "production",
+      "leg": "vitest",
+      "owner": "task-20",
+      "source": "apps/desktop/src/screens/Judges.tsx",
+      "testFile": "apps/desktop/src/test/events.test.tsx",
+      "testName": "E2 desktop Laya contract: Disable applies at once and the status is read again",
+      "testPattern": "E2 desktop Laya contract: Disable applies at once and the status is read again",
+      "before": "    if (outcome.state === 'needsTerminal') setProblem({ message: 'Laya was not disabled.', hint: null });\n    await reload();\n",
+      "after": "    if (outcome.state === 'needsTerminal') setProblem({ message: 'Laya was not disabled.', hint: null });\n"
+    },
+    {
+      "id": "e2-t20-budget-laya-io-phase",
+      "kind": "production",
+      "owner": "task-20",
+      "source": "packages/events-daemon/src/runtime/judge-budget.ts",
+      "testFile": "packages/events-daemon/test/laya-evaluation.test.ts",
+      "testName": "E2 Laya evaluation uses coordinator answer",
+      "testPattern": "E2 Laya evaluation uses coordinator answer",
+      "before": "      : this.#judgeKind === JUDGE_KIND_LAYA\n        ? 'write'\n        : 'tcp';",
+      "after": "      : 'tcp';"
+    },
+    {
+      "id": "e2-t20-row-t11-latest-started-read-kept",
+      "kind": "production",
+      "leg": "vitest",
+      "owner": "task-20",
+      "source": "apps/desktop/src/hooks/use-call.ts",
+      "testFile": "apps/desktop/src/test/events.test.tsx",
+      "testName": "E2 desktop Laya contract: a download in progress follows the screen poll, and only the latest-started read is kept",
+      "testPattern": "E2 desktop Laya contract: a download in progress follows the screen poll, and only the latest-started read is kept",
+      "before": "    if (ask === asked.current) {\n",
+      "after": "    if (true) {\n"
+    }
+  ],
+  "supersedes": [
+    {
+      "task": 11,
+      "mutant": "e2-t11-app-disable-for-idle",
+      "replacement": "e2-t20-app-disable-for-idle",
+      "reason": "0.37 round 3 §5.2 (bb663f30, 2026-10-29): the sidebar was reorganised and the Events screen went. Events.tsx was renamed Judges.tsx, keeping its Judges section and with it all of Laya’s desktop contract, so the frozen source path is gone. The replacement makes the identical edit to the same text in Judges.tsx, and the same named test kills it."
+    },
+    {
+      "task": 11,
+      "mutant": "e2-t11-app-enable-for-an-enabled-kind",
+      "replacement": "e2-t20-app-enable-for-an-enabled-kind",
+      "reason": "0.37 round 3 §5.2 (bb663f30, 2026-10-29): the sidebar was reorganised and the Events screen went. Events.tsx was renamed Judges.tsx, keeping its Judges section and with it all of Laya’s desktop contract, so the frozen source path is gone. The replacement makes the identical edit to the same text in Judges.tsx, and the same named test kills it."
+    },
+    {
+      "task": 11,
+      "mutant": "e2-t11-app-button-for-unavailable",
+      "replacement": "e2-t20-app-button-for-unavailable",
+      "reason": "0.37 round 3 §5.2 (bb663f30, 2026-10-29): the sidebar was reorganised and the Events screen went. Events.tsx was renamed Judges.tsx, keeping its Judges section and with it all of Laya’s desktop contract, so the frozen source path is gone. The replacement makes the identical edit to the same text in Judges.tsx, and the same named test kills it."
+    },
+    {
+      "task": 11,
+      "mutant": "e2-t11-app-derives-progress",
+      "replacement": "e2-t20-app-derives-progress",
+      "reason": "0.37 round 3 §5.2 (bb663f30, 2026-10-29): the sidebar was reorganised and the Events screen went. Events.tsx was renamed Judges.tsx, keeping its Judges section and with it all of Laya’s desktop contract, so the frozen source path is gone. The replacement makes the identical edit to the same text in Judges.tsx, and the same named test kills it."
+    },
+    {
+      "task": 11,
+      "mutant": "e2-t11-app-derives-a-state",
+      "replacement": "e2-t20-app-derives-a-state",
+      "reason": "0.37 round 3 §5.2 (bb663f30, 2026-10-29): the sidebar was reorganised and the Events screen went. Events.tsx was renamed Judges.tsx, keeping its Judges section and with it all of Laya’s desktop contract, so the frozen source path is gone. The replacement makes the identical edit to the same text in Judges.tsx, and the same named test kills it."
+    },
+    {
+      "task": 11,
+      "mutant": "e2-t11-app-omits-the-reason",
+      "replacement": "e2-t20-app-omits-the-reason",
+      "reason": "0.37 round 3 §5.2 (bb663f30, 2026-10-29): the sidebar was reorganised and the Events screen went. Events.tsx was renamed Judges.tsx, keeping its Judges section and with it all of Laya’s desktop contract, so the frozen source path is gone. The replacement makes the identical edit to the same text in Judges.tsx, and the same named test kills it."
+    },
+    {
+      "task": 11,
+      "mutant": "e2-t11-app-omits-the-failure-code",
+      "replacement": "e2-t20-app-omits-the-failure-code",
+      "reason": "0.37 round 3 §5.2 (bb663f30, 2026-10-29): the sidebar was reorganised and the Events screen went. Events.tsx was renamed Judges.tsx, keeping its Judges section and with it all of Laya’s desktop contract, so the frozen source path is gone. The replacement makes the identical edit to the same text in Judges.tsx, and the same named test kills it."
+    },
+    {
+      "task": 11,
+      "mutant": "e2-t11-app-placeholder-not-said",
+      "replacement": "e2-t20-app-placeholder-not-said",
+      "reason": "0.37 round 3 §5.2 (bb663f30, 2026-10-29): the sidebar was reorganised and the Events screen went. Events.tsx was renamed Judges.tsx, keeping its Judges section and with it all of Laya’s desktop contract, so the frozen source path is gone. The replacement makes the identical edit to the same text in Judges.tsx, and the same named test kills it."
+    },
+    {
+      "task": 11,
+      "mutant": "e2-t11-app-takes-an-unknown-field",
+      "replacement": "e2-t20-app-takes-an-unknown-field",
+      "reason": "0.37 round 3 §5.2 (bb663f30, 2026-10-29): the sidebar was reorganised and the Events screen went. Events.tsx was renamed Judges.tsx, keeping its Judges section and with it all of Laya’s desktop contract, so the frozen source path is gone. The replacement makes the identical edit to the same text in Judges.tsx, and the same named test kills it."
+    },
+    {
+      "task": 11,
+      "mutant": "e2-t11-app-enable-approves",
+      "replacement": "e2-t20-app-enable-approves",
+      "reason": "0.37 round 3 §5.2 (bb663f30, 2026-10-29): the sidebar was reorganised and the Events screen went. Events.tsx was renamed Judges.tsx, keeping its Judges section and with it all of Laya’s desktop contract, so the frozen source path is gone. The replacement makes the identical edit to the same text in Judges.tsx, and the same named test kills it."
+    },
+    {
+      "task": 11,
+      "mutant": "e2-t11-app-ungated",
+      "replacement": "e2-t20-app-ungated",
+      "reason": "0.37 round 3 §5.2 (bb663f30, 2026-10-29): the sidebar was reorganised and the Events screen went. Events.tsx was renamed Judges.tsx, keeping its Judges section and with it all of Laya’s desktop contract, so the frozen source path is gone. The replacement makes the identical edit to the same text in Judges.tsx, and the same named test kills it."
+    },
+    {
+      "task": 12,
+      "mutant": "e2-t12-row-t11-disable-reads-status-again",
+      "replacement": "e2-t20-row-t11-disable-reads-status-again",
+      "reason": "0.37 round 3 §5.2 (bb663f30, 2026-10-29): the sidebar was reorganised and the Events screen went. Events.tsx was renamed Judges.tsx, keeping its Judges section and with it all of Laya’s desktop contract, so the frozen source path is gone. The replacement makes the identical edit to the same text in Judges.tsx, and the same named test kills it."
+    },
+    {
+      "task": 8,
+      "mutant": "e2-t8-budget-laya-io-phase",
+      "replacement": "e2-t20-budget-laya-io-phase",
+      "reason": "0.37 (7059c7a4, 2026-11-06): the decision-model kind made the first choice of a judge’s first physical phase `isHostedJudgeKind(…)`, so the formatter spread the expression over several lines and the frozen one-line anchor matches nothing. The replacement removes the same Laya branch over its new lines, and the same named test kills it."
+    },
+    {
+      "task": 12,
+      "mutant": "e2-t12-row-t11-latest-started-read-kept",
+      "replacement": "e2-t20-row-t11-latest-started-read-kept",
+      "reason": "0.37 (33c5c6ef, 2026-11-02): a reply to an earlier read is still dropped, but the guard now also holds the count of reads that ran out of time, so the frozen `if (ask === asked.current) setResult(next);` matches nothing. The replacement removes the same guard over its new line, and the same named test kills it."
+    }
+  ],
+  "matrix": [
+    {
+      "row": "fixture/task-20.json",
+      "owner": "task-20",
+      "test": "E2 mutation: rejects editing a completed task fragment",
+      "mutation": "e2-immutable-fragment-history"
+    }
+  ]
+}

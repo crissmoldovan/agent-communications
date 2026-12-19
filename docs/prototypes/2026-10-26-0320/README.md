@@ -27,7 +27,8 @@ Ask Claude to create a Design canvas from these files:
 - `canvas.json` is the canvas's layout, and goes under `project/` too;
 - leave out `support.js`, `index.html` and this README, since the canvas brings its own runtime.
 
-The original canvas was https://claude.ai/artifact/3dRSZuWTRDfw9JjGmurYNM (private to the owner's account).
+The canvas is https://claude.ai/artifact/SaEoQW7r7GgWruqdCJNooH, private to the owner's account. The first one,
+https://claude.ai/artifact/3dRSZuWTRDfw9JjGmurYNM, stayed with an account the owner no longer uses.
 
 ## What's here
 
@@ -41,5 +42,6 @@ The original canvas was https://claude.ai/artifact/3dRSZuWTRDfw9JjGmurYNM (priva
 | 5 · Connections, test build | Connections, TestBuild | 0.32.0 |
 | 6 · Agents | AgentSessions, SessionDetail, AgentProviders, Integrations | later; the live view comes from the separate session-streaming project |
 | 7 · Your agent | Twin, TwinRules, TwinConversations, Playground | later; spec to follow |
+| 8 · Testing a workflow | TestFlow, TestRun | 0.37; approved 2026-11-03 |
 
 All names, messages and numbers are made up. None of them is real data.

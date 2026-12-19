@@ -9,7 +9,13 @@ import { act, fireEvent, waitFor, within } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { PALETTE_MIME } from '../workflows/palette.ts';
 import { renderApp } from './render.tsx';
-import { DESIGNER_SLOW, openDesigner, polyfillCanvas, workflowService as service } from './workflow-bridge.ts';
+import {
+  DESIGNER_SLOW,
+  openDesigner,
+  polyfillCanvas,
+  removeStep,
+  workflowService as service,
+} from './workflow-bridge.ts';
 
 // React Flow's helper, where jsdom draws nothing: a point on the screen is the canvas point 100 left and 40 up.
 vi.mock('@xyflow/react', async (importOriginal) => {
@@ -41,7 +47,7 @@ describe('the workflow designer', () => {
     'the palette groups Decide, Sessions, Linear, Hand over and tell, and Wait, with Raise an event',
     DESIGNER_SLOW,
     async () => {
-      renderApp(service().bridge, { screen: 'events' });
+      renderApp(service().bridge, { screen: 'workflows' });
       const editor = await openDesigner('invoices');
       const palette = within(editor).getByRole('complementary', { name: 'Steps' });
       const groups = [...palette.querySelectorAll<HTMLElement>('[data-palette-group]')].map(
@@ -54,14 +60,21 @@ describe('the workflow designer', () => {
         );
       expect(items('Decide')).toEqual(['Condition', 'Ask a judge', 'Which project?', 'Side by side']);
       expect(items('Sessions')).toContain('Find this conversation’s session');
-      expect(items('Linear')).toEqual(['Create', 'Update', 'Comment', 'Close']);
+      expect(items('Linear')).toEqual([
+        'Which team?',
+        'Create an issue',
+        'Find the thread’s issue',
+        'Update the issue',
+        'Comment on the issue',
+        'Close the issue',
+      ]);
       expect(items('Hand over, and tell')).toEqual([
         'Put it in the Queue',
         'Send to a webhook',
         'Notify me',
         'Raise an event',
       ]);
-      expect(items('Wait')).toEqual(['For a session’s turn to end', 'For a session to be free', 'For a time']);
+      expect(items('Wait')).toEqual(['Wait for the turn to end', 'Wait for a free session', 'Wait for a time']);
       // Each is dragged with its own id under the app's own type.
       const wait = palette.querySelector<HTMLElement>('[data-palette="wait-time"]') as HTMLElement;
       const transfer = dataTransfer('');
@@ -74,7 +87,7 @@ describe('the workflow designer', () => {
 
   it('dropping Wait at a client point adds wait-1 at screenToFlowPosition of that point', DESIGNER_SLOW, async () => {
     const fake = service();
-    renderApp(fake.bridge, { screen: 'events' });
+    renderApp(fake.bridge, { screen: 'workflows' });
     const editor = await openDesigner('invoices');
     const pane = await waitFor(() => {
       const found = editor.querySelector<HTMLElement>('.react-flow');
@@ -90,6 +103,7 @@ describe('the workflow designer', () => {
     await waitFor(() =>
       expect(fake.bridge.calls.filter((call) => call.command === 'setWorkflowPositions').at(-1)?.args).toEqual([
         'invoices',
+        'down',
         { 'wait-1': { x: 300, y: 260 } },
       ]),
     );
@@ -99,7 +113,7 @@ describe('the workflow designer', () => {
   });
 
   it('a dropped step stays invalid and Save stays off until its fields pass', DESIGNER_SLOW, async () => {
-    renderApp(service().bridge, { screen: 'events' });
+    renderApp(service().bridge, { screen: 'workflows' });
     const editor = await openDesigner('invoices');
     // Untouched, there is nothing to save.
     expect(button(editor, 'Save draft').disabled).toBe(true);
@@ -113,15 +127,15 @@ describe('the workflow designer', () => {
     expect(box.querySelector('[data-slot="step-problems"]')).not.toBeNull();
     expect(button(editor, 'Save draft').disabled).toBe(true);
     expect(button(editor, 'Review and approve…').disabled).toBe(true);
-    expect(editor.textContent).toMatch(/to fix before it can be saved/);
-    // Removed again, the workflow is as it was.
-    fireEvent.click(within(editor).getByRole('button', { name: 'Remove this step' }));
+    expect(within(editor).getByRole('button', { name: /to fix$/ })).toBeTruthy();
+    // Removed again, from its ⋯ menu, the workflow is as it was.
+    await removeStep(editor.querySelector<HTMLElement>('[data-settings="notify-1"]') as HTMLElement);
     await waitFor(() => expect(editor.querySelector('[data-step="notify-1"]')).toBeNull());
     expect(button(editor, 'Save draft').disabled).toBe(true);
   });
 
   it('a step that emits shows a mark with the count', DESIGNER_SLOW, async () => {
-    renderApp(service().bridge, { screen: 'events' });
+    renderApp(service().bridge, { screen: 'workflows' });
     const editor = await openDesigner('client-asks');
     const issue = await waitFor(() => {
       const found = editor.querySelector<HTMLElement>('[data-step="issue"]');

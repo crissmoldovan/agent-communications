@@ -9,6 +9,7 @@
  * sender's, and goes in such a part too; the screen shows it as text with no mark, since it holds no envelope.
  */
 import { productLabel } from './components/ApprovalCard.tsx';
+import { splitEnvelopes } from './envelope.ts';
 import { isSessionKey } from './grammar.ts';
 import {
   ACTIVITY_CHANNELS,
@@ -31,6 +32,11 @@ export interface SessionView {
   surfaces: string[];
   /** The folder with the home as `~`, or null when it could not be read. */
   folder: string | null;
+  /**
+   * The folder as core recorded it, a full path, for Open its folder alone: Rust reveals a folder only as a read gave it.
+   * Null when it gave none.
+   */
+  path?: string | null;
   /** The client as it said it is, never proof of what it is (§4.3). */
   client: { name: string; version: string | null } | null;
   /**
@@ -134,6 +140,7 @@ function sessionOf(value: unknown): SessionView | null {
     grouped: value.grouped === true,
     surfaces: strings(value.surfaces),
     folder: text(value.folderShown),
+    path: text(value.folder),
     client: client === null ? null : { name: client.name as string, version: text(client.version) },
     connection: connectionOf(value.connection),
     firstSeen,
@@ -303,9 +310,10 @@ export function runnerOf(
 
 /**
  * A run of a line's words: the app's own `text`, a `literal` value set in mono (an id, a query, an address core left
- * bare), or what a sender wrote, `outside`, as it came.
+ * bare), or what a sender wrote, `outside`, as it came. A name the screen read to stand for an id — a Slack channel's,
+ * a person's — is `outside` too, and `box`ed whether or not it came in an envelope: it is still someone else's words.
  */
-export type Part = { text: string } | { literal: string } | { outside: string };
+export type Part = { text: string } | { literal: string } | { outside: string; box?: true };
 
 /**
  * What a line says: a refusal or a failure first (`status`, then the reason in `headline`), with what was refused or
@@ -366,7 +374,7 @@ const OPERATIONS: Readonly<Record<string, string>> = {
   'resend.scheduled.cancel': 'Cancelled a scheduled email',
   'slack.channels': 'Listed channels',
   'slack.read': 'Read',
-  'slack.thread': 'Read the thread',
+  'slack.thread': 'Read a thread',
   'slack.search': 'Searched',
   'slack.files': 'Listed files',
   'slack.files.download': 'Downloaded',
@@ -381,7 +389,7 @@ const OPERATIONS: Readonly<Record<string, string>> = {
   'slack.post.prepare': 'Prepared a post',
   'slack.post.send': 'Posted',
   'slack.react': 'Prepared a reaction',
-  'slack.react.send': 'Reacted',
+  'slack.react.send': 'Reacted to',
   'slack.ack': 'Acknowledged',
   'slack.edit.prepare': 'Prepared an edit',
   'slack.edit.send': 'Edited a message',
@@ -458,8 +466,167 @@ function shared(values: (string | null)[]): string | null {
   return values.every((value) => value === first) ? first : null;
 }
 
-/** What a call did, in a few words: the verb, what it touched, and how many. */
-function actionOf(line: LineView): Part[] {
+/** What a sender wrote, out of its envelope: what an id is told by. */
+function bare(text: string): string {
+  return splitEnvelopes(text)
+    .map((part) => part.text)
+    .join('')
+    .trim();
+}
+
+// ── Names for ids (owner, 2026-11-17) ──────────────────────────────────────────────────────────────────────────
+
+/**
+ * A Slack conversation, as Slack's own read of it by id names it (`channels --ids`): its name as Slack gave it (a name
+ * anyone in the workspace can set, so still in its envelope), and whether it is a direct message, and with whom.
+ */
+export interface SlackPlace {
+  readonly name: string | null;
+  readonly isIm: boolean;
+  readonly isMpim: boolean;
+  readonly withUserId: string | null;
+}
+
+/**
+ * What the screen read to name what a line holds only by id: a Slack conversation, by the account that read it and its
+ * id; a Slack person, by their id — the People list's name for them, else Slack's. Null for one nothing named.
+ */
+export interface LineNames {
+  slackPlace(account: string, id: string): SlackPlace | null;
+  slackPerson(id: string): string | null;
+}
+
+/** Nothing read: every id is said by what it is, never shown. */
+export const NO_NAMES: LineNames = { slackPlace: () => null, slackPerson: () => null };
+
+/**
+ * A Slack conversation's id, as Slack writes one and `channels --ids` takes one: `C`, `D` or `G`, then capitals and
+ * digits, at least one a digit. A channel's name is lower case, so it never reads as one.
+ */
+const SLACK_PLACE_ID = /^[CDG](?=[A-Z]*[0-9])[A-Z0-9]{8,20}$/u;
+/** A Slack person's id: `U` or `W`, as `people --ids` takes one. */
+const SLACK_PERSON_ID = /^[UW](?=[A-Z]*[0-9])[A-Z0-9]{8,20}$/u;
+/** A Slack app's (a bot's) id. */
+const SLACK_APP_ID = /^B(?=[A-Z]*[0-9])[A-Z0-9]{8,20}$/u;
+
+/** The Slack conversation ids a line names, as `channels --ids` takes them: what the screen asks Slack to name. */
+export function slackPlaceIds(line: LineView): string[] {
+  if (line.channel !== 'slack') return [];
+  const ids = line.items.flatMap((item) => {
+    if (item.conversation === null) return [];
+    const said = bare(item.conversation).replace(/^#/u, '');
+    return SLACK_PLACE_ID.test(said) ? [said] : [];
+  });
+  return [...new Set(ids)];
+}
+
+/** The Slack people a line names by id — a sender with no name, a direct message by its person — for the names read. */
+export function slackPersonIds(line: LineView, names: LineNames = NO_NAMES): string[] {
+  if (line.channel !== 'slack') return [];
+  const ids = line.items.flatMap((item) => {
+    const found: string[] = [];
+    const from = senderOf(item);
+    if (from !== null && SLACK_PERSON_ID.test(bare(from))) found.push(bare(from));
+    const said = item.conversation === null ? '' : bare(item.conversation).replace(/^#/u, '');
+    if (SLACK_PERSON_ID.test(said)) found.push(said);
+    const place = SLACK_PLACE_ID.test(said) ? names.slackPlace(line.account.alias, said) : null;
+    if (place?.isIm && place.withUserId !== null && SLACK_PERSON_ID.test(place.withUserId))
+      found.push(place.withUserId);
+    return found;
+  });
+  return [...new Set(ids)];
+}
+
+/** The operations whose preview names a direct message by its person, and a channel as `#name`. */
+const PREVIEWED: ReadonlySet<string> = new Set(['slack.post.prepare', 'slack.edit.prepare', 'slack.delete.prepare']);
+
+/** A direct message, by its person when the names read gives one. */
+function dmWith(person: string | null): Part[] {
+  return person === null ? [{ text: 'a Slack DM' }] : [{ text: 'DM with ' }, { outside: person, box: true }];
+}
+
+/**
+ * A Slack conversation or person named only by its id, in words, for the account that knows it: a channel as `#name`, a
+ * direct message as `DM with <person>`, a group DM as such; one nothing could name is `a Slack channel` or `a Slack DM`,
+ * never its id. Null where `id` is no Slack id. Activity's lines and How agents sign's Goes as you say it so.
+ */
+export function slackIdPlace(account: string, id: string, names: LineNames): Part[] | null {
+  if (SLACK_PERSON_ID.test(id)) return dmWith(names.slackPerson(id));
+  if (!SLACK_PLACE_ID.test(id)) return null;
+  const place = names.slackPlace(account, id);
+  if (place?.isIm || (place === null && id.startsWith('D')))
+    return dmWith(place?.withUserId == null ? null : names.slackPerson(place.withUserId));
+  if (place?.isMpim) return [{ text: 'a group DM' }];
+  if (place?.name != null && bare(place.name) !== '') return [{ text: '#' }, { outside: place.name, box: true }];
+  return [{ text: 'a Slack channel' }];
+}
+
+/** Whether `id` is a Slack conversation's id, as `channels --ids` takes one. */
+export function isSlackPlaceId(id: string): boolean {
+  return SLACK_PLACE_ID.test(id);
+}
+
+/** Whether `id` is a Slack person's id, as `people --ids` takes one. */
+export function isSlackPersonId(id: string): boolean {
+  return SLACK_PERSON_ID.test(id);
+}
+
+/**
+ * Where a call was, in words: a Slack channel as `#name`, a direct message as `DM with <person>`; one the screen could
+ * not name is `a Slack channel` or `a Slack DM`, never its id. Anything else as it came.
+ */
+function placeOf(line: LineView, conversation: string, names: LineNames): Part[] {
+  if (line.channel !== 'slack') return [{ outside: conversation }];
+  const said = bare(conversation);
+  const hashed = said.startsWith('#');
+  const id = hashed ? said.slice(1) : said;
+  const named = slackIdPlace(line.account.alias, id, names);
+  if (named !== null) return named;
+  // A preview's own words: `#name` for a channel, `a direct message`, or the person a direct message is with.
+  if (hashed) return [{ outside: conversation }];
+  if (said === 'a direct message') return [{ text: 'a Slack DM' }];
+  if (said.startsWith('mpdm-')) return [{ text: 'a group DM' }];
+  if (PREVIEWED.has(line.operation)) return [{ text: 'DM with ' }, { outside: conversation }];
+  return [{ text: '#' }, { outside: conversation }];
+}
+
+/** Who sent a message, in words: their name as they wrote it, or, for a Slack id, the names read's — never the id. */
+function senderParts(line: LineView, sender: string, names: LineNames): Part[] {
+  if (line.channel !== 'slack') return [{ outside: sender }];
+  const said = bare(sender);
+  if (SLACK_PERSON_ID.test(said)) {
+    const name = names.slackPerson(said);
+    return name === null ? [{ text: 'a Slack user' }] : [{ outside: name, box: true }];
+  }
+  if (SLACK_APP_ID.test(said)) return [{ text: 'a Slack app' }];
+  return [{ outside: sender }];
+}
+
+// ── The sentence ───────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Whether a verb takes what it did as its object — `Read 3 messages`, `Reacted to a message` — rather than naming it
+ * already (`Listed channels`, `Edited a message`), when a count follows after a dash.
+ */
+function takesObject(verb: string): boolean {
+  return !verb.includes(' ') || /\s(?:to|of|at|for)$/u.test(verb);
+}
+
+/** `a message`, or `3 messages`. */
+const messages = (count: number): string => (count === 1 ? 'a message' : plural(count, 'message'));
+
+/** A named count, as core keeps one (`chats`, `messages`): `3 chats`, `1 chat`. */
+const counted = (name: string, count: number): string =>
+  `${count} ${count === 1 && name.endsWith('s') ? name.slice(0, -1) : name}`;
+
+/** Reads of a thread: a thread's messages, said as one. */
+const THREADS: ReadonlySet<string> = new Set(['gmail.thread.read', 'slack.thread']);
+
+/** Listings whose items are what was listed — channels, drafts, people — not messages in a place. */
+const LISTINGS: ReadonlySet<string> = new Set(['slack.channels', 'slack.draft.list', 'slack.people']);
+
+/** What a call did, in a few words: the verb, what it touched, where, and how many. */
+function actionOf(line: LineView, names: LineNames): Part[] {
   const verb = verbOf(line.operation);
   const channel = channelLabel(line.channel);
   const alias = line.account.alias || line.account.id;
@@ -487,26 +654,35 @@ function actionOf(line: LineView): Part[] {
     if (line.recipients.length > 3) to.push({ text: ` and ${line.recipients.length - 3} more` });
     return [{ text: `${verb} to ` }, ...to, ...(subject === null ? [] : [{ text: ' — ' }, { outside: subject }])];
   }
+  const takes = takesObject(verb);
+  // Where: the one conversation the items that name one share.
+  const conversation = shared(line.items.flatMap((item) => (item.conversation === null ? [] : [item.conversation])));
+  const inWhere: Part[] =
+    conversation === null || LISTINGS.has(line.operation)
+      ? []
+      : [{ text: ' in ' }, ...placeOf(line, conversation, names)];
   const files = line.items.filter((item) => item.name !== null);
   if (files.length > 0) {
-    if (files.length === 1 && total <= 1) {
+    // A count is the files' only when every item is one: a draft's or a post's message is not a file.
+    const many = files.length === line.items.length ? Math.max(total, files.length) : files.length;
+    if (files.length === 1 && many <= 1) {
       const file = files[0] as ItemView;
       return [
-        { text: `${verb} ` },
+        { text: takes ? `${verb} ` : `${verb}: ` },
         { outside: file.name as string },
         ...(file.size === null ? [] : [{ text: ` (${sizeWords(file.size)})` }]),
+        ...inWhere,
       ];
     }
     return [
-      { text: `${verb} ${plural(total, 'file')}: ` },
+      { text: takes ? `${verb} ${plural(many, 'file')}: ` : `${verb}: ` },
       ...firstFew(
         files.map((file) => file.name as string),
-        total,
+        many,
       ),
+      ...inWhere,
     ];
   }
-  const where = shared(line.items.map((item) => item.conversation));
-  const inWhere: Part[] = where === null ? [] : [{ text: ' in ' }, { outside: where }];
   const subjects = line.items.filter((item) => item.subject !== null);
   if (subjects.length > 0) {
     const first = subjects[0] as ItemView;
@@ -517,7 +693,7 @@ function actionOf(line: LineView): Part[] {
       return [
         { text: `${verb} ` },
         { outside: one },
-        ...(from === null ? [] : [{ text: ' from ' }, { outside: from }]),
+        ...(from === null ? [] : [{ text: ' from ' }, ...senderParts(line, from, names)]),
         ...inWhere,
         ...(total > 1 ? [{ text: ` — ${plural(total, 'message')}` }] : []),
       ];
@@ -530,24 +706,35 @@ function actionOf(line: LineView): Part[] {
       ),
     ];
   }
-  if (line.items.length > 0 && (where !== null || line.items.some((item) => senderOf(item) !== null))) {
+  if (
+    line.items.length > 0 &&
+    !LISTINGS.has(line.operation) &&
+    (conversation !== null || line.items.some((item) => senderOf(item) !== null))
+  ) {
     // Messages without a subject — a chat's: how many, and where; from whom only when every one is listed and has
     // one sender, since a call that read more lists only some.
-    const from = total <= line.items.length ? shared(line.items.map(senderOf)) : null;
-    return [
-      { text: `${verb} ${plural(total, 'message')}` },
-      ...(from === null ? [] : [{ text: ' from ' }, { outside: from }]),
-      ...inWhere,
-    ];
+    const sender = total <= line.items.length ? shared(line.items.map(senderOf)) : null;
+    const from: Part[] = sender === null ? [] : [{ text: ' from ' }, ...senderParts(line, sender, names)];
+    const thread = THREADS.has(line.operation);
+    // One message read, a thread's or not: whose, and where.
+    if ((verb === 'Read' || thread) && total <= 1) {
+      return sender === null
+        ? [{ text: 'Read a message' }, ...inWhere]
+        : [{ text: 'Read ' }, ...senderParts(line, sender, names), { text: '’s message' }, ...inWhere];
+    }
+    if (thread) return [{ text: 'Read a thread' }, ...from, ...inWhere, { text: ` — ${plural(total, 'message')}` }];
+    if (takes) return [{ text: `${verb} ${messages(total)}` }, ...from, ...inWhere];
+    return [{ text: verb }, ...from, ...inWhere, ...(total > 1 ? [{ text: ` — ${plural(total, 'message')}` }] : [])];
   }
-  const counted = new Map(line.counts);
-  const messages = counted.get('messages');
-  const chats = counted.get('chats');
-  if (messages !== undefined && chats !== undefined) {
-    return [{ text: `${verb} ${plural(messages, 'message')} in ${plural(chats, 'chat')}` }];
+  const named = new Map(line.counts);
+  const chats = named.get('chats');
+  const inChats = named.get('messages');
+  if (inChats !== undefined && chats !== undefined) {
+    const what = `${plural(inChats, 'message')} in ${plural(chats, 'chat')}`;
+    return [{ text: takes ? `${verb} ${what}` : `${verb} — ${what}` }];
   }
   if (line.counts.length > 0) {
-    return [{ text: `${verb} — ${line.counts.map(([name, count]) => `${name} ${count}`).join(', ')}` }];
+    return [{ text: `${verb} — ${line.counts.map(([name, count]) => counted(name, count)).join(', ')}` }];
   }
   if (line.count !== null) return [{ text: `${verb} (${line.count})` }];
   return [{ text: verb }];
@@ -566,12 +753,13 @@ function toldOf(line: LineView): Part[] {
 
 /**
  * A line in words (§4.5): "Searched Gmail (personal) for ‘invoice’ — 12 results", "Read [Invoice March] from [David]",
- * "Sent to jo@example.com", "Delivered 3 events from ‘David on Slack’ to webhook" — each [part] a sender's, which the
- * screen boxes and marks, so it is told from the app's words without quotes. A refusal or a failure leads with
- * that and its reason, and says what was refused or failed under it.
+ * "Sent to jo@example.com", "Read a thread in DM with [Mira] — 3 messages", "Delivered 3 events from ‘David on Slack’ to
+ * webhook" — each [part] a sender's, which the screen boxes and marks, so it is told from the app's words without
+ * quotes. A Slack id is never shown: `names` names it where the screen read a name, and words say what it is where it
+ * did not. A refusal or a failure leads with that and its reason, and says what was refused or failed under it.
  */
-export function lineWords(line: LineView): LineWords {
-  const action = line.kind === 'told' ? toldOf(line) : actionOf(line);
+export function lineWords(line: LineView, names: LineNames = NO_NAMES): LineWords {
+  const action = line.kind === 'told' ? toldOf(line) : actionOf(line, names);
   if (line.outcome === 'ok') return { status: null, headline: action, detail: null };
   const status = line.outcome === 'refused' ? 'refused' : 'failed';
   // A delivery that failed says so itself; its reason goes under it.
@@ -600,17 +788,88 @@ export interface Minute {
   lines: LineView[];
 }
 
+/** The start of the minute a moment falls in, as an ISO time; the moment as it came when it cannot be read. */
+function minuteOf(at: string): string {
+  const time = new Date(at);
+  return Number.isNaN(time.getTime()) ? at : new Date(Math.floor(time.getTime() / 60_000) * 60_000).toISOString();
+}
+
 /** Lines, newest first, grouped by the minute they fall in — in this machine's time — newest minute first. */
 export function byMinute(lines: readonly LineView[]): Minute[] {
-  const minutes: Minute[] = [];
+  return foldsByMinute(lines.map((line) => ({ lines: [line] }))).map((minute) => ({
+    at: minute.at,
+    lines: minute.folds.flatMap((fold) => fold.lines),
+  }));
+}
+
+// ── Repeats, folded (owner, 2026-11-17) ────────────────────────────────────────────────────────────────────────
+
+/**
+ * Lines that say the same thing one after another — an agent polling a conversation — as one: the newest first. A
+ * fold of one line is that line.
+ */
+export interface Fold {
+  lines: LineView[];
+}
+
+export interface FoldMinute {
+  /** The minute its newest line falls in, as an ISO time. */
+  at: string;
+  folds: Fold[];
+}
+
+/** The values the items hold, out of their envelopes, each once, in order: what a line is about, not how many. */
+function each(values: (string | null)[]): string[] {
+  return [...new Set(values.flatMap((value) => (value === null ? [] : [bare(value)])))].sort();
+}
+
+/**
+ * What a line says, for telling a repeat: the call — its channel, account, operation, kind and how it ended — and what
+ * it was about — the conversation, the sender, the subject, the file, the search, the approval, the delivery. Not how
+ * many it read, nor which messages: a thread read again with one more reply says the same thing.
+ */
+function thingOf(line: LineView): string {
+  return JSON.stringify([
+    line.channel,
+    line.account.id,
+    line.account.alias,
+    line.operation,
+    line.kind,
+    line.outcome,
+    line.reason,
+    line.query,
+    line.recipients.map(bare),
+    line.approvalId,
+    line.told,
+    each(line.items.map((item) => item.conversation)),
+    each(line.items.map(senderOf)),
+    each(line.items.map((item) => item.subject)),
+    each(line.items.map((item) => item.name)),
+  ]);
+}
+
+/** Lines, newest first, with each run of lines that say the same thing folded into one. */
+export function foldRepeats(lines: readonly LineView[]): Fold[] {
+  const folds: { thing: string; lines: LineView[] }[] = [];
   for (const line of lines) {
-    const time = new Date(line.at);
-    const start = Number.isNaN(time.getTime())
-      ? line.at
-      : new Date(Math.floor(time.getTime() / 60_000) * 60_000).toISOString();
+    const thing = thingOf(line);
+    const last = folds.at(-1);
+    if (last !== undefined && last.thing === thing) last.lines.push(line);
+    else folds.push({ thing, lines: [line] });
+  }
+  return folds.map(({ lines: run }) => ({ lines: run }));
+}
+
+/** Folds, newest first, under the minute each one's newest line falls in, newest minute first. */
+export function foldsByMinute(folds: readonly Fold[]): FoldMinute[] {
+  const minutes: FoldMinute[] = [];
+  for (const fold of folds) {
+    const newest = fold.lines[0];
+    if (newest === undefined) continue;
+    const start = minuteOf(newest.at);
     const last = minutes.at(-1);
-    if (last !== undefined && last.at === start) last.lines.push(line);
-    else minutes.push({ at: start, lines: [line] });
+    if (last !== undefined && last.at === start) last.folds.push(fold);
+    else minutes.push({ at: start, folds: [fold] });
   }
   return minutes;
 }

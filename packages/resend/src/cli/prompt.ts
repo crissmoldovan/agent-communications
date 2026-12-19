@@ -54,7 +54,7 @@ export async function askHidden(streams: Streams, question: string): Promise<str
 /** The environment variable a person may set, in their own terminal, instead of typing the key. */
 export const KEY_ENV = 'RESEND_API_KEY';
 
-const KEY_SHAPE = /^re_[A-Za-z0-9_]{8,200}$/;
+export const KEY_SHAPE: RegExp = /^re_[A-Za-z0-9_]{8,200}$/;
 
 /**
  * A Resend API key, from a person at a terminal — and from nowhere else.

@@ -66,10 +66,12 @@ agent-resend account add [options] <name>
 
 | Option | What it does | Default |
 |---|---|---|
+| `--key-stdin` | in the Agent Comms app on a Mac: the key the person typed there, on stdin (only from the app itself) | — |
 | `--mode <mode>` | read (the default for a full-access key) or send (choices: "read", "send") | — |
 | `--send <policy>` | how its sends are approved; the machine default if left out (choices: "chat", "confirm", "never") | — |
 | `--domain <domain>` | for a sending-only key restricted to one domain: that domain | — |
 | `--approval <approvalId>` | apply a change a person approved: said yes to in chat, or approved with the approve command it gave | — |
+| `--app-approval <approvalId>` | in the Agent Comms app: apply the change the person approved there (on macOS, only from the app itself) | — |
 
 ### `agent-resend account list`
 
@@ -98,6 +100,7 @@ agent-resend account remove [options] <name>
 | Option | What it does | Default |
 |---|---|---|
 | `--approval <approvalId>` | apply a change a person approved: said yes to in chat, or approved with the approve command it gave | — |
+| `--app-approval <approvalId>` | in the Agent Comms app: apply the change the person approved there (on macOS, only from the app itself) | — |
 
 ### `agent-resend account policy`
 
@@ -113,6 +116,7 @@ agent-resend account policy [options] <name>
 | `--mode <mode>` | read or send | — |
 | `--change <policy>` | how a loosening of this account is approved: chat or confirm | — |
 | `--approval <approvalId>` | apply a change a person approved: said yes to in chat, or approved with the approve command it gave | — |
+| `--app-approval <approvalId>` | in the Agent Comms app: apply the change the person approved there (on macOS, only from the app itself) | — |
 
 ### `agent-resend doctor`
 
@@ -392,6 +396,11 @@ approve a send or a change at this terminal: read it, then type the code back
 ```
 agent-resend approve [options] <approvalId>
 ```
+
+| Option | What it does | Default |
+|---|---|---|
+| `--app-show` | in the Agent Comms app on a Mac: read the approval back and show it with its code (only from the app itself) | — |
+| `--app-answer <digest>` | in the Agent Comms app on a Mac: the person's answer, on stdin, to the approval shown with this digest (only from the app itself) | — |
 
 ### `agent-resend mcp`
 

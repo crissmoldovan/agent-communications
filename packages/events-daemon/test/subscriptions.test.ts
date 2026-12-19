@@ -56,6 +56,8 @@ test('D1: a stored SSE subscriber without events keeps its bytes and digest', { 
       address: null,
       backlog: 0,
       lastDeliveredAt: null,
+      // This Mac's only workspace, which an add that names none goes in.
+      tenant: 'personal',
     });
     // It cannot be enabled for events: it was given none.
     await assert.rejects(
@@ -111,9 +113,10 @@ test('M4: a webhook subscription names its whole URL, the addresses it may reach
 }, async () => {
   // Security review of 0.36.0, M4: on a shared webhook host the path decides who receives the events, and the words
   // named only the host, so an agent could point a subscriber at its own hook and the person would approve
-  // "https://hooks.zapier.com".
+  // "https://hooks.zapier.com". Zapier's own address is a secret URL only since the screens rework's review (L3), so the
+  // plain one here is a made-up shared host's, and the secret one below is Zapier's.
   await withEventsOwner(async (harness) => {
-    const hook = 'https://hooks.zapier.com/hooks/catch/123456/x/';
+    const hook = 'https://hooks.relay.example/hooks/catch/123456/x/';
     await harness.control.request('addSubscriber', {
       document: {
         ...webhookSubscriber({ url: hook, retryLimit: 5 }),
@@ -140,7 +143,7 @@ test('M4: a webhook subscription names its whole URL, the addresses it may reach
     const plain = await words(1);
     const expected =
       'crm-hook receives acme.*.*.* in the namespace acme, by signed webhook to ' +
-      'https://hooks.zapier.com:443/hooks/catch/123456/x/, connecting only to the addresses 3.209.24.0/24 and ' +
+      'https://hooks.relay.example:443/hooks/catch/123456/x/, connecting only to the addresses 3.209.24.0/24 and ' +
       '54.86.0.10, each event tried at most 5 times. Nothing a sender wrote.';
     assert.equal(plain.agent, expected);
     assert.ok(plain.terminal.includes(`Subscription ${expected}`), plain.terminal);
@@ -415,16 +418,38 @@ test('D1: webhook subscribers take a secret URL and a signing secret, shown once
       json: false,
     });
     assert.notEqual(sse.code, 0);
-    // From an agent's shell, inside the MCP server's process, or without a terminal: refused, exit 10.
+    // On a Mac, the attested app (screens rework §8, D2's note of 2026-11-16): a signing secret once, as one JSON line
+    // on the app's pipe, and a secret address on its stdin, never printed back.
+    const fromApp = await harness.cli(['subscriber', 'secret', 'create', 'crm-hook', '--version', '2'], {
+      desktopOrigin: ATTESTED_APP,
+    });
+    assert.equal(fromApp.code, 0, fromApp.err);
+    const appShown = (JSON.parse(fromApp.out) as { shownOnce?: unknown }).shownOnce;
+    assert.ok(typeof appShown === 'string' && appShown.startsWith('whsec_'), 'the app is shown the new secret once');
+    assert.equal(fromApp.out.split(appShown).length - 1, 1);
+    assert.doesNotMatch(fromApp.err, /whsec_/u);
+    const appUrl = 'http://127.0.0.1:4804/hooks/events?token=SENTINEL-APP-URL-SECRET';
+    const appSet = await harness.cli(['subscriber', 'url', 'set', 'crm-hook', '--version', '3'], {
+      desktopOrigin: ATTESTED_APP,
+      stdin: `${appUrl}\n`,
+    });
+    assert.equal(appSet.code, 0, appSet.err);
+    assert.doesNotMatch(appSet.out + appSet.err, /SENTINEL-APP-URL-SECRET/u, 'the URL is never printed');
+    const version3 = harness.database
+      .prepare("SELECT document FROM subscriber_versions WHERE subscriber_id = 'crm-hook' AND version = 3")
+      .get() as { document: string };
+    assert.doesNotMatch(version3.document, /SENTINEL-APP-URL-SECRET|token=/u, 'nor stored in the document');
+    // From an agent's shell, inside the MCP server's process, or without a terminal and not the attested app: refused,
+    // exit 10.
     for (const options of [
       { env: AGENT_SHELL, tty: true, json: false },
       { env: MCP_PROCESS, tty: true, json: false },
-      { tty: false, json: false },
+      { tty: false, json: false, desktopOrigin: async () => ({ ok: false, reason: 'not-agent-comms' }) as const },
     ]) {
       for (const argv of [
         ['subscriber', 'secret', 'create', 'crm-hook', '--version', '2'],
         ['subscriber', 'secret', 'rotate', 'crm-hook', '--version', '1'],
-        ['subscriber', 'url', 'set', 'crm-hook', '--version', '3'],
+        ['subscriber', 'url', 'set', 'crm-hook', '--version', '4'],
       ]) {
         const refused = await harness.cli(argv, { ...options, hidden: hiddenUrl });
         assert.equal(refused.code, 10, `${argv.join(' ')} ${JSON.stringify(options)}`);

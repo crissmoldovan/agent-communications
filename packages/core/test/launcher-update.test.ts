@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { asV2, stateOf } from '../src/approval-stored.ts';
+import { createBackup, listBackups } from '../src/backups.ts';
 import { gatedChange } from '../src/change-flow.ts';
 import type { InboxConfig } from '../src/config.ts';
 import {
@@ -18,6 +19,7 @@ import {
 } from '../src/connections.ts';
 import { type Core, openCore } from '../src/core.ts';
 import { DESKTOP_RELEASE_IDENTIFIER } from '../src/desktop-origin.ts';
+import { CommsError } from '../src/errors.ts';
 import { CORE_CALLER } from '../src/handoffs.ts';
 import { launcherPaths, readPointer, switchPointer, writeLauncher } from '../src/launcher.ts';
 import { createCoreMcpServer } from '../src/mcp/server.ts';
@@ -43,6 +45,7 @@ import {
   tarballOf,
   testReleaseVerifier,
 } from './helpers/provenance-fixture.ts';
+import { standInSystem } from './helpers/search.ts';
 import { tempDir } from './helpers/temp.ts';
 
 /*
@@ -615,6 +618,38 @@ test('`agentcomms update --rollback` gives the tool’s preview, claims the appr
   }
 });
 
+test("a rollback is approved in the app as the person's own act, and refused there where nothing attests the app", async () => {
+  // Screens rework §9: Updates → Roll back, with the preview core gives and the person's press in the app.
+  const m = machine();
+  makeRuntime(m, OLD);
+  makeRuntime(m, LATEST);
+  await writeLauncher(m.dataDir, 'gmail', process.execPath);
+  await switchPointer(m.dataDir, 'gmail', managedRuntimeDir(m.dataDir, GMAIL, OLD));
+  await switchPointer(m.dataDir, 'gmail', managedRuntimeDir(m.dataDir, GMAIL, LATEST));
+  const attested: MainDeps['appOrigin'] = async () => ({
+    ok: true,
+    build: 'release',
+    identifier: DESKTOP_RELEASE_IDENTIFIER,
+  });
+  const unattested: MainDeps['appOrigin'] = async () => ({ ok: false, reason: 'unattested-platform' });
+  const run = (words: string[], appOrigin?: MainDeps['appOrigin']) =>
+    runMain([...words, '--json'], m.env, process.platform, appOrigin === undefined ? {} : { appOrigin });
+  const approvalOf = (asked: { json: () => Record<string, unknown> }) =>
+    String((asked.json().error as { details: { approvalId: string } }).details.approvalId);
+
+  const first = await run(['update', '--rollback']);
+  assert.equal(first.code, 10, first.stdout);
+  const refused = await run(['update', '--rollback', '--app-approval', approvalOf(first)], unattested);
+  assert.equal(refused.code, 10, refused.stdout);
+  assert.equal((await readPointer(m.dataDir, 'gmail'))?.current, managedRuntimeDir(m.dataDir, GMAIL, LATEST));
+
+  const asked = await run(['update', '--rollback']);
+  const done = await run(['update', '--rollback', '--app-approval', approvalOf(asked)], attested);
+  assert.equal(done.code, 0, done.stdout + done.stderr);
+  assert.equal((done.json().data as Item).status, 'rolled-back');
+  assert.equal((await readPointer(m.dataDir, 'gmail'))?.current, managedRuntimeDir(m.dataDir, GMAIL, OLD));
+});
+
 test('the check records how many registrations still name a versioned runtime, for the notice; the update that moves them leaves none', async () => {
   const m = machine();
   // The check is on here: what it records is what the notice reads (design 2026-10-16, U6 and U1).
@@ -814,4 +849,66 @@ test('D19: a Gmail reached only through an MCP connection is updated — its lau
   } finally {
     await close();
   }
+});
+
+// ── Backups before updates (design 2026-11-20-backups-before-updates §3) ────────────────────────────────────────────
+
+/** The update planned and applied, as a person's yes applies it. */
+async function appliedUpdate(m: Machine, request: Parameters<typeof updateChange>[2], deps: UpdateDeps) {
+  const change = updateChange(m.core, m.env, request, deps);
+  const plan = await change.plan(await m.core.config.load());
+  return change.apply(undefined, plan);
+}
+
+test('an update backs up first, named for the release it goes to, before it installs anything', async () => {
+  const m = machine();
+  makeRuntime(m, OLD);
+  await registerOnLauncher(m, OLD);
+  const deps = fakes(m, LATEST);
+  const { system } = standInSystem('darwin');
+  const asked: (string | null)[] = [];
+  deps.backup = (to) => {
+    asked.push(to);
+    return createBackup(m.core, { reason: 'update', to }, { env: m.env, system });
+  };
+  let backedUpByThen: string[] = [];
+  const install = deps.installRuntime;
+  deps.installRuntime = async (packageName, version) => {
+    backedUpByThen = (await listBackups(m.core)).backups.map((backup) => backup.id);
+    await install?.(packageName, version);
+  };
+  const result = await appliedUpdate(m, { noVerify: true }, deps);
+  assert.equal(result.status, 'updated', JSON.stringify(result.steps));
+  assert.deepEqual(asked, [LATEST]);
+  assert.match(String(result.backup?.id), new RegExp(`-to-${LATEST.replace(/\./g, '\\.')}$`));
+  assert.deepEqual(backedUpByThen, [result.backup?.id], 'the backup was whole before the first install');
+  assert.ok(existsSync(join(String(result.backup?.path), 'config', 'config.json')));
+});
+
+test('a backup that cannot be made stops the update with nothing changed; --no-backup goes on without one', async () => {
+  const m = machine();
+  makeRuntime(m, OLD);
+  await registerOnLauncher(m, OLD);
+  const deps = fakes(m, LATEST);
+  let tried = 0;
+  deps.backup = async () => {
+    tried += 1;
+    throw new CommsError('CONFIG', 'the disk is full');
+  };
+  await assert.rejects(appliedUpdate(m, { noVerify: true }, deps), (error: unknown) => {
+    assert.ok(error instanceof CommsError);
+    assert.equal(error.details?.reason, 'BACKUP_FAILED');
+    assert.match(error.message, /^nothing was updated: a backup could not be made first \(the disk is full\)$/);
+    assert.match(String(error.hint), /update --no-backup`? at their own terminal/);
+    return true;
+  });
+  assert.equal(tried, 1);
+  assert.deepEqual(deps.runtimes, [], 'nothing was installed');
+  assert.equal((await readPointer(m.dataDir, 'gmail'))?.current, managedRuntimeDir(m.dataDir, GMAIL, OLD));
+
+  const result = await appliedUpdate(m, { noVerify: true, noBackup: true }, deps);
+  assert.equal(result.status, 'updated', JSON.stringify(result.steps));
+  assert.equal(result.backup, null, 'said: not backed up');
+  assert.equal(tried, 1, 'not even tried');
+  assert.equal((await readPointer(m.dataDir, 'gmail'))?.current, managedRuntimeDir(m.dataDir, GMAIL, LATEST));
 });

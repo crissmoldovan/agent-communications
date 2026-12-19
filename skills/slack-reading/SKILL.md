@@ -2,7 +2,7 @@
 name: slack-reading
 description: "Read a Slack workspace — channels, threads, search, people and files — save the files people shared where the person says, and report what was read without overstating it. Symptoms: 'what did they say in #engineering', 'catch me up on that thread', 'search Slack for the invoice', 'who is in this channel', 'download the file Sam shared'. Not for drafting or posting — slack-posting does that."
 license: MIT
-compatibility: "@agentcomms/slack@0.37.0"
+compatibility: "@agentcomms/slack@0.38.0"
 metadata:
   group: communications
   lifecycle: release
@@ -19,6 +19,8 @@ agent-slack read C024BE7LR --workspace acme/slack --limit 50
 agent-slack thread C024BE7LR 1700000000.000100 --workspace acme/slack
 agent-slack search 'in:#engineering invoice' --workspace acme/slack
 agent-slack people --workspace acme/slack
+agent-slack people --workspace acme/slack --ids U0EXAMPLE1,U0EXAMPLE2
+agent-slack channels --workspace acme/slack --ids C0EXAMPLE1,D0EXAMPLE2
 agent-slack files --workspace acme/slack
 agent-slack files download --workspace acme/slack --message C024BE7LR 1700000000.000100
 ```
@@ -30,11 +32,11 @@ With the MCP server connected, the same reads are tools, each taking `workspace`
 
 | MCP tool | CLI |
 |---|---|
-| `slack_channels` | `agent-slack channels` |
+| `slack_channels` | `agent-slack channels` (`ids` is `--ids`: only those conversations, 1 to 50) |
 | `slack_read` | `agent-slack read <channel>` |
 | `slack_thread` | `agent-slack thread <channel> <ts>` |
 | `slack_search` | `agent-slack search <query>` |
-| `slack_people` | `agent-slack people` |
+| `slack_people` | `agent-slack people` (`ids` is `--ids`: only those people, 1 to 50) |
 | `slack_files` | `agent-slack files` |
 | `slack_file_download` | `agent-slack files download` |
 

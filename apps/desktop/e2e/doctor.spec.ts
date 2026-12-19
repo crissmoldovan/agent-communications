@@ -13,7 +13,9 @@ const FOLDERS = {
   secretsDir: '/example/home/.config/agent-communications/secrets',
 };
 
-test('Doctor puts what to look at first, with its fix to copy, and keeps passing checks quiet', async ({ page }) => {
+test('Doctor puts what to look at first, with its fix to copy, then each part with how it stands, one at a time', async ({
+  page,
+}) => {
   await installMockIpc(page, {
     installation: {
       installed: true,
@@ -41,8 +43,21 @@ test('Doctor puts what to look at first, with its fix to copy, and keeps passing
   await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Doctor' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Doctor' })).toBeVisible();
 
-  // One line says how it came out.
-  await expect(page.locator('[data-slot="doctor-summary"]')).toHaveText('9 checks pass · 2 to look at');
+  // One line beside the title says how it came out; how many are to look at is the rail's count alone.
+  await expect(page.locator('[data-slot="page-shell-header"] [data-slot="doctor-summary"]')).toHaveText(
+    '9 checks pass',
+  );
+  // The rail: To look at with its count, then each part with a word saying how it stands.
+  const rail = page.getByRole('navigation', { name: 'Doctor’s parts' });
+  await expect(rail.locator('[data-part]')).toHaveText([
+    /^To look at\s*2$/,
+    /^Agent Comms\s*1 warning$/,
+    /^Gmail\s*Not checked$/,
+    /^Slack\s*1 problem$/,
+    /^Resend\s*All good$/,
+    /^WhatsApp\s*All good$/,
+    /^Event service\s*All good$/,
+  ]);
 
   // Slack's failure, then core's warning, at the top.
   const lookAt = page.getByRole('region', { name: 'To look at' });
@@ -63,12 +78,15 @@ test('Doctor puts what to look at first, with its fix to copy, and keeps passing
   );
   expect(copied).toEqual(['connect one with the mcp install command']);
 
-  // Core's passing checks stay in its own list, quiet; the warning is not repeated there.
-  const coreList = page.getByRole('region', { name: 'agent-communications' });
+  // Core's part, from its way there: every check it ran, its warning first.
+  await core.getByRole('button', { name: 'Agent Comms ›' }).click();
+  const coreList = page.getByRole('region', { name: 'Agent Comms' });
   await expect(coreList).toContainText('the login keychain answers');
-  await expect(coreList).not.toContainText('Gmail has accounts that no client starts');
+  await expect(coreList.locator('[data-status]').first()).toHaveAttribute('data-status', 'warn');
+  await expect(lookAt).toHaveCount(0);
 
   // Gmail's waits to be asked; why is in a hint the pointer reaches.
+  await rail.getByRole('button', { name: /^Gmail/ }).click();
   const gmail = page.getByRole('region', { name: 'Gmail' });
   await expect(gmail).toContainText('Not checked');
   await gmail.getByRole('button', { name: 'Why Gmail is not checked' }).hover();

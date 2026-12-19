@@ -185,9 +185,9 @@ test('a former name is refused with the new one on every path that takes a mailb
   await harness.addInbox({ alias: 'work', email: 'jo@example.test', sub: 'sub-1', refreshToken: 'rt' });
   await migrate(harness);
   const context = new GmailContext({ core: harness.core, env: harness.env });
-  await inboxRename(context, 'work/gmail', 'acme/gmail');
+  await inboxRename(context, 'work/gmail', 'work/gmail-main');
 
-  const renamed = is('NOT_FOUND', /renamed to "acme\/gmail"/);
+  const renamed = is('NOT_FOUND', /renamed to "work\/gmail-main"/);
   for (const name of ['work', 'work/gmail']) {
     await assert.rejects(context.inbox(name), renamed, `context.inbox(${name})`);
     await assert.rejects(search(context, { query: 'x', inboxes: [name] }), renamed, `search ${name}`);
@@ -202,9 +202,9 @@ test('a former name is refused with the new one on every path that takes a mailb
     );
     const report = await doctor(context, { inbox: name });
     const known = report.checks.find((check) => check.id === 'inbox-known');
-    assert.match(known?.detail ?? '', /renamed to "acme\/gmail"/, `doctor --inbox ${name}`);
+    assert.match(known?.detail ?? '', /renamed to "work\/gmail-main"/, `doctor --inbox ${name}`);
     // This installation's own doctor, for the name it has now, located (CUE-403).
-    assert.equal(known?.fix, gmailCommand(harness.core.paths, ['doctor', '--inbox', 'acme/gmail']));
+    assert.equal(known?.fix, gmailCommand(harness.core.paths, ['doctor', '--inbox', 'work/gmail-main']));
   }
 });
 
@@ -213,9 +213,9 @@ test('a former name can never be taken again, by a rename or a new sign-in', asy
   const context = await withClient(harness);
   await harness.addInbox({ alias: 'work', email: 'jo@example.test', sub: 'sub-1', refreshToken: 'rt' });
   await migrate(harness);
-  await inboxRename(context, 'work/gmail', 'acme/gmail');
+  await inboxRename(context, 'work/gmail', 'work/gmail-main');
 
-  await assert.rejects(inboxRename(context, 'acme/gmail', 'work/gmail'), is('CONFIG', /cannot be used again/));
+  await assert.rejects(inboxRename(context, 'work/gmail-main', 'work/gmail'), is('CONFIG', /cannot be used again/));
   await assert.rejects(
     startSignIn(context, { mode: 'add', alias: 'work/gmail', detached: false }),
     is('CONFIG', /cannot be used again/),

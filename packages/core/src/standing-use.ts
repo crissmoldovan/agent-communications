@@ -141,7 +141,8 @@ export async function mintStandingUse(
     core.approvals.withStanding(request.standingId, request.accountId, async (record, outcome) => {
       // 1. Whatever the record's state and the configuration refuse: revoked, expired, an epoch behind, never.
       if (outcome.error) throw outcome.error;
-      // 2. Approved by a person, at a terminal, with the binding they approved — and for this account's user.
+      // 2. Approved by a person, with its code at a terminal or in the app, with the binding they approved — and for this
+      // account's user.
       if (record.state === 'pending') {
         throw new CommsError('APPROVAL_PENDING', 'nothing was sent: this standing approval waits for the person', {
           hint: 'It is approved only with the code typed at a terminal. Ask the person instead of acting.',
@@ -153,7 +154,8 @@ export async function mintStandingUse(
         record.state !== 'approved' ||
         standing === undefined ||
         record.approvedAt === undefined ||
-        record.approvedVia !== 'terminal' ||
+        // Its code typed at a terminal, or in the desktop app on a Mac (0.37.0, DA18): a form never approves one (S8).
+        (record.approvedVia !== 'terminal' && record.approvedVia !== 'app') ||
         record.approvedBindingDigest !== record.bindingDigest ||
         record.inboxSub !== request.inboxSub
       ) {

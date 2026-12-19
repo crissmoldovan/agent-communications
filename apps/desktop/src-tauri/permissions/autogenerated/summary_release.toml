@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-summary-release"
+description = "Enables the summary_release command without any pre-configured scope."
+commands.allow = ["summary_release"]
+
+[[permission]]
+identifier = "deny-summary-release"
+description = "Denies the summary_release command without any pre-configured scope."
+commands.deny = ["summary_release"]

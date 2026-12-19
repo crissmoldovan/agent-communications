@@ -430,6 +430,7 @@ test('B3 data-only consumer vectors drive real owner results and retain the C/E 
         { kind: 'typesafe', state: 'disabled', version: null },
         { kind: 'laya', state: 'unavailable', code: 'E2_REQUIRED' },
         { kind: 'local-endpoint', state: 'disabled', version: null },
+        { kind: 'decision-model', state: 'disabled', version: null },
       ],
       { kind: 'refused', judgeId: 'judge-live', version: 1, code: 'JUDGE_AUTHORITY_CHANGED' },
       { kind: 'held-list', decisions: [] },

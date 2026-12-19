@@ -20,9 +20,8 @@ const judgeKindMutations: readonly JudgeKindMutation[] = [
   {
     id: 'e1-canonical-documents',
     file: 'domain/judges.ts',
-    before:
-      "if (judge.provider !== JUDGE_KIND_TYPESAFE) return fail('a typesafe judge names the TypeSafe Jev adapter');",
-    after: "if (false) return fail('a typesafe judge names the TypeSafe Jev adapter');",
+    before: 'route.kind === judge.kind && route.provider === judge.provider',
+    after: 'route.kind === judge.kind',
     testFile: 'judge-documents.test.ts',
     testName: 'E1: judge documents are closed discriminated forms with a concrete local score pointer',
     killingAssertion: 'each malformed judge document is refused by its closed discriminant',

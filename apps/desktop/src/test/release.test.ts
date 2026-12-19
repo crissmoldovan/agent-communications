@@ -330,11 +330,12 @@ describe('the desktop workflows', () => {
       return new RegExp(`^${body}$`);
     };
     const covers = (path: string) => patterns.some((glob) => globRegExp(glob).test(path));
-    // Every file outside apps/desktop that the app's tests and scripts import or read.
-    const sources = ['src/test', 'scripts'].flatMap((folder) =>
+    // Every file outside apps/desktop that the app's tests and scripts import or read, and that its Rust reads with
+    // `include_str!`, which its Rust tests then hold the app to.
+    const sources = ['src/test', 'scripts', 'src-tauri/src'].flatMap((folder) =>
       readdirSync(join(APP, folder), { recursive: true })
         .map((entry) => join(APP, folder, String(entry)))
-        .filter((path) => /\.(?:ts|tsx|mjs)$/.test(path)),
+        .filter((path) => /\.(?:ts|tsx|mjs|rs)$/.test(path)),
     );
     const outside = new Set<string>();
     for (const source of sources) {
@@ -1268,7 +1269,7 @@ describe('the licence notices', () => {
 
   it('are checked in, and checked on every desktop leg', () => {
     const notices = readFileSync(join(APP, 'THIRD_PARTY_LICENSES'), 'utf8');
-    for (const key of ['react@19.3.1', '@cueplusplus/ui@0.34.0', '@tauri-apps/api@2.12.4', 'tailwindcss@4.3.3']) {
+    for (const key of ['react@19.3.1', '@cueplusplus/ui@0.34.2', '@tauri-apps/api@2.12.4', 'tailwindcss@4.3.3']) {
       expect(notices).toContain(`\n${key} — `);
     }
     expect(notices).toMatch(/\ntauri@2\.\d+\.\d+ — /);

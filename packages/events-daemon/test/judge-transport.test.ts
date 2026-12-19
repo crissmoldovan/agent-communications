@@ -656,7 +656,10 @@ test('E6: a 3xx is refused after exactly one raw request and never followed', as
 });
 
 test('E6: streaming response cap destroys the socket before parsing oversized peer bytes', async () => {
-  const peer = respondingSocket(`HTTP/1.1 200 OK\r\n\r\n${'x'.repeat(65_537)}`);
+  // Past the cap as raw bytes and well under it once decoded, so only the streaming cap can refuse it as too large.
+  const peer = respondingSocket(
+    `HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n${'1\r\nx\r\n'.repeat(11_000)}0\r\n\r\n`,
+  );
   let destroyed = false;
   peer.socket.destroy = () => {
     destroyed = true;
@@ -1105,16 +1108,15 @@ const transportMutations: readonly TransportMutation[] = [
   {
     id: 'e6-header-allowlist',
     file: 'runtime/judge-adapters.ts',
-    before: `headers: { Authorization: \`Bearer \${input.hostedApiKey}\`, 'Content-Type': 'application/json' },`,
-    after: `headers: { Authorization: \`Bearer \${input.hostedApiKey}\`, 'Content-Type': 'application/json', 'X-Extra': 'blocked' },`,
+    before: `return { Authorization: \`Bearer \${key}\`, 'Content-Type': 'application/json' };`,
+    after: `return { Authorization: \`Bearer \${key}\`, 'Content-Type': 'application/json', 'X-Extra': 'blocked' };`,
     testFile: 'judge-transport.test.ts',
     testName: 'E6: dated TypeSafe and Ollama vectors allow only documented request fields and headers',
   },
   {
     id: 'e6-single-line-hosted-key',
     file: 'runtime/judge-adapters.ts',
-    before:
-      "if (/[\\r\\n]/u.test(input.hostedApiKey)) throw new TypeError('the hosted adapter needs a single-line boundary key');",
+    before: "if (/[\\r\\n]/u.test(key)) throw new TypeError('the hosted adapter needs a single-line boundary key');",
     after: "if (false) throw new TypeError('the hosted adapter needs a single-line boundary key');",
     testFile: 'judge-transport.test.ts',
     testName: 'E6: dated TypeSafe and Ollama vectors allow only documented request fields and headers',
@@ -1146,7 +1148,7 @@ const transportMutations: readonly TransportMutation[] = [
   {
     id: 'e6-output-token-limit',
     file: 'runtime/judge-adapters.ts',
-    before: "if (parsed.usage.output_tokens > input.maxOutputTokens) return refusal('OUTPUT_TOKEN_LIMIT_EXCEEDED');",
+    before: "if (value.output_tokens > input.maxOutputTokens) return refusal('OUTPUT_TOKEN_LIMIT_EXCEEDED');",
     after: "if (false) return refusal('OUTPUT_TOKEN_LIMIT_EXCEEDED');",
     testFile: 'judge-transport.test.ts',
     testName: 'E6: response parsing returns only bounded scores and usage metadata',
@@ -1245,8 +1247,8 @@ const transportMutations: readonly TransportMutation[] = [
   {
     id: 'e6-no-redirect',
     file: 'runtime/judge-transport.ts',
-    before: 'if (!Number.isInteger(code) || code < 200 || code > 299) return null;',
-    after: 'if (!Number.isInteger(code)) return null;',
+    before: 'return read.status < 200 || read.status > 299 ? null : read.body;',
+    after: 'return read.body;',
     testFile: 'judge-transport.test.ts',
     testName: 'E6: a 3xx is refused after exactly one raw request and never followed',
   },
@@ -1332,20 +1334,16 @@ const transportMutations: readonly TransportMutation[] = [
   {
     id: 'e6-a-allow-global-only-non-typesafe',
     file: 'network/pinned-connection.ts',
-    before: `if (url.href !== TYPESAFE_GLOBAL_ONLY_ENDPOINT)
-      throw new AddressPolicyError('global-only address mode is reserved for the fixed TypeSafe endpoint');`,
-    after: `if (false)
-      throw new AddressPolicyError('global-only address mode is reserved for the fixed TypeSafe endpoint');`,
+    before: `} else if (!JUDGE_ROUTE_ENDPOINTS.includes(url.href))`,
+    after: `} else if (false)`,
     testFile: 'network/pinned-connection.test.ts',
     testName: 'E6-A: global-only mode is reserved for the exact fixed TypeSafe endpoint',
   },
   {
     id: 'e6-m-accept-alias',
     file: 'domain/judges.ts',
-    before: `if (!(APPROVED_TYPESAFE_MODELS as readonly string[]).includes(judge.model as string))
-      return fail('a typesafe judge names one concrete model listed in the provider record');`,
-    after: `if (false)
-      return fail('a typesafe judge names one concrete model listed in the provider record');`,
+    before: `if (named.length === 0) return fail(\`\${label} names one concrete model listed in the provider record\`);`,
+    after: `if (false) return fail(\`\${label} names one concrete model listed in the provider record\`);`,
     testFile: 'judge-documents.test.ts',
     testName: 'E6-M: TypeSafe documents name only concrete provider-record models, never aliases',
   },
@@ -1534,8 +1532,8 @@ test('E6: the mutation runner rejects copied-tree import crashes and mutants who
     expectTransportMutationToFail({
       id: 'e6-self-passing-mutant',
       file: 'runtime/judge-transport.ts',
-      before: "const TYPESAFE_ENDPOINT = 'https://api.typesafe.ai/v1/systemone';",
-      after: "const TYPESAFE_ENDPOINT = 'https://api.typesafe.ai/v1/systemone';",
+      before: "const OLLAMA_SYSTEM_ONE_PATH = '/v1/systemone';",
+      after: "const OLLAMA_SYSTEM_ONE_PATH = '/v1/systemone';",
       testFile: 'judge-transport.test.ts',
       testName: 'E6: dated TypeSafe and Ollama vectors allow only documented request fields and headers',
     }),

@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Your agents — board</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+/* This board only: the window's height is the app's, each column scrolls on its own. */
+html,body{height:100%}
+body{display:flex;flex-direction:column;overflow:hidden}
+.app{flex:1;min-height:0}
+.nav{overflow:auto}
+.main{min-height:0}
+.top .seg button{padding:4px 9px;font-size:12.5px}
+.sign-h{display:flex;flex-direction:column;gap:10px}
+.sign-h .t{display:flex;align-items:center;gap:8px}
+.sign-h h1{margin:0;font-size:17px;font-weight:600}
+.nowafter{display:grid;grid-template-columns:52px 1fr;gap:6px 10px;align-items:baseline;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.nowafter .k{color:var(--text3);font-size:12px}
+.words{display:flex;flex-wrap:wrap;gap:6px}
+.opt[aria-disabled="true"]{opacity:.55;cursor:default}
+.opt[aria-disabled="true"]:hover{border-color:var(--line)}
+.stuck{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--s2);margin-top:10px}
+.stuck .w{flex:1;min-width:200px}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+// Your agents (board): one page for how agents sign, and Sessions, where a lane is bound to an agent session (moved
+// out of Queue). Prototype only; every name is made up.
+const ICON = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const MORE = ICON('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>');
+
+const STATES = [
+  ['sign', 'Signing'], ['noname', 'No name'], ['name', 'Change name'], ['word', 'Change word'],
+  ['sessions', 'Sessions'], ['bind', 'Bind a lane'], ['unbind', 'Unbind'], ['allbound', 'All bound'],
+];
+const params = new URLSearchParams(location.search);
+const S = {
+  state: params.get('s') || 'sign',
+  name: 'Ana Example', word: 'agent',
+  dlg: null, // { kind: 'name'|'word', step: 1|2, draft }
+  bind: null, // { step: 1|2|3, pick }
+  unbind: false,
+  open: 'ac123', menu: false, toast: null,
+};
+
+// The accounts that show how agents sign, each in its own real look (S2: the look itself is set on the account).
+const ACCOUNTS = [
+  { kind: 'slack', name: 'Acme', where: 'Slack · Acme Studio', look: 'app' },
+  { kind: 'slack', name: 'Northwind', where: 'Slack · Northwind', look: 'you' },
+  { kind: 'mail', name: 'ana@acme.example', where: 'Gmail · Acme Studio' },
+];
+
+// Agent sessions of the last day, and the lanes that wake them.
+const SESSIONS = [
+  { id: 'ac123', title: 'acme-site · ac-acme-123', app: 'Claude Code', via: 'Work', folder: '~/work/acme-site-wt/ac-acme-123', state: 'Working', when: '3 min', lane: 'david' },
+  { id: 'acme', title: 'acme-site', app: 'Claude Code', via: 'Work', folder: '~/work/acme-site', state: 'Idle', when: '50 min', lane: null },
+  { id: 'bill', title: 'billing-tool', app: 'Codex', via: 'Reviews', folder: '~/code/billing-tool', state: 'Idle', when: '3 h', lane: null },
+  { id: 'notes', title: 'notes', app: 'Cursor', via: 'Cursor', folder: '~/notes', state: 'Idle', when: '20 h', lane: 'support' },
+];
+const LANES = {
+  david: { open: 1, from: 'David Example on Slack' },
+  support: { open: 0, from: 'support@acme.example' },
+  billing: { open: 2, from: 'Invoices and receipts, by mail' },
+  invoices: { open: 0, from: 'Invoices, by mail' },
+  receipts: { open: 1, from: 'Receipts, by mail' },
+};
+
+function tag(name, word) { return `${name} (${word})`; }
+
+function frameIt() {
+  const extra = `<span class="seg" role="group" aria-label="State">${STATES.map(([k, n]) => `<button data-state="${k}" aria-pressed="${k === S.state}">${n}</button>`).join('')}</span>`;
+  frame({
+    board: 'agents', title: 'Your agents', active: 'agents', extra,
+    note: '<b>Your agents</b> is one page: how agents sign (each account in its own look), your name and the word. Exceptions moved to each account\'s Agents tab (S2). <b>Sessions</b> takes lane binding out of Queue: a lane wakes one session, bound and unbound here, with the one approve card (J1, J2, J3). L1, L3, L4, W1, I1.',
+  });
+}
+
+function head(part) {
+  const sessionsN = SESSIONS.length;
+  return `<div class="t"><h1>Your agents</h1><button class="info" title="What this page is for">i</button></div>
+    <div class="ag-ctl"><span class="ag-seg" role="group" aria-label="Part">
+      <button data-part="sign" aria-pressed="${part === 'sign'}">How agents sign</button>
+      <button data-part="sessions" aria-pressed="${part === 'sessions'}">Sessions<span class="n">${sessionsN}</span></button></span></div>`;
+}
+
+// ── How agents sign ─────────────────────────────────────────────────────────────────────────────────────────────
+function preview(a) {
+  const named = S.name !== null;
+  const slackName = named ? S.name : 'ana';
+  const mailName = named ? S.name : 'Ana E.';
+  const said = 'Thanks, I’ll look at this today.';
+  let body;
+  if (a.kind === 'slack' && a.look === 'app') {
+    body = `<div class="ag-msg"><span class="ag-av ag-app">AC</span><div class="two" style="gap:2px"><span class="who">${tag(slackName, S.word)} <span class="ag-badge">APP</span><time>10:42</time></span><span>${said}</span></div></div>`;
+  } else if (a.kind === 'slack') {
+    body = `<div class="ag-msg"><span class="ag-av">AE</span><div class="two" style="gap:2px"><span class="who">${slackName}<time>10:42</time></span><span><b>${tag(slackName, S.word)}:</b> ${said}</span></div></div>`;
+  } else {
+    body = `<div class="ag-mail"><span class="k">From</span><span>“${tag(mailName, S.word)}” &lt;${a.name}&gt;</span><span class="k">Subject</span><span>Re: Thursday’s review</span><span class="body">${said}</span></div>`;
+  }
+  const link = a.kind === 'slack' ? `<button class="ag-link" title="Opens ${a.name} in ${a.where.split(' · ')[1]}'s settings">Change look ›</button>` : '';
+  return `<div class="ag-prev"><div class="lab"><span>${a.where}${a.kind === 'slack' ? ` · ${a.look === 'app' ? 'as the app' : 'as you, tagged'}` : ''}</span>${link}</div>${body}</div>`;
+}
+
+function signPage() {
+  const named = S.name !== null;
+  return `<div class="ag-pane" style="max-width:980px">
+    <div class="sign-h">${head('sign')}</div>
+    <section class="ag-sec"><div class="ag-sh">How agents sign</div><div class="ag-prevs">${ACCOUNTS.map(preview).join('')}</div></section>
+    <section class="ag-sec"><div class="ag-sh">The tag</div>
+      <div class="ag-r"><span class="k">Name</span><span class="v">${named ? S.name : '<span class="muted" title="Each account uses its own name for you">Not set</span>'}</span><span class="end"><button class="btn sm" data-dlg="name">${named ? 'Change…' : 'Set…'}</button></span></div>
+      <div class="ag-r"><span class="k">Word</span><span class="v">${S.word}</span><span class="end"><button class="btn sm" data-dlg="word">Change…</button></span></div>
+      <div class="ag-r go" title="Opens the account's Agents tab"><span class="k">Without the tag</span><span class="v">Reactions in Slack · Acme</span><span class="end">›</span></div>
+    </section>
+  </div>`;
+}
+
+// ── Sessions ────────────────────────────────────────────────────────────────────────────────────────────────────
+function unboundLanes() { return ['billing', 'david'].filter((l) => !SESSIONS.some((s) => s.lane === l)); }
+
+function sessionsPage() {
+  const free = unboundLanes();
+  const rows = SESSIONS.map((s) => `<button class="row" data-open="${s.id}" ${s.id === S.open ? 'aria-current="true"' : ''}>
+      <span class="two" style="flex:1"><span class="a" style="display:flex;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis">${s.title}</span><span class="muted" style="margin-left:auto;font-weight:400;font-size:12px">${s.when}</span></span>
+      <span class="b" style="display:flex;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis">${s.app} · ${s.state}</span>
+      <span style="margin-left:auto" class="ag-word">${s.lane ? `<span class="ag-st ag-acc"></span>Lane ${s.lane}` : '<span class="ag-st ag-idle"></span>No lane'}</span></span></span></button>`).join('');
+  const strip = free.length ? `<div class="ag-strip"><span class="st"></span><span class="w">${free.length === 1 ? `<b>${free[0]}</b> has no session` : `${free.length} lanes have no session`}</span><button class="btn sm" data-bind="start">Bind…</button></div>` : '';
+  const s = SESSIONS.find((x) => x.id === S.open);
+  const lane = s.lane ? LANES[s.lane] : null;
+  const detail = `<div class="ag-detail">
+    <div class="ag-dh"><div class="r1"><h1>${s.title}</h1><span class="acts"><button class="btn sm">See in Activity</button><button class="ag-ib" data-menu="1" aria-label="More">${MORE}</button>
+      ${S.menu ? '<div class="ag-menu"><button>Copy session id</button><button>Open its folder</button></div>' : ''}</span></div>
+      <div class="ag-meta">${s.app} · ${s.via} · ${s.folder} · <span class="ag-word"><span class="st ${s.state === 'Working' ? 'ag-ok' : 'ag-idle'}"></span>${s.state}</span> · ${s.when} ago</div></div>
+    <section class="ag-sec"><div class="ag-sh">Lane<button class="info" title="A lane is a queue with a name. The session bound to it is woken for each new item, and only that session may read its items.">i</button></div>
+      ${lane ? `<div class="ag-r"><span class="k">${s.lane}</span><span class="v">${lane.open} open<span class="sub">${lane.from}</span></span><span class="end"><button class="btn sm" data-unbind="1">Unbind…</button></span></div>`
+        : `<div class="ag-r"><span class="v muted">No lane wakes this session</span><span class="end"><button class="btn sm" data-bind="for:${s.id}">Bind a lane…</button></span></div>`}
+    </section>
+    <section class="ag-sec"><div class="ag-sh">Today</div>
+      <div class="ag-r"><span class="k">Calls</span><span class="v">Read 14 · Wrote 2 · 1 approval asked</span><span class="end"><button class="ag-link">See in Activity ›</button></span></div>
+      <div class="ag-r"><span class="k">Started</span><span class="v">2:16 AM</span></div>
+    </section></div>`;
+  return `<section class="ag-lcol" aria-label="Sessions"><div class="ag-lh">${head('sessions')}</div>${strip}<div class="ag-scroll">${rows}</div></section>${detail}`;
+}
+
+// ── Dialogs: the tag (J1 → J2), binding and unbinding a lane (J1, J2, approved here: J3) ──────────────────────────
+function approveCard({ title, lines, exact, approve = 'Approve', action = 'approve' }) {
+  return `<div class="ag-approve" role="group" aria-label="${title}"><div class="ttl">${title}</div>${lines}
+    <details><summary>Exact change</summary><div class="ag-pre">${exact}</div></details>
+    <div class="acts"><button class="btn" data-j="close">Cancel</button><button class="btn pri" data-j="${action}">${approve}</button></div></div>`;
+}
+
+function tagDialog() {
+  const d = S.dlg;
+  const now = tag(S.name ?? 'ana', S.word);
+  const after = d.kind === 'name' ? tag(d.draft || (S.name ?? 'ana'), S.word) : tag(S.name ?? 'ana', d.draft);
+  const said = 'Thanks, I’ll look at this today.';
+  const title = d.kind === 'name' ? 'Change the name agents sign with' : 'Change the word after your name';
+  let body;
+  if (d.step === 1) {
+    const bad = d.kind === 'name' && /[()<>"@,;:\\]/.test(d.draft);
+    const field = d.kind === 'name'
+      ? `<div class="field"><label for="nm">Name</label><input id="nm" value="${d.draft}" autocomplete="off">${bad ? '<span style="color:#E5484D;font-size:12px">A name can’t hold ( ) &lt; &gt; " @ , ; or :</span>' : ''}</div>`
+      : `<div class="field"><label>Word</label><div class="words ag-seg" role="radiogroup">${['agent', 'assistant', 'twin', 'bot', 'AI', 'minion', 'fake'].map((w) => `<button role="radio" aria-pressed="${w === d.draft}" data-wordpick="${w}">${w}</button>`).join('')}</div></div>`;
+    body = `<div class="q" style="padding-bottom:0"><h3>${d.kind === 'name' ? 'What name should agents sign with?' : 'Which word goes after your name?'}</h3>${field}</div>
+      <div class="ag-jbody"><div class="nowafter"><span class="k">Now</span><span><b>${now}:</b> ${said}</span><span class="k">After</span><span><b>${after}:</b> ${said}</span></div></div>
+      <div class="jf"><button class="btn" data-j="close">Cancel</button><button class="btn pri" data-j="next" ${bad || after === now ? 'disabled style="opacity:.5"' : ''}>Continue</button></div>`;
+  } else {
+    body = `<div class="done"><div><span class="ck">✓</span>${d.kind === 'name' ? 'Name' : 'Word'}: ${d.draft}<button data-j="back">Change</button></div></div>
+      <div class="ag-jbody" style="padding-bottom:16px">${approveCard({
+        title: `Approve: agents sign as “${after}”`,
+        lines: `<div class="na"><span class="k">Now</span><span>${now}: ${said}</span><span class="k">After</span><span>${after}: ${said}</span></div><div class="muted" style="font-size:12.5px">In every account: Acme and Northwind on Slack, ana@acme.example</div>`,
+        exact: `${d.kind === 'name' ? 'Change the name on every agent message' : 'Change the word on every agent message'}\n  ${now} → ${after}\nApplies to: acme/slack, northwind/slack, acme/gmail`,
+      })}</div>`;
+  }
+  return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true" aria-labelledby="dt">
+    <div class="jh"><h2 id="dt">${title}</h2><button class="x" data-j="close" aria-label="Close">×</button></div>
+    <div class="prog" aria-hidden="true"><i class="on"></i><i class="${d.step === 2 ? 'on' : ''}"></i></div><div class="stepn">Step ${d.step} of 2</div>${body}</div></div>`;
+}
+
+function bindDialog() {
+  const b = S.bind;
+  const lane = 'billing';
+  const sess = SESSIONS.find((s) => s.id === b.pick);
+  let body;
+  if (b.step === 1) {
+    const all = SESSIONS.every((s) => s.lane);
+    body = `<div class="q"><h3>Which session should ${lane} wake?</h3><div class="opts" role="radiogroup">
+      ${SESSIONS.map((s) => {
+        const taken = !!s.lane;
+        const sug = !taken && s.id === 'bill';
+        return `<button class="opt" role="radio" aria-checked="${b.pick === s.id}" ${taken ? 'aria-disabled="true"' : `data-pick="${s.id}"`}><span class="rad"></span><span class="two"><span class="a">${s.title}</span><span class="b">${s.app} · ${s.state} · ${s.when} ago</span></span>${taken ? `<span class="tag">Lane ${s.lane}</span>` : sug ? '<span class="tag rec">Same project</span>' : ''}</button>`;
+      }).join('')}</div>
+      ${all ? `<div class="stuck"><span class="w">Every session has a lane already.</span><button class="btn sm">Open Projects</button><button class="btn sm">Unbind support…</button></div>` : ''}</div>
+      <div class="jf"><button class="btn" data-j="close">Cancel</button><button class="btn pri" data-j="next" ${b.pick ? '' : 'disabled style="opacity:.5"'}>Continue</button></div>`;
+  } else if (b.step === 2) {
+    body = `<div class="done"><div><span class="ck">✓</span>${sess.title} · ${sess.app}<button data-j="back">Change</button></div></div>
+      <div class="ag-jbody" style="padding-bottom:16px">${approveCard({
+        title: `Approve: ${lane} wakes ${sess.title}`,
+        lines: `<ul><li>It is woken for each new ${lane} item: 2 are open now.</li><li>It may read ${lane}’s items. Other sessions never see them.</li></ul>`,
+        exact: `Bind the lane “${lane}” to the agent session in ${sess.folder} (${sess.app}).`,
+        action: 'bindok',
+      })}</div>`;
+  } else {
+    body = `<div class="done"><div><span class="ck">✓</span>${sess.title} · ${sess.app}</div><div><span class="ck">✓</span>Approved</div></div>
+      <div class="q"><div class="ans">${lane} wakes ${sess.title} <span>· 2 open now</span></div></div>
+      <div class="jf"><button class="btn pri" data-j="finish">Open the session</button></div>`;
+  }
+  const n = b.step;
+  return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true" aria-labelledby="bt">
+    <div class="jh"><h2 id="bt">Bind a session to ${lane}</h2><button class="x" data-j="close" aria-label="Close">×</button></div>
+    <div class="prog" aria-hidden="true">${[1, 2, 3].map((i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div><div class="stepn">Step ${n} of 3</div>${body}</div></div>`;
+}
+
+function unbindDialog() {
+  const s = SESSIONS.find((x) => x.id === S.open);
+  const lane = LANES[s.lane];
+  return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true" aria-labelledby="ut">
+    <div class="jh"><h2 id="ut">Unbind ${s.lane}</h2><button class="x" data-j="close" aria-label="Close">×</button></div>
+    <div class="ag-jbody" style="padding:14px 18px 18px">${approveCard({
+      title: `Approve: ${s.lane} stops waking ${s.title}`,
+      lines: `<ul><li>It is no longer woken for new ${s.lane} items, and can no longer read them.</li><li>${lane.open === 1 ? 'The open item stays' : `The ${lane.open} open items stay`} in the Queue, for you or another session.</li></ul>`,
+      exact: `Unbind the lane “${s.lane}” from the agent session in ${s.folder} (${s.app}).`,
+      approve: 'Unbind', action: 'unbindok',
+    })}</div></div></div>`;
+}
+
+// ── Rendering and states ────────────────────────────────────────────────────────────────────────────────────────
+function applyState(k) {
+  S.state = k; S.dlg = null; S.bind = null; S.unbind = false; S.menu = false; S.toast = null;
+  S.name = 'Ana Example'; S.word = 'agent';
+  SESSIONS.forEach((s) => { if (s.id === 'bill') s.lane = null; if (s.id === 'acme') s.lane = null; if (s.id === 'ac123') s.lane = 'david'; });
+  if (k === 'noname') S.name = null;
+  if (k === 'name') S.dlg = { kind: 'name', step: +(params.get('step') || 1), draft: 'Ana E.' };
+  if (k === 'word') S.dlg = { kind: 'word', step: +(params.get('step') || 1), draft: 'assistant' };
+  if (k === 'sessions') S.open = 'ac123';
+  if (k === 'bind') { S.open = 'bill'; S.bind = { step: +(params.get('step') || 1), pick: params.get('step') ? 'bill' : null }; }
+  if (k === 'unbind') { S.open = 'ac123'; S.unbind = true; }
+  if (k === 'allbound') { S.open = 'notes'; SESSIONS.find((s) => s.id === 'acme').lane = 'invoices'; SESSIONS.find((s) => s.id === 'bill').lane = 'receipts'; S.bind = { step: 1, pick: null }; }
+}
+function render() {
+  const part = ['sessions', 'bind', 'unbind', 'allbound'].includes(S.state) || S.part === 'sessions' ? 'sessions' : 'sign';
+  document.getElementById('main').innerHTML = (part === 'sessions' ? sessionsPage() : signPage())
+    + (S.dlg ? tagDialog() : '') + (S.bind ? bindDialog() : '') + (S.unbind ? unbindDialog() : '')
+    + (S.toast ? `<div class="ag-toast"><span class="ag-st ag-ok"></span>${S.toast}</div>` : '');
+  document.querySelectorAll('[data-state]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.state === S.state)));
+  const nm = document.getElementById('nm');
+  if (nm) { nm.oninput = (e) => { S.dlg.draft = e.target.value; const pos = e.target.selectionStart; render(); const again = document.getElementById('nm'); again.focus(); again.setSelectionRange(pos, pos); }; }
+}
+
+frameIt();
+applyState(S.state);
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button,.ag-r.go'); if (!t) return;
+  const d = t.dataset;
+  if (d.state) { S.part = null; applyState(d.state); render(); return; }
+  if (d.part) { S.part = d.part; S.state = d.part === 'sessions' ? 'sessions' : 'sign'; S.dlg = null; S.bind = null; render(); return; }
+  if (d.open) { S.open = d.open; S.menu = false; render(); return; }
+  if (d.menu) { S.menu = !S.menu; render(); return; }
+  if (d.dlg) { S.dlg = { kind: d.dlg, step: 1, draft: d.dlg === 'name' ? (S.name ?? '') : S.word }; render(); return; }
+  if (d.wordpick) { S.dlg.draft = d.wordpick; render(); return; }
+  if (d.bind) { S.bind = { step: 1, pick: null }; render(); return; }
+  if (d.pick) { S.bind.pick = d.pick; render(); return; }
+  if (d.unbind) { S.unbind = true; render(); return; }
+  const j = d.j; if (!j) return;
+  if (j === 'close') { S.dlg = null; S.bind = null; S.unbind = false; }
+  if (j === 'next') { if (S.dlg) S.dlg.step = 2; else S.bind.step = 2; }
+  if (j === 'back') { if (S.dlg) S.dlg.step = 1; else S.bind.step = 1; }
+  if (j === 'approve') { const k = S.dlg.kind; if (k === 'name') S.name = S.dlg.draft; else S.word = S.dlg.draft; S.toast = `Agents now sign as “${tag(S.name, S.word)}”.`; S.dlg = null; setTimeout(() => { S.toast = null; render(); }, 3500); }
+  if (j === 'bindok') S.bind.step = 3;
+  if (j === 'unbindok') { const s = SESSIONS.find((x) => x.id === S.open); S.toast = `Unbound ${s.lane}.`; s.lane = null; S.unbind = false; setTimeout(() => { S.toast = null; render(); }, 3000); }
+  if (j === 'finish') { const s = SESSIONS.find((x) => x.id === S.bind.pick); s.lane = 'billing'; S.open = s.id; S.bind = null; S.state = 'sessions'; S.toast = 'billing is bound.'; setTimeout(() => { S.toast = null; render(); }, 3000); }
+  render();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && (S.dlg || S.bind || S.unbind)) { S.dlg = null; S.bind = null; S.unbind = false; render(); } });
+render();
+</script>
+</body>
+</html>

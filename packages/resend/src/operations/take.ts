@@ -6,6 +6,8 @@ import {
   gateTake,
   handoffSentence,
   isUnmatched,
+  type OtherWorkspaceResult,
+  otherWorkspaceCheck,
   rfc822IdOf,
   type TakeAct,
   type TakeCaller,
@@ -209,4 +211,40 @@ export async function replyTake(
     if (pass === null || (!pass.held && gated.held)) pass = gated;
   }
   return pass;
+}
+
+/** How many emails handed to this session are read from Resend to find the one a reply answers: more is no answer. */
+const HANDED_TO_READ = 10;
+
+/**
+ * The preflight (design 2026-11-06-workspaces WS36): is this session, working on a message of one workspace, about to send
+ * from this account in another? Resend has no way to ask which received email carries a Message-ID, so what a reply
+ * answers is looked for only when it is all that stands between the send and a crossing: first the takes that recorded
+ * that Message-ID, then the emails handed to this session in this account, which recorded none, read from Resend. None
+ * of it read leaves the crossing as it is, which only asks more of the person.
+ */
+export async function resendOtherWorkspace(
+  context: ResendContext,
+  config: Config,
+  named: NamedAccount,
+  inReplyTo: string | null | undefined,
+  caller: TakeCaller,
+): Promise<OtherWorkspaceResult> {
+  const check = (answers: TakeMessageRef | null) =>
+    otherWorkspaceCheck(context.core.takes, config, { caller, sendAccountId: named.account.id, answers });
+  const first = await check(null);
+  const rfc822Id = rfc822IdOf(inReplyTo);
+  if (!first.crossing || rfc822Id === undefined) return first;
+  const taken = await context.core.takes.findAllByRfc822('resend', named.account.id, rfc822Id);
+  for (const ref of taken) {
+    const answered = await check(ref);
+    if (!answered.crossing) return answered;
+  }
+  const held = await context.core.takes.workingOn(caller).catch(() => []);
+  const handed = held.filter((message) => message.accountId === named.account.id && message.how !== 'taken');
+  for (const message of handed.slice(0, HANDED_TO_READ)) {
+    const read = await receivedForTake(context, named, message.id).catch(() => null);
+    if (read?.rfc822Id === rfc822Id) return check(refOf(named, message.id));
+  }
+  return first;
 }

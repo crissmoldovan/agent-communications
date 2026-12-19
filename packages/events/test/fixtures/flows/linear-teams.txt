@@ -1,0 +1,63 @@
+workflow client-linear, version 1
+
+when a Slack message is posted in acme/slack, in conversation C0123
+match text exists
+
+flow
+  step find: find the issue made for this conversation in team ACME, in the last 30 days
+    connection lnc_acmeACMEacmeACME, in Linear workspace 8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21
+    team id 0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11
+    found → close
+    otherwise → pick
+  step close: linear change client-done, version 1, in team ACME, assigned to "Sam", id 4d3c2b1a-0f9e-4d8c-8b7a-6a5f4e3d2c1b, on find
+    connection lnc_acmeACMEacmeACME, in Linear workspace 8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21
+    team id 0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11
+    comment "{{text}}"
+    priority high
+    then → end
+  step pick: choose a Linear team among ACME and CLI, by jev version 2 via typesafe
+    looking at text, author.name
+    team ACME as acme, id 0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11, "Bugs in the website and the app"
+      connection lnc_acmeACMEacmeACME, in Linear workspace 8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21
+    team CLI as cli, id 1c7b7f1f-9b9f-4d66-8e8d-7b2d1f9c9d22, "Requests from clients"
+      connection lnc_clientCLIclientC, in Linear workspace 9a25f56a-dfeb-4b1f-8e3e-4c2d0eaf8b32
+    asking
+      question "Is this message for this team?"
+      looking at text
+      yes at 0.7, if unsure drop
+      at most 60 calls an hour, 1000000 input tokens in 30 days, 1 at a time
+      each call up to 2000 tokens in and 16 tokens out
+      judge typesafe, model jev-1.13.0
+        endpoint https://api.typesafe.ai/v1/systemone
+        prompt template typesafe-jev-noul-v1
+        protocol noul
+    acme → issue-acme
+    cli → issue-cli
+    otherwise → tell
+  step issue-acme: linear issue client-acme, version 1, in team ACME, label Bug, assigned to "Sam", id 4d3c2b1a-0f9e-4d8c-8b7a-6a5f4e3d2c1b
+    connection lnc_acmeACMEacmeACME, in Linear workspace 8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21
+    team id 0b6a6f0e-8a8e-4c55-9d7c-6a1c0f8b8c11
+    label id 3e1f8a52-7c1d-4a8e-9f00-2b6c1d4e5f60
+    project Website, id 5d2c7e1a-3b4f-4c5d-9e6f-7a8b9c0d1e2f
+    state Triage, a triage state
+    state id 7e3a9b4c-5d6e-4f7a-9b8c-9c0d1e2f3a4b
+    priority urgent if fields.text contains "urgent", high if fields.text contains "broken", otherwise medium
+    due 2 days after it's made
+    title "{{author.name}} reports a bug"
+    description "{{text}}"
+    then → end
+  step issue-cli: linear issue client-cli, version 1, in team CLI
+    connection lnc_clientCLIclientC, in Linear workspace 9a25f56a-dfeb-4b1f-8e3e-4c2d0eaf8b32
+    team id 1c7b7f1f-9b9f-4d66-8e8d-7b2d1f9c9d22
+    project "Client requests", id 6e3d8f2b-4c5a-4d6e-8f7a-8b9c0d1e2f3a
+    state Backlog, a backlog state
+    state id 8f4b0c5d-6e7f-4a8b-8c9d-0d1e2f3a4b5c
+    priority low
+    due 1 day after it's made
+    title "{{author.name}} asks for something"
+    description "{{text}}"
+    then → end
+  step tell: tell me "A message in acme/slack needs a team"
+
+keep author.name, text
+at most 60 an hour

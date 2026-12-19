@@ -62,7 +62,8 @@ test('SESSION-M1: v32 rebuilds deliveries to admit the session kind, keeping eve
     );
     assert.equal(EVENT_MIGRATIONS.find((migration) => migration.name === 'agent-session-target-v1')?.version, 32);
     // Migration 34 (0.36.0, workflows) rebuilds the table once more and appends a flow delivery's run and step.
-    const FLOW_COLUMNS = { run_id: null, step_id: null };
+    // Migration 34's flow columns, and migration 43's (0.37.0) when the person sent a delivery that gave up again.
+    const FLOW_COLUMNS = { run_id: null, step_id: null, resent_at: null };
     assert.deepEqual(columns(database, 'deliveries'), [...beforeColumns, ...Object.keys(FLOW_COLUMNS)]);
     assert.deepEqual(
       database.prepare('SELECT * FROM deliveries ORDER BY rowid').all(),

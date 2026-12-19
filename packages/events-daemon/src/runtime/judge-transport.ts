@@ -1,11 +1,20 @@
 import type net from 'node:net';
 import type tls from 'node:tls';
 import {
-  APPROVED_OPENROUTER_JEV_MODELS,
-  APPROVED_TYPESAFE_MODELS,
-  OPENROUTER_SYSTEM_ONE_ENDPOINT,
-} from '../domain/judges.ts';
-import { type JUDGE_KIND_LOCAL_ENDPOINT, JUDGE_KIND_TYPESAFE } from '../domain/lifecycle.ts';
+  isCloudModelName,
+  type JudgeRoute,
+  type JudgeRouteProvider,
+  type JudgeSubscriptionProvider,
+  judgeRouteFor,
+  judgeRouteHold,
+} from '../domain/judge-routes.ts';
+import {
+  type HostedJudgeKind,
+  isHostedJudgeKind,
+  type JUDGE_KIND_LOCAL_ENDPOINT,
+  JUDGE_KIND_TYPESAFE,
+} from '../domain/lifecycle.ts';
+import { readHttpResponse } from '../network/http-response.ts';
 import { validateLocalEndpoint } from '../network/local-endpoint.ts';
 import {
   addressSetDigest,
@@ -24,13 +33,14 @@ import {
   JUDGE_MAX_RESPONSE_BYTES,
   type JudgeTransportRefusalCode,
   type JudgeTransportResult,
+  type JudgeWireAdapter,
   parseJudgeResponse,
 } from './judge-adapters.ts';
 
 export type { JudgeTransportResult } from './judge-adapters.ts';
 export { buildJudgeWireRequest, parseJudgeResponse } from './judge-adapters.ts';
 
-const TYPESAFE_ENDPOINT = 'https://api.typesafe.ai/v1/systemone';
+const HOSTED_SYSTEM_ONE: JudgeWireAdapter = JUDGE_KIND_TYPESAFE;
 const OLLAMA_SYSTEM_ONE_PATH = '/v1/systemone';
 const JUDGE_ATTEMPT_DEADLINE_MS = 20_000;
 
@@ -47,28 +57,23 @@ type LocalJudgeBase = {
   readonly promptTemplate: string;
 };
 
+/**
+ * A hosted judge: its provider, model and endpoint are one row of the routes table, or nothing is sent. A judge on the
+ * person's own subscription names no row, so this transport refuses it: only its own runner runs it.
+ */
+interface HostedTransportJudge {
+  readonly judgeId: string;
+  readonly version: number;
+  readonly kind: HostedJudgeKind;
+  readonly provider: JudgeRouteProvider | JudgeSubscriptionProvider;
+  readonly model: string;
+  readonly endpoint: string;
+  readonly promptTemplate: string;
+  readonly protocol: 'noul';
+}
+
 export type TransportJudge =
-  | {
-      readonly judgeId: string;
-      readonly version: number;
-      readonly kind: typeof JUDGE_KIND_TYPESAFE;
-      readonly provider: typeof JUDGE_KIND_TYPESAFE;
-      readonly model: string;
-      readonly endpoint: typeof TYPESAFE_ENDPOINT;
-      readonly promptTemplate: string;
-      readonly protocol: 'noul';
-    }
-  | {
-      /** Jev through OpenRouter (2026-10-26): the same hosted adapter and request, at OpenRouter's fixed endpoint. */
-      readonly judgeId: string;
-      readonly version: number;
-      readonly kind: typeof JUDGE_KIND_TYPESAFE;
-      readonly provider: 'openrouter';
-      readonly model: string;
-      readonly endpoint: typeof OPENROUTER_SYSTEM_ONE_ENDPOINT;
-      readonly promptTemplate: string;
-      readonly protocol: 'noul';
-    }
+  | HostedTransportJudge
   | (LocalJudgeBase & { readonly protocol: 'noul' })
   | (LocalJudgeBase & { readonly protocol: 'json-score'; readonly scorePointer: string });
 
@@ -115,7 +120,9 @@ export interface JudgeTransportOptions {
 }
 
 export interface PreparedJudgeTransportRequest {
-  readonly adapter: typeof JUDGE_KIND_TYPESAFE | 'ollama';
+  readonly adapter: JudgeWireAdapter;
+  /** A hosted request's row of the routes table, whose terms its answer is read by. */
+  readonly route: JudgeRoute | null;
   readonly endpoint: URL;
   /** Non-null for every hosted request, so each adjacent transport gate can revalidate the exact secret generation. */
   readonly hostedKeyGeneration: number | null;
@@ -152,27 +159,26 @@ function requestWithinLimit(request: Uint8Array): boolean {
   return request.byteLength <= JUDGE_MAX_REQUEST_BYTES;
 }
 
-function adapterFor(call: JudgeTransportCall): typeof JUDGE_KIND_TYPESAFE | 'ollama' | null {
-  if (call.judge.kind === JUDGE_KIND_TYPESAFE && call.judge.provider === 'openrouter') {
-    // OpenRouter serves Jev through the same System One request; only its fixed endpoint and concrete model pass.
-    if (
-      call.judge.endpoint !== OPENROUTER_SYSTEM_ONE_ENDPOINT ||
-      call.judge.protocol !== 'noul' ||
-      !(APPROVED_OPENROUTER_JEV_MODELS as readonly string[]).includes(call.judge.model)
-    )
-      return null;
-    return JUDGE_KIND_TYPESAFE;
+function isHosted(judge: TransportJudge): judge is HostedTransportJudge {
+  return isHostedJudgeKind(judge.kind);
+}
+
+/** The routes table's row for a hosted judge, or null: the only way a hosted request is ever written. */
+function hostedRoute(judge: TransportJudge): JudgeRoute | null {
+  if (!isHosted(judge) || judge.protocol !== 'noul') return null;
+  const route = judgeRouteFor(judge.provider, judge.model, judge.endpoint);
+  return route === undefined || route.kind !== judge.kind ? null : route;
+}
+
+function adapterFor(call: JudgeTransportCall): JudgeWireAdapter | null {
+  if (isHosted(call.judge)) {
+    const route = hostedRoute(call.judge);
+    if (route === null) return null;
+    return route.wire === 'decisions' ? 'decisions' : HOSTED_SYSTEM_ONE;
   }
-  if (call.judge.kind === JUDGE_KIND_TYPESAFE) {
-    if (
-      call.judge.endpoint !== TYPESAFE_ENDPOINT ||
-      call.judge.protocol !== 'noul' ||
-      !(APPROVED_TYPESAFE_MODELS as readonly string[]).includes(call.judge.model)
-    )
-      return null;
-    return JUDGE_KIND_TYPESAFE;
-  }
-  if (call.judge.protocol !== 'noul' || call.judge.provider !== 'ollama') return null;
+  // J3: any System One server on the approved loopback address, whatever the judge calls it. Never a cloud model: its
+  // request would leave this machine through that server, while every screen says nothing does.
+  if (call.judge.protocol !== 'noul' || isCloudModelName(call.judge.model)) return null;
   let endpoint: ReturnType<typeof validateLocalEndpoint>;
   try {
     endpoint = validateLocalEndpoint(call.judge.endpoint, call.judge.approvedAddressSet);
@@ -182,15 +188,11 @@ function adapterFor(call: JudgeTransportCall): typeof JUDGE_KIND_TYPESAFE | 'oll
   return endpoint.url.pathname === OLLAMA_SYSTEM_ONE_PATH && endpoint.url.search === '' ? 'ollama' : null;
 }
 
+/** The body of one complete 2xx answer, read strictly; anything else is a failed call, and never a judge's answer. */
 function responseBody(bytes: Buffer): Buffer | null {
-  const boundary = bytes.indexOf('\r\n\r\n');
-  if (boundary === -1) return null;
-  const head = bytes.subarray(0, boundary).toString('latin1');
-  const status = /^HTTP\/1\.[01] ([0-9]{3}) [^\r\n]*\r\n/u.exec(head);
-  if (status?.[1] === undefined) return null;
-  const code = Number(status[1]);
-  if (!Number.isInteger(code) || code < 200 || code > 299) return null;
-  return bytes.subarray(boundary + 4);
+  const read = readHttpResponse(bytes, true);
+  if (read === null || read === 'incomplete') return null;
+  return read.status < 200 || read.status > 299 ? null : read.body;
 }
 
 /** Builds the exact B2 request bytes before DNS so the byte and token ceilings cannot open a socket. */
@@ -222,12 +224,13 @@ export function prepareJudgeTransportRequest(
 ): PreparedJudgeTransportRequest | JudgeTransportResult {
   const adapter = adapterFor(call);
   if (adapter === null) return refused('ADAPTER_REFERENCE_BLOCKED', true);
+  const route = hostedRoute(call.judge);
   if (!positiveInteger(call.maxInputTokens) || !positiveInteger(call.maxOutputTokens))
     return refused('MALFORMED_RESPONSE', true);
   let wire: ReturnType<typeof buildJudgeWireRequest>;
   try {
     if (
-      call.judge.kind === JUDGE_KIND_TYPESAFE &&
+      isHosted(call.judge) &&
       (call.hostedApiKey === undefined ||
         !positiveInteger(call.hostedApiKey.generation) ||
         call.hostedApiKey.material.length === 0)
@@ -239,6 +242,7 @@ export function prepareJudgeTransportRequest(
       state: call.state,
       questionName: call.questionName,
       instructions: call.instructions,
+      ...(route === null ? {} : { hold: judgeRouteHold(route) }),
       ...(call.hostedApiKey === undefined ? {} : { hostedApiKey: call.hostedApiKey.material }),
     });
   } catch {
@@ -246,10 +250,9 @@ export function prepareJudgeTransportRequest(
   }
   let endpoint: URL;
   try {
-    endpoint =
-      call.judge.kind === JUDGE_KIND_TYPESAFE
-        ? new URL(call.judge.provider === 'openrouter' ? OPENROUTER_SYSTEM_ONE_ENDPOINT : TYPESAFE_ENDPOINT)
-        : validateLocalEndpoint(call.judge.endpoint, call.judge.approvedAddressSet).url;
+    endpoint = isHosted(call.judge)
+      ? new URL(call.judge.endpoint)
+      : validateLocalEndpoint(call.judge.endpoint, call.judge.approvedAddressSet).url;
   } catch {
     return refused('ADAPTER_REFERENCE_BLOCKED', true);
   }
@@ -257,6 +260,7 @@ export function prepareJudgeTransportRequest(
   if (!requestWithinLimit(request)) return refused('REQUEST_TOO_LARGE', true);
   return {
     adapter,
+    route,
     endpoint,
     hostedKeyGeneration: call.hostedApiKey?.generation ?? null,
     body: wire.body,
@@ -370,7 +374,7 @@ export class JudgeTransport {
       return refused('MALFORMED_RESPONSE', true);
     if (prepared.request.byteLength > call.maxInputTokens) return refused('INPUT_TOKEN_LIMIT_EXCEEDED', true);
     if (!requestWithinLimit(prepared.request)) return refused('REQUEST_TOO_LARGE', true);
-    const { adapter, endpoint, request } = prepared;
+    const { adapter, route, endpoint, request } = prepared;
 
     const deadline = this.#clock.now() + JUDGE_ATTEMPT_DEADLINE_MS;
     let socket: net.Socket | tls.TLSSocket | undefined;
@@ -380,13 +384,13 @@ export class JudgeTransport {
       this.#finalGate(hooks, 'dns', deadline);
       // A literal local endpoint reaches this preparation without DNS. Hosted judges use a hostname, so resolving it
       // is the first physical action and any later refusal is conservatively post-I/O.
-      enteredIo = call.judge.kind === JUDGE_KIND_TYPESAFE;
+      enteredIo = isHosted(call.judge);
       // The gate's commit can carry it past the deadline: the clock is read once more, with nothing between this and
       // the action. A refusal here is post-I/O when the gate committed the attempt in flight, and settles as one.
       assertBeforeDeadline(deadline, this.#clock);
       const connection = await beforeDeadline(
         preparePinnedConnection(
-          call.judge.kind === JUDGE_KIND_TYPESAFE
+          isHosted(call.judge)
             ? {
                 url: endpoint,
                 addressMode: 'global-only',
@@ -437,6 +441,7 @@ export class JudgeTransport {
       const body = await beforeDeadline(response, deadline, this.#clock);
       return parseJudgeResponse({
         adapter,
+        ...(route === null ? {} : { route, model: call.judge.model }),
         protocol:
           call.judge.protocol === 'json-score'
             ? { protocol: 'json-score', scorePointer: call.judge.scorePointer }

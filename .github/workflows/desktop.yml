@@ -31,6 +31,7 @@ on:
       - 'packages/core/src/activity.ts'
       - 'packages/core/src/operations/search.ts'
       - 'packages/core/src/search/**'
+      - 'packages/slack/src/operations/read.ts'
       - 'packages/events/test/fixtures/flows/**'
       - 'packages/*/package.json'
       # The rule text the app's editor imports from the events package's source (0.33.0), and what it imports.
@@ -44,12 +45,26 @@ on:
       - 'packages/events-daemon/test/fixtures/judges/desktop-contract-v1.json'
       # The daemon's half of the Judges section's contract (0.27.1), which the app's tests and Rust tests read too.
       - 'packages/events-daemon/test/fixtures/judges/desktop-contract-judges-v1.json'
+      - 'packages/events-daemon/test/fixtures/b3-control-contract-v1/seeded-results.json'
       - 'packages/events-daemon/test/fixtures/laya/cases/**'
       - 'packages/events-daemon/test/support/laya-mutants.ts'
       - 'packages/events-daemon/test/support/mutation-runner-exit.ts'
       - 'packages/events-daemon/test/support/run-laya-mutants.ts'
       - 'packages/events-daemon/test/support/short-temp.ts'
       - 'packages/events-daemon/test/support/strict-mutation-child.ts'
+      # What the app's tests and its Rust read of judges and AI accounts, to stay in step with core and the daemon.
+      - 'packages/core/src/ai-accounts.ts'
+      # First run's Rust test reads core's usage table, which must name `install`.
+      - 'packages/core/src/cli.ts'
+      - 'packages/events-daemon/src/domain/claude-cli.ts'
+      - 'packages/events-daemon/src/domain/judge-routes.ts'
+      - 'packages/events-daemon/src/operations/ai-accounts.ts'
+      - 'packages/events-daemon/src/runtime/local-model-status.ts'
+      - 'packages/events-daemon/src/store/tenant-items.ts'
+      # The webhook hosts whose address is the secret, which the app's Rust holds its own list to (security review L3).
+      - 'packages/events-daemon/src/domain/webhook-target.ts'
+      # The relay session id's grammar, which the app's grammar.json holds to (screens rework §10).
+      - 'packages/events-daemon/src/runtime/relay-client.ts'
   push:
     branches: [main]
     paths:
@@ -70,6 +85,7 @@ on:
       - 'packages/core/src/activity.ts'
       - 'packages/core/src/operations/search.ts'
       - 'packages/core/src/search/**'
+      - 'packages/slack/src/operations/read.ts'
       - 'packages/events/test/fixtures/flows/**'
       - 'packages/*/package.json'
       # The rule text the app's editor imports from the events package's source (0.33.0), and what it imports.
@@ -83,12 +99,26 @@ on:
       - 'packages/events-daemon/test/fixtures/judges/desktop-contract-v1.json'
       # The daemon's half of the Judges section's contract (0.27.1), which the app's tests and Rust tests read too.
       - 'packages/events-daemon/test/fixtures/judges/desktop-contract-judges-v1.json'
+      - 'packages/events-daemon/test/fixtures/b3-control-contract-v1/seeded-results.json'
       - 'packages/events-daemon/test/fixtures/laya/cases/**'
       - 'packages/events-daemon/test/support/laya-mutants.ts'
       - 'packages/events-daemon/test/support/mutation-runner-exit.ts'
       - 'packages/events-daemon/test/support/run-laya-mutants.ts'
       - 'packages/events-daemon/test/support/short-temp.ts'
       - 'packages/events-daemon/test/support/strict-mutation-child.ts'
+      # What the app's tests and its Rust read of judges and AI accounts, to stay in step with core and the daemon.
+      - 'packages/core/src/ai-accounts.ts'
+      # First run's Rust test reads core's usage table, which must name `install`.
+      - 'packages/core/src/cli.ts'
+      - 'packages/events-daemon/src/domain/claude-cli.ts'
+      - 'packages/events-daemon/src/domain/judge-routes.ts'
+      - 'packages/events-daemon/src/operations/ai-accounts.ts'
+      - 'packages/events-daemon/src/runtime/local-model-status.ts'
+      - 'packages/events-daemon/src/store/tenant-items.ts'
+      # The webhook hosts whose address is the secret, which the app's Rust holds its own list to (security review L3).
+      - 'packages/events-daemon/src/domain/webhook-target.ts'
+      # The relay session id's grammar, which the app's grammar.json holds to (screens rework §10).
+      - 'packages/events-daemon/src/runtime/relay-client.ts'
   workflow_call: {}
 
 permissions:

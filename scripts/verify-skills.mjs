@@ -10,6 +10,7 @@
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, relative, resolve, sep } from 'node:path';
+import { holdsLikelySecret } from '../packages/core/src/secret-patterns.ts';
 import { REGISTRY } from './channels.mjs';
 
 const root = process.cwd();
@@ -49,27 +50,7 @@ const ignoredDirectories = new Set([
   'out',
   'tmp',
 ]);
-// Values that are obviously placeholders, so fixtures and docs can show the shape of a credential.
-const PLACEHOLDER = String.raw`(?:not-a-real-secret|example(?:[-_][a-z0-9]+)*|test(?:[-_][a-z0-9]+)*|fake(?:[-_][a-z0-9]+)*|your[-_](?:token|secret|key)[-_]here|changeme|<[^>'"]+>|\$\{[^}'"]+\})`;
-const SECRET_PATTERNS = [
-  // PEM private keys.
-  /-----BEGIN(?: [A-Z]+)? PRIVATE KEY-----/,
-  // `token = "…"`, `secret: '…'` and similar unquoted-key assignments.
-  new RegExp(String.raw`(?:api[_-]?key|secret|token|password)\s*[:=]\s*['"](?!${PLACEHOLDER}['"])[^'"\s]{8,}['"]`, 'i'),
-  // JSON-shaped credentials: the quote between key and colon defeats the pattern above.
-  new RegExp(
-    String.raw`"(?:client_secret|refresh_token|access_token|id_token|api[_-]?key|secret|token|password)"\s*:\s*"(?!${PLACEHOLDER}")[^"\s]{8,}"`,
-    'i',
-  ),
-  // Google: OAuth client secrets, access tokens, refresh tokens, API keys.
-  /GOCSPX-[A-Za-z0-9_-]{20,}/,
-  /ya29\.[A-Za-z0-9_-]{20,}/,
-  /1\/\/0[A-Za-z0-9_-]{30,}/,
-  /AIza[0-9A-Za-z_-]{35}/,
-  // GitHub and OpenAI-style tokens.
-  /gh[pousr]_[A-Za-z0-9_]{20,}/,
-  /sk-[A-Za-z0-9]{20,}/,
-];
+// What a likely secret looks like: core's one list, which the event service's summary check reads too.
 
 /** Paths in messages always use forward slashes, so output reads the same on every platform. */
 function show(path) {
@@ -288,6 +269,85 @@ for (const file of skillFiles) {
   }
 }
 
+/*
+ * Describe it's skills (0.37.0 round 4, design 2026-10-30-describe-agent §3.3): the plugin the event service's CLI
+ * writes into the describe folder for the person's own Claude, `packages/events-daemon/describe-plugin/`. They are not
+ * catalogue skills — no README row, no fit.json, no compatibility line, and no client installs them — but each is held
+ * to everything else a skill is: exactly `skills/<name>/SKILL.md`, its name its folder's, its frontmatter within the
+ * portable limits, its body within the cap, and its links and carried files resolving. The plugin's manifest names it.
+ *
+ * Since the round's security review (M1), the skills reach the model as text after the brief, never through Claude
+ * Code's Skill tool, and nothing in them may ask Claude Code to do anything as it reads them: no inline shell
+ * (`` !`command` ``), no `allowed-tools`, no `hooks`, no forked `context`, and in the plugin no hooks, MCP servers,
+ * agents or commands of its own.
+ */
+const DESCRIBE_FORBIDDEN_FRONTMATTER = [/^allowed-tools:/m, /^hooks:/m, /^context:/m, /^disable-model-invocation:/m];
+const DESCRIBE_FORBIDDEN_ENTRIES = ['hooks', 'hooks.json', '.mcp.json', 'agents', 'commands', '.lsp.json'];
+const describePlugin = resolve(root, 'packages', 'events-daemon', 'describe-plugin');
+const describeSkillsRoot = resolve(describePlugin, 'skills');
+const describeSkillFiles = walk(describeSkillsRoot).filter((file) => file.endsWith(`${sep}SKILL.md`));
+if (existsSync(describePlugin)) {
+  const manifestPath = resolve(describePlugin, '.claude-plugin', 'plugin.json');
+  let manifest = null;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch (error) {
+    fail(`${show(manifestPath)}: the Describe plugin's manifest does not parse: ${error.message}`);
+  }
+  if (manifest !== null && manifest?.name !== 'agentcomms-describe')
+    fail(`${show(manifestPath)}: the Describe plugin's manifest must name it agentcomms-describe`);
+  for (const key of ['hooks', 'mcpServers', 'agents', 'commands', 'lspServers'])
+    if (manifest !== null && Object.hasOwn(manifest, key))
+      fail(`${show(manifestPath)}: the Describe plugin's manifest may declare no ${key}`);
+  for (const entry of DESCRIBE_FORBIDDEN_ENTRIES)
+    for (const at of [describePlugin, resolve(describePlugin, '.claude-plugin')])
+      if (existsSync(resolve(at, entry))) fail(`${show(resolve(at, entry))}: the Describe plugin carries no ${entry}`);
+  if (describeSkillFiles.length === 0) fail(`${show(describeSkillsRoot)}: the Describe plugin carries no skill`);
+}
+for (const file of describeSkillFiles) {
+  const skillDirectory = dirname(file);
+  const expectedDirectory = resolve(describeSkillsRoot, relative(describeSkillsRoot, skillDirectory).split(sep)[0]);
+  if (skillDirectory !== expectedDirectory) {
+    fail(`${show(file)}: a Describe skill must be exactly describe-plugin/skills/<name>/SKILL.md`);
+    continue;
+  }
+  const name = relative(describeSkillsRoot, skillDirectory);
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name)) {
+    fail(`${show(file)}: skill directory name must use lowercase letters, digits, and single hyphens`);
+  }
+  const source = readFileSync(file, 'utf8');
+  const frontmatter = parseFrontmatter(source, file);
+  const head = source.startsWith('---\n') ? source.slice(4, Math.max(4, source.indexOf('\n---\n', 4))) : '';
+  for (const pattern of DESCRIBE_FORBIDDEN_FRONTMATTER)
+    if (pattern.test(head))
+      fail(
+        `${show(file)}: a Describe skill's frontmatter may not set ${pattern.source.slice(1, -1)} — it is read as text`,
+      );
+  if (/!`/.test(source)) fail(`${show(file)}: a Describe skill holds no inline shell (!\`…\`): it is read as text`);
+  if (frontmatter) {
+    if (!frontmatter.name) fail(`${show(file)}: missing frontmatter name`);
+    else if (frontmatter.name !== name) fail(`${show(file)}: frontmatter name must match directory (${name})`);
+    if (!frontmatter.description) fail(`${show(file)}: missing frontmatter description`);
+    if (frontmatter.metadataError) fail(`${show(file)}: ${frontmatter.metadataError}`);
+    for (const [key, limit] of Object.entries(FIELD_LIMITS)) {
+      const length = [...(frontmatter[key] ?? '')].length;
+      if (length > limit) fail(`${show(file)}: ${key} is ${length} characters; the portable spec allows ${limit}`);
+    }
+  }
+  const bodyLines = bodyLineCount(source);
+  if (bodyLines > MAX_BODY_LINES) {
+    fail(
+      `${show(file)}: body is ${bodyLines} lines; the cap is ${MAX_BODY_LINES} — move detail into carried reference files`,
+    );
+  }
+  validateLinks(source, file, skillDirectory);
+  for (const carried of walk(skillDirectory)) {
+    const extension = carried.slice(carried.lastIndexOf('.')).toLowerCase();
+    if (!['.md', '.mdx', '.txt'].includes(extension)) continue;
+    validateCarriedFiles(readFileSync(carried, 'utf8'), carried, skillDirectory);
+  }
+}
+
 /** Event services may declare a request-only skill family without entering any channel-only registry view. */
 function serviceOf(family) {
   return REGISTRY.services.find((service) => service.directory === family.package);
@@ -417,7 +477,7 @@ for (const file of walk(root)) {
   if (!textExtensions.has(extension) && !['README', 'LICENSE', 'CONTRIBUTING', 'SECURITY'].includes(relativeFile))
     continue;
   const source = readFileSync(file, 'utf8');
-  if (SECRET_PATTERNS.some((pattern) => pattern.test(source))) fail(`${relativeFile}: contains a likely secret`);
+  if (holdsLikelySecret(source)) fail(`${relativeFile}: contains a likely secret`);
   const absolutePath = /(?:^|[\s'"`(])(?:\/Users\/|\/home\/|C:\\Users\\)[^\s'"`)]+/m;
   if (absolutePath.test(source)) fail(`${relativeFile}: contains a machine-specific absolute path`);
 }
@@ -539,6 +599,7 @@ function codeOf(source) {
 }
 const userFacing = (relativeFile) =>
   (relativeFile.startsWith('skills/') ||
+    relativeFile.startsWith('packages/events-daemon/describe-plugin/') ||
     relativeFile.startsWith('docs/') ||
     relativeFile === 'README.md' ||
     /^packages\/[^/]+\/README\.md$/.test(relativeFile)) &&
@@ -608,5 +669,11 @@ if (failures.length) {
   for (const message of failures) console.error(`- ${message}`);
   process.exitCode = 1;
 } else {
-  console.log(`Skill verification passed: ${skillFiles.length} skill${skillFiles.length === 1 ? '' : 's'} discovered.`);
+  const describe =
+    describeSkillFiles.length === 0
+      ? ''
+      : `, and ${describeSkillFiles.length} Describe skill${describeSkillFiles.length === 1 ? '' : 's'}`;
+  console.log(
+    `Skill verification passed: ${skillFiles.length} skill${skillFiles.length === 1 ? '' : 's'} discovered${describe}.`,
+  );
 }

@@ -12,18 +12,23 @@
  * changed step by step (`Approve.tsx`); the typed name, the terminal and Back are the same.
  */
 import { Button, Dialog, Field, FieldLabel, Input, Spinner } from '@cueplusplus/ui';
-import { Plus } from 'lucide-react';
+import { FlaskConical, Plus } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { AccountNames } from '../../account-aliases.ts';
 import { aliasOf } from '../../account-aliases.ts';
 import { useBridge } from '../../bridge-context.tsx';
+import { refusedAsUnattested } from '../../components/DoInTerminal.tsx';
+import { LoadingLine } from '../../components/Loading.tsx';
+import { activationProblem, OwnerConfirming } from '../../components/OwnerConfirming.tsx';
 import { TerminalResult } from '../../components/TerminalResult.tsx';
 import { UntrustedText } from '../../components/UntrustedText.tsx';
-import { errorMessage, type TerminalOutcome } from '../../ipc.ts';
+import { useCall } from '../../hooks/use-call.ts';
+import { type Call, errorMessage, type TerminalOutcome } from '../../ipc.ts';
 import { isMac } from '../../platform.ts';
+import { localJudgeAddress, readJudgeRoutes, readLocalModelStatus } from '../../providers.ts';
 import { REVIEW_COPY as COPY } from '../../rule-editor/copy.ts';
 import { isObject, type JsonObject } from '../../rule-editor/model.ts';
-import { whatChanges, whatLeaves } from '../../rule-editor/submit.ts';
+import { asksHostedJudge, judgesAsked, whatChanges, whatLeaves } from '../../rule-editor/submit.ts';
 import { Sentence } from './parts.tsx';
 
 /**
@@ -35,6 +40,8 @@ const FlowApproval = lazy(() =>
 );
 
 /** An activation the editor prepared, waiting for the person. */
+const JUDGE_ROUTES: Call = { kind: 'judgeRoutes' };
+
 export interface PreparedReview {
   ruleId: string;
   version: number;
@@ -44,26 +51,56 @@ export interface PreparedReview {
   rule: JsonObject;
   /** The version that runs now, and its document; null for a new rule. */
   running: { version: number; document: JsonObject | null } | null;
+  /**
+   * What a workflow's test cases come to on this version (0.37 round 3 §2.5): "9 of 9 test cases pass on this
+   * version", or "No test cases". A line of the review, never part of what is approved.
+   */
+  cases?: string | null;
+  /**
+   * The sessions it starts, in the approval view's own words (native sessions design 2026-11-21 §8, §9.2): each start
+   * step's lines, read before Approve. None for a version that starts none.
+   */
+  sessions?: readonly { readonly step: string; readonly lines: readonly string[] }[];
 }
 
-export function RuleReview({
-  review,
-  names,
-  onApproved,
-  onClosed,
-  onDone,
-}: {
-  review: PreparedReview;
-  names: AccountNames;
-  onApproved: () => void;
-  /** Revoked, or left: nothing was switched on. */
-  onClosed: (problem: string | null) => void;
-  /** Left after Approve in Terminal: whether it was approved there is read again, not assumed. */
-  onDone: () => void;
-}) {
+/**
+ * A local judge is said to stay on this Mac, which only its server can say. The service asked it when this was prepared, and
+ * refused a model it runs elsewhere; a server that can't be asked is not passed as fine. It is the person's own read of the
+ * loopback address, and a line of the review, never part of what is approved.
+ */
+export function LocalJudgeNotChecked({ endpoint, model }: { endpoint: unknown; model: unknown }) {
+  const address = localJudgeAddress(endpoint);
+  const asked = address !== null && typeof model === 'string';
+  const { result } = useCall<unknown>(asked ? { kind: 'judgeLocalStatus', url: address, model } : null);
+  if (!asked || result.state === 'loading') return null;
+  const status = result.state === 'ready' ? readLocalModelStatus(result.value) : null;
+  if (status !== null && status.state !== 'nothing-answering' && status.state !== 'unrecognised') return null;
+  return <li data-slot="local-not-checked">{COPY.localNotChecked(address, model)}</li>;
+}
+
+/**
+ * The approval of a prepared review, whatever draws it (the dialog here; a workflow's review page, `Review.tsx`): the
+ * typed name, Approve — `rule approve` for exactly this approval and its digest, which Rust answers only for the
+ * activation the app prepared, the window never seeing its challenge — the Terminal fallback where the app cannot attest
+ * the person, and Back, which revokes. Leaving it any other way revokes it too, a moment after it unmounts. On a Mac,
+ * Approve goes to Rust as a set of one (`approval_set.rs`): macOS asks for the device's owner first, and while it does
+ * the review says so (`asking`); declined, nothing is switched on and it stays waiting.
+ */
+export function useReviewApproval(
+  review: PreparedReview,
+  {
+    onApproved,
+    onClosed,
+  }: {
+    onApproved: () => void;
+    /** Revoked, or left: nothing was switched on. */
+    onClosed: (problem: string | null) => void;
+  },
+) {
   const bridge = useBridge();
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // Where the app cannot attest the person, the approval is the terminal's; on macOS too once the event service says so.
   const [atTerminal, setAtTerminal] = useState(() => !isMac());
@@ -90,6 +127,7 @@ export function RuleReview({
   const approve = async () => {
     if (typed !== review.ruleId) return;
     setBusy(true);
+    setAsking(isMac());
     setProblem(null);
     handled.current = true;
     try {
@@ -99,19 +137,16 @@ export function RuleReview({
         return;
       }
       handled.current = false;
-      // The event service refuses an approval from a process it cannot attest as the person's app: approve it at a
-      // terminal instead, where the person types its challenge.
-      if (result.status === 'failed' && result.code === 'APPROVAL_REQUIRED') setAtTerminal(true);
-      setProblem(
-        result.status === 'failed'
-          ? [`${COPY.notApproved}: ${result.message}`, result.hint].filter(Boolean).join(' ')
-          : COPY.notApproved,
-      );
+      // The event service refuses an approval from a process it cannot attest as the person's app, or its words are too
+      // long for one macOS prompt: approve it at a terminal instead, where the person types its challenge.
+      if (result.status === 'failed' && refusedAsUnattested(result.code)) setAtTerminal(true);
+      setProblem(activationProblem(COPY.notApproved, result));
     } catch (error) {
       handled.current = false;
       setProblem(`${COPY.notApproved}: ${errorMessage(error)}`);
     } finally {
       setBusy(false);
+      setAsking(false);
     }
   };
 
@@ -145,10 +180,37 @@ export function RuleReview({
     onClosed(revoked);
   };
 
+  return { typed, setTyped, busy, asking, problem, atTerminal, opened, approve, approveInTerminal, back };
+}
+
+export function RuleReview({
+  review,
+  names,
+  onApproved,
+  onClosed,
+  onDone,
+}: {
+  review: PreparedReview;
+  names: AccountNames;
+  onApproved: () => void;
+  /** Revoked, or left: nothing was switched on. */
+  onClosed: (problem: string | null) => void;
+  /** Left after Approve in Terminal: whether it was approved there is read again, not assumed. */
+  onDone: () => void;
+}) {
+  const { typed, setTyped, busy, asking, problem, atTerminal, opened, approve, approveInTerminal, back } =
+    useReviewApproval(review, { onApproved, onClosed });
+  const { digest } = review;
   const before = review.running?.document ?? null;
   const flow = isObject(review.rule.flow);
   const changes = flow ? [] : whatChanges(before, review.rule, (id) => aliasOf(names, id));
-  const leaves = whatLeaves(review.rule);
+  // A hosted judge's words come from the event service's own routes table: what its provider keeps above all.
+  const hosted = asksHostedJudge(review.rule);
+  const routes = useCall<unknown>(hosted ? JUDGE_ROUTES : null).result;
+  // Until the routes answer, what a hosted judge's company keeps isn't known: loading, not "could not be read".
+  const routesLoading = hosted && routes.state === 'loading';
+  const leaves = whatLeaves(review.rule, routes.state === 'ready' ? readJudgeRoutes(routes.value) : null);
+  const localJudges = judgesAsked(review.rule).filter(({ judge }) => judge.kind === 'local-endpoint');
   return (
     <Dialog.Root
       open
@@ -190,14 +252,28 @@ export function RuleReview({
               </ul>
             </section>
           )}
+          {review.cases == null ? null : (
+            <p data-slot="review-cases" className="flex items-center gap-(--cue-space-2) text-fg">
+              <FlaskConical aria-hidden="true" className="size-(--cue-icon-sm) shrink-0 text-fg-muted" />
+              {review.cases}
+            </p>
+          )}
           <section aria-label={COPY.whatLeaves} className="rounded-control bg-warn-subtle p-(--cue-space-3)">
             <h3 className="font-semibold text-fg">{COPY.whatLeaves}</h3>
-            <ul className="flex flex-col gap-(--cue-space-1)">
+            {routesLoading ? <LoadingLine wide /> : null}
+            <ul hidden={routesLoading || undefined} className="flex flex-col gap-(--cue-space-1)">
               {leaves.map((line, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: the lines come in the rule's fixed order.
                 <li key={index}>
                   <Sentence parts={line} names={names} />
                 </li>
+              ))}
+              {localJudges.map(({ judge }) => (
+                <LocalJudgeNotChecked
+                  key={`${String(judge.judgeId)}@${String(judge.version)}`}
+                  endpoint={judge.endpoint}
+                  model={judge.model}
+                />
               ))}
             </ul>
           </section>
@@ -220,6 +296,7 @@ export function RuleReview({
               />
             </Field>
           )}
+          {asking ? <OwnerConfirming /> : null}
           {problem === null ? null : (
             <p role="alert" className="text-danger">
               <UntrustedText text={problem} />

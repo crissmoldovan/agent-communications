@@ -1,9 +1,14 @@
 import {
+  APP_ANSWER_HELP,
+  APP_SHOW_HELP,
+  type AppOriginCheck,
   agentMarker,
   answerDownloadAtTerminal,
   approvalHint,
   approveChangeAtTerminal,
+  approveInAppCommand,
   approveRefusedHint,
+  asksInApp,
   CommsError,
   type ConnectionPartResult,
   type CoreHandOff,
@@ -42,6 +47,7 @@ import {
   refuseUnclaimedApproval,
   renderApprovalWait,
   renderConnectionPart,
+  renderInApp,
   resolvePaths,
   runCommand,
   runUpdateCheckChild,
@@ -97,6 +103,7 @@ import {
 } from '../operations/inboxes.ts';
 import { runOauthListener } from '../operations/oauth-listen.ts';
 import { applyUndo, createLabel, modify, trash } from '../operations/organise.ts';
+import { mailPeople } from '../operations/people.ts';
 import { readMessage, readThread } from '../operations/read.ts';
 import { search } from '../operations/search.ts';
 import {
@@ -118,6 +125,7 @@ import {
   startSignIn,
 } from '../operations/signin.ts';
 import { takeMessage, takenMessages } from '../operations/take.ts';
+import { mailYourThreads } from '../operations/your-threads.ts';
 import { VERSION } from '../version.ts';
 import { openInBrowser } from './browser.ts';
 import { askFor } from './prompt.ts';
@@ -139,6 +147,8 @@ import {
   renderInboxShow,
   renderInstall,
   renderLabels,
+  renderMailPeople,
+  renderMailYourThreads,
   renderMessage,
   renderModify,
   renderPrune,
@@ -170,6 +180,11 @@ export interface CliDeps extends GmailContextOptions {
    * starting it.
    */
   updateHandOff?: CoreHandOff | undefined;
+  /**
+   * Where an `--app-approval` came from (core's `desktopAppOrigin`): injected by tests only, which cannot be the signed
+   * app (screens rework §9).
+   */
+  appOrigin?: AppOriginCheck | undefined;
 }
 
 interface GlobalOptions {
@@ -437,6 +452,12 @@ Exit codes: 0 ok · 1 unexpected · 10 send refused or approval required · 64 u
     globalOptions: GlobalOptions,
     change: GatedChange<T>,
     approvalId: unknown,
+    /**
+     * The approval the desktop app prepared for this change and the person approved there (`--app-approval <id>`,
+     * screens rework §9): core's attested-origin rule decides, as it does for core's own changes. Only the commands
+     * that take the option pass it.
+     */
+    appApproval?: unknown,
   ): Promise<T> =>
     gatedChangeAtTerminal(context.core, change, {
       channel: 'gmail',
@@ -445,7 +466,10 @@ Exit codes: 0 ok · 1 unexpected · 10 send refused or approval required · 64 u
       // `--no-input` means nobody is asked anything. The flow's one way to hear that is `json`, which it reads only
       // to decide whether a person could answer a question — so both say the same thing to it.
       output: { json: globalOptions.json || globalOptions.noInput, color: globalOptions.color, platform },
-      rerun: again(),
+      // The command again, as the person or an agent would run it: without the app's approval, which is the app's.
+      rerun: again(['--approval', '--app-approval']),
+      appApproval: typeof appApproval === 'string' ? appApproval : undefined,
+      ...(deps.appOrigin === undefined ? {} : { appOrigin: deps.appOrigin }),
       streams,
     });
 
@@ -825,7 +849,7 @@ Exit codes: 0 ok · 1 unexpected · 10 send refused or approval required · 64 u
        * is claimed where the sign-in starts, before its link exists. One given with it is refused rather than dropped
        * — the update check's stop had let the command past on it — as core's `refuseUnclaimedApproval` says.
        */
-      refuseUnclaimedApproval(options.approval, {
+      refuseUnclaimedApproval(options.approval ?? options.appApproval, {
         message: '--finish collects a sign-in already started, so it takes no --approval',
         hint: 'An approval is claimed where the sign-in starts, and finishing it needs none: run the same command again without --approval.',
       });
@@ -883,7 +907,13 @@ Exit codes: 0 ok · 1 unexpected · 10 send refused or approval required · 64 u
     // `gmail_inbox_reauth` approves it; renewing or narrowing a grant starts at once.
     const started =
       mode === 'reauth'
-        ? await changed(context, globalOptions, inboxReauthChange(context, signInOptions), options.approval)
+        ? await changed(
+            context,
+            globalOptions,
+            inboxReauthChange(context, signInOptions),
+            options.approval,
+            options.appApproval,
+          )
         : await startSignIn(context, { ...signInOptions, mode });
 
     if (!interactive || !started.listener) {
@@ -913,6 +943,10 @@ Exit codes: 0 ok · 1 unexpected · 10 send refused or approval required · 64 u
       .description('sign in again: renew the grant, or change how much access it has (more needs a change approval)'),
   )
     .option('--approval <id>', 'start the sign-in this approval was given for')
+    .option(
+      '--app-approval <id>',
+      'in the Agent Comms app: start the sign-in the person approved there (on macOS, only from the app itself)',
+    )
     .action(
       act(async (context, globalOptions, alias: string | undefined, options: Options) => {
         await signIn(context, globalOptions, 'reauth', alias, options);
@@ -949,7 +983,7 @@ Exit codes: 0 ok · 1 unexpected · 10 send refused or approval required · 64 u
 
   inbox
     .command('rename <from> <to>')
-    .description('change the name an inbox is known by')
+    .description('change the name an inbox is known by; it stays in its workspace, so the first word cannot change')
     .action(
       act(async (context, _globalOptions, from: string, to: string) => {
         writeResult(
@@ -967,6 +1001,10 @@ Exit codes: 0 ok · 1 unexpected · 10 send refused or approval required · 64 u
     .option('--send <policy>', 'how a send is approved: chat | confirm | never')
     .option('--change <policy>', 'how a loosening of its settings is approved: chat | confirm')
     .option('--approval <id>', 'apply the change this approval was given for')
+    .option(
+      '--app-approval <id>',
+      'in the Agent Comms app: apply the change the person approved there (on macOS, only from the app itself)',
+    )
     .action(
       act(async (context, globalOptions, alias: string, options: Options) => {
         // Which direction this goes is core's classifier's call, through the same change `gmail_inbox_policy` runs,
@@ -976,7 +1014,7 @@ Exit codes: 0 ok · 1 unexpected · 10 send refused or approval required · 64 u
           changePolicy: options.change === undefined ? undefined : String(options.change),
         });
         writeResult(
-          await changed(context, globalOptions, change, options.approval),
+          await changed(context, globalOptions, change, options.approval, options.appApproval),
           output(),
           (data) =>
             [
@@ -1037,6 +1075,10 @@ Exit codes: 0 ok · 1 unexpected · 10 send refused or approval required · 64 u
     .description('disconnect a mailbox and delete its token (needs a change approval)')
     .option('--revoke', 'also ask Google to revoke the token (may affect other tools sharing the grant)', false)
     .option('--approval <id>', 'apply the removal this approval was given for')
+    .option(
+      '--app-approval <id>',
+      'in the Agent Comms app: apply the removal the person approved there (on macOS, only from the app itself)',
+    )
     .action(
       act(async (context, globalOptions, alias: string, options: Options) => {
         writeResult(
@@ -1045,6 +1087,7 @@ Exit codes: 0 ok · 1 unexpected · 10 send refused or approval required · 64 u
             globalOptions,
             inboxRemoveChange(context, alias, { revoke: Boolean(options.revoke) }),
             options.approval,
+            options.appApproval,
           ),
           output(),
           (data) =>
@@ -1251,6 +1294,53 @@ Exit codes: 0 ok · 1 unexpected · 10 send refused or approval required · 64 u
           limit: options.limit,
         });
         writeResult(result, output(), (data) => renderContacts(data, globalOptions.color), streams);
+      }),
+    );
+
+  /*
+   * Discover people (design 2026-11-20 §3, §9): who a mailbox writes with, from the threads you wrote in, a batch at a
+   * time. The person's alone — the operation refuses an MCP server's process and an agent's shell — and no tool runs it.
+   */
+  program
+    .command('people')
+    .description('who you write with: the people in threads you wrote in, a batch at a time (a person only)')
+    .requiredOption('--inbox <alias>', 'which mailbox')
+    .option('--since <when>', '7d, 30d, 90d or an ISO time', '30d')
+    .option('--cursor <cursor>', 'continue from the last answer')
+    .option('--limit <number>', 'threads this call: 1 to 50 (default 50)')
+    .action(
+      act(async (context, globalOptions, options: Options) => {
+        const result = await mailPeople(context, {
+          inbox: String(options.inbox),
+          since: String(options.since),
+          ...(options.cursor === undefined ? {} : { cursor: String(options.cursor) }),
+          ...(options.limit === undefined ? {} : { limit: options.limit as number }),
+        });
+        writeResult(result, output(), (data) => renderMailPeople(data, globalOptions.color), streams);
+      }),
+    );
+
+  /*
+   * Discover workflows (design 2026-11-22 §4, §8, §9): the threads you wrote in, each message of yours with the one it
+   * answered, a batch at a time. The person's alone — the operation refuses an MCP server's process and an agent's
+   * shell — and no tool runs it.
+   */
+  program
+    .command('your-threads')
+    .description('what you wrote: your messages in threads lately, each with the one it answered (a person only)')
+    .requiredOption('--inbox <alias>', 'which mailbox')
+    .option('--since <when>', '7d, 30d, 90d or an ISO time', '30d')
+    .option('--cursor <cursor>', 'continue from the last answer')
+    .option('--limit <number>', 'threads this call: 1 to 50 (default 25)')
+    .action(
+      act(async (context, globalOptions, options: Options) => {
+        const result = await mailYourThreads(context, {
+          inbox: String(options.inbox),
+          since: String(options.since),
+          ...(options.cursor === undefined ? {} : { cursor: String(options.cursor) }),
+          ...(options.limit === undefined ? {} : { limit: options.limit as number }),
+        });
+        writeResult(result, output(), (data) => renderMailYourThreads(data, globalOptions.color), streams);
       }),
     );
 
@@ -1511,8 +1601,35 @@ Exit codes: 0 ok · 1 unexpected · 10 send refused or approval required · 64 u
     .description(
       'approve a send or a change at this terminal: read it, then type the code back — or answer where a download is saved',
     )
+    .option('--app-show', APP_SHOW_HELP)
+    .option('--app-answer <digest>', APP_ANSWER_HELP)
     .action(
-      act(async (context, globalOptions, approvalId: string) => {
+      act(async (context, globalOptions, approvalId: string, flags: Options) => {
+        /*
+         * In the Agent Comms app on a Mac (0.37.0, DA18): the send read back from its draft and shown with its code,
+         * then the code the person typed there, each only in a process the app started — core checks that first. A
+         * change, a download's question or a standing approval is core's own, as at the terminal.
+         */
+        if (asksInApp(flags)) {
+          const shown = await approveInAppCommand(
+            context.core,
+            approvalId,
+            { show: flags.appShow === true, answer: typeof flags.appAnswer === 'string' ? flags.appAnswer : undefined },
+            {
+              env,
+              platform,
+              channel: 'gmail',
+              ...(deps.appOrigin === undefined ? {} : { appOrigin: deps.appOrigin }),
+              send: {
+                begin: (id) => beginApproval(context, id),
+                finish: (id, code, approvedBy) => finishApproval(context, id, code, 'app', approvedBy),
+              },
+            },
+            streams.stdin ?? process.stdin,
+          );
+          writeResult(shown, output(), renderInApp, streams);
+          return;
+        }
         // The one command an agent may not run for the user, checked before the id is even looked up, so an agent is
         // told to hand this to a person whatever it passed. A shell agent can defeat this — `script -q /dev/null` makes
         // any command see a terminal — and SECURITY.md says so. It is a speed bump against the ordinary case, not a

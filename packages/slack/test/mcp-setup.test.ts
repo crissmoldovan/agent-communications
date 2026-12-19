@@ -180,7 +180,11 @@ test('given a workspace, slack_manifest uses the port it signed in with and link
     const command = await cli(harness, ['--json', 'manifest', '--workspace', 'acme', '--mode', 'send']);
     assert.deepEqual(command.json<Envelope<unknown>>().data, tool.structuredContent);
     const human = await cli(harness, ['manifest', '--workspace', 'acme', '--mode', 'send']);
-    assert.match(human.stdout, /https:\/\/api\.slack\.com\/apps\/A0ABC123\/app-manifest/, 'a person gets the link too');
+    assert.match(
+      human.stdout,
+      /^1\. Open https:\/\/api\.slack\.com\/apps\/A0ABC123\/app-manifest — /m,
+      'a person gets the link too, as the step that opens it',
+    );
 
     // A port given still wins: it is what the person is about to paste.
     const given = await call('slack_manifest', { workspace: 'acme', mode: 'send', port: 50999 });

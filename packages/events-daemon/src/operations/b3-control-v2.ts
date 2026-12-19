@@ -1,4 +1,4 @@
-import { JUDGE_KIND_LAYA, JUDGE_KIND_LOCAL_ENDPOINT, JUDGE_KIND_TYPESAFE } from '../domain/lifecycle.ts';
+import { isJudgeKind, JUDGE_KIND_LAYA, JUDGE_KINDS, type JudgeKind } from '../domain/lifecycle.ts';
 import type { PreparedActivation } from '../runtime/activations.ts';
 import type { LayaModelStatus, LayaUnavailableCode } from '../runtime/laya/contracts.ts';
 import type { DoctorLayaKindV3, DoctorReportV3 } from './doctor.ts';
@@ -45,7 +45,7 @@ export interface B3LayaUnavailableV2 {
 
 /** E's immediate kind disable, for every kind: the pointer removed (or already absent) and pending enables cancelled. */
 export interface B3JudgeKindDisabledV2 {
-  readonly kind: typeof JUDGE_KIND_TYPESAFE | typeof JUDGE_KIND_LAYA | typeof JUDGE_KIND_LOCAL_ENDPOINT;
+  readonly kind: JudgeKind;
   readonly disabled: true;
   readonly pointer: 'absent' | 'removed';
   readonly pendingActivationsCancelled: number;
@@ -53,7 +53,7 @@ export interface B3JudgeKindDisabledV2 {
 
 export type B3JudgeKindEntryV2 =
   | {
-      readonly kind: typeof JUDGE_KIND_TYPESAFE | typeof JUDGE_KIND_LOCAL_ENDPOINT;
+      readonly kind: Exclude<JudgeKind, typeof JUDGE_KIND_LAYA>;
       readonly state: 'disabled' | 'enabled';
       readonly version: number | null;
     }
@@ -131,8 +131,7 @@ function assertKindEntry(value: unknown): void {
     return;
   }
   closed(value, ['kind', 'state', 'version'], 'a judge kind entry');
-  if (![JUDGE_KIND_TYPESAFE, JUDGE_KIND_LAYA, JUDGE_KIND_LOCAL_ENDPOINT].includes(value.kind as never))
-    throw new TypeError('a judge kind entry names a known kind');
+  if (!isJudgeKind(value.kind)) throw new TypeError('a judge kind entry names a known kind');
   if (value.state === 'disabled' && value.version === null) return;
   if (value.state === 'enabled' && Number.isSafeInteger(value.version) && (value.version as number) >= 1) return;
   throw new TypeError('a judge kind entry pairs its state with its version');
@@ -146,10 +145,11 @@ export function assertB3ControlV2LayaResult(operation: B3ControlV2LayaOperation,
       assertLayaModelStatusV1(value);
       return;
     case 'judgeKindsList': {
-      if (!Array.isArray(value) || value.length !== 3) throw new TypeError('the judge kind list names every kind');
+      if (!Array.isArray(value) || value.length !== JUDGE_KINDS.length)
+        throw new TypeError('the judge kind list names every kind');
       value.forEach(assertKindEntry);
       const kinds = value.map((entry) => (entry as { kind: unknown }).kind);
-      if (new Set(kinds).size !== 3) throw new TypeError('the judge kind list names each kind once');
+      if (new Set(kinds).size !== JUDGE_KINDS.length) throw new TypeError('the judge kind list names each kind once');
       return;
     }
     case 'enableJudgeKind':
@@ -165,7 +165,7 @@ export function assertB3ControlV2LayaResult(operation: B3ControlV2LayaOperation,
     case 'disableJudgeKind':
       closed(value, ['kind', 'disabled', 'pointer', 'pendingActivationsCancelled'], 'a judge kind disable');
       if (
-        ![JUDGE_KIND_TYPESAFE, JUDGE_KIND_LAYA, JUDGE_KIND_LOCAL_ENDPOINT].includes(value.kind as never) ||
+        !isJudgeKind(value.kind) ||
         value.disabled !== true ||
         (value.pointer !== 'absent' && value.pointer !== 'removed') ||
         !Number.isSafeInteger(value.pendingActivationsCancelled) ||

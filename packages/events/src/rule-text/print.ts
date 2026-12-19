@@ -21,6 +21,7 @@ import {
   isFieldText,
   isRecord,
   isStringArray,
+  LINEAR_PRIORITY_WORDS,
   pointerTokens,
   REQUIRED_SECTIONS,
   RETENTION_LINES,
@@ -299,7 +300,7 @@ function webhookUrl(url: JsonValue | undefined): string | undefined {
 }
 
 /** What the flow section's printer (`flow-print.ts`) borrows from this one. */
-const FLOW_HELPERS: FlowPrintHelpers = { conditionLines, askLines, targetLines };
+const FLOW_HELPERS: FlowPrintHelpers = { conditionLines, askLines, targetLines, connectionLines };
 
 /**
  * One target's lines at level 1, its options indented at level 2; a target the readable form cannot say is `raw`. On
@@ -377,14 +378,89 @@ function templateText(value: JsonValue | undefined): string | null | undefined {
 }
 
 /**
+ * The line that says which Linear connection a target goes through (workspaces design WS26): both ids, as the document
+ * holds them; none when it has none, and undefined when it is anything else, which leaves the target to `raw`.
+ */
+function connectionLines(connection: JsonValue | undefined): string[] | undefined {
+  if (connection === undefined) return [];
+  if (!isRecord(connection) || !hasKeys(connection, ['id', 'organization'])) return undefined;
+  const { id, organization } = connection;
+  if (typeof id !== 'string' || typeof organization !== 'string') return undefined;
+  return [`    connection ${formatName(id)}, in Linear workspace ${formatName(organization)}`];
+}
+
+/**
+ * A condition on one line that goes on after it (a priority rule's, design 2026-11-22-describe-linear §8.1): a field's,
+ * or `not` one, on a field the workflow keeps (`/fields/…`); undefined for any other, which the parser would refuse.
+ */
+function inlineCondition(condition: JsonValue): string | undefined {
+  if (!isRecord(condition)) return undefined;
+  if (hasKeys(condition, ['not'])) {
+    const inner = inlineCondition(condition.not as JsonValue);
+    return inner === undefined ? undefined : `not ${inner}`;
+  }
+  if (typeof condition.path !== 'string' || !condition.path.startsWith('/fields/')) return undefined;
+  return leafText(condition);
+}
+
+/** A priority's word, or undefined when it is not one of Linear's five. */
+function priorityWord(value: JsonValue | undefined): string | undefined {
+  return Number.isInteger(value) ? LINEAR_PRIORITY_WORDS[value as number] : undefined;
+}
+
+/** A Linear issue's priority line: its rules in order, then `otherwise`; its word alone when it has no rules (§8.1). */
+function priorityLine(priority: JsonValue | undefined): string | undefined {
+  if (!isRecord(priority) || !hasKeys(priority, ['rules', 'otherwise']) || !Array.isArray(priority.rules))
+    return undefined;
+  const otherwise = priorityWord(priority.otherwise);
+  if (otherwise === undefined) return undefined;
+  if (priority.rules.length === 0) return `    priority ${otherwise}`;
+  const rules: string[] = [];
+  for (const rule of priority.rules) {
+    if (!isRecord(rule) || !hasKeys(rule, ['when', 'value'])) return undefined;
+    const word = priorityWord(rule.value);
+    const when = inlineCondition(rule.when as JsonValue);
+    if (word === undefined || when === undefined) return undefined;
+    rules.push(`${word} if ${when}`);
+  }
+  return `    priority ${rules.join(', ')}, otherwise ${otherwise}`;
+}
+
+/**
+ * A state's lines: its name with the kind of state after it, and its id below. `an` goes before a kind that starts
+ * with a vowel when `article` says so (a Linear issue's `unstarted`); a change's line keeps `a`, as it has.
+ */
+function stateLines(state: JsonValue | undefined, article: 'a' | 'a or an'): string[] | undefined {
+  if (state === undefined) return [];
+  if (!isRecord(state) || !hasKeys(state, ['name'], ['id', 'type'])) return undefined;
+  const { name, id, type } = state;
+  if (typeof name !== 'string' || (id !== undefined && typeof id !== 'string')) return undefined;
+  if (type !== undefined && typeof type !== 'string') return undefined;
+  const an = article === 'a or an' && type !== undefined && /^[aeiou]/u.test(type) ? 'an' : 'a';
+  return [
+    `    state ${name === 'id' ? JSON.stringify(name) : formatName(name)}${type === undefined ? '' : `, ${an} ${formatName(type)} state`}`,
+    ...(id === undefined ? [] : [`    state id ${formatName(id)}`]),
+  ];
+}
+
+/**
  * A Linear issue target (0.33.0 design §3.4): its line names the team by key, the labels by name and who it is
- * assigned to; its indented lines give the team's and the labels' ids, and the title and description templates. No
- * labels and nobody, which the parser fills, are not written.
+ * assigned to; its indented lines give the connection, the team's and the labels' ids, the project, the state it
+ * starts in, its priority and due date (design 2026-11-22-describe-linear §8.1), and the title and description
+ * templates. No labels and nobody, which the parser fills, are not written; nor is a slot the document leaves out.
  */
 function linearLines(target: Doc, head: string): string[] | undefined {
-  if (!hasKeys(target, ['targetId', 'version', 'kind', 'labels', 'assignee'], ['team', 'title', 'description']))
+  if (
+    !hasKeys(
+      target,
+      ['targetId', 'version', 'kind', 'labels', 'assignee'],
+      ['team', 'connection', 'title', 'description', 'project', 'state', 'priority', 'due'],
+    )
+  )
     return undefined;
-  const { team, labels, assignee } = target;
+  const { team, labels, assignee, project, priority, due } = target;
+  const connection = connectionLines(target.connection);
+  if (connection === undefined) return undefined;
   if (team !== undefined) {
     if (!isRecord(team) || Object.keys(team).length === 0 || !hasKeys(team, [], ['id', 'key'])) return undefined;
     if (
@@ -406,12 +482,26 @@ function linearLines(target: Doc, head: string): string[] | undefined {
   );
   const withIds = named.filter((label) => label.id !== undefined).length;
   if (named.length !== labels.length || (withIds !== 0 && withIds !== named.length)) return undefined;
-  let assigned: string;
-  if (assignee === null) assigned = '';
-  else if (assignee === 'me') assigned = ', assigned to me';
-  else if (isRecord(assignee) && hasKeys(assignee, ['id']) && typeof assignee.id === 'string')
-    assigned = `, assigned to user ${formatName(assignee.id)}`;
-  else return undefined;
+  const assigned = assignee === null ? '' : assignedText(assignee);
+  if (assigned === undefined) return undefined;
+  let projectLines: string[] = [];
+  if (project !== undefined) {
+    if (!isRecord(project) || !hasKeys(project, ['name'], ['id'])) return undefined;
+    if (typeof project.name !== 'string' || (project.id !== undefined && typeof project.id !== 'string'))
+      return undefined;
+    projectLines = [
+      `    project ${formatName(project.name)}${project.id === undefined ? '' : `, id ${formatName(project.id)}`}`,
+    ];
+  }
+  const starts = stateLines(target.state, 'a or an');
+  if (starts === undefined) return undefined;
+  const priorityLines = priority === undefined ? [] : [priorityLine(priority)];
+  if (priorityLines.includes(undefined)) return undefined;
+  let dueLines: string[] = [];
+  if (due !== undefined) {
+    if (!isRecord(due) || !hasKeys(due, ['afterDays']) || !isCount(due.afterDays)) return undefined;
+    dueLines = [`    due ${due.afterDays} ${due.afterDays === 1 ? 'day' : 'days'} after it's made`];
+  }
   const key = isRecord(team) && typeof team.key === 'string' ? team.key : undefined;
   const id = isRecord(team) && typeof team.id === 'string' ? team.id : undefined;
   const names = named.map((label) => label.name as string);
@@ -420,21 +510,31 @@ function linearLines(target: Doc, head: string): string[] | undefined {
     `  linear issue ${head}${key === undefined ? '' : `, in team ${formatName(key)}`}${
       named.length === 0 ? '' : `, ${one ? 'label' : 'labels'} ${formatNames(names)}`
     }${assigned}`,
+    ...connection,
     ...(id === undefined ? [] : [`    team id ${formatName(id)}`]),
     ...(withIds === 0
       ? []
       : [`    ${one ? 'label id' : 'label ids'} ${formatNames(named.map((label) => label.id as string))}`]),
+    ...projectLines,
+    ...starts,
+    ...(priorityLines as string[]),
+    ...dueLines,
     ...(title === null ? [] : [`    title ${JSON.stringify(title)}`]),
     ...(description === null ? [] : [`    description ${JSON.stringify(description)}`]),
   ];
 }
 
-/** Who a Linear change assigns the issue to, after its line (nobody included), or undefined when it cannot be said. */
+/**
+ * Who a Linear issue or change assigns the issue to, after its line (nobody included), or undefined when it cannot be
+ * said: by the name the person approved, with the id, when the document holds one (§8.1).
+ */
 function assignedText(assignee: JsonValue | undefined): string | undefined {
   if (assignee === null) return ', assigned to nobody';
   if (assignee === 'me') return ', assigned to me';
-  if (isRecord(assignee) && hasKeys(assignee, ['id']) && typeof assignee.id === 'string')
-    return `, assigned to user ${formatName(assignee.id)}`;
+  if (!isRecord(assignee) || typeof assignee.id !== 'string') return undefined;
+  if (hasKeys(assignee, ['id'])) return `, assigned to user ${formatName(assignee.id)}`;
+  if (hasKeys(assignee, ['id', 'name']) && typeof assignee.name === 'string')
+    return `, assigned to ${JSON.stringify(assignee.name)}, id ${formatName(assignee.id)}`;
   return undefined;
 }
 
@@ -465,13 +565,22 @@ function labelSide(verb: 'add' | 'remove', labels: JsonValue | undefined): strin
 
 /**
  * A Linear change target (workflows design §4.2): its line names the team by key and who it assigns the issue to; its
- * indented lines give the team's id, the comment, the state it moves the issue to by name with its id, and the labels
- * it adds and removes. Each is written only when the document has it.
+ * indented lines give the connection, the team's id, the comment, the state it moves the issue to by name with its id,
+ * the priority it sets (design 2026-11-22-describe-linear §8.2), and the labels it adds and removes. Each is written
+ * only when the document has it.
  */
 function linearChangeLines(target: Doc, head: string): string[] | undefined {
-  if (!hasKeys(target, ['targetId', 'version', 'kind'], ['team', 'comment', 'state', 'labels', 'assignee']))
+  if (
+    !hasKeys(
+      target,
+      ['targetId', 'version', 'kind'],
+      ['team', 'connection', 'comment', 'state', 'labels', 'assignee', 'priority'],
+    )
+  )
     return undefined;
-  const { team, comment, state, labels, assignee } = target;
+  const { team, comment, labels, assignee, priority } = target;
+  const connection = connectionLines(target.connection);
+  if (connection === undefined) return undefined;
   if (team !== undefined) {
     if (!isRecord(team) || Object.keys(team).length === 0 || !hasKeys(team, [], ['id', 'key'])) return undefined;
     if (
@@ -482,17 +591,10 @@ function linearChangeLines(target: Doc, head: string): string[] | undefined {
   }
   const commentText = templateText(comment);
   if (commentText === undefined) return undefined;
-  let stateLines: string[] = [];
-  if (state !== undefined) {
-    if (!isRecord(state) || !hasKeys(state, ['name'], ['id', 'type'])) return undefined;
-    const { name, id, type } = state;
-    if (typeof name !== 'string' || (id !== undefined && typeof id !== 'string')) return undefined;
-    if (type !== undefined && typeof type !== 'string') return undefined;
-    stateLines = [
-      `    state ${name === 'id' ? JSON.stringify(name) : formatName(name)}${type === undefined ? '' : `, a ${formatName(type)} state`}`,
-      ...(id === undefined ? [] : [`    state id ${formatName(id)}`]),
-    ];
-  }
+  const moves = stateLines(target.state, 'a');
+  if (moves === undefined) return undefined;
+  const sets = priority === undefined ? '' : priorityWord(priority);
+  if (sets === undefined) return undefined;
   let labelLines: string[] = [];
   if (labels !== undefined) {
     if (!isRecord(labels) || !hasKeys(labels, ['add', 'remove'])) return undefined;
@@ -507,9 +609,11 @@ function linearChangeLines(target: Doc, head: string): string[] | undefined {
   const id = isRecord(team) && typeof team.id === 'string' ? team.id : undefined;
   return [
     `  linear change ${head}${key === undefined ? '' : `, in team ${formatName(key)}`}${assigned}`,
+    ...connection,
     ...(id === undefined ? [] : [`    team id ${formatName(id)}`]),
     ...(commentText === null ? [] : [`    comment ${JSON.stringify(commentText)}`]),
-    ...stateLines,
+    ...moves,
+    ...(sets === '' ? [] : [`    priority ${sets}`]),
     ...labelLines,
   ];
 }

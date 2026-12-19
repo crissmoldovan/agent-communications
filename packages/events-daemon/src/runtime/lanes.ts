@@ -44,6 +44,10 @@ import type { LaneOfferPort } from './take-offers.ts';
  *   activity log.
  * - **Offers** (taking messages T4): a wake hands the window its item, so a delivery's offer of the item's message to
  *   that window lasts fifteen minutes from the wake, and the pointer says until when.
+ * - **Folders no session is sent to** (review of f5fceb588): a lane hands nothing to a window working in the home folder
+ *   itself, or in a folder kept from sessions — by the folder it was bound in or the one it last reported. Its watch and
+ *   long-poll are refused, a watch already made ends, its item reads are refused and its queue shows no lane item; the
+ *   items stay open in the person's queue, and the queue's delivery boundary dead-letters new ones with the reason.
  */
 
 const TASK_ID = /^lt_[0-9a-f]{32}$/u;
@@ -94,6 +98,8 @@ export interface LanePointerResultV1 {
   readonly item: string;
   readonly channel: QueueChannel;
   readonly rule: { readonly id: string };
+  /** The workspace the item's account belongs to, by its word, or null when it is not known (WS35). */
+  readonly workspace: string | null;
   readonly waiting: number;
   readonly text: string;
 }
@@ -133,6 +139,8 @@ interface Waiter {
  * 'another session', until }, handedBack? }`, in T7's closed words only.
  */
 export interface LaneItemV1 extends QueueItemV1 {
+  /** The workspace the item's account belongs to, by its word, or null when it is not known (WS35). */
+  readonly workspace: string | null;
   readonly taken: TakenView;
 }
 
@@ -149,6 +157,38 @@ export interface LaneServiceOptions {
   readonly home?: string | undefined;
   /** Taking messages T4: told when a window is woken for an item, so a delivery's offer of it starts its time. */
   readonly offers?: LaneOfferPort | undefined;
+  /**
+   * The workspace an account belongs to, by its word, or null (WS35). At once rather than awaited: a wake moves its mark
+   * with nothing awaited in between, and a watch answers as it is made. It is asked only when there is an item to name.
+   */
+  readonly workspaceOf: (accountId: string) => string | null;
+  /**
+   * Why no session may be sent to `folder` — the home folder itself, or a folder kept from sessions — or null
+   * (`AgentSessionService.sessionFolderProblem`). Asked of a bound window's folders before it is handed anything.
+   */
+  readonly folderRefusal: (folder: string) => Promise<LaneFolderRefusal | null>;
+}
+
+/** Why a lane hands its bound window nothing: the codes a session target's dead letter carries for the same folders. */
+export type LaneFolderRefusal = 'SESSION_FOLDER_HOME' | 'AGENT_COMMS_FOLDER';
+
+/** `sessionFolderProblem`'s answer as a lane's refusal code. */
+export function laneFolderRefusal(problem: 'home' | 'agent-comms' | null): LaneFolderRefusal | null {
+  return problem === 'home' ? 'SESSION_FOLDER_HOME' : problem === 'agent-comms' ? 'AGENT_COMMS_FOLDER' : null;
+}
+
+function heldWords(lane: string, refusal: LaneFolderRefusal): string {
+  return refusal === 'SESSION_FOLDER_HOME'
+    ? `lane ${lane} hands nothing to this window: it works in the home folder itself, and no workflow sends to a session there`
+    : `lane ${lane} hands nothing to this window: it works in a folder no session is sent to (Agent Comms' own, Downloads, Claude's or Codex's, or the relay's home)`;
+}
+
+/** The refusal a held window's watch, long-poll and item read get: it names its own lane, and no item. */
+function heldHere(lane: string, refusal: LaneFolderRefusal): CommsError {
+  return new CommsError('APPROVAL_REQUIRED', heldWords(lane, refusal), {
+    hint: "The lane's items wait in the person's queue. The person opens a session in a project folder and binds that one to the lane.",
+    details: { reason: refusal },
+  });
 }
 
 function usage(message: string, reason?: string): never {
@@ -278,6 +318,8 @@ export class LaneService {
   readonly #marks = new Map<string, LaneWakeMark>();
   readonly #waiters = new Set<Waiter>();
   readonly #offers: LaneOfferPort | undefined;
+  readonly #workspaceOf: (accountId: string) => string | null;
+  readonly #folderRefusal: (folder: string) => Promise<LaneFolderRefusal | null>;
   #stopped = false;
 
   #homeFolder(): string {
@@ -293,6 +335,17 @@ export class LaneService {
     this.#recheckMs = options.recheckMs ?? 1_000;
     this.#home = options.home;
     this.#offers = options.offers;
+    this.#workspaceOf = options.workspaceOf;
+    this.#folderRefusal = options.folderRefusal;
+  }
+
+  /**
+   * Why the window bound to `lane` is handed nothing, or null — null too when nothing is bound to it. What the queue's
+   * delivery boundary asks before it appends a lane's item (review of f5fceb588): one it refuses is dead-lettered.
+   */
+  async laneRefusal(lane: string): Promise<LaneFolderRefusal | null> {
+    const binding = this.#bindings().find((row) => row.lane === lane);
+    return binding === undefined ? null : this.#refusal(binding);
   }
 
   /**
@@ -386,6 +439,20 @@ export class LaneService {
     return {
       lanes: [...this.#carried().keys()].sort().map((name) => ({ name, boundToThisWindow: name === mine })),
     };
+  }
+
+  /**
+   * The folder a reported window works in, or null when no window with that id has reached the event service or it said
+   * none: what `lane bind` asks of the folders no session is sent to, before it binds (review of 03543e7ba, 3).
+   */
+  windowFolder(windowId: unknown): string | null {
+    if (typeof windowId !== 'string') return null;
+    try {
+      requireLaneWindowId(windowId);
+    } catch {
+      return null;
+    }
+    return this.#reportedWindow(windowId)?.folder ?? null;
   }
 
   /**
@@ -534,7 +601,7 @@ export class LaneService {
       'APPROVAL_REQUIRED',
       'stopping a delivery that will be tried again is for a person, at a terminal or in the app — an agent window may stop one only in the lane it is bound to',
       {
-        hint: 'The person stops it in the app (Events → Deliveries) or at their terminal.',
+        hint: 'The person stops it in the app (Deliveries) or at their terminal.',
         details: { reason: 'PERSON_ONLY_STOP' },
       },
     );
@@ -564,20 +631,28 @@ export class LaneService {
     });
   }
 
-  /** What an MCP caller may see of the queue (B3, B4): items outside lanes, and its own lane's since it was bound. */
-  scopeFor(window: LaneWindowIdentity): QueueScope {
+  /**
+   * What an MCP caller may see of the queue (B3, B4): items outside lanes, and its own lane's since it was bound — none
+   * of its lane's while it works in a folder no session is sent to (review of f5fceb588).
+   */
+  async scopeFor(window: LaneWindowIdentity): Promise<QueueScope> {
     const binding = this.#bindingFor(window);
-    return binding === undefined
+    return binding === undefined || (await this.#refusal(binding)) !== null
       ? { lane: null, since: Number.MAX_SAFE_INTEGER }
       : { lane: binding.lane, since: binding.since };
   }
 
   /** `events_watch`: a task that completes on the lane's next item, or at once when one is waiting (§3.4). */
-  watch(laneValue: unknown, caller: LaneWindowIdentity): LaneTaskV1 {
+  async watch(laneValue: unknown, caller: LaneWindowIdentity): Promise<LaneTaskV1> {
     const lane = requireLaneName(laneValue);
     this.seen(caller);
+    const asked = this.#bindingFor(caller);
+    if (asked === undefined || asked.lane !== lane) notBoundHere(lane);
+    const refused = await this.#refusal(asked);
+    if (refused !== null) throw heldHere(lane, refused);
+    // As it is after the folder was asked: an unbinding meanwhile refuses the watch as any other would be.
     const binding = this.#bindingFor(caller);
-    if (binding === undefined || binding.lane !== lane) notBoundHere(lane);
+    if (binding === undefined || binding.binding_id !== asked.binding_id) notBoundHere(lane);
     this.#prune();
     const working = [...this.#tasks.values()].filter(
       (task) => task.bindingId === binding.binding_id && task.status === 'working',
@@ -596,14 +671,14 @@ export class LaneService {
       statusMessage: `waiting for a new item in lane ${lane}`,
     };
     this.#tasks.set(task.taskId, task);
-    this.#settle(task);
+    await this.#settle(task);
     return view(task);
   }
 
   /** `tasks/get`, for the window that made the watch. */
-  taskGet(taskId: unknown, caller: LaneWindowIdentity): LaneTaskV1 {
+  async taskGet(taskId: unknown, caller: LaneWindowIdentity): Promise<LaneTaskV1> {
     const task = this.#task(taskId, caller);
-    this.#settle(task);
+    await this.#settle(task);
     return view(task);
   }
 
@@ -629,8 +704,12 @@ export class LaneService {
       const binding = this.#bindingFor(caller);
       return binding !== undefined && binding.lane === lane ? binding : undefined;
     };
+    const asked = bound();
+    if (asked === undefined) return notBoundHere(lane);
+    const refused = await this.#refusal(asked);
+    if (refused !== null) throw heldHere(lane, refused);
     const first = bound();
-    if (first === undefined) return notBoundHere(lane);
+    if (first === undefined || first.binding_id !== asked.binding_id) return notBoundHere(lane);
     // A caller that has gone takes no item: an aborted wait ends before it looks, and as soon as it is aborted.
     if (signal?.aborted) throw waitCancelled();
     const woke = this.#wake(first, caller.activityKey);
@@ -647,21 +726,33 @@ export class LaneService {
         this.#waiters.delete(waiter);
         outcome();
       };
+      const unbound = (): void =>
+        finish(() => {
+          try {
+            notBoundHere(lane);
+          } catch (error) {
+            reject(error);
+          }
+        });
       const waiter: Waiter = {
         check: () => {
           const binding = bound();
           if (binding === undefined || binding.binding_id !== first.binding_id) {
-            finish(() => {
-              try {
-                notBoundHere(lane);
-              } catch (error) {
-                reject(error);
-              }
-            });
+            unbound();
             return;
           }
-          const pointer = this.#wake(binding, caller.activityKey);
-          if (pointer !== null) finish(() => resolve({ pointer }));
+          // The folder is asked only when there is an item to hand over, and the item is named only if it may be.
+          if (!this.#hasNext(binding)) return;
+          this.#refusal(binding)
+            .then((held) => {
+              if (settled) return;
+              const now = bound();
+              if (now === undefined || now.binding_id !== first.binding_id) return unbound();
+              if (held !== null) return finish(() => reject(heldHere(lane, held)));
+              const pointer = this.#wake(now, caller.activityKey);
+              if (pointer !== null) finish(() => resolve({ pointer }));
+            })
+            .catch((error: unknown) => finish(() => reject(error)));
         },
         stop: (error) => finish(() => reject(error)),
       };
@@ -681,11 +772,13 @@ export class LaneService {
     this.seen(caller);
     const binding = this.#bindingFor(caller);
     if (binding === undefined) return noLaneHere();
+    const refused = await this.#refusal(binding);
+    if (refused !== null) throw heldHere(binding.lane, refused);
     const read = await this.#queue.laneItem(itemId, binding.lane, binding.since);
     // Only an item the window was given is read; a refusal above names nothing and records nothing.
     this.#record(read.item.id, 'read', caller.activityKey);
     const taken = (await this.#offers?.takenOfItem(read.item.id, caller)) ?? null;
-    return { item: { ...read.item, taken } };
+    return { item: { ...read.item, workspace: this.#workspaceOfItem(read.item.account.id), taken } };
   }
 
   /** The queue's delivery boundary appended an item: settle every watch and long-poll now rather than on its next look. */
@@ -703,7 +796,8 @@ export class LaneService {
   }
 
   #settleAll(): void {
-    for (const task of this.#tasks.values()) this.#settle(task);
+    // An unbinding ends its watches here, before anything is awaited; a watch that fails to settle settles on its next look.
+    for (const task of this.#tasks.values()) this.#settle(task).catch(() => undefined);
     for (const waiter of [...this.#waiters]) waiter.check();
   }
 
@@ -714,17 +808,55 @@ export class LaneService {
     return task;
   }
 
-  #settle(task: Task): void {
-    if (task.status !== 'working') return;
-    const binding = this.#bindings().find((row) => row.lane === task.lane);
-    if (binding === undefined || binding.binding_id !== task.bindingId) {
+  async #settle(task: Task): Promise<void> {
+    const current = (): BindingRow | undefined => {
+      const binding = this.#bindings().find((row) => row.lane === task.lane);
+      if (binding !== undefined && binding.binding_id === task.bindingId) return binding;
       this.#end(task, 'cancelled', `lane ${task.lane} was unbound from this window, so this watch ended`);
+      return undefined;
+    };
+    if (task.status !== 'working') return;
+    const binding = current();
+    // The folder is asked only when there is an item to hand over, and the item is named only if it may be.
+    if (binding === undefined || !this.#hasNext(binding)) return;
+    const refused = await this.#refusal(binding);
+    // Whatever settled it meanwhile stands: from here to its end nothing is awaited, so no item is named twice.
+    if (task.status !== 'working') return;
+    const now = current();
+    if (now === undefined) return;
+    if (refused !== null) {
+      this.#end(task, 'cancelled', `${heldWords(task.lane, refused)}, so this watch ended`);
       return;
     }
-    const pointer = this.#wake(binding, task.owner.activityKey);
+    const pointer = this.#wake(now, task.owner.activityKey);
     if (pointer === null) return;
     task.pointer = pointer;
     this.#end(task, 'completed', pointer.text);
+  }
+
+  /** Whether a wake would name an item now: the binding's lane has an open one past its mark. Changes nothing. */
+  #hasNext(binding: BindingRow): boolean {
+    return this.#queue.laneWake(binding.lane, binding.since, this.#marks.get(binding.binding_id)).next !== undefined;
+  }
+
+  /**
+   * Why the window `binding` names is handed nothing, or null: the folder it was bound in, and the folder its reports
+   * last gave, asked of the folders no session is sent to. Either one refused refuses it (review of f5fceb588).
+   */
+  async #refusal(binding: BindingRow): Promise<LaneFolderRefusal | null> {
+    const reported = this.#store.database
+      .prepare(
+        `SELECT folder FROM lane_windows WHERE folder IS NOT NULL
+            AND ((session_id IS NOT NULL AND session_id = ?) OR (activity_key = ? AND grouped = 1))`,
+      )
+      .all(binding.session_id, binding.activity_key) as Array<{ folder: string }>;
+    const folders = new Set(reported.map((row) => row.folder));
+    if (binding.folder !== null) folders.add(binding.folder);
+    for (const folder of folders) {
+      const refused = await this.#folderRefusal(folder);
+      if (refused !== null) return refused;
+    }
+    return null;
   }
 
   #end(task: Task, status: 'completed' | 'cancelled', message: string): void {
@@ -745,11 +877,13 @@ export class LaneService {
     this.#marks.set(binding.binding_id, { appendedAt: next.appendedAt, id: next.id });
     // The window is handed the item now: a delivery's offer of its message lasts fifteen minutes from here (T4).
     const until = this.#handedOffer(next.id, binding);
+    const workspace = this.#workspaceOfItem(next.accountId);
     const pointer = {
       lane: binding.lane,
       itemId: next.id,
       channel: next.channel,
       ruleId: next.ruleId,
+      workspace,
       waiting,
       ...(until === null ? {} : { offeredUntil: clockTime(until) }),
     };
@@ -758,9 +892,19 @@ export class LaneService {
       item: next.id,
       channel: next.channel,
       rule: { id: next.ruleId },
+      workspace,
       waiting,
       text: lanePointerText(pointer),
     };
+  }
+
+  /** The item's workspace, by its word, or null: a pointer says when it is not known, and a wake never fails for it. */
+  #workspaceOfItem(accountId: string): string | null {
+    try {
+      return this.#workspaceOf(accountId);
+    } catch {
+      return null;
+    }
   }
 
   /** When a delivery's offer of this item's message to the binding's window now lasts until, or null for none. */

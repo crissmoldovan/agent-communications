@@ -1,0 +1,743 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workspace settings</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="shared.css">
+<style>
+/* Board kit (workspace + This Mac boards): list | detail, calm rows, plain sections, switches, menus, sheets. */
+.main{min-height:0}
+body{display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.app{flex:1;min-height:0}
+.lst{width:300px;flex:0 0 300px;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:auto}
+.lhd{display:flex;align-items:center;gap:8px;padding:16px 14px 10px;position:sticky;top:0;background:var(--bg);z-index:1}
+.lhd h1,.ph1{margin:0;font-size:17px;font-weight:600;white-space:nowrap}
+.lhd .end,.ph .end{margin-left:auto;display:flex;gap:6px;align-items:center}
+.ib{width:28px;height:28px;flex:0 0 28px;border-radius:8px;border:0;background:var(--s2);color:var(--text2);display:inline-flex;align-items:center;justify-content:center;padding:0;font-size:15px;line-height:1}
+.ib:hover{background:var(--s3);color:var(--text)}
+.btn{white-space:nowrap}
+.btn.dng{background:#DC2626;color:#fff}
+.btn.ghost{background:transparent;color:var(--text2)}
+.btn.ghost:hover{background:var(--s2);color:var(--text)}
+.btn.out-dng{background:transparent;border:1px solid rgba(220,38,38,.45);color:#E5484D}
+.r{display:flex;align-items:center;gap:10px;padding:8px 10px;margin:1px 6px;border-radius:8px;border:0;background:transparent;text-align:left;width:calc(100% - 12px);color:inherit}
+.r:hover{background:var(--s2)}
+.r[aria-current="true"]{background:var(--accentSoft)}
+.r .two{flex:1}
+.r .l1{display:flex;align-items:baseline;gap:8px;min-width:0}
+.r .l1 .a{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.r .l1 .w{font-size:12px;color:var(--text3);white-space:nowrap}
+.r .l2{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--text3)}
+.r .l2 .b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.r.special{border-bottom:1px solid var(--line);border-radius:8px 8px 0 0;margin-bottom:6px}
+.grpcap{font-size:11.5px;font-weight:500;color:var(--text3);padding:10px 16px 4px}
+.dw{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:var(--text2);font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:0 0 7px;background:var(--text3)}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:#E5484D}.dot.off{background:transparent;border:1.5px solid var(--text3)}
+.det{flex:1;min-width:0;padding:16px 24px 32px;display:flex;flex-direction:column;gap:16px;overflow:auto}
+.pg{flex:1;min-width:0;padding:16px 24px 32px;display:flex;flex-direction:column;gap:16px;overflow:auto}
+.pg.read{max-width:760px}
+.dh{display:flex;align-items:flex-start;gap:12px}
+.dh .tt{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.dh h2{margin:0;font-size:19px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.dh .acts{display:flex;gap:6px;align-items:center;flex:0 0 auto}
+.meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--text3);font-size:12.5px}
+.meta .sep{opacity:.6}
+.tabs{gap:4px}
+.tabs button{display:inline-flex;align-items:center;gap:6px}
+.tabs .td{width:6px;height:6px;border-radius:50%;background:var(--warn)}
+.sect{display:flex;flex-direction:column;gap:6px}
+.sect>h3{margin:0;font-size:13px;font-weight:600;color:var(--text)}
+.sect>h3 .end{float:right}
+.sh{display:flex;align-items:center;gap:8px}
+.sh h3{margin:0;font-size:13px;font-weight:600}
+.sh .end{margin-left:auto;display:flex;gap:6px}
+dl.facts{display:grid;grid-template-columns:minmax(120px,170px) minmax(0,1fr);gap:8px 16px;margin:0}
+dl.facts dt{color:var(--text3)}
+dl.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.lr{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line);min-width:0}
+.lr:first-of-type{border-top:0}
+.lr .two{flex:1}
+.lr .nm{flex:1;min-width:0}
+.lr .end{margin-left:auto;display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.rows{display:flex;flex-direction:column}
+.tg{width:34px;height:20px;border-radius:999px;border:0;background:var(--s3);position:relative;padding:0;flex:0 0 34px}
+.tg i{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .12s}
+.tg[aria-checked="true"]{background:var(--accent)}
+.tg[aria-checked="true"] i{left:17px}
+.menu{position:absolute;z-index:20;min-width:200px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:4px;display:flex;flex-direction:column}
+.menu button{border:0;background:transparent;text-align:left;padding:7px 10px;border-radius:7px}
+.menu button:hover{background:var(--s2)}
+.menu .dngt{color:#E5484D}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
+.anchor{position:relative}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;color:var(--text2);padding:40px 20px}
+.empty h2{margin:0;font-size:16px;color:var(--text);font-weight:600}
+.empty .ic{width:44px;height:44px;border-radius:12px;background:var(--s2);display:flex;align-items:center;justify-content:center;font-size:20px;color:var(--text3)}
+.seg2{display:inline-flex;background:var(--s2);border-radius:9px;padding:3px;gap:2px}
+.seg2 button{border:1px solid transparent;background:transparent;border-radius:7px;padding:4px 11px;color:var(--text2);font-weight:500}
+.seg2 button:not([aria-pressed="true"]){border-color:var(--line);background:var(--bg)}
+.seg2 button[aria-pressed="true"]{background:var(--accentSoft);color:var(--accent);border-color:var(--accent)}
+.drop{border:1.5px dashed var(--line);border-radius:12px;padding:14px;text-align:center;color:var(--text3)}
+.statesel{display:inline-flex;align-items:center;gap:6px;color:var(--text2)}
+.statesel select{font:inherit;color:var(--text);background:var(--s2);border:1px solid var(--line);border-radius:8px;padding:4px 8px;max-width:300px}
+.side{position:fixed;top:0;right:0;bottom:0;width:min(440px,100%);background:var(--s1);box-shadow:-10px 0 40px rgba(0,0,0,.3);z-index:11;display:flex;flex-direction:column}
+.side .sh2{padding:18px 20px 10px;display:flex;align-items:flex-start;gap:10px}
+.side .sh2 h2{margin:0;font-size:16px;font-weight:600;flex:1}
+.side .sb{padding:4px 20px;display:flex;flex-direction:column;gap:12px;flex:1;overflow:auto}
+.side .sf{padding:14px 20px;display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line)}
+.wscrim{position:fixed;inset:0;background:var(--scrim);z-index:10}
+.apcard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+.apcard .now{display:grid;grid-template-columns:52px minmax(0,1fr);gap:4px 10px}
+.apcard .now span:nth-child(odd){color:var(--text3)}
+details.exact summary{cursor:pointer;color:var(--text3);font-size:12.5px}
+details.exact pre{white-space:pre-wrap;font-size:11.5px;margin:6px 0 0;color:var(--text2)}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tl{display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);text-align:left}
+.tl:hover{border-color:var(--accent)}
+.tl[aria-checked="true"]{border-color:var(--accent);background:var(--accentSoft)}
+.tl .tile{flex:0 0 32px;width:32px;height:32px}
+.wait{display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--bg);border:1px solid var(--line)}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--s3);border-top-color:var(--accent);animation:sp 1s linear infinite;flex:0 0 16px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.ckl{display:flex;flex-direction:column;gap:6px}
+.ckl label{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.ckl input{accent-color:var(--accent)}
+.jr{max-height:calc(100vh - 96px)}
+.jr .q{overflow:auto}
+.lk{border:0;background:transparent;color:var(--accent);padding:0;font-size:12.5px}
+.pick{display:flex;flex-direction:column;gap:6px}
+.pick input{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg)}
+.bar2{height:6px;border-radius:3px;background:var(--s3);overflow:hidden;width:140px}
+.bar2 i{display:block;height:100%;background:var(--accent)}
+.tip{border-bottom:1px dotted var(--text3);cursor:help}
+a.lk{text-decoration:none;display:inline-block}
+/* S1 revised: the screen's own rail beside the main sidebar; at 1200 px a list part folds it into a menu. */
+#srail{overflow:auto;flex:0 0 210px}
+#srail .it{width:100%;min-width:0}
+#srail .it span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#srail .it[aria-current="page"]{background:var(--accentSoft);color:var(--accent);box-shadow:none}
+.st{width:7px;height:7px;border-radius:50%;flex:0 0 7px;margin-left:auto}
+.cnt{margin-left:auto;font-size:11.5px;color:var(--text3)}
+.cnt.warn{color:var(--warn);font-weight:600}
+.rhead{display:flex;align-items:center;gap:8px;padding:0 8px 4px;min-width:0}
+.rhead .mk{width:22px;height:22px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex:0 0 22px}
+.rhead b{font-size:15px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rcap{font-size:11.5px;font-weight:500;color:var(--text3);padding:0 9px 8px}
+.railmenu .rmb{height:28px;display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:15px;padding:0 10px;max-width:200px}
+.railmenu .rmb span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.railmenu .menu{left:0;top:34px;min-width:230px}
+.railmenu .menu .mh{font-size:11.5px;color:var(--text3);padding:6px 10px 4px}
+.railmenu .menu button{display:flex;align-items:center;gap:8px}
+.railmenu .menu button[aria-current="page"]{color:var(--accent)}
+.wideh1{display:none}
+@media (max-width:1439px){body.listpart #srail{display:none}}
+@media (min-width:1440px){body.listpart .railmenu{display:none}body.listpart .wideh1{display:block}}
+.pop{position:absolute;z-index:20;left:0;top:26px;width:300px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:10px 12px;font-weight:400;color:var(--text2);font-size:12.5px;line-height:1.5;white-space:normal}
+.pop b{color:var(--text)}
+.term{background:#0B0B0D;color:#D4D4D8;border-radius:10px;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.55;min-height:140px;max-height:220px;overflow:auto;border:1px solid rgba(255,255,255,.08);white-space:pre-wrap;word-break:break-all}
+.term .p{color:#8A90F8}.term .ok{color:#4ADE80}.term .dim{color:#8B8B94}
+.term .cur{display:inline-block;width:7px;height:13px;background:#D4D4D8;vertical-align:-2px;animation:bl 1s steps(1) infinite}
+@keyframes bl{50%{opacity:0}}
+.termbar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text3);margin-bottom:6px}
+.secret{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--bg)}
+.secret code{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
+
+.look{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.look button{display:flex;flex-direction:column;gap:8px;text-align:left;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--bg)}
+.look button[aria-checked="true"]{border-color:var(--accent);background:var(--accentSoft)}
+.msg{display:flex;gap:10px}
+.msg .av{width:30px;height:30px;border-radius:8px;background:var(--s3);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12px;flex:0 0 30px}
+.msg .who{font-weight:600}
+.msg .apptag{font-size:10.5px;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--text3);margin-left:4px}
+.msg .tm{font-size:11px;color:var(--text3);margin-left:6px;font-weight:400}
+textarea{font:inherit;color:inherit;width:100%;min-height:150px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg);resize:vertical}
+.setrow{display:flex;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.setrow:first-child{border-top:0}
+.setrow .num{width:22px;height:22px;border-radius:50%;border:1.5px solid var(--text3);display:flex;align-items:center;justify-content:center;font-size:11.5px;color:var(--text2);flex:0 0 22px}
+.setrow .opt-tag{font-size:11.5px;color:var(--text3)}
+.doneline{display:flex;align-items:center;gap:8px;color:var(--text2);flex-wrap:wrap}
+.doneline .ck{width:16px;height:16px;border-radius:50%;background:var(--okSoft);color:var(--ok);display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700}
+</style>
+</head>
+<body>
+<div id="journey"></div>
+<script src="shell.js"></script>
+<script src="tag-switches-1117b.js"></script>
+<script src="tag-switches.js"></script>
+<script>
+// Board kit helpers (prototype only).
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const dw = (tone, word, tip) => `<span class="dw"${tip ? ` title="${tip}"` : ''}><i class="dot ${tone}"></i>${word}</span>`;
+const tg = (on, label, key) => `<button class="tg" role="switch" aria-checked="${on}" aria-label="${label}"${key ? ` data-tg="${key}"` : ''}><i></i></button>`;
+const info = (t) => `<button class="info" title="${t || 'What this page is for'}" aria-label="About this page">i</button>`;
+const more = (key, label) => `<button class="ib" data-menu="${key}" aria-label="${label || 'More'}" title="${label || 'More'}">⋯</button>`;
+const ICON = {
+  mac: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>',
+  hook: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>',
+  pen: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  search: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+};
+function stateSelect(states, current) {
+  return `<label class="statesel">State <select id="statesel">${states.map(([k, n]) => `<option value="${k}" ${k === current ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+}
+function bindStates(apply) {
+  const sel = $('#statesel');
+  // The address and the State menu follow each other (2026-11-17): picking a state writes #state, and a new #state in
+  // the address shows that state at once, without reloading the page.
+  if (sel) sel.addEventListener('change', () => { history.replaceState(null, '', `#${sel.value}`); apply(sel.value); });
+  window.addEventListener('hashchange', () => {
+    const k = decodeURIComponent(location.hash.slice(1));
+    if (k && sel && [...sel.options].some((o) => o.value === k)) { sel.value = k; apply(k); }
+  });
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h && sel && [...sel.options].some((o) => o.value === h)) { sel.value = h; apply(h); return true; }
+  return false;
+}
+function setState(k) { const sel = $('#statesel'); if (sel) sel.value = k; }
+// A progress header for a journey: bars, "Step N of M", and the done steps ticked with Change.
+function journeyHead(title, n, m, done) {
+  return `<div class="jh"><h2>${title}</h2><button class="x" data-j="close" aria-label="Close">×</button></div>
+    <div class="prog" aria-hidden="true">${Array.from({ length: m }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="stepn">Step ${n} of ${m}</div>
+    ${done.length ? `<div class="done">${done.map(([t, k]) => `<div><span class="ck">✓</span>${t}${k ? `<button data-j="back:${k}">Change</button>` : ''}</div>`).join('')}</div>` : ''}`;
+}
+
+
+const STATES = [
+  ['setup', 'Set up · 2 left'],
+  ['setup-empty', 'Set up · an empty workspace'],
+  ['accounts', 'Accounts · Gmail · About'],
+  ['acc-menu', 'Accounts · ⋯ menu open'],
+  ['acc-signin', 'Accounts · needs a sign-in'],
+  ['acc-agents', 'Accounts · Gmail · Agents (with the tag’s rows)'],
+  ['acc-agents-name', 'Accounts · Gmail · Agents · Name, edited in place'],
+  ['acc-agents-strip', 'Accounts · Gmail · Agents · Word, edited in place (strip)'],
+  ['acc-agents-grid', 'Accounts · Gmail · Agents · Icon, edited in place (strip)'],
+  ['acc-agents-approve', 'Accounts · Gmail · Agents · ✓ on a new word, approve under the row'],
+  ['acc-agents-off', 'Accounts · Gmail · Agents · Icon off, approve under the row'],
+  ['acc-agents-icon', 'Accounts · Gmail · Agents · Icon off (approve)'],
+  ['acc-agents-word', 'Accounts · Gmail · Agents · Word, Change… (approve)'],
+  ['slack-agents', 'Accounts · Slack · Agents'],
+  ['slack-picker', 'Accounts · Slack · add a conversation'],
+  ['slack-taking', 'Accounts · Slack · Taking'],
+  ['slack-look', 'Accounts · Slack · Look'],
+  ['taking-empty', 'Accounts · Taking with no line from core'],
+  ['writing', 'Accounts · Your writing profile'],
+  ['disconnect', 'Accounts · Disconnect sheet'],
+  ['linear', 'Linear · connected'],
+  ['linear-none', 'Linear · none'],
+  ['linear-journey', 'Linear · connect (journey)'],
+  ['ai', 'AI'],
+  ['ai-pop', 'AI · ⓘ on Judging open'],
+  ['profile', 'Profile'],
+  ['profile-none', 'Profile · none'],
+  ['subs', 'Event subscribers'],
+  ['subs-waiting', 'Event subscribers · waiting · Approve…'],
+  ['subs-secrets', 'Event subscribers · Secrets'],
+  ['subs-rotate', 'Event subscribers · rotate the secret (approve)'],
+  ['subs-shown', 'Event subscribers · the new secret, shown once'],
+  ['subs-add', 'Event subscribers · add (journey)'],
+  ['subs-add-token', 'Event subscribers · add · its token, shown once'],
+  ['rail-menu', 'Accounts · the settings menu open (1200 px)'],
+  ['all-done', 'Everything set up'],
+  ['long-name', 'A long workspace name'],
+];
+
+const ACC = {
+  gmail: { tile: 'G', name: 'ana@acme.example', sub: 'Gmail', kind: 'gmail', tone: 'ok', word: 'Working' },
+  billing: { tile: 'G', name: 'billing-and-accounts-receivable@acme.example', sub: 'Gmail', kind: 'gmail', tone: 'warn', word: 'Sign in again' },
+  slack: { tile: 'S', name: 'Acme', sub: 'Slack team · posts as Acme agent', kind: 'slack', tone: 'ok', word: 'Working' },
+  resend: { tile: 'R', name: 'hello@acme.example', sub: 'Resend', kind: 'resend', tone: 'ok', word: 'Working' },
+};
+const SUBS = {
+  dash: { kind: 'mac', name: 'Dashboard', where: 'On this Mac · port 4410', tone: 'ok', word: 'Approved' },
+  billing: { kind: 'hook', name: 'Billing webhook', where: 'hooks.billing.example', tone: 'warn', word: 'Waiting for you' },
+  crm: { kind: 'mac', name: 'Old CRM sync', where: 'On this Mac · port 4502', tone: 'off', word: 'Not listening' },
+};
+
+const BASE = () => ({ part: 'accounts', acc: 'gmail', tab: 'about', menu: null, sheet: null, linear: 'connected', profile: 'yes', takingEmpty: false, setup: 'acme', sub: 'billing', subTab: 'about', picker: false, ws: 'Acme Studio', wsMark: 'A', wsTone: 'var(--ok)', gmailSend: false, look: 'app', slackEyes: true, pop: null });
+let S = BASE();
+// The tag's rows (17 Nov, second look): this page's accounts in the shared model (tag-switches.js).
+// The second look's states (Change… opens a popover) keep TS2; the rest edit the rows in place (TS).
+let LIB = TS;
+let TM = LIB.seed();
+let U = LIB.ui();
+const SECOND_LOOK = ['acc-agents-icon', 'acc-agents-word'];
+const TSID = { gmail: 'ana-acme', billing: 'billing', slack: 'acme-slack', resend: 'hello' };
+let J = null;
+
+frame({
+  board: 'S1 · S2 · L1 · L3–L6 · I1 · J1–J3 · H1',
+  title: 'Workspace settings',
+  active: 'settings-ws',
+  extra: stateSelect(STATES, 'accounts'),
+  note: '<b>The cog</b> opens the workspace’s settings with their own rail beside the sidebar. At 1200 px, Accounts and Event subscribers fold the rail into the menu at the list’s top (wider than 1440 px it is a column). Each account is the one home for what agents may do there; nothing goes to Terminal. S1 · S2 · L1 · L3 · I1 · J1–J3.',
+  rail: '',
+});
+
+function apply(k) {
+  S = BASE(); J = null; LIB = SECOND_LOOK.includes(k) ? TS2 : TS; TM = LIB.seed(); U = LIB.ui();
+  const set = (o) => Object.assign(S, o);
+  ({
+    setup: () => set({ part: 'setup' }),
+    'setup-empty': () => set({ part: 'setup', setup: 'empty', ws: 'Personal', wsMark: 'P', wsTone: 'var(--s3)' }),
+    accounts: () => set({}),
+    'acc-menu': () => set({ menu: 'acc' }),
+    'acc-signin': () => set({ acc: 'billing' }),
+    'acc-agents': () => set({ tab: 'agents' }),
+    'acc-agents-name': () => { set({ tab: 'agents' }); U.edit = { scope: 'ana-acme', key: 'name' }; U.draft = 'Ana E.'; },
+    'acc-agents-strip': () => { set({ tab: 'agents' }); U.edit = { scope: 'ana-acme', key: 'word' }; U.draft = 'assistant'; },
+    'acc-agents-grid': () => { set({ tab: 'agents' }); U.edit = { scope: 'ana-acme', key: 'icon' }; U.draft = '🦉'; },
+    'acc-agents-approve': () => { set({ tab: 'agents' }); U.pend = { scope: 'ana-acme', key: 'word', kind: 'set', val: 'assistant' }; },
+    'acc-agents-off': () => { set({ tab: 'agents' }); U.pend = { scope: 'ana-acme', key: 'icon', kind: 'off' }; },
+    'acc-agents-icon': () => { set({ tab: 'agents' }); U.pend = { scope: 'ana-acme', key: 'icon', kind: 'off' }; },
+    'acc-agents-word': () => { set({ tab: 'agents' }); U.edit = { scope: 'ana-acme', key: 'word' }; U.pick = 'assistant'; U.pend = { scope: 'ana-acme', key: 'word', kind: 'set', val: 'assistant' }; },
+    'slack-agents': () => set({ acc: 'slack', tab: 'agents' }),
+    'slack-picker': () => set({ acc: 'slack', tab: 'agents', picker: true }),
+    'slack-taking': () => set({ acc: 'slack', tab: 'taking' }),
+    'slack-look': () => set({ acc: 'slack', tab: 'look' }),
+    'taking-empty': () => set({ acc: 'resend', tab: 'taking', takingEmpty: true }),
+    writing: () => set({ acc: 'writing' }),
+    disconnect: () => set({ sheet: 'disconnect' }),
+    linear: () => set({ part: 'linear' }),
+    'linear-none': () => set({ part: 'linear', linear: 'none' }),
+    'linear-journey': () => { set({ part: 'linear', linear: 'none' }); J = { kind: 'linear', step: 1, checked: false, teams: new Set(['Web']), name: 'Acme engineering' }; },
+    ai: () => set({ part: 'ai' }),
+    'ai-pop': () => set({ part: 'ai', pop: 'judging' }),
+    'subs-rotate': () => set({ part: 'subs', sub: 'dash', subTab: 'secrets', sheet: 'rotate' }),
+    'subs-shown': () => set({ part: 'subs', sub: 'dash', subTab: 'secrets', sheet: 'shown' }),
+    'subs-add-token': () => { set({ part: 'subs', sub: 'dash' }); J = { kind: 'sub', step: 6, where: 'mac', events: new Set(['New invoice', 'Order shipped']), name: 'Sales dashboard', port: '4410', origins: 'http://localhost:3000', url: '' }; },
+    'rail-menu': () => set({ menu: 'rail' }),
+    profile: () => set({ part: 'profile' }),
+    'profile-none': () => set({ part: 'profile', profile: 'none' }),
+    subs: () => set({ part: 'subs', sub: 'dash' }),
+    'subs-waiting': () => set({ part: 'subs', sub: 'billing', sheet: 'approve-sub' }),
+    'subs-secrets': () => set({ part: 'subs', sub: 'dash', subTab: 'secrets' }),
+    'subs-add': () => { set({ part: 'subs', sub: 'dash' }); J = { kind: 'sub', step: 1, where: null, events: new Set(), name: '', port: '4410', origins: 'http://localhost:3000', url: '' }; },
+    'all-done': () => set({ setup: 'done', linear: 'connected' }),
+    'long-name': () => set({ part: 'setup', ws: 'Northwind Traders and Logistics International', wsMark: 'N', wsTone: '#3B82F6' }),
+  })[k]?.();
+  render();
+}
+
+function left() {
+  if (S.setup === 'done') return 0;
+  return S.setup === 'empty' ? 3 : 2;
+}
+
+function snav() {
+  const parts = [
+    ...(left() > 0 ? [['setup', 'Set up', `<span class="cnt warn">${left()}</span>`]] : []),
+    ['accounts', 'Accounts', S.setup === 'acme' ? `<i class="st warn" title="1 needs a sign-in"></i>` : ''],
+    ['linear', 'Linear', S.linear === 'connected' ? '<span class="cnt">1</span>' : ''],
+    ['ai', 'AI', S.setup === 'done' ? '' : '<i class="st warn" title="Judging isn’t set up"></i>'],
+    ['profile', 'Profile', S.profile === 'yes' ? '<i class="st ok" title="Up to date"></i>' : ''],
+    ['subs', 'Event subscribers', '<i class="st warn" title="1 waits for you"></i>'],
+  ];
+  const tile = `<span class="mk" style="background:${S.wsTone};color:${S.wsTone === 'var(--s3)' ? 'var(--text2)' : '#fff'}">${S.wsMark}</span>`;
+  $('#srail').innerHTML = `<div class="rhead">${tile}<b title="${S.ws}">${S.ws}</b>${info()}</div><div class="rcap">Settings</div>
+    ${parts.map(([k, n, end]) => `<button class="it" data-part="${k}" ${S.part === k ? 'aria-current="page"' : ''}><span>${n}</span>${end}</button>`).join('')}`;
+  PARTS = parts;
+  document.body.classList.toggle('listpart', S.part === 'accounts' || S.part === 'subs');
+}
+let PARTS = [];
+// The rail, folded into the list's title at 1200 px (S1): the part's name opens the same parts as a menu.
+function railMenu(name) {
+  return `<span class="anchor railmenu"><button class="btn sm rmb" data-menu="rail" aria-label="${S.ws} settings: ${name}"><span>${name}</span>▾</button>${S.menu === 'rail'
+    ? `<div class="menu"><div class="mh">${S.ws} settings</div>${PARTS.map(([k, n, end]) => `<button data-part="${k}" ${S.part === k ? 'aria-current="page"' : ''}><span style="flex:1">${n}</span>${end}</button>`).join('')}</div>` : ''}</span><h1 class="wideh1">${name}</h1>`;
+}
+
+// ---------- Set up ----------
+function setup() {
+  if (S.setup === 'empty') {
+    return `<div class="pg read"><div class="ph"><h1 class="ph1">Set up</h1>${info()}</div>
+      <div class="meta">${dw('warn', '3 to set up')}<span class="bar2"><i style="width:10%"></i></span></div>
+      <div class="rows">
+        ${step(1, 'Add an account', 'Gmail, Slack or Resend', '<a class="btn sm pri" href="add-account.html" style="text-decoration:none">Add an account…</a>')}
+        ${step(2, 'Choose what judges messages', 'Judging', '<a class="btn sm" href="ai-journeys.html" style="text-decoration:none">Set up</a>')}
+        ${step(3, 'Connect Linear', 'Optional', '<button class="btn sm" data-go="linear">Connect…</button><button class="btn sm ghost">Not using Linear</button>', true)}
+      </div></div>`;
+  }
+  return `<div class="pg read"><div class="ph"><h1 class="ph1">Set up</h1>${info()}</div>
+    <div class="meta">${dw('warn', '2 to set up')}<span class="bar2"><i style="width:60%"></i></span></div>
+    <div class="doneline"><span class="ck">✓</span>3 done: ana@acme.example added · Acme Slack signed in · profile added <button class="lk">Show</button></div>
+    <div class="rows">
+      ${step(1, 'Sign in again', 'billing-and-accounts-receivable@acme.example · Gmail', '<button class="btn sm pri">Sign in…</button>')}
+      ${step(2, 'Choose what judges messages', 'Judging', '<a class="btn sm pri" href="ai-journeys.html" style="text-decoration:none">Set up</a>')}
+      ${S.linear === 'connected'
+        ? `<div class="setrow"><span class="ck" style="width:22px;height:22px;border-radius:50%;background:var(--okSoft);color:var(--ok);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700">✓</span><div class="two" style="flex:1"><span class="a">Linear</span><span class="b">Acme engineering</span></div></div>`
+        : step(3, 'Connect Linear', 'Optional', '<button class="btn sm" data-go="linear">Connect…</button><button class="btn sm ghost">Not using Linear</button>', true)}
+    </div></div>`;
+}
+function step(n, a, b, act) {
+  return `<div class="setrow"><span class="num">${n}</span><div class="two" style="flex:1"><span class="a">${a}</span><span class="b">${b}</span></div><div style="display:flex;gap:6px">${act}</div></div>`;
+}
+
+// ---------- Accounts ----------
+function accountsList() {
+  const rows = Object.entries(ACC).map(([k, a]) => `<button class="r" data-acc="${k}" ${S.acc === k ? 'aria-current="true"' : ''}>
+    <span class="tile">${a.tile}</span><span class="two"><span class="l1"><span class="a" title="${a.name}">${a.name}</span></span>
+    <span class="l2"><span class="b">${a.sub}</span>${k === 'billing' && S.setup === 'done' ? dw('ok', 'Working') : dw(a.tone, a.word)}</span></span></button>`).join('');
+  return `<section class="lst" aria-label="Accounts"><div class="lhd">${railMenu('Accounts')}${info()}<span class="end"><a class="btn sm" href="add-account.html" style="text-decoration:none">+ Add</a></span></div>
+    <button class="r special" data-acc="writing" ${S.acc === 'writing' ? 'aria-current="true"' : ''}><span class="tile">${ICON.pen}</span><span class="two"><span class="l1"><span class="a">Your writing profile</span></span><span class="l2"><span class="b">Every account</span></span></span><span class="muted">›</span></button>
+    ${rows}</section>`;
+}
+function menuBtn(key, items) {
+  const open = S.menu === key;
+  return `<span class="anchor">${more(key)}${open ? `<div class="menu" style="right:0;top:32px">${items}</div>` : ''}</span>`;
+}
+function account() {
+  if (S.acc === 'writing') {
+    return `<div class="det"><div class="dh"><div class="tt"><h2>Your writing profile</h2><div class="meta">Every account <span class="sep">·</span> edited 2 Nov</div></div><div class="acts"><button class="btn sm pri">Save</button></div></div>
+      <textarea aria-label="How you write">Short and warm. No exclamation marks. First names. Sign off with “Ana”.
+Say when I’ll get back to them if I can’t answer now.</textarea>
+      <div class="sect"><h3>Each account adds</h3><div class="rows">
+        <div class="lr"><span class="nm">billing-and-accounts-receivable@acme.example</span><span class="end"><span class="muted">Formal, invoice numbers first</span>${more('wp', 'Change')}</span></div>
+      </div></div></div>`;
+  }
+  const a = ACC[S.acc];
+  const signedOut = S.acc === 'billing' && S.setup !== 'done';
+  const tabs = ['about', 'agents', 'taking', ...(a.kind === 'slack' ? ['look'] : [])];
+  const tname = { about: 'About', agents: 'Agents', taking: 'Taking', look: 'Look' };
+  const accMenu = `<button>Sign in again</button><button>Copy name for agents</button><hr><button class="dngt" data-sheet="disconnect">Disconnect…</button>`;
+  const head = `<div class="dh"><span class="tile" style="width:34px;height:34px;flex:0 0 34px">${a.tile}</span><div class="tt"><h2 title="${a.name}">${a.name}</h2>
+      <div class="meta">${a.kind === 'slack' ? 'Slack team' : a.sub}<span class="sep">·</span>${signedOut ? dw('warn', 'Signed out 2 days ago') : dw('ok', 'Working')}<span class="sep">·</span>checked 03:23</div></div>
+      <div class="acts">${signedOut ? '<button class="btn sm pri">Sign in again</button>' : '<button class="btn sm">Rename</button>'}${menuBtn('acc', accMenu)}</div></div>
+    <div class="tabs" role="tablist">${tabs.map((t) => `<button role="tab" data-tab="${t}" aria-selected="${S.tab === t}">${tname[t]}</button>`).join('')}</div>`;
+  let body = '';
+  if (S.tab === 'about') body = about(a);
+  if (S.tab === 'agents') body = a.kind === 'slack' ? agentsSlack() : agentsMail(a);
+  if (S.tab === 'taking') body = taking(a);
+  if (S.tab === 'look') body = look();
+  return `<div class="det">${head}${body}</div>`;
+}
+function about(a) {
+  const facts = {
+    gmail: [['Signed in as', a.name], ['Sends', 'After you approve in chat'], ['Changes to it', 'After you approve in chat'], ['Tag on messages', LIB.tagOf(TM, TSID[S.acc]) ?? 'None: goes as you'], ['Name for agents', `<span class="mono">acme/${S.acc === 'billing' ? 'gmail-billing' : 'gmail'}</span>`], ['Added', '1 Oct']],
+    slack: [['Signed in as', 'Ana Lopez, in the Acme team'], ['Posts', 'As the Acme agent app'], ['Sends', 'After you approve in chat'], ['Name for agents', '<span class="mono">acme/slack</span>'], ['Added', '2 Oct']],
+    resend: [['Sends from', 'hello@acme.example'], ['Sends', 'After you approve in chat'], ['Key', 'Full access, kept in this Mac’s keychain'], ['Name for agents', '<span class="mono">acme/resend</span>'], ['Added', '3 Oct']],
+  }[a.kind];
+  return `<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+}
+function swRow(name, on, key) {
+  return `<div class="lr"><span class="nm">${name}</span><span class="end">${tg(on, name, key)}</span></div>`;
+}
+function exRow(i, who, what) {
+  return `<div class="lr"><span class="two" style="flex:1"><span class="a">${who}</span><span class="b">${what}</span></span><span class="end">${menuBtn('ex' + i, '<button>Change…</button><button class="dngt">Remove</button>')}</span></div>`;
+}
+// The account's own Name, Word and Icon: the same rows as Settings → Your agents → How agents sign.
+function tagSect() {
+  const id = TSID[S.acc], a = LIB.acct(TM, id), t = LIB.tagOf(TM, id);
+  const resetPend = LIB.at(U.pend, id, 'all');
+  const reset = LIB.differs(TM, a) ? `<span class="anchor"><button class="btn sm ghost" data-tsreset="${id}">Reset to defaults</button>${resetPend && !LIB.INLINE ? LIB.approve(TM, U.pend, 'r') : ''}</span>` : '';
+  return `<div class="sect"><div class="sh"><h3>Tag${pop('tag')}</h3><span class="ts-chip${t ? '' : ' as-you'}">${t ?? 'Goes as you'}</span><span class="end">${reset}</span></div>
+    ${resetPend && LIB.INLINE ? LIB.approve(TM, U.pend, 'in') : ''}${LIB.rows(TM, id, U)}</div>`;
+}
+function agentsMail() {
+  return `${tagSect()}<div class="sect"><h3>May</h3><div class="rows">${swRow('Draft', true)}${swRow('Reply', true)}${swRow('Send new mail', S.gmailSend, 'gmailSend')}${swRow('Label and archive', false)}</div></div>
+    <div class="sect"><div class="sh"><h3>For some people</h3><span class="end"><button class="btn sm">Add people…</button></span></div><div class="rows">
+      ${exRow(1, 'Anyone at northwind.example', 'Nothing')}${exRow(2, 'David Example', 'Reply only')}</div></div>`;
+}
+function agentsSlack() {
+  return `${tagSect()}<div class="sect"><h3>May</h3><div class="rows">${swRow('Post', false)}${swRow('Reply', true)}${swRow('React', true)}${swRow('Edit their own', false)}${swRow('Delete their own', false)}${swRow('Share files', false)}</div></div>
+    <div class="sect"><div class="sh"><h3>In one conversation</h3><span class="end"><button class="btn sm" data-picker="1">Add a conversation…</button></span></div><div class="rows">
+      ${exRow(1, '#client-acme', 'Reply and react only')}${exRow(2, '#general', 'Nothing')}${exRow(3, 'Noor Hale', 'Reply only')}</div></div>
+    <div class="sect"><div class="sh"><h3>Approved in advance</h3><span class="end"><button class="btn sm ghost">End all</button></span></div><div class="rows">
+      <div class="lr"><span class="two" style="flex:1"><span class="a">“Thanks, I’ll look at this today.”</span><span class="b">Replies in #support · until 30 Nov</span></span><span class="end">${menuBtn('adv', '<button class="dngt">End it</button>')}</span></div></div></div>
+    <div class="sect"><h3>Goes as you</h3><div class="rows">${swRow('Reactions go as you', true)}${swRow('Replies go as you', false)}</div></div>`;
+}
+function taking(a) {
+  if (S.takingEmpty) {
+    return `<div class="empty"><div class="ic">⏳</div><h2>Taking isn’t offered here yet</h2><button class="btn sm">Check again</button></div>`;
+  }
+  return `<div class="sect"><div class="rows">${swRow('Must take a message before acting on it', true)}</div></div>
+    ${a.kind === 'slack' ? `<div class="sect"><h3>When a session takes one</h3><div class="opts" role="radiogroup">
+      <button class="opt" role="radio" aria-checked="${S.slackEyes}" data-eyes="1"><span class="rad"></span><span class="two"><span class="a">Say so with 👀</span><span class="b">Under their message, as the Acme agent</span></span></button>
+      <button class="opt" role="radio" aria-checked="${!S.slackEyes}" data-eyes="0"><span class="rad"></span><span class="two"><span class="a">Say nothing</span></span></button></div></div>` : ''}`;
+}
+function look() {
+  const m = (asApp) => `<div class="msg"><span class="av">${asApp ? 'A' : 'AL'}</span><div><div><span class="who">${asApp ? 'Ana Lopez (agent)' : 'Ana Lopez'}</span>${asApp ? '<span class="apptag">APP</span>' : ''}<span class="tm">10:42</span></div><div>${asApp ? '' : '<b>Ana Lopez (agent):</b> '}Thanks, I’ll look at this today.</div></div></div>`;
+  return `<div class="look" role="radiogroup" aria-label="How their messages look">
+    <button role="radio" aria-checked="${S.look === 'app'}" data-look="app"><b>As the Acme agent app</b>${m(true)}</button>
+    <button role="radio" aria-checked="${S.look === 'you'}" data-look="you"><b>As you, tagged</b>${m(false)}</button></div>`;
+}
+
+// ---------- Linear ----------
+function linear() {
+  if (S.linear === 'none') {
+    return `<div class="pg"><div class="ph"><h1 class="ph1">Linear</h1>${info()}</div>
+      <div class="empty"><div class="ic">◫</div><h2>Linear isn’t connected</h2><div style="display:flex;gap:8px"><button class="btn pri" data-j="linear">Connect Linear…</button><button class="btn ghost">Not using Linear</button></div></div></div>`;
+  }
+  return `<div class="pg read"><div class="ph"><h1 class="ph1">Linear</h1>${info()}<span class="end"><button class="btn sm" data-j="linear">Connect another…</button></span></div>
+    <div class="rows">
+      <div class="lr"><span class="tile">L</span><span class="two" style="flex:1"><span class="a">Acme engineering</span><span class="b">Web, Ops · 2 workflows add issues</span></span><span class="end">${menuBtn('lin', '<button>Change teams…</button><button>Replace key…</button><hr><button class="dngt">Disconnect…</button>')}</span></div>
+      ${J && J.done ? '' : ''}
+    </div></div>`;
+}
+function linearJourney() {
+  const m = 3;
+  const done = [];
+  if (J.step > 1) done.push(['Acme · acme.linear.app', 'key']);
+  if (J.step > 2) done.push([`Teams: ${[...J.teams].join(', ')}`, 'teams']);
+  let q = '';
+  let next = '';
+  if (J.step === 1) {
+    q = `<h3>Paste a Linear key</h3><div class="pick"><button class="btn sm" style="align-self:flex-start">Open Linear’s API page ↗</button>
+      <input type="password" aria-label="Linear key" placeholder="lin_api_…" value="${J.checked ? '••••••••••••••••' : ''}">
+      ${J.checked ? '<div class="ans">Acme <span>· acme.linear.app</span></div>' : ''}</div>`;
+    next = J.checked ? '<button class="btn pri" data-j="next">Next</button>' : '<button class="btn pri" data-j="check">Check key</button>';
+  }
+  if (J.step === 2) {
+    q = `<h3>Which teams can agents add issues to?</h3><div class="ckl">${['Web', 'Ops', 'Finance'].map((t) => `<label><input type="checkbox" data-team="${t}" ${J.teams.has(t) ? 'checked' : ''}>${t}</label>`).join('')}</div>`;
+    next = '<button class="btn pri" data-j="next">Next</button>';
+  }
+  if (J.step === 3) {
+    q = `<h3>Name it</h3><div class="pick"><input aria-label="Name" value="${J.name}"></div>`;
+    next = '<button class="btn pri" data-j="finish">Connect</button>';
+  }
+  return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true">${journeyHead(`Connect Linear · ${S.ws}`, J.step, m, done)}
+    <div class="q">${q}</div><div class="jf">${J.step > 1 ? '<button class="btn" data-j="back">Back</button>' : ''}${next}</div></div></div>`;
+}
+
+// ---------- AI ----------
+function ai() {
+  const judging = S.setup === 'done'
+    ? `<span class="val">Jev 1.14 · OpenRouter</span><span class="end">${dw('ok', 'Ready')}<a class="btn sm" href="ai-journeys.html" style="text-decoration:none">Change</a>${menuBtn('ai1', '<button class="dngt">Stop using here…</button>')}</span>`
+    : `<span class="val muted">—</span><span class="end">${dw('warn', 'Not set up')}<a class="btn sm pri" href="ai-journeys.html" style="text-decoration:none">Set up</a></span>`;
+  return `<div class="pg read"><div class="ph"><h1 class="ph1">AI</h1>${info('What each job does, and what it can run on')}</div>
+    <div class="card">
+      <div class="line"><span class="nm">Judging${pop('judging')}</span>${judging}</div>
+      <div class="line"><span class="nm">Describe it${pop('describe')}</span><span class="val">Claude · ana@acme.example</span><span class="end">${dw('ok', 'Ready')}<a class="btn sm" href="ai-journeys.html" style="text-decoration:none">Change</a>${menuBtn('ai2', '<button class="dngt">Stop using here…</button>')}</span></div>
+      <div class="line"><span class="nm">Analyse${pop('analyse')}</span><span class="val">OpenRouter</span><span class="end">${dw('ok', 'Ready')}<a class="btn sm" href="ai-journeys.html" style="text-decoration:none">Change</a>${menuBtn('ai3', '<button class="dngt">Stop using here…</button>')}</span></div>
+    </div></div>`;
+}
+
+const POPS = {
+  judging: '<b>Judging</b> answers a workflow’s yes-or-no question about a message, like “Is this someone asking for a quote?”. It runs on a small, fast model, through one of your AI accounts or on this Mac.',
+  describe: '<b>Describe it</b> turns what you write into a workflow, like “When a client sends an invoice, add it to the Invoices sheet”. It runs on a large model through one of your AI accounts.',
+  tag: '<b>The tag</b> leads what agents send from this account. Each row follows the default in Settings → Your agents (marked Default) until you give it its own. A tag keeps the word or the icon; with neither, the account goes as you, once you approve.',
+  analyse: '<b>Analyse</b> reads a workflow and says how to make it better, like a step that could miss some messages. It runs on a large model through one of your AI accounts.',
+};
+function pop(k) {
+  return `<span class="anchor" style="display:inline-flex;margin-left:6px;vertical-align:-3px"><button class="info" data-pop="${k}" aria-label="What is this?" aria-expanded="${S.pop === k}">i</button>${S.pop === k ? `<div class="pop" role="dialog">${POPS[k]}</div>` : ''}</span>`;
+}
+// ---------- Profile ----------
+function profile() {
+  if (S.profile === 'none') {
+    return `<div class="pg"><div class="ph"><h1 class="ph1">Profile</h1>${info()}</div>
+      <div class="empty"><div class="ic">▤</div><h2>No profile</h2><a class="btn pri" href="workspaces.html#add-file" style="text-decoration:none">Add a profile file…</a></div></div>`;
+  }
+  return `<div class="pg read"><div class="dh"><div class="tt"><h2>Profile</h2>
+      <div class="meta"><span title="From ~/Downloads · fingerprint 7f3a 91c2 0be4">acme-studio.agentcomms.json</span><span class="sep">·</span>${dw('ok', 'Up to date')}<span class="sep">·</span>checked 03:20</div></div>
+      <div class="acts"><button class="btn sm">Use a newer file…</button>${menuBtn('prof', '<button>Check again</button><hr><button class="dngt">Remove profile…</button>')}</div></div>
+    <div class="sect"><h3>What it set up</h3><dl class="facts">
+      <dt>Google sign-in</dt><dd>Acme Studio’s own Google app</dd>
+      <dt>Slack apps</dt><dd>One to read, in the Acme team</dd>
+      <dt>Linear</dt><dd>Suggests acme</dd>
+      <dt>Updates</dt><dd>Checked at most every 14 days</dd></dl></div>
+    <div class="drop">Drop a newer profile file here</div></div>`;
+}
+
+// ---------- Event subscribers ----------
+function subsList() {
+  return `<section class="lst" aria-label="Event subscribers"><div class="lhd">${railMenu('Event subscribers')}${info()}<span class="end"><button class="btn sm" data-j="sub">+ Add</button></span></div>
+    ${Object.entries(SUBS).map(([k, s]) => `<button class="r" data-sub="${k}" ${S.sub === k ? 'aria-current="true"' : ''}><span class="tile" title="${s.kind === 'mac' ? 'On this Mac' : 'Elsewhere'}">${ICON[s.kind]}</span>
+      <span class="two"><span class="l1"><span class="a">${s.name}</span></span><span class="l2"><span class="b">${s.where}</span>${dw(s.tone, s.word)}</span></span></button>`).join('')}</section>`;
+}
+function subDetail() {
+  const s = SUBS[S.sub];
+  const waiting = S.sub === 'billing';
+  const gets = {
+    dash: ['New invoice · from Invoices', 'Invoice paid · from Invoices', 'Order shipped · from Orders'],
+    billing: ['New invoice · from Invoices', 'Invoice paid · from Invoices'],
+    crm: ['New lead · from Leads'],
+  }[S.sub];
+  const head = `<div class="dh"><span class="tile" style="width:34px;height:34px;flex:0 0 34px">${ICON[s.kind]}</span><div class="tt"><h2>${s.name}</h2>
+      <div class="meta">${s.kind === 'mac' ? 'On this Mac' : 'Elsewhere'}<span class="sep">·</span>${dw(s.tone, s.word)}<span class="sep">·</span>added ${waiting ? 'today' : '4 Nov'}</div></div>
+      <div class="acts">${waiting ? '<button class="btn sm pri" data-sheet="approve-sub">Approve…</button>' : ''}${menuBtn('sub', `${s.kind === 'hook' ? '<button>Change its address…</button>' : '<button>Change its port…</button>'}<button>Pause</button><button>Copy id</button><hr><button class="dngt">Remove…</button>`)}</div></div>
+    <div class="tabs" role="tablist"><button role="tab" data-subtab="about" aria-selected="${S.subTab === 'about'}">About</button><button role="tab" data-subtab="secrets" aria-selected="${S.subTab === 'secrets'}">Secrets</button></div>`;
+  const about = `<div class="sect"><h3>Gets</h3><div class="rows">${gets.map((g) => `<div class="lr"><span class="nm">${g}</span></div>`).join('')}</div></div>
+    <div class="sect"><h3>Where it goes</h3><dl class="facts">${s.kind === 'mac'
+      ? `<dt>Listens on</dt><dd>This Mac, port ${S.sub === 'crm' ? '4502' : '4410'}</dd><dt>Pages that may call it</dt><dd>http://localhost:3000</dd><dt>Last delivery</dt><dd>${S.sub === 'crm' ? 'Failed 3 Nov: nothing listening' : 'Today 09:12'}</dd>`
+      : '<dt>Sends to</dt><dd>https://hooks.billing.example/agentcomms</dd><dt>Last delivery</dt><dd>None yet</dd>'}</dl></div>`;
+  const secrets = `<div class="sect"><div class="rows">
+      <div class="lr"><span class="two" style="flex:1"><span class="a">Signing secret</span><span class="b">Set 4 Nov</span></span><span class="end"><button class="btn sm" data-sheet="rotate">Rotate…</button></span></div>
+      <div class="lr"><span class="two" style="flex:1"><span class="a">Access token</span><span class="b">Not set</span></span><span class="end"><button class="btn sm" data-sheet="rotate">Create…</button></span></div>
+    </div></div>`;
+  return `<div class="det">${head}${S.subTab === 'about' ? about : secrets}</div>`;
+}
+function subJourney() {
+  const mac = J.where === 'mac';
+  const m = J.where === null ? 6 : mac ? 6 : 5;
+  const order = mac ? ['where', 'events', 'name', 'port', 'approve', 'token'] : ['where', 'events', 'name', 'approve', 'token'];
+  const cur = order[J.step - 1];
+  const done = [];
+  if (J.step > 1) done.push([mac ? 'Runs on this Mac' : 'Runs elsewhere', 'where']);
+  if (J.step > 2) done.push([`Gets ${[...J.events].join(', ')}`, 'events']);
+  if (J.step > 3) done.push([J.name || 'Dashboard', 'name']);
+  if (mac && J.step > 4) done.push([`Port ${J.port} · ${J.origins}`, 'port']);
+  if (cur === 'token') done.push(['Approved', '']);
+  let q = '', next = '<button class="btn pri" data-j="next">Next</button>';
+  if (cur === 'where') {
+    q = `<h3>Where does it run?</h3><div class="opts" role="radiogroup">
+      <button class="opt" role="radio" aria-checked="${J.where === 'mac'}" data-where="mac"><span class="rad"></span><span class="tile">${ICON.mac}</span><span class="two"><span class="a">On this Mac</span><span class="b">An app here listens for events</span></span></button>
+      <button class="opt" role="radio" aria-checked="${J.where === 'hook'}" data-where="hook"><span class="rad"></span><span class="tile">${ICON.hook}</span><span class="two"><span class="a">Elsewhere</span><span class="b">A web address gets them</span></span></button></div>`;
+    next = J.where ? next : '<button class="btn pri" disabled style="opacity:.5">Next</button>';
+  }
+  if (cur === 'events') {
+    const ev = [['Invoices', ['New invoice', 'Invoice paid']], ['Orders', ['Order shipped']]];
+    q = `<h3>What should it get?</h3>${ev.map(([w, es]) => `<div class="grpcap" style="padding:8px 2px 4px">${w}</div><div class="ckl">${es.map((e) => `<label><input type="checkbox" data-ev="${e}" ${J.events.has(e) ? 'checked' : ''}>${e}</label>`).join('')}</div>`).join('')}`;
+    next = J.events.size ? next : '<button class="btn pri" disabled style="opacity:.5">Next</button>';
+  }
+  if (cur === 'name') {
+    q = `<h3>Name it</h3><div class="pick"><input aria-label="Name" data-f="name" value="${J.name || (mac ? 'Dashboard' : 'Billing webhook')}">${mac ? '' : `<label class="muted" style="font-size:12px">Its address</label><input aria-label="Its address" data-f="url" placeholder="https://…" value="${J.url}">`}</div>`;
+  }
+  if (cur === 'port') {
+    q = `<h3>Where it listens</h3><div class="pick"><label class="muted" style="font-size:12px">Port</label><input aria-label="Port" data-f="port" value="${J.port}"><label class="muted" style="font-size:12px">Pages that may call it</label><input aria-label="Pages that may call it" data-f="origins" value="${J.origins}"></div>`;
+    next = '<button class="btn pri" data-j="next">Use these</button>';
+  }
+  if (cur === 'approve') {
+    const nm = J.name || (mac ? 'Dashboard' : 'Billing webhook');
+    q = `<div class="apcard"><b>Approve: ${nm} gets ${J.events.size} ${J.events.size === 1 ? 'event' : 'events'}</b>
+      <div class="now"><span>Now</span><span>Nothing is sent to it</span><span>After</span><span>${[...J.events].join(', ')} go to ${mac ? `this Mac, port ${J.port}` : (J.url || 'its address')}</span></div>
+      <details class="exact"><summary>Exact change</summary><pre>subscriber add ${nm.toLowerCase().replace(/\s+/g, '-')} --events ${[...J.events].map((e) => e.toLowerCase().replace(/\s+/g, '.')).join(',')}${mac ? ` --port ${J.port} --origin ${J.origins}` : ''}</pre></details></div>`;
+    next = '<button class="btn pri" data-j="next" title="Off macOS this opens Terminal">Approve</button>';
+  }
+  if (cur === 'token') {
+    q = `<h3>Its access token</h3><div class="secret"><code>esk_live_4qN8vR2mX7cT1pW9bL5sY3dK6hJ0fA</code><button class="btn sm">Copy</button></div>
+      <span class="muted" style="font-size:12px;display:block;margin-top:8px">Shown once. Paste it where ${J.name || 'it'} asks for it.</span>`;
+    next = '<button class="btn pri" data-j="finish">Done</button>';
+  }
+  return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true">${journeyHead(`Add an event subscriber · ${S.ws}`, J.step, m, done)}
+    <div class="q">${q}</div><div class="jf">${cur === 'token' ? '' : J.step > 1 ? '<button class="btn" data-j="back">Back</button>' : '<button class="btn" data-j="close">Cancel</button>'}${next}</div></div></div>`;
+}
+
+// ---------- Sheets ----------
+function sheets() {
+  if (S.sheet === 'disconnect') {
+    const a = ACC[S.acc] || ACC.gmail;
+    return `<div class="wscrim" data-sheet="close"></div><aside class="side" role="dialog" aria-modal="true" aria-label="Disconnect">
+      <div class="sh2"><h2>Disconnect ${a.name}?</h2><button class="ib" data-sheet="close" aria-label="Close">×</button></div>
+      <div class="sb"><div class="sect"><h3>What stops</h3><div class="rows">
+        <div class="lr"><span class="nm">Invoices · stops watching it</span></div>
+        <div class="lr"><span class="nm">Billing lane · its session is unbound</span></div>
+        <div class="lr"><span class="nm">2 drafts waiting · kept in Gmail</span></div></div></div>
+        <details class="exact"><summary>Exact change</summary><pre>gmail inbox remove acme/gmail</pre></details></div>
+      <div class="sf"><button class="btn" data-sheet="close">Keep it</button><button class="btn dng">Disconnect</button></div></aside>`;
+  }
+  if (S.sheet === 'rotate') {
+    return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true"><div class="jh"><h2>Approve: a new signing secret for Dashboard</h2><button class="x" data-sheet="close" aria-label="Close">×</button></div>
+      <div class="q"><div class="apcard"><div class="now"><span>Now</span><span>Dashboard checks events with the secret set 4 Nov</span><span>After</span><span>Only the new secret works; Dashboard needs it before the next event</span></div>
+      <details class="exact"><summary>Exact change</summary><pre>subscriber secret rotate dashboard</pre></details></div></div>
+      <div class="jf"><button class="btn" data-sheet="close">Cancel</button><button class="btn pri" data-sheet="shown" title="Off macOS this opens Terminal">Approve</button></div></div></div>`;
+  }
+  if (S.sheet === 'shown') {
+    return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true"><div class="jh"><h2>Dashboard’s new signing secret</h2></div>
+      <div class="q" style="display:flex;flex-direction:column;gap:10px"><div class="secret"><code>whsec_7Rk2mQ9vXp4LdT8sWc1yHn6bF3aZe0Ju</code><button class="btn sm">Copy</button></div>
+      <span class="muted" style="font-size:12px">Shown once. Copy it into Dashboard now.</span></div>
+      <div class="jf"><button class="btn pri" data-sheet="close">Done</button></div></div></div>`;
+  }
+  if (S.sheet === 'approve-sub') {
+    return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true"><div class="jh"><h2>Approve: Billing webhook gets 2 events</h2><button class="x" data-sheet="close" aria-label="Close">×</button></div>
+      <div class="q"><div class="apcard"><div class="now"><span>Now</span><span>Nothing is sent to it</span><span>After</span><span>New invoice and Invoice paid go to hooks.billing.example</span></div>
+      <details class="exact"><summary>Exact change</summary><pre>subscriber enable billing-webhook@1 --events invoice.new,invoice.paid</pre></details></div></div>
+      <div class="jf"><button class="btn" data-sheet="close">Cancel</button><button class="btn pri" data-sheet="approved" title="Off macOS this opens Terminal">Approve</button></div></div></div>`;
+  }
+  if (S.picker) {
+    return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true"><div class="jh"><h2>Add a conversation</h2><button class="x" data-picker="0" aria-label="Close">×</button></div>
+      <div class="q"><div class="pick"><input aria-label="Search channels and people" value="acme" placeholder="Search channels and people"></div>
+        <div class="rows" style="margin-top:8px">
+          <button class="r" aria-current="true"><span class="tile">#</span><span class="two"><span class="l1"><span class="a">#acme-launch</span></span><span class="l2"><span class="b">Channel · 14 people</span></span></span></button>
+          <button class="r"><span class="tile">#</span><span class="two"><span class="l1"><span class="a">#acme-support</span></span><span class="l2"><span class="b">Channel · 6 people</span></span></span></button>
+          <button class="r"><span class="tile">MH</span><span class="two"><span class="l1"><span class="a">Mallory</span></span><span class="l2"><span class="b">Direct message</span></span></span></button>
+        </div>
+        <h3 style="margin-top:14px">What may agents do in #acme-launch?</h3>
+        <div class="seg2" role="group"><button aria-pressed="false">Nothing</button><button aria-pressed="false">Reply only</button><button aria-pressed="true">Reply and react</button><button aria-pressed="false">Everything</button></div>
+        <div style="margin-top:10px"><button class="lk">Paste an id</button></div></div>
+      <div class="jf"><button class="btn" data-picker="0">Cancel</button><button class="btn pri" data-picker="0">Add</button></div></div></div>`;
+  }
+  return '';
+}
+
+function render() {
+  snav();
+  let html = '';
+  if (S.part === 'setup') html = setup();
+  if (S.part === 'accounts') html = accountsList() + account();
+  if (S.part === 'linear') html = linear();
+  if (S.part === 'ai') html = ai();
+  if (S.part === 'profile') html = profile();
+  if (S.part === 'subs') html = subsList() + subDetail();
+  $('#main').innerHTML = html + sheets() + (U.mac ? LIB.mac(TM, U.mac) : '');
+  $('#journey').innerHTML = J ? (J.kind === 'linear' ? linearJourney() : subJourney()) : '';
+  if (LIB.settle) LIB.settle();
+}
+
+document.addEventListener('click', (e) => {
+  const inPop = e.target.closest('.ts-ap,.ts-pop,.ts-mac,.pop');
+  const t = e.target.closest('button,a');
+  if (!t) {
+    if (inPop) return;
+    if (S.menu || (!LIB.INLINE && LIB.close(U))) { S.menu = null; render(); }
+    return;
+  }
+  const d = t.dataset;
+  // The tag's rows: a switch, Change…, a pick, the approve popover, macOS's prompt, Reset to defaults.
+  if (LIB.handle(TM, U, d, t)) { render(); return; }
+  if (!LIB.inside(t)) LIB.close(U);
+  if (d.pop) { S.pop = S.pop === d.pop ? null : d.pop; render(); return; }
+  if (d.menu) { S.menu = S.menu === d.menu ? null : d.menu; render(); return; }
+  if (S.pop) S.pop = null;
+  if (S.menu && !t.closest('.menu')) S.menu = null;
+  if (d.part) { S.part = d.part; S.menu = null; render(); return; }
+  if (d.go) { S.part = d.go; render(); return; }
+  if (d.acc) { S.acc = d.acc; if (S.tab === 'look' && d.acc !== 'slack') S.tab = 'about'; render(); return; }
+  if (d.tab) { S.tab = d.tab; render(); return; }
+  if (d.subtab) { S.subTab = d.subtab; render(); return; }
+  if (d.sub) { S.sub = d.sub; S.subTab = 'about'; render(); return; }
+  if (d.look) { S.look = d.look; render(); return; }
+  if (d.eyes) { S.slackEyes = d.eyes === '1'; render(); return; }
+  if (d.picker) { S.picker = d.picker === '1'; render(); return; }
+  if (d.tg) { S[d.tg] = !S[d.tg]; render(); return; }
+  if (t.classList.contains('tg')) { t.setAttribute('aria-checked', String(t.getAttribute('aria-checked') !== 'true')); return; }
+  if (d.sheet) {
+    if (d.sheet === 'approved') { SUBS.billing.tone = 'ok'; SUBS.billing.word = 'Approved'; S.sheet = null; }
+    else S.sheet = d.sheet === 'close' ? null : d.sheet;
+    S.menu = null; render(); return;
+  }
+  if (d.where) { J.where = d.where; render(); return; }
+  if (d.j) {
+    const j = d.j;
+    if (j === 'linear') J = { kind: 'linear', step: 1, checked: false, teams: new Set(['Web']), name: 'Acme engineering' };
+    else if (j === 'sub') J = { kind: 'sub', step: 1, where: null, events: new Set(), name: '', port: '4410', origins: 'http://localhost:3000', url: '' };
+    else if (j === 'close') J = null;
+    else if (j === 'check') J.checked = true;
+    else if (j === 'next') J.step += 1;
+    else if (j === 'back') J.step -= 1;
+    else if (j.startsWith('back:')) { const map = { key: 1, teams: 2, where: 1, events: 2, name: 3, port: 4 }; J.step = map[j.slice(5)] || 1; }
+    else if (j === 'finish') {
+      if (J.kind === 'linear') { S.linear = 'connected'; S.part = 'linear'; }
+      else { SUBS.added = { kind: J.where, name: J.name || (J.where === 'mac' ? 'Dashboard 2' : 'Billing webhook 2'), where: J.where === 'mac' ? `On this Mac · port ${J.port}` : (J.url || 'its address'), tone: 'ok', word: 'Approved' }; S.sub = 'added'; S.subTab = 'about'; }
+      J = null;
+    }
+    render(); return;
+  }
+  render();
+});
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.team) { t.checked ? J.teams.add(t.dataset.team) : J.teams.delete(t.dataset.team); render(); }
+  if (t.dataset.ev) { t.checked ? J.events.add(t.dataset.ev) : J.events.delete(t.dataset.ev); render(); }
+});
+document.addEventListener('input', (e) => { const f = e.target.dataset.f; if (f && J) J[f] = e.target.value; });
+document.addEventListener('input', (e) => { if (LIB.input) LIB.input(U, e); });
+document.addEventListener('keydown', (e) => { if (LIB.key && LIB.key(TM, U, e)) { render(); return; } if (e.key === 'Escape') { J = null; S.sheet = null; S.menu = null; S.picker = false; LIB.close(U); U.mac = null; render(); } });
+if (!bindStates(apply)) apply('accounts');
+</script>
+</body>
+</html>

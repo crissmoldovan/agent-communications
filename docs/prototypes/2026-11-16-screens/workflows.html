@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Workflows — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// Workflows: the list beside one workflow's page (prototype only; names are made up).
+const WF = [
+  { id: 'build-alerts', when: '2:06 AM', meta: 'Gmail · acme/gmail', st: ['warn', '1 problem'] },
+  { id: 'client-asks', when: 'Yesterday', meta: 'Slack · acme/slack', st: ['warn', '2 problems'] },
+  { id: 'david-on-slack', when: '1:45 AM', meta: 'Slack · acme/slack', st: ['ok', 'On'] },
+  { id: 'invoices', when: '2:12 AM', meta: 'Gmail · acme/gmail', st: ['ok', 'On'] },
+  { id: 'deploy-alerts', when: 'Mon', meta: 'Gmail · acme/gmail', st: ['warn', 'Not switched on'] },
+  { id: 'weekly-client-status-digest-for-the-marketing-team', when: 'Sun', meta: 'Gmail · acme/gmail', st: ['warn', 'Not switched on'] },
+  { id: 'newsletters', when: '12 Nov', meta: 'Gmail · acme/gmail', st: ['', 'Off'] },
+];
+const OPEN = { overview: 'client-asks', notOn: 'deploy-alerts', long: 'weekly-client-status-digest-for-the-marketing-team', runs: 'client-asks', versions: 'client-asks' };
+const STATE_OF = { 'client-asks': 'overview', 'deploy-alerts': 'notOn', 'weekly-client-status-digest-for-the-marketing-team': 'long' };
+
+function list(open) {
+  return `<section class="au-list" aria-label="Workflows">
+    <div class="au-lh"><h1>Workflows</h1><button class="info" title="What this page is for">i</button><span class="sp"></span>
+      <span class="au-rel"><button class="au-mb" id="show" title="Show">All <span class="c">7</span> ▾</button></span>
+      <a class="btn sm pri au-plain" href="describe.html" title="New workflow…">+ New</a></div>
+    <div class="au-rows">${WF.map((w) => `<button class="au-r" data-wf="${w.id}" title="${w.id}" ${w.id === open ? 'aria-current="true"' : ''}>
+      <span class="l1"><span class="n">${w.id}</span><span class="w">${w.when}</span></span>
+      <span class="l2"><span class="m">${w.meta}</span>${AU.dot(w.st[0], w.st[1])}</span></button>`).join('')}</div></section>`;
+}
+
+const MORE = `<span class="au-rel"><button class="au-ib" id="more" title="More">⋯</button></span>`;
+const MORE_MENU = `<div class="au-menu r"><button>Duplicate…</button><button>Copy to another workspace…</button><button>Turn off…</button><button>Technical details…</button><hr><button class="au-danger">Remove…</button></div>`;
+
+function header(k) {
+  if (k === 'notOn' || k === 'long') {
+    const id = OPEN[k];
+    return `<div class="au-dh"><h2 title="${id}">${id}</h2><div class="act">
+        <a class="btn sm pri au-plain" href="workflow-review.html?state=first">Review and switch on…</a>
+        <a class="btn sm au-plain" href="designer.html">Edit…</a>${MORE}</div></div>
+      <div class="au-meta">${AU.dot('warn', 'Not switched on')}<span>Gmail · acme/gmail</span><span>version 1, saved ${k === 'long' ? 'Sun' : 'Mon'}</span></div>`;
+  }
+  return `<div class="au-dh"><h2>client-asks</h2><div class="act"><a class="btn sm au-plain" href="designer.html">Edit…</a>${MORE}</div></div>
+    <div class="au-meta">${AU.dot('ok', 'On')}<span>Slack · acme/slack</span><span>version 4</span></div>`;
+}
+
+function tabs(sel, k) {
+  const right = sel === 'runs' ? `<span class="sp"><span class="au-rel"><button class="au-mb">All <span class="c">4</span> ▾</button></span></span>` : '';
+  const off = k === 'notOn' || k === 'long';
+  return `<div class="au-tabs" role="tablist">
+    <button role="tab" data-tab="overview" aria-selected="${sel === 'overview'}">Overview</button>
+    <button role="tab" data-tab="runs" aria-selected="${sel === 'runs'}">Runs${off ? '' : ' <span class="au-d warn" title="A run failed"></span>'}</button>
+    <button role="tab" data-tab="versions" aria-selected="${sel === 'versions'}">Versions</button>${right}</div>`;
+}
+
+function overview(k) {
+  const off = k === 'notOn' || k === 'long';
+  const strip = off
+    ? `<div class="au-strip"><span>No judge</span><span>At most 60 runs an hour</span><span>No runs yet</span></div>`
+    : `<div class="au-strip"><span>Jev decides</span><span>At most 60 runs an hour</span><span>Last 7 days: 15 matched · 10 delivered · <a class="au-link" href="deliveries.html?state=filtered" style="color:var(--warn)">2 problems ›</a></span></div>`;
+  return `<div class="au-body" style="overflow:hidden;gap:10px">${strip}${AU.canvas('cv')}</div>`;
+}
+
+const RUNS = [
+  { who: 'Dana Whitfield', what: 'Could you move the contact form above the fold on pricing?', when: '10:17 PM', meta: 'version 4 · acme-site · ACME-123', st: ['warn', 'Waiting for a free session'], go: 'workflow-run.html?state=waiting' },
+  { who: 'Priya Raman', what: 'The invoices page needs a filter by month', when: 'Yesterday', meta: 'version 3 · billing · ACME-118', st: ['ok', 'Done'], go: 'workflow-run.html?state=waiting' },
+  { who: 'Dana Whitfield', what: 'Can the hero image change for winter?', when: 'Sat', meta: 'version 3 · acme-site', st: ['bad', 'Failed'], go: 'workflow-run.html?state=failed' },
+  { who: 'Mallory', what: 'Typo on the about page', when: 'Fri', meta: 'version 3 · acme-site · ACME-109', st: ['ok', 'Done'], go: 'workflow-run.html?state=waiting' },
+];
+function runs() {
+  return `<div class="au-body"><div class="au-rowsplain">${RUNS.map((r) => `<a class="au-pr au-plain" href="${r.go}">
+    <span class="l1"><span class="n">${r.who} · <span style="font-weight:400">${r.what}</span></span><span class="w">${r.when}</span></span>
+    <span class="l2"><span class="m">${r.meta}</span>${AU.dot(r.st[0], r.st[1])}</span></a>`).join('')}</div></div>`;
+}
+
+const VERSIONS = [
+  { v: 4, when: 'since 12 Nov', what: 'Notify me says “A client ask needs you”', st: ['ok', 'On'] },
+  { v: 3, when: '11–12 Nov', what: 'Jev’s question', st: ['', 'Replaced'] },
+  { v: 2, when: '9–11 Nov', what: 'Which project? also asks Jev', st: ['', 'Replaced'] },
+  { v: 1, when: '8–9 Nov', what: 'The first version', st: ['', 'Replaced'] },
+];
+function versions() {
+  return `<div class="au-body"><div class="au-rowsplain">${VERSIONS.map((r) => `<button class="au-pr" data-version="${r.v}">
+    <span class="l1"><span class="n">Version ${r.v}</span><span class="w">${r.when}</span></span>
+    <span class="l2"><span class="m">${r.v === 1 ? '' : 'Changed: '}${r.what}</span>${AU.dot(r.st[0], r.st[1])}</span></button>`).join('')}</div></div>`;
+}
+
+// An older version, in the editor's frame (L7): the versions on the left, the canvas with what differs, the step's two
+// versions on the right.
+function oldVersion(sel = 'judge') {
+  const BA = {
+    judge: ['Ask a judge', '“Is this asking us for a change?”', '“Is this a change request?”', 'Its question'],
+    tell: ['Notify me', '“Someone needs you”', '“A client ask needs you”', 'Its words'],
+  };
+  const b = BA[sel];
+  return `<div class="au-ed"><div class="au-tb">
+      <a class="au-ib au-plain" href="?state=versions" title="Back to client-asks">←</a><h1>client-asks · version 3</h1>
+      <span class="q">${AU.dot('', 'Replaced')}<span>on 11–12 Nov</span></span><span class="sp"></span>
+      <button class="au-tool" aria-pressed="true">Compare with version 4</button><button class="btn sm">Restore as a draft…</button></div>
+    <div class="au-panes">
+      <aside class="au-left" aria-label="Versions"><div style="padding:10px 6px">${VERSIONS.map((r) => `<button class="au-pr" ${r.v === 3 ? 'aria-current="true"' : ''}>
+        <span class="l1"><span class="n">Version ${r.v}</span><span class="w">${r.when}</span></span><span class="l2"><span class="m">${r.st[1]}</span></span></button>`).join('')}</div></aside>
+      <div class="au-center">${AU.canvas('cv')}</div>
+      <aside class="au-right" aria-label="What differs">
+        <div class="au-h5">2 steps differ from version 4</div>
+        <div class="au-rowsplain" style="margin:0 -6px">${Object.entries(BA).map(([k, x]) => `<button class="au-pr" data-step="${k}" ${k === sel ? 'aria-current="true"' : ''}><span class="l1"><span class="n">${x[0]}</span></span><span class="l2"><span class="m">${x[3]}</span></span></button>`).join('')}</div>
+        <div class="au-hr"></div>
+        <div class="au-ph"><div class="au-ico">${AU.CLIENT_ASKS.nodes[sel].ic}</div><div><div class="tt">${b[0]}</div><div class="q2">${AU.SENTENCES[sel]}</div></div></div>
+        <div class="au-ba"><span class="k">Version 3</span><del>${b[1]}</del><span class="k">Version 4</span><ins>${b[2]}</ins></div>
+      </aside></div></div>`;
+}
+
+let tab = 'overview';
+let menu = null;
+function render(k) {
+  const nav = document.querySelector('.nav');
+  nav.classList.toggle('folded', k === 'old');
+  const m = AU.main();
+  if (k === 'empty' || k === 'error') {
+    m.innerHTML = `<div class="page" style="padding:16px 24px"><div class="ph"><h1>Workflows</h1><button class="info" title="What this page is for">i</button></div>
+      ${k === 'empty'
+        ? `<div class="au-empty"><div class="ic">⧉</div><h3>No workflows in Acme Studio yet</h3>
+            <div class="x"><a class="btn pri au-plain" href="describe.html">Describe it…</a><a class="btn au-plain" href="designer.html?state=settings">Start from scratch</a></div></div>`
+        : `<div class="au-empty"><div class="ic" style="color:var(--au-bad)">!</div><h3>Workflows couldn’t be read</h3>
+            <p class="muted" style="margin:0">The event service didn’t answer.</p>
+            <div class="x"><button class="btn pri">Try again</button><a class="btn au-plain" href="settings.html">Event service settings</a></div></div>`}</div>`;
+    return;
+  }
+  if (k === 'old') {
+    m.innerHTML = oldVersion();
+    draw(k);
+    return;
+  }
+  if (k === 'runs') tab = 'runs';
+  else if (k === 'versions') tab = 'versions';
+  else tab = 'overview';
+  paint(k);
+}
+function paint(k) {
+  const m = AU.main();
+  m.innerHTML = `${list(OPEN[k])}<section class="au-detail" aria-label="Workflow ${OPEN[k]}">${header(k)}${tabs(tab, k)}
+    ${tab === 'overview' ? overview(k) : tab === 'runs' ? runs() : versions()}</section>`;
+  draw(k);
+}
+function draw(k) {
+  if (k === 'old') {
+    AU.flow('cv', AU.CLIENT_ASKS, { states: { judge: 'chg', tell: 'chg' }, badges: { judge: 'differs', tell: 'differs' }, sel: oldSel, show: ['when', 'route'],
+      onNode: (n) => { if (n === 'judge' || n === 'tell') { oldSel = n; AU.main().innerHTML = oldVersion(n); draw('old'); } } });
+    return;
+  }
+  if (tab !== 'overview') return;
+  const off = k === 'notOn' || k === 'long';
+  const def = off ? AU.DEPLOY : AU.CLIENT_ASKS;
+  AU.flow('cv', def, {
+    show: off ? ['when', 'hook'] : ['when', 'find'],
+    onNode: (n) => AU.pop('cv', n, `<div class="h">${def.nodes[n].t}</div><div>${off ? def.nodes[n].sb : AU.SENTENCES[n]}</div><a class="au-link" href="designer.html">Edit this step ›</a>`),
+  });
+}
+let oldSel = 'judge';
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button, a');
+  if (!t) { closeMenus(); return; }
+  if (t.dataset.wf) { const s = STATE_OF[t.dataset.wf]; if (s) AU.go(s); return; }
+  if (t.dataset.tab) {
+    tab = t.dataset.tab;
+    const k = AU.state === 'runs' || AU.state === 'versions' ? 'overview' : AU.state;
+    paint(k);
+    return;
+  }
+  if (t.dataset.version) { if (t.dataset.version === '3') AU.go('old'); return; }
+  if (t.dataset.step) { oldSel = t.dataset.step; AU.main().innerHTML = oldVersion(oldSel); draw('old'); return; }
+  if (t.id === 'more' || t.id === 'show') {
+    const open = t.parentElement.querySelector('.au-menu');
+    closeMenus();
+    if (!open) t.insertAdjacentHTML('afterend', t.id === 'more' ? MORE_MENU
+      : `<div class="au-menu l"><button><span class="ck">✓</span>All<span class="c">7</span></button><button><span class="ck"></span>On<span class="c">4</span></button><button><span class="ck"></span>Not switched on<span class="c">2</span></button><button><span class="ck"></span>Off<span class="c">1</span></button></div>`);
+    return;
+  }
+  closeMenus();
+});
+function closeMenus() { document.querySelectorAll('.au-menu').forEach((x) => x.remove()); }
+
+AU.boot({
+  board: 'workflows',
+  title: 'Workflows',
+  active: 'workflows',
+  note: '<b>Workflows.</b> Empty and error are one state each (L6). The header is one row, the state a dot and a word under the title (L3). Overview draws the workflow at a readable zoom: press a box for its sentence. Not switched on: Review and switch on…. An older version opens in the editor’s frame (L7).',
+  states: [['overview', 'A workflow · Overview'], ['notOn', 'Not switched on'], ['long', 'Long name'], ['runs', 'Runs'], ['versions', 'Versions'], ['old', 'An older version opened'], ['empty', 'No workflows'], ['error', 'Couldn’t be read']],
+  render,
+});
+</script>
+</body>
+</html>

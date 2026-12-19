@@ -15,7 +15,9 @@ import type { AddressResolver } from '../network/resolver.ts';
  * Linear's GraphQL API (0.33.0 design §3.4), reached only through the pinned connection: global-only resolution of
  * exactly `https://api.linear.app/graphql`, a pinned TCP peer, TLS verified as api.linear.app, and one raw request
  * written after its gate. There is no redirect, proxy, agent or fetch path. A personal API key travels as Linear asks,
- * `Authorization: <key>` (linear.app/developers/graphql, read 2026-10-26), and is never logged or returned.
+ * `Authorization: <key>` (linear.app/developers/graphql, read 2026-10-26), and an app connection's access token as
+ * `Authorization: Bearer <token>`: `linearKey` gives the header's whole value, and it is sent as it is, never logged or
+ * returned.
  *
  * Outcomes are content-free: a request's answer is its data, or a closed kind with Linear's error code — never Linear's
  * message, which can repeat what was sent. Linear answers a rate limit with HTTP 400 and the GraphQL error code
@@ -72,9 +74,12 @@ export class LinearGateRefused extends Error {
   }
 }
 
-/** A personal API key is one header value: printable ASCII, no space, at most 4 KiB. */
+/**
+ * The `Authorization` header's value, sent as it is: a personal API key, printable ASCII with no space, at most 4 KiB; or
+ * an app connection's access token as `Bearer <token>`, the token the same shape (design 2026-11-26-linear-app-connect D5).
+ */
 export function isLinearKeyShape(value: string): boolean {
-  return /^[\x21-\x7e]{1,4096}$/u.test(value);
+  return /^(?:Bearer )?[\x21-\x7e]{1,4096}$/u.test(value);
 }
 
 /** Linear's own error code, kept only when it is one: capital letters, digits and `_`. */

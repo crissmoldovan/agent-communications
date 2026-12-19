@@ -1,0 +1,135 @@
+<div class="pg">
+  <div class="hd"><h1 class="h1">Settings</h1>%%INFO%%</div>
+  %%RAILMENU%%
+  <sc-if value="{{said}}"><p role="status" class="said">{{said}}</p></sc-if>
+  <div class="sub">
+    %%RAIL:Settings sections%%
+    <div class="pane read">
+
+    <sc-if value="{{isGeneral}}">
+      <div class="sh"><h2 class="h2">General</h2></div>
+      <div class="list">
+        <div class="rw"><div class="who"><span class="nm">Updates for this app</span><span class="faint">Agent Comms 0.37.0 · checked today at 09:10</span></div><div class="st"><span class="chip c-ok">Up to date</span></div><div class="act"><button type="button" class="btn" onClick="{{checkUpd}}">Check now</button><a class="btn q" href="index.html#updates">Updates ›</a></div></div>
+        <div class="rw"><div class="who"><span class="nm">Start at login</span><span class="faint">Opens Agent Comms when you log in to this Mac</span></div><div class="act"><button type="button" class="tg {{loginOn}}" role="switch" aria-checked="{{login}}" aria-label="Start at login" onClick="{{flipLogin}}"><span></span></button></div></div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isLook}}">
+      <div class="sh"><h2 class="h2">Appearance</h2><span class="faint">On this Mac only. It changes at once.</span></div>
+      <div class="card">
+        <div class="fld"><span class="h3">Theme</span>
+          <div class="opts"><sc-for list="{{themes}}" as="t"><button type="button" class="opt {{t.cls}}" aria-pressed="{{t.on}}" onClick="{{t.pick}}"><span class="sw3 {{t.pv}}" aria-hidden="true"><i></i><i></i><i></i></span><span class="nm">{{t.name}}</span><span class="faint">{{t.say}}</span></button></sc-for></div>
+        </div>
+        <div class="fld"><span class="h3">Light or dark</span>
+          <div class="tabs" role="radiogroup" aria-label="Light or dark"><sc-for list="{{modes}}" as="m"><button type="button" class="tab {{m.cls}}" role="radio" aria-checked="{{m.on}}" onClick="{{m.pick}}">{{m.name}}</button></sc-for></div>
+        </div>
+        <sc-if value="{{isSoft}}"><div class="fld"><span class="h3">Typeface</span>
+          <div class="tabs" role="radiogroup" aria-label="Typeface"><sc-for list="{{faces}}" as="f"><button type="button" class="tab {{f.cls}}" role="radio" aria-checked="{{f.on}}" onClick="{{f.pick}}">{{f.name}}</button></sc-for></div>
+        </div></sc-if>
+        <div class="fld"><span class="h3">Density</span>
+          <div class="tabs" role="radiogroup" aria-label="Density"><sc-for list="{{densities}}" as="d"><button type="button" class="tab {{d.cls}}" role="radio" aria-checked="{{d.on}}" onClick="{{d.pick}}">{{d.name}}</button></sc-for></div>
+          <span class="faint">{{densitySay}}</span>
+        </div>
+        <div class="fld"><span class="h3">How it looks</span>
+          <div class="sample">
+            <div class="rw"><span class="tile w-acme" aria-hidden="true">a</span><div class="who"><span class="nm">acme/gmail</span><span class="faint">team@acme.example</span></div><div class="st"><span class="chip c-ok">Working</span></div><div class="act"><button type="button" class="btn">Open ›</button></div></div>
+            <div class="rw"><span class="tile w-northwind" aria-hidden="true">n</span><div class="who"><span class="nm">northwind/slack</span><span class="faint">Northwind · as Sam</span></div><div class="st"><span class="chip c-warn">Sign in again</span></div><div class="act"><button type="button" class="btn">Open ›</button></div></div>
+          </div>
+        </div>
+      </div>
+      <p class="faint m0">The same choices stay in the Appearance menu at the foot of the sidebar, for a quick change. Every board here follows what you pick.</p>
+    </sc-if>
+
+    <sc-if value="{{isEvents}}">
+      <div class="sh"><h2 class="h2">Event service</h2><button type="button" class="btn q" onClick="{{wordsHelp}}">What the words mean</button></div>
+      <div class="list">
+        <div class="rw"><div class="who"><span class="nm">Event service</span><span class="faint">{{svcFacts}}</span></div><div class="st"><span class="chip {{svcCls}}">{{svcChip}}</span></div><div class="act"><button type="button" class="tg {{svcOn}}" role="switch" aria-checked="{{svc}}" aria-label="Event service" onClick="{{flipSvc}}"><span></span></button></div></div>
+        <div class="rw"><div class="who"><span class="nm">Watching your accounts</span><span class="faint">{{watchFacts}}</span></div><div class="st"><span class="chip {{watchCls}}">{{watchChip}}</span></div><div class="act"><sc-if value="{{svc}}"><button type="button" class="btn" onClick="{{flipWatch}}">{{watchAct}}</button><button type="button" class="btn q" onClick="{{watchOff}}">Switch off…</button></sc-if></div></div>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isTaking}}">
+      <div class="sh"><h2 class="h2">Taking messages</h2><button type="button" class="btn q" onClick="{{takingHelp}}">What sessions can do</button><span class="grow"></span><span class="faint">{{wsNote}}</span></div>
+      <div class="list">
+        <sc-for list="{{taking}}" as="r">
+          <div class="rw"><span class="tile {{r.tone}}" aria-hidden="true">{{r.ini}}</span><div class="who"><span class="nm">{{r.name}}</span><span class="faint">{{r.sub}}</span></div>
+            <div class="act"><button type="button" class="btn q" aria-expanded="{{r.open}}" onClick="{{r.toggle}}">{{r.openWord}}</button><button type="button" class="tg {{r.onCls}}" role="switch" aria-checked="{{r.on}}" aria-label="{{r.name}}: a session must take a message first" onClick="{{r.flip}}"><span></span></button></div>
+            <sc-if value="{{r.open}}"><div class="avw"><div class="avp">
+              <div class="fld"><span class="h3">When a session takes one</span>
+                <sc-if value="{{r.slack}}"><label class="avr"><input type="radio" name="w-{{r.name}}" checked><span class="avl"><span>It may act at once</span><span class="faint">It still asks you before anything is sent</span></span></label><label class="avr"><input type="radio" name="w-{{r.name}}"><span class="avl"><span>It shows 👀 on the message first</span><span class="faint">So people in the channel see it was picked up</span></span></label></sc-if>
+                <sc-if value="{{r.mail}}"><span class="faint">It may act at once. It still asks you before anything is sent.</span></sc-if>
+              </div>
+              <div class="fld"><span class="h3">If nobody takes it</span>
+                <div class="row wrap"><select class="dd" aria-label="Within"><option>within 30 minutes</option><option selected>within 2 hours</option><option>within 1 day</option></select><select class="dd" aria-label="Then"><option selected>it goes to the Queue</option><option>remind me</option></select></div>
+              </div>
+            </div></div></sc-if>
+          </div>
+        </sc-for>
+      </div>
+    </sc-if>
+
+    <sc-if value="{{isInteg}}">
+      <div class="sh"><h2 class="h2">Integrations</h2></div>
+      <div class="list">
+        <div class="rw"><span class="tile" aria-hidden="true">CS</span><div class="who"><span class="nm">Agent sessions, through Claude Stream</span><span class="faint">Found at /Applications/Claude Stream.app · 1.4.2 · nothing waiting</span></div><div class="st"><span class="chip c-ok">Ready</span></div><div class="act"><button type="button" class="btn q" onClick="{{findStream}}">Find it again</button></div></div>
+      </div>
+      <div class="gh"><h3 class="gt">Folders a session may work in</h3><span class="faint">Set in Claude Stream</span></div>
+      <div class="list">
+        <div class="rw"><div class="who"><span class="nm mono">~/work/acme/site</span></div><div class="st"><span class="chip c-n">acme</span></div></div>
+        <div class="rw"><div class="who"><span class="nm mono">~/work/acme/console</span></div><div class="st"><span class="chip c-n">acme</span></div></div>
+        <div class="rw"><div class="who"><span class="nm mono">~/work/northwind/reports</span></div><div class="st"><span class="chip c-n">northwind</span></div></div>
+      </div>
+      <p class="faint m0">Later: GitHub issues, Notion pages, calendars.</p>
+    </sc-if>
+
+    <sc-if value="{{isSearch}}">
+      <div class="sh"><h2 class="h2">Search on this Mac</h2><button type="button" class="btn q" onClick="{{searchHelp}}">What it keeps</button></div>
+      <div class="list">
+        <div class="rw"><div class="who"><span class="nm">Search on this Mac</span><span class="faint">{{srchFacts}}</span></div><div class="st"><span class="chip {{srchCls}}">{{srchChip}}</span></div><div class="act"><button type="button" class="tg {{srchOn}}" role="switch" aria-checked="{{srch}}" aria-label="Search on this Mac" onClick="{{flipSrch}}"><span></span></button></div></div>
+      </div>
+      <section id="s-keep" class="anch" aria-labelledby="h-keep">
+        <div class="gh"><h3 id="h-keep" class="gt">Accounts it keeps</h3><span class="faint">{{wsNote}}</span></div>
+        <div class="list">
+          <sc-for list="{{keep}}" as="k"><div class="rw"><label class="row grow" style="cursor:pointer"><input type="checkbox" checked="{{k.on}}" onClick="{{k.flip}}" aria-label="Keep {{k.name}}"><span class="who"><span class="nm">{{k.name}}</span><span class="faint">{{k.who}}</span></span></label><div class="st"><span class="chip {{k.chipCls}}">{{k.chip}}</span></div></div></sc-for>
+        </div>
+        <sc-if value="{{chosen}}"><div class="note"><span class="grow">{{chosenWords}}</span><button type="button" class="btn p" onClick="{{keepThem}}">Keep them…</button><button type="button" class="btn q" onClick="{{cancelKeep}}">Cancel</button></div></sc-if>
+      </section>
+      <section id="s-long" class="anch" aria-labelledby="h-long">
+        <div class="gh"><h3 id="h-long" class="gt">How long</h3></div>
+        <div class="list"><div class="rw"><div class="who"><span class="nm">30 days</span><span class="faint">Anything older is deleted each day</span></div></div></div>
+      </section>
+      <section id="s-model" class="anch" aria-labelledby="h-model">
+        <div class="gh"><h3 id="h-model" class="gt">How it's made searchable</h3></div>
+        <div class="list"><div class="rw"><div class="who"><span class="nm">Words only</span><span class="faint">It finds the words you type. A local model would also find what they mean.</span></div><div class="act"><button type="button" class="btn" onClick="{{useModel}}">Use a model…</button></div></div></div>
+      </section>
+      <section id="s-where" class="anch" aria-labelledby="h-where">
+        <div class="gh"><h3 id="h-where" class="gt">Where it's kept</h3></div>
+        <div class="card"><dl class="kv"><dt>Folder</dt><dd class="mono">~/.local/share/agent-communications/search</dd><dt>Backups</dt><dd>Left out of Time Machine</dd><dt>Disk</dt><dd>FileVault is on</dd><dt>Key</dt><dd>In the macOS keychain</dd></dl></div>
+      </section>
+      <section id="s-again" class="anch" aria-labelledby="h-again">
+        <div class="gh"><h3 id="h-again" class="gt">Start again</h3></div>
+        <div class="list">
+          <div class="rw"><div class="who"><span class="nm">Rebuild what it found</span><span class="faint">From the messages it kept, with the current way of searching</span></div><div class="act"><button type="button" class="btn" onClick="{{rebuild}}">Rebuild</button></div></div>
+          <div class="rw"><div class="who"><span class="nm">Delete everything it kept</span><span class="faint">{{keptWords}}</span></div><div class="act"><button type="button" class="btn d" onClick="{{wipe}}">Delete everything…</button></div></div>
+        </div>
+      </section>
+    </sc-if>
+
+    <sc-if value="{{isFolders}}">
+      <div class="sh"><h2 class="h2">Folders</h2><span class="grow"></span><button type="button" class="btn" onClick="{{changeFolders}}">Change folders…</button></div>
+      <div class="card"><dl class="kv"><dt>Config</dt><dd class="mono">~/.config/agent-communications</dd><dt>State</dt><dd class="mono">~/.config/agent-communications/state</dd><dt>Data</dt><dd class="mono">~/.local/share/agent-communications</dd><dt>Secrets</dt><dd class="mono">~/.config/agent-communications/secrets</dd><dt>Launcher</dt><dd class="mono">~/.local/share/agent-communications/launch/core</dd></dl></div>
+      <p class="faint m0">Only if you moved them. An app started from the Dock sees no shell variables, so it needs them named here.</p>
+    </sc-if>
+
+    </div>
+  </div>
+</div>
+<sc-if value="{{info}}">
+<div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="inf">
+  <div class="row"><h2 id="inf" class="h2 grow">Settings</h2><button type="button" class="btn q" onClick="{{closeInfo}}">Close</button></div>
+  <h3 class="h3">What this page is for</h3>
+  <p class="muted">How this app runs, and the settings the other pages share. Pick a part on the left; only that part shows.</p>
+  <h3 class="h3">The parts</h3>
+  <ol><li>General: this app's updates, and whether it starts when you log in.</li><li>Appearance: theme, light or dark, typeface and density.</li><li>Event service: the program on this Mac that watches your accounts for your workflows.</li><li>Taking messages: in each account, whether a session must take a message before it acts on it.</li><li>Integrations: the agent sessions a workflow can hand a message to.</li><li>Search on this Mac: what it keeps, for how long, and how to delete it all.</li><li>Folders: where Agent Comms keeps its files, if you moved them.</li></ol>
+</aside></div>
+</sc-if>

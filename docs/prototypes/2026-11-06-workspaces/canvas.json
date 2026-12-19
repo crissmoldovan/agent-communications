@@ -1,0 +1,508 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-10-26T02:55:00Z"
+  },
+  "title": "Agent Comms: workspaces clickthrough",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Overview.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 900,
+      "title": "Overview (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Queue.dc.html": {
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 900,
+      "title": "Queue (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Messages.dc.html": {
+      "x": 2720,
+      "y": 0,
+      "w": 1280,
+      "h": 900,
+      "title": "Messages (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "People.dc.html": {
+      "x": 4080,
+      "y": 0,
+      "w": 1280,
+      "h": 900,
+      "title": "People (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Workflows.dc.html": {
+      "x": 5440,
+      "y": 0,
+      "w": 1280,
+      "h": 900,
+      "title": "Workflows (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Judges.dc.html": {
+      "x": 6800,
+      "y": 0,
+      "w": 1280,
+      "h": 900,
+      "title": "Judges (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Deliveries.dc.html": {
+      "x": 8160,
+      "y": 0,
+      "w": 1280,
+      "h": 900,
+      "title": "Deliveries (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "YourAgents.dc.html": {
+      "x": 9520,
+      "y": 0,
+      "w": 1280,
+      "h": 900,
+      "title": "Your agents (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Connections.dc.html": {
+      "x": 0,
+      "y": 1640,
+      "w": 1280,
+      "h": 900,
+      "title": "Tools for agents (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Activity.dc.html": {
+      "x": 1360,
+      "y": 1640,
+      "w": 1280,
+      "h": 900,
+      "title": "Activity (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Updates.dc.html": {
+      "x": 2720,
+      "y": 1640,
+      "w": 1280,
+      "h": 900,
+      "title": "Updates (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Doctor.dc.html": {
+      "x": 4080,
+      "y": 1640,
+      "w": 1280,
+      "h": 900,
+      "title": "Doctor (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Settings.dc.html": {
+      "x": 5440,
+      "y": 1640,
+      "w": 1280,
+      "h": 900,
+      "title": "Settings (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Workspace.dc.html": {
+      "x": 6800,
+      "y": 1640,
+      "w": 1280,
+      "h": 1480,
+      "title": "Workspaces (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkspacePersonal.dc.html": {
+      "x": 8160,
+      "y": 1640,
+      "w": 1280,
+      "h": 1080,
+      "title": "A workspace with gaps (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Accounts.dc.html": {
+      "x": 9520,
+      "y": 1640,
+      "w": 1280,
+      "h": 900,
+      "title": "Accounts (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkspaceAddAccount.dc.html": {
+      "x": 0,
+      "y": 3280,
+      "w": 1280,
+      "h": 1480,
+      "title": "Add an account to a workspace (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkspaceTakeOut.dc.html": {
+      "x": 1360,
+      "y": 3280,
+      "w": 1280,
+      "h": 1480,
+      "title": "Take an AI account out of a workspace (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "ProjectMove.dc.html": {
+      "x": 2720,
+      "y": 3280,
+      "w": 1280,
+      "h": 1480,
+      "title": "Move a project to another workspace (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowCopy.dc.html": {
+      "x": 4080,
+      "y": 3280,
+      "w": 1280,
+      "h": 1480,
+      "title": "Copy a workflow to another workspace (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkspaceAdd.dc.html": {
+      "x": 5440,
+      "y": 3280,
+      "w": 1280,
+      "h": 900,
+      "title": "Add a workspace: pick the profile (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkspaceAddPreview.dc.html": {
+      "x": 6800,
+      "y": 3280,
+      "w": 1280,
+      "h": 900,
+      "title": "Add a workspace: check what it brings (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkspaceAddConnect.dc.html": {
+      "x": 8160,
+      "y": 3280,
+      "w": 1280,
+      "h": 900,
+      "title": "Add a workspace: connect what is left (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkspaceProfile.dc.html": {
+      "x": 9520,
+      "y": 3280,
+      "w": 1280,
+      "h": 920,
+      "title": "A workspace’s profile (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkspaceNewerFile.dc.html": {
+      "x": 0,
+      "y": 4920,
+      "w": 1280,
+      "h": 920,
+      "title": "A newer profile file (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "LinearConnections.dc.html": {
+      "x": 1360,
+      "y": 4920,
+      "w": 1280,
+      "h": 900,
+      "title": "Linear in each workspace (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "LinearRefused.dc.html": {
+      "x": 2720,
+      "y": 4920,
+      "w": 1280,
+      "h": 900,
+      "title": "A Linear workspace already connected (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowIssueStep.dc.html": {
+      "x": 4080,
+      "y": 4920,
+      "w": 1280,
+      "h": 900,
+      "title": "Add an issue: two connections, so choose (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowIssueOne.dc.html": {
+      "x": 5440,
+      "y": 4920,
+      "w": 1280,
+      "h": 900,
+      "title": "Add an issue: one connection, chosen (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowIssueNone.dc.html": {
+      "x": 6800,
+      "y": 4920,
+      "w": 1280,
+      "h": 900,
+      "title": "Add an issue: none connected (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowLooseFolder.dc.html": {
+      "x": 8160,
+      "y": 4920,
+      "w": 1280,
+      "h": 900,
+      "title": "A session step on a loose folder (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowLooseSheet.dc.html": {
+      "x": 9520,
+      "y": 4920,
+      "w": 1280,
+      "h": 900,
+      "title": "Create a project from this folder (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowFolderTaken.dc.html": {
+      "x": 0,
+      "y": 6560,
+      "w": 1280,
+      "h": 900,
+      "title": "A folder in another workspace’s project (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowRefused.dc.html": {
+      "x": 1360,
+      "y": 6560,
+      "w": 1280,
+      "h": 900,
+      "title": "Refused at approval (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "AiAccounts.dc.html": {
+      "x": 2720,
+      "y": 6560,
+      "w": 1280,
+      "h": 1270,
+      "title": "AI accounts (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "AgentsReached.dc.html": {
+      "x": 4080,
+      "y": 6560,
+      "w": 1280,
+      "h": 1050,
+      "title": "How agents are reached (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "SendPreflight.dc.html": {
+      "x": 5440,
+      "y": 6560,
+      "w": 1280,
+      "h": 900,
+      "title": "A send from another workspace (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "ProjectAdd.dc.html": {
+      "x": 6800,
+      "y": 6560,
+      "w": 1280,
+      "h": 900,
+      "title": "Add a project (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Projects.dc.html": {
+      "x": 8160,
+      "y": 6560,
+      "w": 1280,
+      "h": 900,
+      "title": "Projects (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowFolderNotAllowed.dc.html": {
+      "x": 9520,
+      "y": 6560,
+      "w": 1280,
+      "h": 900,
+      "title": "A folder a session may not work in (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowFolderStreamList.dc.html": {
+      "x": 0,
+      "y": 8200,
+      "w": 1280,
+      "h": 900,
+      "title": "A folder Claude Stream has not allowed (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowFolderTooBroad.dc.html": {
+      "x": 1360,
+      "y": 8200,
+      "w": 1280,
+      "h": 900,
+      "title": "Refused: the home folder (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowFolderSystem.dc.html": {
+      "x": 2720,
+      "y": 8200,
+      "w": 1280,
+      "h": 900,
+      "title": "Refused: a system folder (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowFolderHolds.dc.html": {
+      "x": 4080,
+      "y": 8200,
+      "w": 1280,
+      "h": 900,
+      "title": "Refused: a folder holding another workspace’s project (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowFolderInCheckout.dc.html": {
+      "x": 5440,
+      "y": 8200,
+      "w": 1280,
+      "h": 900,
+      "title": "A folder inside a GitHub checkout (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "TestFlow.dc.html": {
+      "x": 6800,
+      "y": 8200,
+      "w": 1280,
+      "h": 900,
+      "title": "Testing a workflow (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "TestRun.dc.html": {
+      "x": 8160,
+      "y": 8200,
+      "w": 1280,
+      "h": 900,
+      "title": "A test case run, step by step (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "WorkflowRefusedWorktree.dc.html": {
+      "x": 9520,
+      "y": 8200,
+      "w": 1280,
+      "h": 900,
+      "title": "Refused: a worktree on a plain folder (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "AgentsReachedStream.dc.html": {
+      "x": 0,
+      "y": 9840,
+      "w": 1280,
+      "h": 1050,
+      "title": "A Claude Stream folder holding several workspaces (prototype only)",
+      "expand": "fill",
+      "is_interactive": true
+    }
+  },
+  "order": [
+    "Overview.dc.html",
+    "Queue.dc.html",
+    "Messages.dc.html",
+    "People.dc.html",
+    "Workflows.dc.html",
+    "Judges.dc.html",
+    "Deliveries.dc.html",
+    "YourAgents.dc.html",
+    "Connections.dc.html",
+    "Activity.dc.html",
+    "Updates.dc.html",
+    "Doctor.dc.html",
+    "Settings.dc.html",
+    "Workspace.dc.html",
+    "WorkspacePersonal.dc.html",
+    "Accounts.dc.html",
+    "WorkspaceAddAccount.dc.html",
+    "WorkspaceTakeOut.dc.html",
+    "ProjectMove.dc.html",
+    "WorkflowCopy.dc.html",
+    "WorkspaceAdd.dc.html",
+    "WorkspaceAddPreview.dc.html",
+    "WorkspaceAddConnect.dc.html",
+    "WorkspaceProfile.dc.html",
+    "WorkspaceNewerFile.dc.html",
+    "LinearConnections.dc.html",
+    "LinearRefused.dc.html",
+    "WorkflowIssueStep.dc.html",
+    "WorkflowIssueOne.dc.html",
+    "WorkflowIssueNone.dc.html",
+    "WorkflowLooseFolder.dc.html",
+    "WorkflowLooseSheet.dc.html",
+    "WorkflowFolderTaken.dc.html",
+    "WorkflowRefused.dc.html",
+    "AiAccounts.dc.html",
+    "AgentsReached.dc.html",
+    "SendPreflight.dc.html",
+    "ProjectAdd.dc.html",
+    "Projects.dc.html",
+    "WorkflowFolderNotAllowed.dc.html",
+    "WorkflowFolderStreamList.dc.html",
+    "WorkflowFolderTooBroad.dc.html",
+    "WorkflowFolderSystem.dc.html",
+    "WorkflowFolderHolds.dc.html",
+    "WorkflowFolderInCheckout.dc.html",
+    "TestFlow.dc.html",
+    "TestRun.dc.html",
+    "WorkflowRefusedWorktree.dc.html",
+    "AgentsReachedStream.dc.html"
+  ],
+  "notes": {},
+  "designSystems": []
+}

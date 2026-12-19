@@ -5,6 +5,7 @@ import {
   type DescribableRuleDocument,
   describeRule,
   type FieldLabels,
+  judgeName,
   type RulePart,
 } from '../src/rules/describe-rule.ts';
 
@@ -248,4 +249,12 @@ test('0.33 §3.5: a session target reads where its session is, what happens when
     aliases,
   );
   assert.match(text(lane), /send it to the session bound to lane david, or leave it in the Queue if it is busy\.$/u);
+});
+
+test('a decision model reads as what it is, by its model, and never as its judge id', () => {
+  assert.equal(
+    judgeName({ judgeId: 'decision-model', kind: 'decision-model', model: 'gpt-6-luna' }),
+    'the decision model gpt-6-luna',
+  );
+  assert.equal(judgeName({ judgeId: 'decision-model', kind: 'decision-model' }), 'a decision model');
 });

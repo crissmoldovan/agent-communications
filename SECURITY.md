@@ -29,7 +29,49 @@ This project reads and writes people's email and Slack workspaces. In scope, amo
 - **Loosening without a change approval** — any way to loosen a safety setting (a send or change policy, a
   workspace's mode, a mailbox's access, where credentials are kept, a trusted client), register a server, or remove
   an account without an approval bound to that exact change, or to claim one under the `confirm` change policy that
-  no person approved at a terminal.
+  no person approved — at a terminal, or on macOS in the signed Agent Comms app. Core's `install` asks nobody: it puts
+  the tools on a machine that has none — core's runtime, verified as below, and its launcher — registers no server,
+  and changes nothing that exists; also in scope, any way to make it register a server, write over a launcher or its
+  pointer, or change an install already there.
+- **Approving in the app on macOS** — the signed app approves, as the person's own act, the changes it prepared
+  itself: an account's send and change policy, a Slack or Resend account's mode, a mailbox's or a workspace's wider
+  access as it signs in, removing an account, the update level, the background update job, a rollback, how
+  long activity is kept, and what core approved there before (servers and connections, the agent label, what agents
+  may do, taking, Search's settings, organisation profiles). In scope: any way for anything but the app — an agent, an
+  MCP server's process, a program the app started (it starts Claude's and Codex's sign-in, and First run's install
+  through npx, under `/bin/sh`, never as its own child), or the app on Windows or Linux — to have such an approval accepted (`--app-approval`); or for the
+  app to approve a change other than the one it prepared. From 0.37.0 the signed app also approves what an agent
+  prepared — a send (Gmail, Slack, Resend), a download's question, a change and a standing approval — once macOS has
+  authenticated the device's owner (Touch ID or the login password): `approve --app-show` reads it back and issues its
+  code, which the app keeps in Rust and never gives its window; after macOS's yes, `--app-answer` takes it on stdin
+  (desktop design DA18). What proves the person is the attested app and macOS's authentication, never the window. In
+  scope: any way for anything but the app to have such an approval accepted; for the app to approve one without macOS
+  having authenticated the owner for it, or one whose preview it did not show — another approval, or one whose draft,
+  message or record changed since; for its code to reach the window, an agent or a tool; or for the words macOS shows to
+  hide what is approved. A Slack app's client secret and a Resend key may be typed in the app too, handed to the channel on
+  stdin (`--secret-stdin`, `--key-stdin`), which reads it only from the app itself. A key typed for a change that comes
+  back waiting is held in the app's Rust memory for that one approval until it is answered, revoked or ten minutes pass,
+  then overwritten, so Approve does not ask for it again; in scope: any way for anything else to have the channel read
+  one that way, for a held key to answer any approval but its own or outlive those three, or for the secret to reach
+  argv, a log, a file, the window or a tool.
+- **The person's acts in the app on macOS** — from 0.37.0 the signed app also does, as the person's own act, what only
+  a terminal did before: a subscriber's or a target's token or signing secret, copied once by Rust to the pasteboard
+  (concealed, cleared after a minute) and never shown in the window, or a secret address typed only in the app; binding
+  a lane; turning the local judge on; and sending again a webhook delivery that gave up, once
+  (desktop design DA18 part 2). As for an approval an agent prepared, what proves the person is the attested app and
+  macOS's authentication of the device's owner, never the window: each act is its own command, and Rust asks macOS
+  before it runs anything, with words it builds from the act's checked arguments. In scope: any way for anything but
+  the attested app or a person's interactive terminal — an agent, an MCP server's process, a program the app started,
+  or the app on Windows or Linux — to do one of these; for the app to do one without macOS having authenticated the
+  owner for it, or through a call other than its own command; for the words macOS shows to hide what is done; or for a
+  token, signing secret or secret address to reach an agent, model context, a log, a file, the app's own storage, an
+  argument list or another screen. Who checks what: the app checks the device's owner; the events CLI checks the app's
+  origin (codesign, through core's `desktopAppOrigin`); the event service trusts the CLI's check, taking the origin as a
+  label the control client declares. An agent that can read the event service's control token, or edit a launcher,
+  runs as the person and can declare that label itself: it is outside this boundary, as below.
+- **Still at a terminal, in the app or out:** a hosted judge's key and the secret store's migration. On Windows and
+  Linux, where nothing attests the app: every approval an agent prepared, every change core and the channels ask an
+  approval for, every sign-in, every secret, and the four acts above.
 - **Token and credential exposure** — OAuth refresh tokens, client secrets or approval keys leaking into logs, output,
   files with loose permissions, or model context.
 - **Prompt injection through email content** — a crafted message that escapes the untrusted-content envelope, hides
@@ -77,7 +119,9 @@ This project reads and writes people's email and Slack workspaces. In scope, amo
 ## Standing approvals
 
 A standing approval is the one way a Slack message goes without the person's yes to its exact content: their yes in
-advance, approved only with a code typed at a terminal, to a few acknowledgements — standard emoji reactions, or short
+advance, approved only with its code — typed at a terminal or, on a Mac, given by the signed Agent Comms app once macOS
+has authenticated the device's owner — to a few
+acknowledgements — standard emoji reactions, or short
 fixed replies they wrote — on a message that has just arrived from another person, within places, counts and days
 they set ([design](docs/superpowers/specs/2026-10-19-standing-approvals-design.md), §4). In short:
 
@@ -175,7 +219,9 @@ The send gate protects against a mistaken or prompt-injected agent that uses thi
   longer lists it, until an install of it checks out. An npx registration's client fetches its package from npm each
   time it starts, which only that client checks.
 - **A first install is verified only when core makes it.** A managed `mcp install` through core's command or
-  `comms_server_install` holds the runtime it fetches to the same provenance as an update. A channel's own command
+  `comms_server_install` holds the runtime it fetches to the same provenance as an update, and so does core's
+  `install`, which the desktop app's first run runs: a release that does not verify, or a runtime that is not the
+  tarball that verified, writes nothing, and what npm fetched is removed. A channel's own command
   carries no Sigstore: it installs only the release it is running itself — the same package and version npx already
   fetched to run it, so nothing new runs — says in its preview and its result that it was not verified, and records
   `verified: false` in the runtime's `.agentcomms-install.json`; any other release it refuses, naming core's command.

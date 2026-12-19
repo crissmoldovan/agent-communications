@@ -24,13 +24,72 @@ import { WordHasher } from './words.ts';
  *   a rebuild runs, and drops the old set the moment the new one is complete.
  * - `people` and `handles`: a person is a set of exact handles (S5). A person's label and a handle's latest name are
  *   sealed.
+ * - A person is a profile (discover people design §8, schema 3): the names the person also knows them by, and those
+ *   they hid, sealed in `people.encrypted_aka`; where each handle was seen and how often, in `handle_places`, so someone
+ *   no kept message names still has a place; and the pairs of handles the person said are not one person, in `apart`,
+ *   kept until Delete everything.
  *
  * Opened as the event service opens its own: WAL, `synchronous = FULL`, `secure_delete = ON`, `foreign_keys = ON`;
  * the file is made owner-only before SQLite opens it, and SQLite gives its WAL and SHM the same mode.
  */
 
-/** 2 from 2026-10-27: the words index holds keyed hashes, with no positions (1 held the words). */
-export const SEARCH_SCHEMA_VERSION = 2;
+/**
+ * 2 from 2026-10-27: the words index holds keyed hashes, with no positions (1 held the words). 3 from 2026-11-20: a
+ * person is a profile — `people.encrypted_aka`, `handle_places` and `apart` (discover people design §8).
+ */
+export const SEARCH_SCHEMA_VERSION = 3;
+
+/** What schema 3 adds to schema 2's tables: the seen-in table and the kept-apart pairs (`people`'s column apart). */
+const PROFILE_TABLES = `
+CREATE TABLE IF NOT EXISTS handle_places (
+  handle TEXT NOT NULL REFERENCES handles(handle) ON DELETE CASCADE,
+  place TEXT NOT NULL,
+  count INTEGER NOT NULL CHECK (count >= 0),
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  PRIMARY KEY (handle, place)
+) STRICT;
+CREATE TABLE IF NOT EXISTS apart (
+  a TEXT NOT NULL,
+  b TEXT NOT NULL,
+  why TEXT NOT NULL CHECK (why IN ('not-them', 'separated')),
+  at INTEGER NOT NULL,
+  PRIMARY KEY (a, b),
+  CHECK (a < b)
+) STRICT;
+`;
+
+/** Why two handles are kept apart: the person said Not them, or separated one from the other. */
+export type ApartWhy = 'not-them' | 'separated';
+
+/** A pair kept apart, as the table holds it: `a < b`, the handles as `handles.handle` holds them. */
+export interface ApartRow {
+  readonly a: string;
+  readonly b: string;
+  readonly why: ApartWhy;
+  readonly at: number;
+}
+
+/** The names the person added for someone, and the providers' names they hid: sealed in `people.encrypted_aka`. */
+export interface AkaRecord {
+  readonly added: readonly string[];
+  readonly hidden: readonly string[];
+}
+
+/** An identity as `addIdentities` takes it, already checked. */
+export interface IdentityInput {
+  readonly handle: string;
+  readonly name?: string | undefined;
+  readonly place: string;
+  readonly count: number;
+}
+
+/** Where a handle was seen, and how often: a `handle_places` row. */
+export interface HandlePlace {
+  readonly place: string;
+  readonly count: number;
+  readonly lastAt: number | null;
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -195,6 +254,23 @@ export function newPersonId(): string {
 
 function placeholders(count: number): string {
   return Array.from({ length: count }, () => '?').join(', ');
+}
+
+/**
+ * At most this many names of each kind — added, hidden — a person gives one by one (`search aka --add`, `--hide`). A
+ * join never cuts what two people already had: see `mergeAka`.
+ */
+export const MAX_AKA_NAMES = 20;
+
+/**
+ * Two people's names, as one: each list once, in order — and nothing cut. Every name the person added, and every
+ * provider's name they hid, is their own act, so a join keeps all of them, past `MAX_AKA_NAMES` if it comes to that
+ * (the review of 2026-11-20); adding more waits until some are removed. A provider's names are not in this record — each
+ * comes from an identity's own name — so a join never drops one either.
+ */
+function mergeAka(first: AkaRecord, second: AkaRecord): AkaRecord {
+  const join = (a: readonly string[], b: readonly string[]) => [...new Set([...a, ...b])];
+  return { added: join(first.added, second.added), hidden: join(first.hidden, second.hidden) };
 }
 
 export class SearchStore {
@@ -765,8 +841,83 @@ export class SearchStore {
     }));
   }
 
-  /** Moves every handle of `from` to `into`, marks `into` linked by the person, and deletes `from`. */
+  /** The accounts `filter` keeps messages from this person in, by id. */
+  messageAccountsOfPerson(personId: string, filter: RowFilter): string[] {
+    const where = this.#where(filter);
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT m.account_id AS id FROM messages m JOIN handles h ON h.handle = m.handle
+         WHERE h.person_id = ? AND ${where.sql} ORDER BY m.account_id`,
+      )
+      .all(personId, ...where.args) as { id: string }[];
+    return rows.map((row) => String(row.id));
+  }
+
+  /**
+   * Where this person was seen, by id — which workspaces' People list they belong on: the accounts `filter` keeps
+   * messages from them in, and every place one of their handles was seen (`handle_places`), so someone no kept message
+   * names still shows under the workspace that saw them (discover people design §8, T4).
+   */
+  accountsOfPerson(personId: string, filter: RowFilter): string[] {
+    const places = this.db
+      .prepare(
+        'SELECT DISTINCT hp.place AS id FROM handle_places hp JOIN handles h ON h.handle = hp.handle WHERE h.person_id = ?',
+      )
+      .all(personId) as { id: string }[];
+    return [
+      ...new Set([...this.messageAccountsOfPerson(personId, filter), ...places.map((row) => String(row.id))]),
+    ].sort();
+  }
+
+  /** The messages `filter` keeps from one handle, by account: how many, and the newest. */
+  messagePlacesOf(handle: string, filter: RowFilter): HandlePlace[] {
+    const where = this.#where(filter);
+    return (
+      this.db
+        .prepare(
+          `SELECT m.account_id AS place, count(*) AS n, max(m.at) AS last FROM messages m
+           WHERE m.handle = ? AND ${where.sql} GROUP BY m.account_id ORDER BY m.account_id`,
+        )
+        .all(handle, ...where.args) as { place: string; n: number; last: number | null }[]
+    ).map((row) => ({
+      place: String(row.place),
+      count: Number(row.n),
+      lastAt: row.last === null ? null : Number(row.last),
+    }));
+  }
+
+  /**
+   * The newest `limit` messages `filter` keeps from this person, by source id, newest first: what the app joins with what
+   * became of each, to say whether one of them waits for the person.
+   */
+  sourceIdsOfPerson(personId: string, filter: RowFilter, limit: number): string[] {
+    const where = this.#where(filter);
+    const rows = this.db
+      .prepare(
+        `SELECT m.source_id AS id FROM messages m JOIN handles h ON h.handle = m.handle
+         WHERE h.person_id = ? AND ${where.sql} ORDER BY m.at DESC, m.id DESC LIMIT ?`,
+      )
+      .all(personId, ...where.args, limit) as { id: string }[];
+    return rows.map((row) => String(row.id));
+  }
+
+  /** The pairs kept apart between one person's handles and another's: what joining them would forget. */
+  apartBetween(first: string, second: string): ApartRow[] {
+    const ours = new Set(this.handlesOf(first).map((entry) => entry.handle));
+    const theirs = new Set(this.handlesOf(second).map((entry) => entry.handle));
+    return this.apartPairs([...ours]).filter(
+      (pair) => (ours.has(pair.a) && theirs.has(pair.b)) || (theirs.has(pair.a) && ours.has(pair.b)),
+    );
+  }
+
+  /**
+   * Moves every handle of `from` to `into`, marks `into` linked by the person, and deletes `from`. The pairs kept apart
+   * between the two are forgotten — the person has said they are one, and `searchLink` asks first when there are any —
+   * and the names each was also known as join.
+   */
   link(into: string, from: string, now: number): void {
+    for (const pair of this.apartBetween(into, from)) this.forgetApart(pair.a, pair.b);
+    const merged = mergeAka(this.aka(into), this.aka(from));
     this.db.prepare('UPDATE handles SET person_id = ? WHERE person_id = ?').run(into, from);
     const label = this.db.prepare('SELECT encrypted_label FROM people WHERE id = ?').get(from) as
       | { encrypted_label: Uint8Array | null }
@@ -780,11 +931,21 @@ export class SearchStore {
       if (text !== undefined) this.setLabel(into, text, now);
     }
     this.db.prepare('UPDATE people SET linked = 1, updated_at = ? WHERE id = ?').run(now, into);
+    this.setAka(into, merged, now);
     this.db.prepare('DELETE FROM people WHERE id = ?').run(from);
   }
 
-  /** Moves `handle` to a person of its own, linked by the person so it is not joined again by anything. */
+  /**
+   * Moves `handle` to a person of its own, linked by the person so it is not joined again by anything; it is kept apart
+   * — `separated` — from each handle its person still has, so nothing proposes joining them again.
+   */
   unlink(handle: string, now: number): string {
+    const held = this.personOf(handle);
+    if (held !== undefined) {
+      for (const other of this.handlesOf(held.id)) {
+        if (other.handle !== handle) this.keepApart(handle, other.handle, 'separated', now);
+      }
+    }
     const person = newPersonId();
     this.db
       .prepare('INSERT INTO people (id, linked, encrypted_label, created_at, updated_at) VALUES (?, 1, NULL, ?, ?)')
@@ -802,6 +963,145 @@ export class SearchStore {
   handleCount(personId: string): number {
     const row = this.db.prepare('SELECT count(*) AS n FROM handles WHERE person_id = ?').get(personId) as { n: number };
     return Number(row.n);
+  }
+
+  // ── profiles (discover people design §8) ────────────────────────────────────────────────────────────────────
+
+  /**
+   * The person's own act (`search add`): identities kept for `person` — or for a new person, linked, when null — with
+   * where each was seen. A handle new to the store is made with the provider's name sealed; one the person already has
+   * has its places updated. Call inside `transaction`, after the caller has checked that no handle is another person's.
+   */
+  addIdentities(
+    person: string | null,
+    identities: readonly IdentityInput[],
+    label: string | undefined,
+    now: number,
+  ): { person: string; created: boolean; added: string[]; already: string[] } {
+    const created = person === null;
+    const id = person ?? newPersonId();
+    if (created) {
+      this.db
+        .prepare('INSERT INTO people (id, linked, encrypted_label, created_at, updated_at) VALUES (?, 1, NULL, ?, ?)')
+        .run(id, now, now);
+    } else {
+      // Linked by the person, so a handle no message names is never pruned from them.
+      this.db.prepare('UPDATE people SET linked = 1, updated_at = ? WHERE id = ?').run(now, id);
+    }
+    const added: string[] = [];
+    const already: string[] = [];
+    const insert = this.db.prepare(
+      'INSERT INTO handles (handle, person_id, encrypted_name, last_seen_at) VALUES (?, ?, ?, ?)',
+    );
+    const place = this.db.prepare(
+      `INSERT INTO handle_places (handle, place, count, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(handle, place) DO UPDATE SET count = excluded.count, last_seen_at = excluded.last_seen_at`,
+    );
+    for (const identity of identities) {
+      const seen = added.includes(identity.handle) || already.includes(identity.handle);
+      if (!seen) {
+        const held = this.personOf(identity.handle);
+        if (held === undefined) {
+          const sealedName =
+            identity.name === undefined
+              ? null
+              : sealSearchRecord(this.#master, 'handles', identity.handle, JSON.stringify({ name: identity.name }));
+          insert.run(identity.handle, id, sealedName, now);
+          added.push(identity.handle);
+        } else if (held.id === id) {
+          already.push(identity.handle);
+        } else {
+          throw new CommsError('UNEXPECTED', 'a handle another person holds reached addIdentities');
+        }
+      }
+      place.run(identity.handle, identity.place, identity.count, now, now);
+    }
+    if (label !== undefined) this.setLabel(id, label, now);
+    return { person: id, created, added, already };
+  }
+
+  /** Where `handle` was seen, and how often (`handle_places`), by place. */
+  places(handle: string): HandlePlace[] {
+    return (
+      this.db
+        .prepare('SELECT place, count, last_seen_at FROM handle_places WHERE handle = ? ORDER BY place')
+        .all(handle) as { place: string; count: number; last_seen_at: number }[]
+    ).map((row) => ({ place: String(row.place), count: Number(row.count), lastAt: Number(row.last_seen_at) }));
+  }
+
+  /** The names the person added for someone, and the providers' names they hid; empty when there are none. */
+  aka(person: string): AkaRecord {
+    const row = this.db.prepare('SELECT encrypted_aka FROM people WHERE id = ?').get(person) as
+      | { encrypted_aka: Uint8Array | null }
+      | undefined;
+    if (row === undefined || row.encrypted_aka === null) return { added: [], hidden: [] };
+    try {
+      const parsed = JSON.parse(
+        openSearchRecord(this.#master, 'people', `${person}/aka`, row.encrypted_aka).toString('utf8'),
+      ) as { added?: unknown; hidden?: unknown };
+      const strings = (value: unknown) =>
+        Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
+      return { added: strings(parsed.added), hidden: strings(parsed.hidden) };
+    } catch {
+      return { added: [], hidden: [] };
+    }
+  }
+
+  /** Seals the person's names for someone, bound to them by their id; none at all leaves the column empty. */
+  setAka(person: string, record: AkaRecord, now: number): void {
+    const empty = record.added.length === 0 && record.hidden.length === 0;
+    this.db
+      .prepare('UPDATE people SET encrypted_aka = ?, updated_at = ? WHERE id = ?')
+      .run(
+        empty
+          ? null
+          : sealSearchRecord(
+              this.#master,
+              'people',
+              `${person}/aka`,
+              JSON.stringify({ added: record.added, hidden: record.hidden }),
+            ),
+        now,
+        person,
+      );
+  }
+
+  /** Keeps two handles apart, `a < b` as the table holds them; a pair kept again takes the newer reason. */
+  keepApart(first: string, second: string, why: ApartWhy, now: number): ApartRow {
+    const [a, b] = first < second ? [first, second] : [second, first];
+    this.db
+      .prepare(
+        'INSERT INTO apart (a, b, why, at) VALUES (?, ?, ?, ?) ON CONFLICT(a, b) DO UPDATE SET why = excluded.why, at = excluded.at',
+      )
+      .run(a, b, why, now);
+    return { a, b, why, at: now };
+  }
+
+  /** Forgets a pair kept apart; whether there was one. */
+  forgetApart(first: string, second: string): boolean {
+    const [a, b] = first < second ? [first, second] : [second, first];
+    return Number(this.db.prepare('DELETE FROM apart WHERE a = ? AND b = ?').run(a, b).changes) > 0;
+  }
+
+  /** The pairs kept apart, newest first: every one, or those with one of `handles` in them. */
+  apartPairs(handles?: readonly string[]): ApartRow[] {
+    const rows =
+      handles === undefined
+        ? this.db.prepare('SELECT a, b, why, at FROM apart ORDER BY at DESC, a, b').all()
+        : handles.length === 0
+          ? []
+          : this.db
+              .prepare(
+                `SELECT a, b, why, at FROM apart WHERE a IN (${placeholders(handles.length)}) OR b IN (${placeholders(handles.length)})
+                 ORDER BY at DESC, a, b`,
+              )
+              .all(...handles, ...handles);
+    return (rows as { a: string; b: string; why: ApartWhy; at: number }[]).map((row) => ({
+      a: String(row.a),
+      b: String(row.b),
+      why: row.why,
+      at: Number(row.at),
+    }));
   }
 
   // ── counts, for status ──────────────────────────────────────────────────────────────────────────────────────
@@ -868,12 +1168,16 @@ export async function openSearchStore(
     const store = new SearchStore(db, master);
     const schema = store.meta('schema');
     if (schema === undefined) {
-      db.exec(WORDS_TABLE);
-      store.setMeta('schema', String(SEARCH_SCHEMA_VERSION));
+      createProfiles(store);
     } else if (schema === '1') {
       upgradeWords(store);
+      upgradeToProfiles(store);
+    } else if (schema === '2') {
+      db.exec(WORDS_TABLE);
+      upgradeToProfiles(store);
     } else if (schema === String(SEARCH_SCHEMA_VERSION)) {
       db.exec(WORDS_TABLE);
+      db.exec(PROFILE_TABLES);
     } else {
       throw new CommsError('NEEDS_NEWER_RELEASE', 'the search index was made by a later release of Agent Comms', {
         hint: 'Update Agent Comms, or delete everything Search keeps and start again.',
@@ -909,7 +1213,44 @@ function upgradeWords(store: SearchStore): void {
     store.db.exec('DROP TABLE IF EXISTS words');
     store.db.exec(WORDS_TABLE);
     store.setMeta(WORDS_REBUILD, 'waiting');
-    store.setMeta('schema', String(SEARCH_SCHEMA_VERSION));
+    store.setMeta('schema', '2');
   });
   store.checkpoint();
+}
+
+/** Whether `people` has its sealed Also known as column yet. */
+function hasAkaColumn(store: SearchStore): boolean {
+  return (store.db.prepare('PRAGMA table_info(people)').all() as { name?: unknown }[]).some(
+    (column) => column.name === 'encrypted_aka',
+  );
+}
+
+/** Schema 3's additions: the sealed Also known as column, the seen-in table and the kept-apart pairs. */
+function addProfiles(store: SearchStore): void {
+  if (!hasAkaColumn(store)) store.db.exec('ALTER TABLE people ADD COLUMN encrypted_aka BLOB');
+  store.db.exec(PROFILE_TABLES);
+}
+
+/** A new index, made at schema 3 in one transaction — read again inside it, so two processes make it once. */
+function createProfiles(store: SearchStore): void {
+  store.transaction(() => {
+    if (store.meta('schema') !== undefined) return;
+    store.db.exec(WORDS_TABLE);
+    addProfiles(store);
+    store.setMeta('schema', String(SEARCH_SCHEMA_VERSION));
+  });
+}
+
+/**
+ * Schema 2 → 3 (discover people design §8): `people` gains its sealed Also known as column, and the seen-in and
+ * kept-apart tables are made. Every person, handle, label and message stays as it was. Needs no key, so upkeep's first
+ * open — a prune — upgrades as well as any. One transaction, read again inside it, as `upgradeWords`: two processes
+ * opening it at once upgrade it once.
+ */
+function upgradeToProfiles(store: SearchStore): void {
+  store.transaction(() => {
+    if (store.meta('schema') !== '2') return;
+    addProfiles(store);
+    store.setMeta('schema', String(SEARCH_SCHEMA_VERSION));
+  });
 }

@@ -1,5 +1,6 @@
 /*
- * Events → Service, in plain words (0.34.0 design B4) and Events → Deliveries' dry-run log (B5). Switching on is
+ * Settings → Event service's Watching, in plain words (0.34.0 design B4; Events → Service until 0.37 test round 3), and
+ * Deliveries' dry-run log (B5). Switching on is
  * prepared with `enable-all`, its preview read without a challenge, and approved only by the person's press: in the app
  * on macOS (`collection approve <approval> --digest <digest>`), at a terminal elsewhere (`approve <approval>`). Switch
  * off applies at once once confirmed, and says what the service said. Every answer is a fixture written to the shapes
@@ -7,12 +8,20 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Call, CliResult, TerminalCommand } from '../ipc.ts';
+import { PAGE_HELP_COPY } from '../components/PageHelp.tsx';
+import type { Bridge, Call, CliResult, TerminalCommand } from '../ipc.ts';
+import { askFor, type SettingsPart } from '../navigation.tsx';
 import { cliKinds, createFakeBridge, type FakeBridge, type Fixture, failed, ok } from './fake-bridge.ts';
 import deliveries from './fixtures/events-deliveries.v032.json';
 import shows from './fixtures/events-rule-show.v032.json';
 import rules from './fixtures/events-rules.v032.json';
 import { renderApp } from './render.tsx';
+
+/** Settings, opened at one of its parts as a link opens it (sub-navigation design: one part shows at a time). */
+function renderSettingsAt(bridge: Bridge, section: SettingsPart) {
+  askFor({ screen: 'settings', section });
+  return renderApp(bridge, { screen: 'settings' });
+}
 
 // The event service takes the app's own approval only where the app is attested (macOS). These tests run as macOS
 // unless one says otherwise.
@@ -30,7 +39,7 @@ const DIGEST = '0f'.repeat(32);
 const WATCH = 'Watching your accounts';
 const ASK = 'Switch on watching? Approve it';
 const SAID =
-  "Switched off: the event service is still running but no longer watches your accounts, so no workflow does anything. Your workflows are kept. Cleared: deliveries not yet sent and what failed ones kept, the Queue's items, the dry-run log and approvals not yet given; each lane's window is unbound. Switching on again needs your approval.";
+  "Switched off: the event service is still running but no longer watches your accounts, so no workflow does anything. Your workflows are kept. Cleared: deliveries not yet sent and what failed ones kept, the Queue's items, the dry-run log and approvals not yet given; each lane's session is unbound. Switching on again needs your approval.";
 
 /** `enable-all --json`: the approval, and the digest its preview binds. */
 const PREPARED = {
@@ -128,15 +137,16 @@ const opened = (bridge: FakeBridge) =>
 const revoked = (bridge: FakeBridge) =>
   bridge.calls.filter((each) => each.command === 'revokePreview').map((each) => each.args);
 
-describe('Events → Service: whether the event service watches your accounts', () => {
+describe('Settings → Event service: whether the event service watches your accounts', () => {
   it(
     'Switched off: Switch on… shows what would start, and only Approve switches it on, for that digest',
     SLOW,
     async () => {
       const bridge = switchBridge();
-      renderApp(bridge, { screen: 'events' });
+      renderSettingsAt(bridge, 'event-service');
       const section = await shown('Switched off');
-      expect(section.textContent).toContain(
+      // What Switched off means is the chip's hover, which a screen reader hears with it (screen text design T2).
+      expect(section.querySelector('[data-slot="status-say"]')?.textContent).toContain(
         "The event service is running, but it isn't watching your accounts, so no workflow does anything.",
       );
       // Neither Pause nor Resume does anything here, so neither is offered.
@@ -183,7 +193,7 @@ describe('Events → Service: whether the event service watches your accounts', 
     const bridge = switchBridge({
       fixtures: { eventsApprovalView: view([{ ruleId: '<img src=x onerror=alert(1)>', ruleVersion: 1 }]) },
     });
-    renderApp(bridge, { screen: 'events' });
+    renderSettingsAt(bridge, 'event-service');
     const section = await shown('Switched off');
     const ask = await switchOn(section);
     expect(await within(ask).findByText('<img src=x onerror=alert(1)>')).toBeTruthy();
@@ -201,7 +211,7 @@ describe('Events → Service: whether the event service watches your accounts', 
     async () => {
       platform.mac = false;
       const bridge = switchBridge();
-      renderApp(bridge, { screen: 'events' });
+      renderSettingsAt(bridge, 'event-service');
       const ask = await switchOn(await shown('Switched off'));
       expect(within(ask).queryByRole('button', { name: 'Approve' })).toBeNull();
       fireEvent.click(await within(ask).findByRole('button', { name: 'Do it in Terminal' }));
@@ -227,7 +237,7 @@ describe('Events → Service: whether the event service watches your accounts', 
         null,
         10,
       );
-      const first = renderApp(switchBridge({ approve: () => unattested }), { screen: 'events' });
+      const first = renderSettingsAt(switchBridge({ approve: () => unattested }), 'event-service');
       let ask = await switchOn(await shown('Switched off'));
       fireEvent.click(within(ask).getByRole('button', { name: 'Approve' }));
       expect(await within(ask).findByRole('button', { name: 'Do it in Terminal' })).toBeTruthy();
@@ -241,7 +251,7 @@ describe('Events → Service: whether the event service watches your accounts', 
         10,
       );
       const bridge = switchBridge({ approve: () => changed });
-      renderApp(bridge, { screen: 'events' });
+      renderSettingsAt(bridge, 'event-service');
       const section = await shown('Switched off');
       ask = await switchOn(section);
       fireEvent.click(within(ask).getByRole('button', { name: 'Approve' }));
@@ -255,9 +265,30 @@ describe('Events → Service: whether the event service watches your accounts', 
     },
   );
 
+  it(
+    'on a Mac, a declined macOS prompt switches nothing on: it says so, revokes nothing, and Approve stays',
+    SLOW,
+    async () => {
+      const declined = failed('APP_NOT_CONFIRMED', "Not approved: macOS didn't confirm it was you.", null, -1);
+      const bridge = switchBridge({ approve: () => declined });
+      renderSettingsAt(bridge, 'event-service');
+      const section = await shown('Switched off');
+      const ask = await switchOn(section);
+      fireEvent.click(within(ask).getByRole('button', { name: 'Approve' }));
+      expect((await within(ask).findByRole('alert')).textContent).toBe(
+        "Not approved: macOS didn't confirm it was you.",
+      );
+      // The same approval waits: Approve again, or Cancel's revoke.
+      expect(within(ask).getByRole('button', { name: 'Approve' })).toBeTruthy();
+      expect(within(ask).queryByRole('button', { name: 'Do it in Terminal' })).toBeNull();
+      expect(revoked(bridge)).toEqual([]);
+      expect(opened(bridge)).toEqual([]);
+    },
+  );
+
   it('On: Switch off asks first, applies at once, and says what the event service said', SLOW, async () => {
     const bridge = switchBridge({ enabled: true });
-    renderApp(bridge, { screen: 'events' });
+    renderSettingsAt(bridge, 'event-service');
     const section = await shown('On');
     // Asked first: Cancel runs nothing.
     fireEvent.click(within(section).getByRole('button', { name: 'Switch off' }));
@@ -276,9 +307,11 @@ describe('Events → Service: whether the event service watches your accounts', 
   });
 
   it('Paused: Resume, and Switch off; never Pause', SLOW, async () => {
-    renderApp(switchBridge({ enabled: true, paused: true }), { screen: 'events' });
+    renderSettingsAt(switchBridge({ enabled: true, paused: true }), 'event-service');
     const section = await shown('Paused');
-    expect(section.textContent).toContain('Not watching; nothing new is collected.');
+    expect(section.querySelector('[data-slot="status-say"]')?.textContent).toContain(
+      'Not watching; nothing new is collected.',
+    );
     expect(within(section).getByRole('button', { name: 'Resume' })).toBeTruthy();
     expect(within(section).getByRole('button', { name: 'Switch off' })).toBeTruthy();
     expect(within(section).queryByRole('button', { name: 'Pause' })).toBeNull();
@@ -289,7 +322,7 @@ describe('Events → Service: whether the event service watches your accounts', 
     SLOW,
     async () => {
       const older = switchBridge({ version: '0.33.0' });
-      const first = renderApp(older, { screen: 'events' });
+      const first = renderSettingsAt(older, 'event-service');
       const ask = await switchOn(await shown('Switched off'));
       // Even on macOS: that service has no `collection approve`.
       expect(within(ask).queryByRole('button', { name: 'Approve' })).toBeNull();
@@ -297,14 +330,14 @@ describe('Events → Service: whether the event service watches your accounts', 
       await waitFor(() => expect(opened(older)).toEqual([{ kind: 'ruleApprove', approvalId: ID }]));
       first.unmount();
 
-      const on = renderApp(switchBridge({ version: '0.33.0', enabled: true }), { screen: 'events' });
+      const on = renderSettingsAt(switchBridge({ version: '0.33.0', enabled: true }), 'event-service');
       const section = await shown('On');
       expect(within(section).queryByRole('button', { name: 'Switch off' })).toBeNull();
       expect(within(section).getByRole('button', { name: 'Pause' })).toBeTruthy();
       on.unmount();
 
       const oldest = switchBridge({ version: '0.32.0' });
-      renderApp(oldest, { screen: 'events' });
+      renderSettingsAt(oldest, 'event-service');
       const off = await shown('Switched off');
       expect(within(off).queryByRole('button', { name: 'Switch on…' })).toBeNull();
       expect(off.textContent).toContain('Update agent-communications to switch watching on here.');
@@ -319,17 +352,43 @@ const KEPT = new Date('2026-10-25T12:30:00.000Z');
 const GONE = new Date('2026-10-26T12:30:00.000Z');
 const DRY = '0f8b6c2e-4d1a-4b7e-9c3f-2a5d8e1f6b03';
 
+/** Deliveries' list: a screen of its own since 0.37 test round 3 (spec §5.2), open at its list. */
 async function deliveriesTab(): Promise<HTMLElement> {
-  const tab = await screen.findByRole('tab', { name: /^Deliveries\b/ });
-  fireEvent.click(tab);
-  await waitFor(() => expect(tab.getAttribute('aria-selected')).toBe('true'));
+  await screen.findByRole('heading', { level: 1, name: 'Deliveries' });
   return screen.findByRole('region', { name: 'Deliveries' });
+}
+
+/** The page's help, opened, and its Something reached your agent? (sub-navigation design: no longer beside the list). */
+async function reachedYourAgent(): Promise<HTMLElement> {
+  fireEvent.click(screen.getByRole('button', { name: PAGE_HELP_COPY.open }));
+  const sheet = await screen.findByRole('dialog', { name: 'Deliveries' });
+  return within(sheet).getByRole('region', { name: 'Something reached your agent?' });
+}
+
+/** A Show menu item's words, its count after a space: "Dry-run log 1". */
+const itemWords = (item: Element) => (item.textContent ?? '').replace(/(\d+)$/u, ' $1');
+
+/** Chooses `option` (its words, without its count) in Show, the one menu on the list header's title row. */
+async function chooseShow(view: HTMLElement, option: string, look?: (options: string[]) => void): Promise<void> {
+  fireEvent.click(within(view).getByRole('button', { name: /^Show: / }));
+  const items = await screen.findAllByRole('menuitemcheckbox');
+  look?.(items.map(itemWords));
+  const item = items.find((each) => itemWords(each).replace(/ \d+$/u, '') === option);
+  if (item === undefined) throw new Error(`no choice ${option}`);
+  fireEvent.click(item);
+  await waitFor(() =>
+    expect(
+      within(view)
+        .getByRole('button', { name: /^Show: / })
+        .getAttribute('aria-label'),
+    ).toBe(`Show: ${option}`),
+  );
 }
 
 const rowIds = (view: HTMLElement) =>
   [...view.querySelectorAll<HTMLElement>('[data-delivery]')].map((each) => each.dataset.delivery);
 
-describe('Events → Deliveries: the dry-run log, and who can read it', () => {
+describe('Deliveries: the dry-run log, and who can read it', () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
   });
@@ -337,33 +396,28 @@ describe('Events → Deliveries: the dry-run log, and who can read it', () => {
     vi.useRealTimers();
   });
 
-  it('a rule in dry-run says so above the rows, and the Dry-run log filter lists what it wrote', SLOW, async () => {
+  it('a rule in dry-run writes to the dry-run log, one of Show’s choices apart from the deliveries', SLOW, async () => {
     vi.setSystemTime(KEPT);
-    renderApp(switchBridge({ enabled: true }), { screen: 'events' });
+    renderApp(switchBridge({ enabled: true }), { screen: 'deliveries' });
     const view = await deliveriesTab();
-    const note = await waitFor(() => {
-      const found = view.querySelector<HTMLElement>('[data-slot="in-dry-run"]');
-      if (found === null) throw new Error('no dry-run line');
-      return found;
-    });
-    expect(note.textContent).toContain(
-      "mail-subject is in dry-run: each match is written to the dry-run log instead of being sent anywhere. Agents can't read it through their tools; one with a terminal, such as Claude Code, runs commands as you and can.",
-    );
-    await waitFor(() => expect(rowIds(view)).toHaveLength(deliveries.length));
-    fireEvent.click(within(note).getByRole('button', { name: 'Open the dry-run log ›' }));
+    // All is every real delivery; the dry run's is in the log, its own choice with its count (board `deliveries.html`).
+    await waitFor(() => expect(rowIds(view)).toHaveLength(deliveries.length - 1));
+    expect(rowIds(view)).not.toContain(DRY);
+    await chooseShow(view, 'Dry-run log', (options) => expect(options).toContain('Dry-run log 1'));
     await waitFor(() => expect(rowIds(view)).toEqual([DRY]));
-    const show = within(view).getByRole('group', { name: 'Show' });
-    expect(within(show).getByRole('button', { name: 'Dry-run log 1' }).getAttribute('aria-pressed')).toBe('true');
     // Its rows still open each record's page.
     expect(view.querySelector(`[data-delivery="${DRY}"]`)?.tagName).toBe('BUTTON');
   });
 
   it('a dry run whose entry is gone keeps its row, folded as removed after 24 hours', SLOW, async () => {
     vi.setSystemTime(GONE);
-    renderApp(switchBridge({ enabled: true }), { screen: 'events' });
+    renderApp(switchBridge({ enabled: true }), { screen: 'deliveries' });
     const view = await deliveriesTab();
     await waitFor(() => expect(rowIds(view)).toHaveLength(deliveries.length - 1));
     expect(rowIds(view)).not.toContain(DRY);
+    // In the dry-run log, folded at its end.
+    await chooseShow(view, 'Dry-run log');
+    await waitFor(() => expect(rowIds(view)).toEqual([]));
     const fold = await waitFor(() => {
       const found = view.querySelector<HTMLElement>('[data-slot="removed-fold"]');
       if (found === null) throw new Error('no fold');
@@ -375,36 +429,43 @@ describe('Events → Deliveries: the dry-run log, and who can read it', () => {
     await waitFor(() => expect(rowIds(view)).toContain(DRY));
     const dry = view.querySelector<HTMLElement>(`[data-delivery="${DRY}"]`);
     expect(dry?.textContent).toContain('Removed');
-    expect(dry?.textContent).toContain('kept 24 hours, then removed');
+    // How long the log keeps an entry is said once, by the fold (screen text design, T4).
+    expect(dry?.textContent).not.toContain('24 hours');
+    expect(fold.textContent).toBe('1 removed after 24 hours');
   });
 
   it(
-    'Something reached your agent? links to the Queue, Settings → Integrations and the dry-run log',
+    'Something reached your agent?, in the page’s help, links to the Queue, Settings → Integrations and the dry-run log',
     SLOW,
     async () => {
       vi.setSystemTime(KEPT);
-      renderApp(switchBridge({ enabled: true }), { screen: 'events' });
+      renderApp(switchBridge({ enabled: true }), { screen: 'deliveries' });
       const view = await deliveriesTab();
-      const note = await within(view).findByRole('complementary', { name: 'Something reached your agent?' });
+      // The column beside the list is in the info button's sheet since the sub-navigation design.
+      expect(within(view).queryByRole('complementary', { name: 'Something reached your agent?' })).toBeNull();
+      let note = await reachedYourAgent();
       expect(note.textContent).toContain('Two are meant for an agent; the dry-run log is meant for you.');
       fireEvent.click(within(note).getByRole('button', { name: 'Open the dry-run log ›' }));
+      // The sheet closes, and the list shows the dry-run log.
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
       await waitFor(() => expect(rowIds(view)).toEqual([DRY]));
+      note = await reachedYourAgent();
       fireEvent.click(within(note).getByRole('button', { name: 'Settings → Integrations ›' }));
       expect(await screen.findByRole('region', { name: 'Integrations' }, { timeout: SLOW.timeout })).toBeTruthy();
     },
   );
 
-  it('Open the Queue goes to the Queue', SLOW, async () => {
+  it('Open Active work goes to Active work, at Waiting for you', SLOW, async () => {
     vi.setSystemTime(KEPT);
-    renderApp(switchBridge({ enabled: true }), { screen: 'events' });
-    const view = await deliveriesTab();
-    const note = await within(view).findByRole('complementary', { name: 'Something reached your agent?' });
-    fireEvent.click(within(note).getByRole('button', { name: 'Open the Queue ›' }));
+    renderApp(switchBridge({ enabled: true }), { screen: 'deliveries' });
+    await deliveriesTab();
+    const note = await reachedYourAgent();
+    fireEvent.click(within(note).getByRole('button', { name: 'Open Active work ›' }));
     const navigation = screen.getByRole('navigation', { name: 'Sections' });
     await waitFor(() =>
       expect(
         within(navigation)
-          .getByRole('button', { name: /^Queue/ })
+          .getByRole('button', { name: /^Active work/ })
           .getAttribute('aria-current'),
       ).toBe('page'),
     );

@@ -13,7 +13,15 @@ import {
 import type { CanonicalFullRuleDocument, TargetDocument } from '../domain/activation-documents.ts';
 import { closedSlotText, isClosedSlot } from '../domain/flow.ts';
 import { type LinearChangeTargetDocument, renderLinearComment } from '../domain/linear-change-target.ts';
-import { mappedFields, renderLinearIssue } from '../domain/linear-target.ts';
+import {
+  type LinearPriority,
+  type LinearTargetDocument,
+  linearDueDate,
+  linearPriorityOf,
+  localTimeZone,
+  mappedFields,
+  renderLinearIssue,
+} from '../domain/linear-target.ts';
 import { type QueueItemContent, queueItemContent } from '../domain/queue-target.ts';
 import { sseDeliveryTarget } from '../domain/sse-subscriber.ts';
 import { webhookDeliveryTarget } from '../domain/webhook-target.ts';
@@ -28,7 +36,8 @@ import {
   targetDeliveryKey,
 } from './target-delivery.ts';
 import { addRetainedDeliveryTargetReference } from './target-version-references.ts';
-import type { FlowDeliveryRequest } from './workflow/contracts.ts';
+import type { FlowDeliveryRequest, RunMessage } from './workflow/contracts.ts';
+import { targetMessageOf } from './workflow/run-message.ts';
 import type { RunRecord } from './workflow/runs.ts';
 
 export interface PreparedDelivery {
@@ -74,17 +83,45 @@ export interface SessionDeliveryRecord {
    * and no model part runs twice. The prompt is framed from them on each try, after each file's folder is checked again.
    */
   readonly parts?: readonly ResolvedContextPart[] | undefined;
+  /**
+   * The message, its thread and its sender, for a session target that starts its own sessions outside a flow (native
+   * sessions design 2026-11-21 §5.1, §5.2, §7.7): whether a session it started may take this match, and the limit from
+   * one sender. Sealed with the record and purged with it; a session's record keeps only a keyed hash of the sender.
+   */
+  readonly message?: RunMessage | undefined;
 }
 
 /**
  * A Linear delivery's payload (0.33.0 design §3.4): the issue's title and description, rendered once from the rule's
  * mapped data when the rule matched, so every try sends the same issue. It never holds CloudEvent bytes, and the team,
- * labels and assignee are read from the approved target at dispatch.
+ * labels, assignee, project and starting state are read from the approved target at dispatch.
+ *
+ * What comes from the message is computed here too (design 2026-11-22-describe-linear §7.1): the priority the target's
+ * first holding rule set (or its otherwise), the due date — the Mac's local date at prepare plus the target's days — and,
+ * in a flow whose run knows its message, the conversation's keyed hash, which the dispatcher records with the issue it
+ * made. A record sealed before this release has none of them, and sends as before.
  */
 export interface LinearDeliveryRecord {
   readonly kind: 'linear-issue';
   readonly title: string;
   readonly description: string;
+  readonly priority?: { readonly value: LinearPriority; readonly rule: number | null };
+  readonly dueDate?: string;
+  readonly conversation?: string;
+}
+
+/** The parts of a Linear issue's record that come from the message, at prepare: its priority and its due date. */
+function linearIssueParts(
+  document: LinearTargetDocument,
+  data: JsonValue,
+  now: number,
+  timeZone: string,
+): Pick<LinearDeliveryRecord, 'priority' | 'dueDate'> {
+  const priority = linearPriorityOf(document, data);
+  return {
+    ...(priority === null ? {} : { priority }),
+    ...(document.due === undefined ? {} : { dueDate: linearDueDate(document.due.afterDays, now, timeZone) }),
+  };
 }
 
 export async function prepareDeliveries(input: {
@@ -101,6 +138,8 @@ export async function prepareDeliveries(input: {
   readonly targets?: readonly DeliveryTarget[] | undefined;
   /** A held decision a person let through: its queue item says so instead of showing a judge's answer (Q3). */
   readonly released?: boolean | undefined;
+  /** The time zone a Linear issue's due date counts from: the Mac's own unless a test names one. */
+  readonly timeZone?: string | undefined;
 }): Promise<readonly PreparedDelivery[]> {
   // A workflow with a flow fans out to no target: its match is a run, whose steps deliver (workflows design W1, §5).
   if (input.rule.flow !== undefined && input.targets === undefined) return [];
@@ -193,6 +232,11 @@ async function prepareSessionDelivery(
   target: Extract<DeliveryTarget, { readonly kind: 'session' }>,
   id: string,
 ): Promise<PreparedDelivery> {
+  const find = target.document.find;
+  const message =
+    'folder' in find && target.document.ifNone === 'start'
+      ? targetMessageOf(input.rule, input.event as Readonly<Record<string, unknown>>)
+      : undefined;
   const record: SessionDeliveryRecord = {
     kind: 'session-message',
     values: contextFieldValues(target.document.context, input.data),
@@ -207,6 +251,7 @@ async function prepareSessionDelivery(
         }
       : {}),
     released: input.released === true,
+    ...(message === undefined ? {} : { message }),
   };
   const encryptedRecord = await input.cipher.encrypt(
     { table: 'deliveries', column: 'encryptedRecord', key: [{ type: 'text', value: id }] },
@@ -246,7 +291,11 @@ async function prepareLinearDelivery(
     data: input.data,
     fields: mappedFields(compiled.value),
   });
-  const record: LinearDeliveryRecord = { kind: 'linear-issue', ...issue };
+  const record: LinearDeliveryRecord = {
+    kind: 'linear-issue',
+    ...issue,
+    ...linearIssueParts(document, input.data, input.createdAt, input.timeZone ?? localTimeZone()),
+  };
   const encryptedRecord = await input.cipher.encrypt(
     { table: 'deliveries', column: 'encryptedRecord', key: [{ type: 'text', value: id }] },
     Buffer.from(JSON.stringify(record)),
@@ -395,6 +444,9 @@ export function prepareLinearChangeDelivery(input: {
   };
 }
 
+/** A started session's id: the UUID Agent Comms picked for it. */
+const NATIVE_SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
 export async function prepareFlowDelivery(input: {
   readonly cipher: ProjectionCipher;
   readonly run: {
@@ -412,6 +464,13 @@ export async function prepareFlowDelivery(input: {
   readonly installationId: string;
   readonly now: number;
   readonly newId?: (() => string) | undefined;
+  /** The time zone a Linear issue's due date counts from: the Mac's own unless a test names one. */
+  readonly timeZone?: string | undefined;
+  /**
+   * The conversation's keyed hash, for a Linear issue whose run knows its message (design 2026-11-22-describe-linear
+   * §7.1, §7.3): sealed into its record, and recorded with the issue when it is made. Absent, nothing is sealed.
+   */
+  readonly conversationOf?: ((accountId: string, message: RunMessage) => Promise<string>) | undefined;
 }): Promise<PreparedFlowDelivery> {
   const { rule, request, record } = input;
   const document = rule.targets.find(
@@ -459,6 +518,10 @@ export async function prepareFlowDelivery(input: {
     const compiled = compileMapping(definition.value, rule.mapping);
     if (!compiled.ok) throw new Error("the workflow's approved mapping no longer compiles");
     const flow = rule.flow;
+    const conversation =
+      record.message === undefined || input.conversationOf === undefined
+        ? undefined
+        : await input.conversationOf(input.run.accountId, record.message);
     const linearRecord: LinearDeliveryRecord = {
       kind: 'linear-issue',
       ...renderLinearIssue({
@@ -482,6 +545,8 @@ export async function prepareFlowDelivery(input: {
                   : undefined,
             }),
       }),
+      ...linearIssueParts(document, data, input.now, input.timeZone ?? localTimeZone()),
+      ...(conversation === undefined ? {} : { conversation }),
     };
     sealed = linearRecord;
   } else {
@@ -583,7 +648,12 @@ export function insertFlowDeliveryInTransaction(database: DatabaseSync, prepared
     targetVersion: prepared.target.targetVersion,
     createdAt: Date.now(),
   });
-  if (prepared.session !== null)
+  // A session Agent Comms started (native sessions design 2026-11-21 §5.3) is named by its UUID, never a relay's id.
+  if (prepared.session !== null && NATIVE_SESSION_UUID.test(prepared.session))
+    database
+      .prepare('INSERT OR IGNORE INTO native_session_deliveries (delivery_id, session_id) VALUES (?, ?)')
+      .run(prepared.deliveryId, prepared.session);
+  else if (prepared.session !== null)
     database
       .prepare(
         `INSERT INTO session_deliveries (delivery_id, relay_session_id, started, run_id, chosen_at)

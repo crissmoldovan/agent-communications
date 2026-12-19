@@ -301,7 +301,9 @@ function renderShown(shown: ConnectionShown, env: NodeJS.ProcessEnv): string {
             (part) => `    ${part.label}: ${part.state}${part.why === null ? '' : ` — ${part.why}`}`,
           ),
         ]);
-  return [...viewLines(shown, env), ...running].join('\n');
+  const calls =
+    shown.callsToday === null ? [] : [`  ${shown.callsToday === 1 ? '1 call' : `${shown.callsToday} calls`} today`];
+  return [...viewLines(shown, env), ...calls, ...running].join('\n');
 }
 
 function renderAdded(added: ConnectionAddResult, env: NodeJS.ProcessEnv): string {

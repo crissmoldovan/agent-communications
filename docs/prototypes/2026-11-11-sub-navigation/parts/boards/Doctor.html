@@ -1,0 +1,39 @@
+<div class="pg">
+  <div class="hd"><h1 class="h1">Doctor</h1>%%INFO%%<span class="faint">{{summary}}</span><span class="grow"></span><button type="button" class="btn p" onClick="{{checkAll}}">Check again</button></div>
+  %%RAILMENU%%
+  <sc-if value="{{said}}"><p role="status" class="said">{{said}}</p></sc-if>
+  <div class="sub">
+    %%RAIL:Doctor's parts%%
+    <div class="pane read">
+
+    <sc-if value="{{isLook}}">
+      <div class="sh"><h2 class="h2">To look at</h2><span class="faint">{{lookWords}}</span></div>
+      <sc-if value="{{noProblems}}"><div class="card"><span class="muted">Nothing to look at. Every part answered, and every check passed.</span></div></sc-if>
+      <sc-for list="{{problems}}" as="p">
+        <div class="card {{p.tint}}">
+          <div class="row"><span class="chip {{p.chipCls}}">{{p.chip}}</span><span class="nm grow">{{p.title}}</span><button type="button" class="btn q" onClick="{{p.open}}">{{p.part}} ›</button></div>
+          <span class="muted">{{p.detail}}</span>
+          <div class="row wrap"><span class="faint">What to do:</span><span class="mono">{{p.fix}}</span><button type="button" class="btn" onClick="{{p.copy}}">Copy</button></div>
+        </div>
+      </sc-for>
+    </sc-if>
+
+    <sc-if value="{{isPart}}">
+      <div class="sh"><h2 class="h2">{{partName}}</h2><span class="chip {{partChipCls}}">{{partChip}}</span><span class="grow"></span><sc-if value="{{partAsk}}"><button type="button" class="btn" onClick="{{askGoogle}}">Check Gmail (asks Google)</button></sc-if><button type="button" class="btn q" onClick="{{checkPart}}">Check this again</button></div>
+      <div class="list">
+        <sc-for list="{{checks}}" as="c"><div class="rw"><span class="rdot {{c.dot}}" aria-hidden="true"></span><div class="who"><span class="nm">{{c.name}}</span><span class="faint">{{c.say}}</span></div><sc-if value="{{c.fix}}"><div class="act"><button type="button" class="btn" onClick="{{c.copy}}">Copy what to do</button></div></sc-if></div></sc-for>
+      </div>
+    </sc-if>
+
+    </div>
+  </div>
+</div>
+<sc-if value="{{info}}">
+<div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="inf">
+  <div class="row"><h2 id="inf" class="h2 grow">Doctor</h2><button type="button" class="btn q" onClick="{{closeInfo}}">Close</button></div>
+  <h3 class="h3">What this page is for</h3>
+  <p class="muted">Each part of Agent Comms on this Mac checks itself, and says what is wrong and what to do.</p>
+  <h3 class="h3">How to use it</h3>
+  <ol><li>To look at lists every problem and warning, worst first, with what to do.</li><li>Each part on the left shows how it stands. Open one to see every check it ran.</li><li>Check again runs every check now. Gmail's check asks Google, so it runs only when you ask.</li></ol>
+</aside></div>
+</sc-if>

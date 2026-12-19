@@ -1,15 +1,10 @@
 import { Tabs } from '@cueplusplus/ui';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ACCOUNT_PAGE_COPY } from '../screens/accounts/AccountPage.tsx';
 import { RuleJsonPane, RuleTextPane } from '../screens/events/RuleText.tsx';
-import {
-  ACTIVITY_INSTALLATION,
-  createFakeBridge,
-  type FakeBridge,
-  fakeQueue,
-  QUEUE_INSTALLATION,
-} from './fake-bridge.ts';
+import { ACTIVITY_INSTALLATION, createFakeBridge } from './fake-bridge.ts';
 import { renderApp } from './render.tsx';
 
 /*
@@ -19,27 +14,26 @@ import { renderApp } from './render.tsx';
  * (`marks-source.test.ts` holds the source to the same).
  */
 
-/** The Queue screen's bridge, as its own tests give it (a core and an events service that have the queue). */
-const queueBridge = (): FakeBridge =>
-  createFakeBridge({ installation: async () => QUEUE_INSTALLATION }, { ...fakeQueue(), version: () => '0.30.0' });
-
-/** The four screens whose tab strips are the page's own, each with its strip's name and a bridge that shows it. */
-const STRIPS = [
-  ['approvals', 'Approvals', createFakeBridge],
-  ['queue', 'Queue', queueBridge],
-  ['events', 'Events', createFakeBridge],
-  ['accounts', 'Channels', createFakeBridge],
-] as const;
-
+/**
+ * The screens whose tab strips are the page's own: none now. Events' went with its tabs (0.37 test round 3, spec §5.2),
+ * Accounts' channels with Accounts' screen (N14), Approvals' with the list beside the approval, and the Queue's when it
+ * folded into Active work (screens rework L1, L2): what each shows is a choice of its list's one menu. An account's
+ * page has its parts as tabs, beside Workspace's list.
+ */
 describe('the marks and the swipe, in the rendered app', () => {
-  for (const [name, label, bridge] of STRIPS) {
-    it(`${name}: its tab strip draws the gliding indicator, and its tabs swipe`, async () => {
-      renderApp(bridge(), { screen: name });
-      const list = await screen.findByRole('tablist', { name: label });
-      expect(list.querySelectorAll(':scope > [data-slot="tabs-indicator"]')).toHaveLength(1);
-      expect(list.closest('[data-slot="tabs"]')?.hasAttribute('data-swipe')).toBe(true);
+  it('an account’s page: its tab strip draws the gliding indicator, and its tabs swipe', async () => {
+    renderApp(createFakeBridge(), { screen: 'workspace' });
+    const list = await screen.findByRole('region', { name: 'Accounts' });
+    const row = await waitFor(() => {
+      const found = list.querySelector<HTMLElement>('[data-account="example/slack"] button');
+      if (found === null) throw new Error('no row');
+      return found;
     });
-  }
+    fireEvent.click(row);
+    const strip = await screen.findByRole('tablist', { name: ACCOUNT_PAGE_COPY.rail });
+    expect(strip.querySelectorAll('[data-slot="tabs-indicator"]')).toHaveLength(1);
+    expect(strip.closest('[data-slot="tabs"]')?.hasAttribute('data-swipe')).toBe(true);
+  });
 
   describe('once measured', () => {
     // jsdom lays nothing out, and a mark is drawn only once its item has a size: give every element one, its box and
@@ -65,26 +59,15 @@ describe('the marks and the swipe, in the rendered app', () => {
     it("the sidebar's ground and a segmented control's fill are each one gliding mark", async () => {
       Object.defineProperties(HTMLElement.prototype, sized);
       renderApp(createFakeBridge({ installation: async () => ACTIVITY_INSTALLATION }), { screen: 'activity' });
-      const range = await screen.findByRole('group', { name: 'Time range' });
-      await waitFor(() => expect(range.querySelectorAll('[data-slot="segmented-control-indicator"]')).toHaveLength(1));
+      // Activity's Group by (board `activity-1117.html`): its range is a menu now.
+      const grouping = await screen.findByRole('group', { name: 'Group by' });
+      await waitFor(() =>
+        expect(grouping.querySelectorAll('[data-slot="segmented-control-indicator"]')).toHaveLength(1),
+      );
       const sections = within(screen.getByRole('navigation', { name: 'Sections' }));
       expect(sections.getByRole('button', { name: /^Activity/ }).hasAttribute('data-active')).toBe(true);
       expect(document.querySelectorAll('[data-slot="sidebar-indicator"]').length).toBeGreaterThan(0);
     });
-  });
-
-  it('a sideways swipe over a panel moves to the next tab', async () => {
-    renderApp(createFakeBridge(), { screen: 'approvals' });
-    const list = await screen.findByRole('tablist', { name: 'Approvals' });
-    const waiting = within(list).getByRole('tab', { name: /^Waiting/ });
-    expect(waiting.getAttribute('aria-selected')).toBe('true');
-    const panel = screen.getByRole('tabpanel');
-    await act(async () => {
-      fireEvent.wheel(panel, { deltaX: 60, deltaY: 0 });
-    });
-    await waitFor(() =>
-      expect(within(list).getByRole('tab', { name: 'Recent' }).getAttribute('aria-selected')).toBe('true'),
-    );
   });
 });
 

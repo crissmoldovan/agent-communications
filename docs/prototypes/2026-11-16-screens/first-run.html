@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>First run</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="shared.css">
+<style>
+/* Board kit (workspace + This Mac boards): list | detail, calm rows, plain sections, switches, menus, sheets. */
+.main{min-height:0}
+body{display:flex;flex-direction:column;height:100vh;overflow:hidden}
+.app{flex:1;min-height:0}
+.lst{width:300px;flex:0 0 300px;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;overflow:auto}
+.lhd{display:flex;align-items:center;gap:8px;padding:16px 14px 10px;position:sticky;top:0;background:var(--bg);z-index:1}
+.lhd h1,.ph1{margin:0;font-size:17px;font-weight:600;white-space:nowrap}
+.lhd .end,.ph .end{margin-left:auto;display:flex;gap:6px;align-items:center}
+.ib{width:28px;height:28px;flex:0 0 28px;border-radius:8px;border:0;background:var(--s2);color:var(--text2);display:inline-flex;align-items:center;justify-content:center;padding:0;font-size:15px;line-height:1}
+.ib:hover{background:var(--s3);color:var(--text)}
+.btn{white-space:nowrap}
+.btn.dng{background:#DC2626;color:#fff}
+.btn.ghost{background:transparent;color:var(--text2)}
+.btn.ghost:hover{background:var(--s2);color:var(--text)}
+.btn.out-dng{background:transparent;border:1px solid rgba(220,38,38,.45);color:#E5484D}
+.r{display:flex;align-items:center;gap:10px;padding:8px 10px;margin:1px 6px;border-radius:8px;border:0;background:transparent;text-align:left;width:calc(100% - 12px);color:inherit}
+.r:hover{background:var(--s2)}
+.r[aria-current="true"]{background:var(--accentSoft)}
+.r .two{flex:1}
+.r .l1{display:flex;align-items:baseline;gap:8px;min-width:0}
+.r .l1 .a{flex:1;min-width:0;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.r .l1 .w{font-size:12px;color:var(--text3);white-space:nowrap}
+.r .l2{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--text3)}
+.r .l2 .b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.r.special{border-bottom:1px solid var(--line);border-radius:8px 8px 0 0;margin-bottom:6px}
+.grpcap{font-size:11.5px;font-weight:500;color:var(--text3);padding:10px 16px 4px}
+.dw{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:var(--text2);font-size:12px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;flex:0 0 7px;background:var(--text3)}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:#E5484D}.dot.off{background:transparent;border:1.5px solid var(--text3)}
+.det{flex:1;min-width:0;padding:16px 24px 32px;display:flex;flex-direction:column;gap:16px;overflow:auto}
+.pg{flex:1;min-width:0;padding:16px 24px 32px;display:flex;flex-direction:column;gap:16px;overflow:auto}
+.pg.read{max-width:760px}
+.dh{display:flex;align-items:flex-start;gap:12px}
+.dh .tt{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.dh h2{margin:0;font-size:19px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.dh .acts{display:flex;gap:6px;align-items:center;flex:0 0 auto}
+.meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--text3);font-size:12.5px}
+.meta .sep{opacity:.6}
+.tabs{gap:4px}
+.tabs button{display:inline-flex;align-items:center;gap:6px}
+.tabs .td{width:6px;height:6px;border-radius:50%;background:var(--warn)}
+.sect{display:flex;flex-direction:column;gap:6px}
+.sect>h3{margin:0;font-size:13px;font-weight:600;color:var(--text)}
+.sect>h3 .end{float:right}
+.sh{display:flex;align-items:center;gap:8px}
+.sh h3{margin:0;font-size:13px;font-weight:600}
+.sh .end{margin-left:auto;display:flex;gap:6px}
+dl.facts{display:grid;grid-template-columns:minmax(120px,170px) minmax(0,1fr);gap:8px 16px;margin:0}
+dl.facts dt{color:var(--text3)}
+dl.facts dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.lr{display:flex;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line);min-width:0}
+.lr:first-of-type{border-top:0}
+.lr .two{flex:1}
+.lr .nm{flex:1;min-width:0}
+.lr .end{margin-left:auto;display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.rows{display:flex;flex-direction:column}
+.tg{width:34px;height:20px;border-radius:999px;border:0;background:var(--s3);position:relative;padding:0;flex:0 0 34px}
+.tg i{position:absolute;top:3px;left:3px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:left .12s}
+.tg[aria-checked="true"]{background:var(--accent)}
+.tg[aria-checked="true"] i{left:17px}
+.menu{position:absolute;z-index:20;min-width:200px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:4px;display:flex;flex-direction:column}
+.menu button{border:0;background:transparent;text-align:left;padding:7px 10px;border-radius:7px}
+.menu button:hover{background:var(--s2)}
+.menu .dngt{color:#E5484D}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
+.anchor{position:relative}
+.empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;color:var(--text2);padding:40px 20px}
+.empty h2{margin:0;font-size:16px;color:var(--text);font-weight:600}
+.empty .ic{width:44px;height:44px;border-radius:12px;background:var(--s2);display:flex;align-items:center;justify-content:center;font-size:20px;color:var(--text3)}
+.seg2{display:inline-flex;background:var(--s2);border-radius:9px;padding:3px;gap:2px}
+.seg2 button{border:1px solid transparent;background:transparent;border-radius:7px;padding:4px 11px;color:var(--text2);font-weight:500}
+.seg2 button:not([aria-pressed="true"]){border-color:var(--line);background:var(--bg)}
+.seg2 button[aria-pressed="true"]{background:var(--accentSoft);color:var(--accent);border-color:var(--accent)}
+.drop{border:1.5px dashed var(--line);border-radius:12px;padding:14px;text-align:center;color:var(--text3)}
+.statesel{display:inline-flex;align-items:center;gap:6px;color:var(--text2)}
+.statesel select{font:inherit;color:var(--text);background:var(--s2);border:1px solid var(--line);border-radius:8px;padding:4px 8px;max-width:300px}
+.side{position:fixed;top:0;right:0;bottom:0;width:min(440px,100%);background:var(--s1);box-shadow:-10px 0 40px rgba(0,0,0,.3);z-index:11;display:flex;flex-direction:column}
+.side .sh2{padding:18px 20px 10px;display:flex;align-items:flex-start;gap:10px}
+.side .sh2 h2{margin:0;font-size:16px;font-weight:600;flex:1}
+.side .sb{padding:4px 20px;display:flex;flex-direction:column;gap:12px;flex:1;overflow:auto}
+.side .sf{padding:14px 20px;display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line)}
+.wscrim{position:fixed;inset:0;background:var(--scrim);z-index:10}
+.apcard{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:var(--bg)}
+.apcard .now{display:grid;grid-template-columns:52px minmax(0,1fr);gap:4px 10px}
+.apcard .now span:nth-child(odd){color:var(--text3)}
+details.exact summary{cursor:pointer;color:var(--text3);font-size:12.5px}
+details.exact pre{white-space:pre-wrap;font-size:11.5px;margin:6px 0 0;color:var(--text2)}
+.tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tl{display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);text-align:left}
+.tl:hover{border-color:var(--accent)}
+.tl[aria-checked="true"]{border-color:var(--accent);background:var(--accentSoft)}
+.tl .tile{flex:0 0 32px;width:32px;height:32px}
+.wait{display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--bg);border:1px solid var(--line)}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--s3);border-top-color:var(--accent);animation:sp 1s linear infinite;flex:0 0 16px}
+@keyframes sp{to{transform:rotate(360deg)}}
+.ckl{display:flex;flex-direction:column;gap:6px}
+.ckl label{display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.ckl input{accent-color:var(--accent)}
+.jr{max-height:calc(100vh - 96px)}
+.jr .q{overflow:auto}
+.lk{border:0;background:transparent;color:var(--accent);padding:0;font-size:12.5px}
+.pick{display:flex;flex-direction:column;gap:6px}
+.pick input{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg)}
+.bar2{height:6px;border-radius:3px;background:var(--s3);overflow:hidden;width:140px}
+.bar2 i{display:block;height:100%;background:var(--accent)}
+.tip{border-bottom:1px dotted var(--text3);cursor:help}
+a.lk{text-decoration:none;display:inline-block}
+/* S1 revised: the screen's own rail beside the main sidebar; at 1200 px a list part folds it into a menu. */
+#srail{overflow:auto;flex:0 0 210px}
+#srail .it{width:100%;min-width:0}
+#srail .it span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#srail .it[aria-current="page"]{background:var(--accentSoft);color:var(--accent);box-shadow:none}
+.st{width:7px;height:7px;border-radius:50%;flex:0 0 7px;margin-left:auto}
+.cnt{margin-left:auto;font-size:11.5px;color:var(--text3)}
+.cnt.warn{color:var(--warn);font-weight:600}
+.rhead{display:flex;align-items:center;gap:8px;padding:0 8px 4px;min-width:0}
+.rhead .mk{width:22px;height:22px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;flex:0 0 22px}
+.rhead b{font-size:15px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rcap{font-size:11.5px;font-weight:500;color:var(--text3);padding:0 9px 8px}
+.railmenu .rmb{height:28px;display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:15px;padding:0 10px;max-width:200px}
+.railmenu .rmb span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.railmenu .menu{left:0;top:34px;min-width:230px}
+.railmenu .menu .mh{font-size:11.5px;color:var(--text3);padding:6px 10px 4px}
+.railmenu .menu button{display:flex;align-items:center;gap:8px}
+.railmenu .menu button[aria-current="page"]{color:var(--accent)}
+.wideh1{display:none}
+@media (max-width:1439px){body.listpart #srail{display:none}}
+@media (min-width:1440px){body.listpart .railmenu{display:none}body.listpart .wideh1{display:block}}
+.pop{position:absolute;z-index:20;left:0;top:26px;width:300px;background:var(--s1);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.25);padding:10px 12px;font-weight:400;color:var(--text2);font-size:12.5px;line-height:1.5;white-space:normal}
+.pop b{color:var(--text)}
+.term{background:#0B0B0D;color:#D4D4D8;border-radius:10px;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.55;min-height:140px;max-height:220px;overflow:auto;border:1px solid rgba(255,255,255,.08);white-space:pre-wrap;word-break:break-all}
+.term .p{color:#8A90F8}.term .ok{color:#4ADE80}.term .dim{color:#8B8B94}
+.term .cur{display:inline-block;width:7px;height:13px;background:#D4D4D8;vertical-align:-2px;animation:bl 1s steps(1) infinite}
+@keyframes bl{50%{opacity:0}}
+.termbar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text3);margin-bottom:6px}
+.secret{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--bg)}
+.secret code{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
+
+.main{flex-direction:column}
+.strip{height:28px;flex:0 0 28px;background:var(--side);display:flex;align-items:center;gap:8px;padding:0 12px}
+.strip i{width:12px;height:12px;border-radius:50%;display:block}
+.stage{flex:1;display:flex;align-items:flex-start;justify-content:center;padding:56px 16px;overflow:auto}
+.welcome{width:min(560px,100%);display:flex;flex-direction:column;gap:18px}
+.welcome h1{margin:0;font-size:22px;font-weight:600}
+.card2{background:var(--s1);border-radius:16px;box-shadow:var(--shadow);display:flex;flex-direction:column}
+.card2 .q{padding:16px 18px 6px}
+.cmd{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--bg)}
+.cmd code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.foot{display:flex;justify-content:space-between;align-items:center;color:var(--text3);font-size:12.5px}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+// Board kit helpers (prototype only).
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const dw = (tone, word, tip) => `<span class="dw"${tip ? ` title="${tip}"` : ''}><i class="dot ${tone}"></i>${word}</span>`;
+const tg = (on, label, key) => `<button class="tg" role="switch" aria-checked="${on}" aria-label="${label}"${key ? ` data-tg="${key}"` : ''}><i></i></button>`;
+const info = (t) => `<button class="info" title="${t || 'What this page is for'}" aria-label="About this page">i</button>`;
+const more = (key, label) => `<button class="ib" data-menu="${key}" aria-label="${label || 'More'}" title="${label || 'More'}">⋯</button>`;
+const ICON = {
+  mac: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>',
+  hook: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>',
+  pen: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  search: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>',
+};
+function stateSelect(states, current) {
+  return `<label class="statesel">State <select id="statesel">${states.map(([k, n]) => `<option value="${k}" ${k === current ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+}
+function bindStates(apply) {
+  const sel = $('#statesel');
+  // The address and the State menu follow each other (2026-11-17): picking a state writes #state, and a new #state in
+  // the address shows that state at once, without reloading the page.
+  if (sel) sel.addEventListener('change', () => { history.replaceState(null, '', `#${sel.value}`); apply(sel.value); });
+  window.addEventListener('hashchange', () => {
+    const k = decodeURIComponent(location.hash.slice(1));
+    if (k && sel && [...sel.options].some((o) => o.value === k)) { sel.value = k; apply(k); }
+  });
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h && sel && [...sel.options].some((o) => o.value === h)) { sel.value = h; apply(h); return true; }
+  return false;
+}
+function setState(k) { const sel = $('#statesel'); if (sel) sel.value = k; }
+// A progress header for a journey: bars, "Step N of M", and the done steps ticked with Change.
+function journeyHead(title, n, m, done) {
+  return `<div class="jh"><h2>${title}</h2><button class="x" data-j="close" aria-label="Close">×</button></div>
+    <div class="prog" aria-hidden="true">${Array.from({ length: m }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('')}</div>
+    <div class="stepn">Step ${n} of ${m}</div>
+    ${done.length ? `<div class="done">${done.map(([t, k]) => `<div><span class="ck">✓</span>${t}${k ? `<button data-j="back:${k}">Change</button>` : ''}</div>`).join('')}</div>` : ''}`;
+}
+
+const STATES = [
+  ['install', '1 · install the tools'],
+  ['installing', '1 · installing'],
+  ['installed', '1 · installed'],
+  ['workspace', '2 · your first workspace'],
+];
+let S;
+frame({
+  board: 'J1 · J3 · W2',
+  title: 'First run',
+  active: '',
+  bare: true,
+  extra: stateSelect(STATES, 'install'),
+  note: '<b>First run</b> is a journey: Install runs inside the app, its progress as a short list of steps (no Terminal), ticks it when it’s done, then asks for the first workspace. Where its folders live is Settings → Folders. The strip on top keeps the window’s buttons clear. J1 · J3 · W2.',
+});
+function apply(k) { S = { k }; render(); }
+const STEPS = ['Fetched Agent Comms 0.37.0', 'Installed Gmail, Slack, Resend and WhatsApp', 'Set up the event service', 'Connected it to Claude Code'];
+function log(doneCount, current) {
+  return `<div class="rows" style="margin-top:12px">${STEPS.map((t, i) => {
+    const mark = i < doneCount
+      ? '<span class="ck" style="width:18px;height:18px;border-radius:50%;background:var(--okSoft);color:var(--ok);display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex:0 0 18px">✓</span>'
+      : i === doneCount && current ? '<span class="spin"></span>' : '<span style="width:18px;height:18px;border-radius:50%;border:1.5px solid var(--s3);flex:0 0 18px"></span>';
+    const words = i === doneCount && current ? current : t;
+    return `<div class="lr" style="gap:10px">${mark}<span class="nm" style="${i > doneCount || (i === doneCount && !current) ? 'color:var(--text3)' : ''}">${words}</span></div>`;
+  }).join('')}</div>`;
+}
+function render() {
+  const n = S.k === 'workspace' ? 2 : 1;
+  const done = n === 2 ? [['Tools installed · 0.37.0', '']] : [];
+  let q = '', jf = '';
+  if (n === 1) {
+    const running = S.k === 'installing';
+    const finished = S.k === 'installed';
+    const pane = S.k === 'install' ? '' : `<div class="meta" style="margin-top:4px">${finished ? dw('ok', 'Installed · 0.37.0') : dw('warn', 'Installing · about a minute')}</div>
+      <div data-k="${running ? 'installed' : ''}" title="${running ? 'On the board, click to pretend it finished' : ''}">${running ? log(2, 'Setting up the event service…') : log(4)}</div>`;
+    q = `<h3>Install Agent Comms’ tools</h3>${S.k === 'install' ? '<button class="btn pri" data-k="installing">Install</button>' : ''}${pane}`;
+    jf = finished ? '<button class="btn pri" data-k="workspace">Next</button>' : running ? '<button class="btn" data-k="install">Stop</button>' : '';
+  } else {
+    q = `<h3>Add your first workspace</h3><div class="opts" role="radiogroup">
+      <a class="opt" href="workspaces.html#add-file" style="text-decoration:none;color:inherit"><span class="rad"></span><span class="two"><span class="a">From a file your organisation gave you</span><span class="b">Its sign-ins and apps come with it</span></span></a>
+      <a class="opt" href="workspaces.html#add-empty" style="text-decoration:none;color:inherit"><span class="rad"></span><span class="two"><span class="a">Start empty</span><span class="b">Just a name</span></span></a></div>`;
+  }
+  $('#main').innerHTML = `<div class="strip" aria-hidden="true"><i style="background:#FF5F57"></i><i style="background:#FEBC2E"></i><i style="background:#28C840"></i></div>
+    <div class="stage"><div class="welcome"><h1>Welcome to Agent Comms</h1>
+      <div class="card2"><div class="prog" aria-hidden="true"><i class="on"></i><i class="${n === 2 ? 'on' : ''}"></i></div><div class="stepn">Step ${n} of 2</div>
+        ${done.length ? `<div class="done">${done.map(([t]) => `<div><span class="ck">✓</span>${t}</div>`).join('')}</div>` : ''}
+        <div class="q">${q}</div>${jf ? `<div class="jf">${jf}</div>` : '<div style="height:12px"></div>'}</div>
+      <div class="foot"><span>Keep its folders somewhere else?</span><a class="lk" href="settings.html#folders">Folders ›</a></div></div></div>`;
+}
+document.addEventListener('click', (e) => { const t = e.target.closest('[data-k]'); if (t && t.dataset.k) { S.k = t.dataset.k; setState(S.k); render(); } });
+if (!bindStates(apply)) apply('install');
+</script>
+</body>
+</html>

@@ -72,15 +72,26 @@ export const TEST_PROFILE_MARKER = '.agentcomms-test-profile';
 /** The code requirement the local test build's running code satisfies: its identifier, ad-hoc signed. */
 export const DESKTOP_TEST_REQUIREMENT: string = `=identifier "${DESKTOP_TEST_IDENTIFIER}"`;
 
+/**
+ * How long `ps` and `codesign` may take. codesign reads the app's code to check it: on a Mac short of memory it took 20
+ * to 27 seconds (2026-11-02), and under the 10 it had then, the person's own Describe it was refused as an agent's.
+ */
+export const ORIGIN_CHECK_MS = 60_000;
+
 const defaultExec: ExecFn = (file, args) =>
   new Promise((resolve, reject) => {
     execFile(
       file,
       [...args],
-      { encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024, windowsHide: true },
+      { encoding: 'utf8', timeout: ORIGIN_CHECK_MS, maxBuffer: 64 * 1024, windowsHide: true },
       (error, stdout) => (error ? reject(error) : resolve(stdout)),
     );
   });
+
+/** Whether a program was stopped for running out of time: Node says so as `killed` on what it rejects with. */
+function ranOutOfTime(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && (error as { killed?: unknown }).killed === true;
+}
 
 /** The process that started this one, as Agent Comms itself (macOS), or why not. */
 export async function desktopAppOrigin(
@@ -113,19 +124,23 @@ export async function desktopAppOrigin(
   } catch {
     parent = undefined;
   }
-  // The running parent, by its pid: codesign checks the process's own code, not a path anything can name.
-  const satisfies = async (requirement: string): Promise<boolean> => {
+  // The running parent, by its pid: codesign checks the process's own code, not a path anything can name. A check that
+  // ran out of time said neither yes nor no: it is still refused, as `check-timed-out`, so that it is said as the busy
+  // Mac it was and not as an agent.
+  const satisfies = async (requirement: string): Promise<'yes' | 'no' | 'timed-out'> => {
     try {
       await exec('/usr/bin/codesign', ['--verify', '--strict', '--test-requirement', requirement, pid]);
-      return true;
-    } catch {
-      return false;
+      return 'yes';
+    } catch (error) {
+      return ranOutOfTime(error) ? 'timed-out' : 'no';
     }
   };
-  if (await satisfies(DESKTOP_RELEASE_REQUIREMENT)) {
-    return { ok: true, build: 'release', identifier: DESKTOP_RELEASE_IDENTIFIER };
-  }
-  if (await satisfies(DESKTOP_TEST_REQUIREMENT)) {
+  const release = await satisfies(DESKTOP_RELEASE_REQUIREMENT);
+  if (release === 'yes') return { ok: true, build: 'release', identifier: DESKTOP_RELEASE_IDENTIFIER };
+  if (release === 'timed-out') return { ok: false, reason: 'check-timed-out' };
+  const testBuild = await satisfies(DESKTOP_TEST_REQUIREMENT);
+  if (testBuild === 'timed-out') return { ok: false, reason: 'check-timed-out' };
+  if (testBuild === 'yes') {
     // Any home-made ad-hoc app can say the test identifier: it speaks only for a test profile the script marked, and
     // never for the person's real, default folders, nor for anything the command touches outside the profile.
     if (deps.configDir === undefined) return { ok: false, reason: 'test-profile-unknown' };

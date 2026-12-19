@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import {
   type DescribableRuleDocument,
   describeFlow,
+  describeOutcome,
+  describeStep,
   FLOW_LIMIT_CEILINGS,
   FLOW_LIMIT_DEFAULTS,
   type FlowDocumentV1,
@@ -266,4 +268,138 @@ test("a reader's labels name the fields", () => {
     describeFlow(owner, { fields: { '/text': 'the message text' } }).find((each) => each.stepIds[0] === 'give'),
   );
   assert.match(said, /the message: the message text and the author's name, and the words/);
+});
+
+/*
+ * 0.37.0 round 3 §1.9: one step in words, as a sentence of its own: the designer's boxes, Describe it's questions and
+ * test cases name a step with it. It is the approval line's own words for what the step does, capitalised.
+ */
+test('describeStep says what one step does, as a sentence, and a step the flow lacks is its id', () => {
+  const said = (stepId: string) =>
+    describeStep(owner, stepId)
+      .map((part) => part.text)
+      .join('');
+  assert.equal(said('find'), 'Look for a session in the project route chose, with Claude Code');
+  assert.equal(said('free'), 'Wait for the session find found to be free, up to 2 hours');
+  assert.equal(said('tell'), "Tell you 'A message for {{steps.route.project}} needs you'");
+  assert.equal(said('wait'), 'Wait for the turn give started to end, up to 1 day');
+  // A raise in plain words (round 4): who hears and what, by the step's own word; its event's full name and who
+  // receives it stay in the approval's line.
+  assert.equal(said('found'), 'Let other workflows know: project found');
+  assert.deepEqual(describeStep(owner, 'nowhere'), [{ text: 'nowhere', kind: 'value' }]);
+  for (const stepId of Object.keys(owner.flow.steps)) assert.match(said(stepId), /^[A-Z]/u, stepId);
+});
+
+test('a condition on a plural field agrees with it: the files are present, the text contains', () => {
+  const steps = {
+    files: { kind: 'condition', when: { path: '/fields/files', op: 'exists' }, next: { yes: 'subject' } },
+    subject: {
+      kind: 'condition',
+      when: { path: '/fields/text', op: 'contains', value: 'zip', caseSensitive: false },
+      next: { yes: 'labels' },
+    },
+    labels: {
+      kind: 'condition',
+      when: { path: '/fields/files', op: 'contains', value: 'report.pdf', caseSensitive: false },
+      next: {},
+    },
+  };
+  const rule = {
+    ...owner,
+    mapping: { files: { $path: '/files' }, text: { $path: '/text' } },
+    flow: { ...owner.flow, start: 'files', steps },
+  } as unknown as Parameters<typeof describeStep>[0];
+  const said = (stepId: string) =>
+    describeStep(rule, stepId)
+      .map((part) => part.text)
+      .join('');
+  assert.equal(said('files'), 'Check whether the files are present');
+  assert.equal(said('subject'), "Check whether the text contains 'zip'");
+  assert.equal(said('labels'), "Check whether the files contain 'report.pdf'");
+});
+
+test('describeOutcome says one outcome of a step as an "If …" does', () => {
+  const said = (stepId: string, outcome: string) =>
+    describeOutcome(owner, stepId, outcome)
+      .map((part) => part.text)
+      .join('');
+  assert.equal(said('find', 'busy'), 'the session in the project route chose is busy');
+  assert.equal(said('route', 'none'), 'no project fits');
+  assert.equal(said('nowhere', 'yes'), 'nowhere: yes');
+});
+
+/*
+ * Describe it, with Linear (design 2026-11-22 §8.4): the review keeps describeStep's command form. A Linear issue's
+ * project, starting state, priority rules and due date come after today's parts; a named assignee is said by name; a
+ * change says the priority it sets; Which team? and Find the thread's issue read as the other steps do.
+ */
+const linear = fixture('linear-teams');
+const said = (rule: FlowRule, stepId: string) =>
+  describeStep(rule, stepId)
+    .map((part) => part.text)
+    .join('');
+
+test("a Linear issue's review adds its project, starting state, priority and due date after today's parts", () => {
+  assert.equal(
+    said(linear, 'issue-acme'),
+    "Create an issue in Linear, team ACME, titled '{{author.name}} reports a bug', labelled Bug, assigned to Sam, in the project Website, starting in Triage, priority urgent if the text contains 'urgent', high if the text contains 'broken', otherwise medium, due 2 days after it is made",
+  );
+  assert.equal(
+    said(linear, 'issue-cli'),
+    "Create an issue in Linear, team CLI, titled '{{author.name}} asks for something', in the project Client requests, starting in Backlog, priority low, due 1 day after it is made",
+  );
+  // Linear's names are values the workflow holds; a rule's operand is the person's own text.
+  const parts = describeStep(linear, 'issue-acme');
+  for (const name of ['Website', 'Triage', 'Sam'])
+    assert.deepEqual(
+      parts.filter((part) => part.text === name),
+      [{ text: name, kind: 'value' }],
+      name,
+    );
+  assert.deepEqual(
+    parts.filter((part) => part.text === 'urgent'),
+    [{ text: 'urgent', kind: 'untrusted' }],
+  );
+});
+
+test('a change on a find says the issue the find found, the priority it sets, and its assignee by name', () => {
+  assert.equal(
+    said(linear, 'close'),
+    "Change the issue find found in Linear, team ACME: comment '{{text}}', assign it to Sam and set its priority to high",
+  );
+});
+
+test('Which team? and Find the thread’s issue read in the same form, by key, with each team’s words as the person’s', () => {
+  assert.equal(
+    said(linear, 'pick'),
+    "Choose the team it is for among ACME ('Bugs in the website and the app') and CLI ('Requests from clients'), by asking Jev of each, looking at the text and the author's name",
+  );
+  assert.equal(said(linear, 'find'), 'Find the issue made for this conversation in ACME, in the last 30 days');
+  const pick = describeStep(linear, 'pick');
+  assert.deepEqual(
+    pick.filter((part) => part.kind === 'untrusted').map((part) => part.text),
+    ['Bugs in the website and the app', 'Requests from clients'],
+  );
+  const outcome = (stepId: string, word: string) =>
+    describeOutcome(linear, stepId, word)
+      .map((part) => part.text)
+      .join('');
+  assert.equal(outcome('pick', 'acme'), 'it is for ACME');
+  assert.equal(outcome('pick', 'none'), 'no team fits');
+  assert.equal(outcome('pick', 'unsure'), 'it is unsure which team');
+  assert.equal(outcome('find', 'found'), 'the issue made for this conversation in ACME is found');
+  assert.equal(outcome('find', 'none'), 'no issue made for this conversation in ACME is found');
+  // The approval's lines: each issue says the team it is for, and a team without an arrow stops.
+  assert.match(text(line(linear, 'issue-acme')), /^If it is for ACME, create an issue in Linear, team ACME,/u);
+  assert.match(
+    text(line(linear, 'close')),
+    /^If the issue made for this conversation in ACME is found, change the issue find found in Linear/u,
+  );
+  assert.match(text(line(linear, 'tell')), /^If no team fits, or it is unsure which team, tell you /u);
+  const steps = { ...linear.flow.steps, pick: { ...linear.flow.steps.pick, next: { acme: 'issue-acme' } } };
+  const stopping = { ...linear, flow: { ...linear.flow, steps } } as FlowRule;
+  assert.match(
+    text(line(stopping, 'issue-acme')),
+    / If it is for CLI, no team fits or it is unsure which team, it stops\.$/u,
+  );
 });

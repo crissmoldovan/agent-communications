@@ -1,4 +1,4 @@
-import { newBoundary, type TakenView } from '@agentcomms/core';
+import { CommsError, newBoundary, type TakenView } from '@agentcomms/core';
 import { callSlack, paginate, type SlackCall } from '../api/call.ts';
 import type { TakenLookup } from '../taken-lookup.ts';
 import { senderField } from '../text/field.ts';
@@ -36,9 +36,61 @@ export interface ChannelsOptions {
   cursor?: string | undefined;
   /** Include channels this account is not in. Off by default: the useful list is the one you are part of. */
   all?: boolean | undefined;
+  /**
+   * These conversations only, by Slack conversation id, as given — a list; the command splits its comma list first.
+   * Checked by {@link channelIds}. With them, `types`, `limit`, `cursor` and `all` are not read: the answer is the
+   * conversations named.
+   */
+  ids?: unknown;
+  /** Which surface asked, so a refusal names the ids as that surface spells them: `--ids` or `ids`. */
+  surface?: 'cli' | 'mcp' | undefined;
 }
 
+/**
+ * A Slack conversation's id, as `channels --ids` and `slack_channels`'s `ids` take one: `C` (a channel), `G` (an older
+ * private one) or `D` (a direct message), then 2 to 20 capitals and digits.
+ */
+export const CONVERSATION_ID: RegExp = /^[CGD][A-Z0-9]{2,20}$/;
+
+/** The most conversations one look-up names: each is a `conversations.info` call of its own. */
+export const CONVERSATION_IDS_MAX = 50;
+
+/**
+ * The ids a look-up of conversations names, checked for both surfaces as {@link peopleIds} checks people's: `undefined`
+ * when none were given, else 1 to {@link CONVERSATION_IDS_MAX} of them as given, each a {@link CONVERSATION_ID}, each
+ * once in the order first given — or the USAGE refusal, before the workspace is opened.
+ */
+export function channelIds(options: Pick<ChannelsOptions, 'ids' | 'surface'>): string[] | undefined {
+  if (options.ids === undefined) return undefined;
+  const name = options.surface === 'mcp' ? 'ids' : '--ids';
+  const given = options.ids;
+  if (!Array.isArray(given) || given.length === 0 || given.length > CONVERSATION_IDS_MAX) {
+    throw new CommsError('USAGE', `${name} takes 1 to ${CONVERSATION_IDS_MAX} Slack conversation ids`, {
+      hint:
+        options.surface === 'mcp'
+          ? 'For example `ids: ["C0EXAMPLE1", "D0EXAMPLE2"]`.'
+          : 'For example `--ids C0EXAMPLE1,D0EXAMPLE2`.',
+    });
+  }
+  for (const id of given) {
+    if (typeof id !== 'string' || !CONVERSATION_ID.test(id)) {
+      throw new CommsError('USAGE', `${name}: ${JSON.stringify(id)} is not a Slack conversation id`, {
+        hint: 'A conversation id is C, G or D and then 2 to 20 capitals and digits, such as C0EXAMPLE1.',
+      });
+    }
+  }
+  return [...new Set(given as string[])];
+}
+
+/**
+ * The channels and conversations this account can see — or, with `ids`, only the conversations named, each read with
+ * `conversations.info` (screens rework §9: the app names a conversation by its id, rather than showing the id). A
+ * conversation Slack does not know, or this account cannot see, is left out, and the answer is then whole: `complete`
+ * is true and there is no cursor. A direct message has no name of its own; its `withUserId` says whose it is.
+ */
 export async function listChannels(call: SlackCall, options: ChannelsOptions = {}): Promise<ChannelsResult> {
+  const ids = channelIds(options);
+  if (ids !== undefined) return { channels: await new NameBook().channelsByIds(call, ids), complete: true };
   const types = (options.types ?? ['public_channel', 'private_channel', 'mpim', 'im']).join(',');
   const page = await paginate(
     call,
@@ -360,11 +412,61 @@ export interface PeopleResult {
   readonly cursor?: string | undefined;
 }
 
-/** The workspace's members, bounded like everything else. */
-export async function listPeople(
-  call: SlackCall,
-  options: { limit?: number | undefined; cursor?: string | undefined } = {},
-): Promise<PeopleResult> {
+/** A Slack user id, as `people --ids` and `slack_people`'s `ids` take one: `U` or `W`, then 2 to 20 capitals and digits. */
+export const PERSON_ID: RegExp = /^[UW][A-Z0-9]{2,20}$/;
+
+/** The most people one look-up names: each is a `users.info` call of its own. */
+export const PEOPLE_IDS_MAX = 50;
+
+export interface PeopleOptions {
+  limit?: number | undefined;
+  cursor?: string | undefined;
+  /**
+   * These people only, by Slack user id, as given — a list; the command splits its comma list first. Checked by
+   * {@link peopleIds}. With them, `limit` and `cursor` are not read: the answer is the people named.
+   */
+  ids?: unknown;
+  /** Which surface asked, so a refusal names the ids as that surface spells them: `--ids` or `ids`. */
+  surface?: 'cli' | 'mcp' | undefined;
+}
+
+/**
+ * The ids a look-up names, checked for both surfaces: `undefined` when none were given, else 1 to
+ * {@link PEOPLE_IDS_MAX} of them as given, each a {@link PERSON_ID}, each once in the order first given — or the USAGE
+ * refusal. Its own function, as {@link searchPaging} is, so each surface can call it before it opens the workspace: a
+ * refusal that needs nothing but the ids should cost no keychain read and no token renewal.
+ */
+export function peopleIds(options: Pick<PeopleOptions, 'ids' | 'surface'>): string[] | undefined {
+  if (options.ids === undefined) return undefined;
+  const name = options.surface === 'mcp' ? 'ids' : '--ids';
+  const given = options.ids;
+  if (!Array.isArray(given) || given.length === 0 || given.length > PEOPLE_IDS_MAX) {
+    throw new CommsError('USAGE', `${name} takes 1 to ${PEOPLE_IDS_MAX} Slack user ids`, {
+      hint:
+        options.surface === 'mcp'
+          ? 'For example `ids: ["U0EXAMPLE1", "U0EXAMPLE2"]`.'
+          : 'For example `--ids U0EXAMPLE1,U0EXAMPLE2`.',
+    });
+  }
+  for (const id of given) {
+    if (typeof id !== 'string' || !PERSON_ID.test(id)) {
+      throw new CommsError('USAGE', `${name}: ${JSON.stringify(id)} is not a Slack user id`, {
+        hint: 'A user id is U or W and then 2 to 20 capitals and digits, such as U0EXAMPLE1.',
+      });
+    }
+  }
+  return [...new Set(given as string[])];
+}
+
+/**
+ * The workspace's members, bounded like everything else — or, with `ids`, only the people named, each read with
+ * `users.info` (owner feedback 2026-11-06: the app names each id a workflow uses, straight from Slack, and keeps no
+ * message to do it). Someone Slack does not know is left out, and the answer is then whole: `complete` is true and
+ * there is no cursor.
+ */
+export async function listPeople(call: SlackCall, options: PeopleOptions = {}): Promise<PeopleResult> {
+  const ids = peopleIds(options);
+  if (ids !== undefined) return { people: await new NameBook().peopleByIds(call, ids), complete: true };
   const page = await paginate(call, 'users.list', {}, (response) => list(response.members).map(personOf), {
     limit: options.limit ?? 200,
     cursor: options.cursor,

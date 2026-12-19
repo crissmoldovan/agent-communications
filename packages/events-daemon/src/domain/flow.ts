@@ -46,6 +46,10 @@ const SLOT_OUTPUTS: Readonly<Record<string, readonly string[]>> = Object.freeze(
   worktree: ['branch'],
   wait: ['reported', 'summary'],
   raise: ['event', 'name'],
+  // Which team? and Find the thread's issue (design 2026-11-22-describe-linear §6): the chosen team's key, never a name;
+  // a found issue's parts by name, as a Linear step's.
+  team: ['teamKey', 'reason', 'score'],
+  'find-issue': ['teamKey', 'id', 'identifier', 'url'],
 });
 
 /** A deliver step's slot outputs, by its target's kind (plan I5): an issue's parts by name, as `{{steps.issue.identifier}}`. */
@@ -72,6 +76,8 @@ const CONDITION_OUTPUTS: Readonly<Record<string, readonly string[]>> = Object.fr
   deliver: ['delivery', 'session', 'turn', 'ahead', 'issue', 'changed', 'state', 'status'],
   wait: ['for', 'reported'],
   raise: ['event', 'name'],
+  team: ['teamKey', 'reason', 'score'],
+  'find-issue': ['issue', 'teamKey'],
 });
 
 /** Closed outputs whose values are a fixed set of words: an operand over one must be one of them (§4.1). */
@@ -80,6 +86,8 @@ const CLOSED_WORDS: Readonly<Record<string, Readonly<Record<string, readonly str
   'find-session': { provider: ['claude', 'codex'] },
   'start-session': { provider: ['claude', 'codex'], mode: ['manual', 'acceptEdits', 'plan'] },
   wait: { for: ['turn-end', 'session-idle', 'time'] },
+  // A team step's `teamKey` is one of its own teams' keys, and a find's its team's: `checkCondition` reads them.
+  team: { reason: ['judge'] },
 });
 
 function refuse(code: EventDomainErrorCode, message: string, details?: Readonly<Record<string, unknown>>): never {
@@ -224,7 +232,11 @@ function checkCondition(scope: FlowScope, id: StepId, when: CanonicalCondition):
     const words =
       step.kind === 'route' && output === 'project'
         ? step.candidates.map((candidate) => candidate.projectId)
-        : CLOSED_WORDS[step.kind]?.[output];
+        : step.kind === 'team' && output === 'teamKey'
+          ? step.candidates.map((candidate) => candidate.team.key)
+          : step.kind === 'find-issue' && output === 'teamKey'
+            ? [step.in.team.key]
+            : CLOSED_WORDS[step.kind]?.[output];
     if (words === undefined || tokens.length > 3) continue;
     const operands = 'values' in leaf ? leaf.values : 'value' in leaf ? [leaf.value] : [];
     for (const operand of operands)
@@ -258,9 +270,38 @@ function checkDeliver(scope: FlowScope, id: StepId, step: Extract<FlowStep, { ki
   } else if (target.kind === 'linear-change') {
     if (to === undefined || !('issue' in to))
       refuse('FLOW_TO_KIND', `the step ${id} changes a Linear issue: name the step that created it in to.issue`);
-    const creator = referenced(scope, id, to.issue, ['deliver'], 'the issue it changes');
-    if (creator.kind !== 'deliver' || targetOf(scope, creator).kind !== 'linear')
-      refuse('FLOW_TO_KIND', `the step ${id} changes the issue of ${to.issue}, which creates no Linear issue`);
+    const creator = referenced(scope, id, to.issue, ['deliver', 'find-issue'], 'the issue it changes');
+    if (creator.kind === 'find-issue') {
+      // The issue an earlier run made, which a Find the thread's issue step found (design 2026-11-22-describe-linear
+      // §6.2): changed through the find's own connection, in its own team.
+      const place = creator.in;
+      const connection = target.connection;
+      if (
+        connection === undefined ||
+        connection.id !== place.connection.id ||
+        connection.organization !== place.connection.organization
+      )
+        refuse(
+          'LINEAR_CONNECTION_MISMATCH',
+          `the step ${id} changes the issue ${to.issue} finds through another Linear connection than the one it looks in`,
+        );
+      if (target.team.id !== place.team.id)
+        flowInvalid(
+          id,
+          `the step ${id} changes the issue ${to.issue} finds in team ${place.team.key}, in team ${target.team.key}`,
+        );
+    } else {
+      if (creator.kind !== 'deliver' || targetOf(scope, creator).kind !== 'linear')
+        refuse('FLOW_TO_KIND', `the step ${id} changes the issue of ${to.issue}, which creates no Linear issue`);
+      // W15's "the same key" (workspaces design WS26): the connection that made the issue changes it. Two that name
+      // none are stored targets, and activation checks that they resolve to one.
+      const created = targetOf(scope, creator as Extract<FlowStep, { kind: 'deliver' }>);
+      if (created.kind === 'linear' && created.connection?.id !== target.connection?.id)
+        refuse(
+          'FLOW_TO_KIND',
+          `the step ${id} changes the issue of ${to.issue} through another Linear connection than the one that made it`,
+        );
+    }
   } else if (to !== undefined)
     refuse(
       'FLOW_TO_KIND',
@@ -281,9 +322,7 @@ function checkDeliver(scope: FlowScope, id: StepId, step: Extract<FlowStep, { ki
       for (const slot of linearTemplateSlots(target[part]))
         if (isClosedSlot(slot))
           checkClosedSlot(scope, id, slot, `the Linear target ${target.targetId}'s ${part}`, false);
-  if (target.kind === 'linear-change')
-    for (const slot of linearChangeSlots(target))
-      if (isClosedSlot(slot)) checkClosedSlot(scope, id, slot, `the Linear change ${target.targetId}'s comment`, true);
+  if (target.kind === 'linear-change') checkLinearChangeSlots(scope, id, target);
   if (target.kind === 'session')
     for (const part of target.context)
       if ('step' in part)
@@ -294,6 +333,50 @@ function checkDeliver(scope: FlowScope, id: StepId, step: Extract<FlowStep, { ki
           `the session target ${target.targetId}'s context`,
           false,
         );
+}
+
+/** A Linear change's comment may name a step's output: each one comes before the step. */
+function checkLinearChangeSlots(
+  scope: FlowScope,
+  id: StepId,
+  target: Extract<TargetDocument, { kind: 'linear-change' }>,
+): void {
+  for (const slot of linearChangeSlots(target))
+    if (isClosedSlot(slot)) checkClosedSlot(scope, id, slot, `the Linear change ${target.targetId}'s comment`, true);
+}
+
+/** A flow refused for one step's reason the event service alone can say: `FLOW_INVALID`, with that step named. */
+function flowInvalid(id: StepId, message: string): never {
+  return refuse('FLOW_INVALID', `the workflow's flow: ${message}`, {
+    problems: [{ code: 'FLOW_ARROW', message, stepId: id, pointer: `/steps/${id}` }],
+  });
+}
+
+/**
+ * A Which team? step's arrows (design 2026-11-22-describe-linear §6.1): each team's outcome leads to a Linear issue step
+ * whose target is in that team — through that team's own connection, or naming none and resolving by its team — since
+ * one target cannot hold two teams' states, labels and projects.
+ */
+function checkTeamArrows(scope: FlowScope, id: StepId, step: Extract<FlowStep, { kind: 'team' }>): void {
+  const next = step.next as Readonly<Record<string, string>>;
+  for (const candidate of step.candidates) {
+    const arrow = next[candidate.outcome] ?? next.otherwise;
+    const to = arrow === undefined || arrow === 'end' ? undefined : scope.steps[arrow];
+    const target = to?.kind === 'deliver' ? targetOf(scope, to) : undefined;
+    if (target?.kind !== 'linear')
+      flowInvalid(id, `the step ${id}'s team ${candidate.team.key} leads to no step that makes a Linear issue`);
+    if (target.team.id !== candidate.team.id)
+      flowInvalid(id, `the step ${id}'s team ${candidate.team.key} leads to an issue in team ${target.team.key}`);
+    if (
+      target.connection !== undefined &&
+      (target.connection.id !== candidate.connection.id ||
+        target.connection.organization !== candidate.connection.organization)
+    )
+      flowInvalid(
+        id,
+        `the step ${id}'s team ${candidate.team.key} leads to an issue made through another Linear connection`,
+      );
+  }
 }
 
 /** Each kind's references to other steps, and the activation-free refusals of §4.1, W6 and W36. */
@@ -325,6 +408,9 @@ function checkStep(scope: FlowScope, id: StepId, step: FlowStep): void {
       return;
     case 'deliver':
       checkDeliver(scope, id, step);
+      return;
+    case 'team':
+      checkTeamArrows(scope, id, step);
       return;
     case 'wait': {
       const waitsFor = step.for;
@@ -444,13 +530,16 @@ function withCanonicalJudges(flow: FlowDocumentV1): FlowDocumentV1 {
     if (step.kind === 'judge') canonical = { ...step, ask: { ...step.ask, judge: judge(step.ask.judge) } };
     if (step.kind === 'route' && step.judge !== undefined)
       canonical = { ...step, judge: { ...step.judge, judge: judge(step.judge.judge) } };
+    // A team step's judge is bound as a route's (design 2026-11-22-describe-linear §6.1).
+    if (step.kind === 'team') canonical = { ...step, judge: { ...step.judge, judge: judge(step.judge.judge) } };
     Object.defineProperty(steps, id, { value: canonical, enumerable: true, writable: true, configurable: true });
   }
   return JSON.parse(canonicalJson({ ...flow, steps })) as FlowDocumentV1;
 }
 
 /**
- * Every judge a workflow's flow embeds (workflows design W3, plan B3): each judge step's and each route's, in the
+ * Every judge a workflow's flow embeds (workflows design W3, plan B3): each judge step's, each route's and each team
+ * step's (design 2026-11-22-describe-linear §6.1), in the
  * printer's order, every copy — so each is checked against its stored version — beside the gate's own `agentic` one.
  */
 export function flowJudgeDocuments(rule: Pick<CanonicalFullRuleDocument, 'flow'>): readonly CanonicalJudgeDocument[] {
@@ -462,6 +551,7 @@ export function flowJudgeDocuments(rule: Pick<CanonicalFullRuleDocument, 'flow'>
     if (step.kind === 'judge') judges.push(step.ask.judge as unknown as CanonicalJudgeDocument);
     if (step.kind === 'route' && step.judge !== undefined)
       judges.push(step.judge.judge as unknown as CanonicalJudgeDocument);
+    if (step.kind === 'team') judges.push(step.judge.judge as unknown as CanonicalJudgeDocument);
   }
   return judges;
 }
@@ -494,6 +584,24 @@ export function assertFlowDocumentSize(rule: CanonicalFullRuleDocument): void {
       'DOCUMENT_TOO_LARGE',
       `the workflow is ${bytes} bytes as canonical JSON, and a workflow with a flow is at most ${FLOW_DOCUMENT_MAX_BYTES}: split it into two`,
     );
+}
+
+/** Each Linear change of a flow, with the Linear target whose issue it changes: what must share a connection. */
+export function linearChangeCreators(
+  flow: FlowDocumentV1 | undefined,
+  targets: readonly TargetDocument[],
+): readonly { readonly change: TargetDocument; readonly create: TargetDocument }[] {
+  if (flow === undefined) return [];
+  const find = (step: Extract<FlowStep, { kind: 'deliver' }>) =>
+    targets.find(({ targetId, version }) => targetId === step.target.targetId && version === step.target.version);
+  return Object.values(flow.steps).flatMap((step) => {
+    if (step.kind !== 'deliver' || step.to === undefined || !('issue' in step.to)) return [];
+    const creator = flow.steps[step.to.issue];
+    if (creator?.kind !== 'deliver') return [];
+    const change = find(step);
+    const create = find(creator);
+    return change?.kind === 'linear-change' && create?.kind === 'linear' ? [{ change, create }] : [];
+  });
 }
 
 /**

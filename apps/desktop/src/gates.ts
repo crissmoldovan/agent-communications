@@ -31,6 +31,35 @@
  * by server.
  * `workflows` is the events service's (`WORKFLOWS_VERSION`, 0.36.0): workflows checked, tried and drawn, their runs,
  * projects, Describe it, the step event catalogue, and subscribers given events and approved in the app.
+ * `tenants` is core's (`TENANTS_VERSION`, `tenants.rs`): workspaces, the switcher and their pages. npm already holds a
+ * 0.37.0 without this, so the gate takes the release's number when the version is bumped.
+ * `searchSeveralAccounts` is core's (`SEARCH_SEVERAL_ACCOUNTS_VERSION`, `search.rs`): Search on this Mac keeps several
+ * accounts in one change, under one approval; an older core keeps one account per change. Like `tenants`, it takes the
+ * release's number when the version is bumped.
+ * `messageText` is core's (owner feedback 2026-11-11): Messages reads a message nothing kept the sender of, to show its
+ * text on the person's screen. Only a core whose `activity items` names each command's `ancestors` lets the app leave its
+ * own reads out of what agents did, so an older one shows no text. It takes the release's number as `tenants` does.
+ * `searchFill` is core's (`SEARCH_FILL_VERSION`, `search.rs`): People's Fill from the past 30 days, `search fill`. An older
+ * core has none, and People offers none. It takes the release's number as `tenants` does.
+ * `sessionReads` is both's (`SESSION_READS_VERSION`, `allowlist.rs`): Active work's session area reads a session's own
+ * activity — core's `activity transcript`, the event service's `sessions list` and `session events` (screens rework
+ * §10). With an older one the area shows what core's activity says, as before.
+ * `appApprovals` is core's and the channels' (`app_approvals.rs`, `APP_APPROVE_VERSION`, DA18): an approval an agent
+ * prepared — a send, a download's question, a change, a standing approval — approved in the app on a Mac, once macOS
+ * confirms the device's owner; before it, and off a Mac, Approve in Terminal. It takes the release's number as `tenants` does.
+ * `channelInstall` is core's (`channel_install.rs`, `CHANNEL_INSTALL_VERSION`): Add an account offers, on a Mac, a channel
+ * that is not on it, and installs it once approved in the app; before it, and off a Mac, it offers only those here.
+ * `discoverProjects` is core's (`activity folders`, design 2026-11-18-discover-projects): Projects' Discover projects
+ * reads the folders agent sessions worked in. An older core offers none. It takes the release's number as `tenants` does.
+ * `discoverPeople` is core's (`search add`, `activity people`, design 2026-11-20-discover-people): People's Discover people
+ * and the profile's Also known as and Kept apart. An older core offers none. It takes the release's number as `tenants`
+ * does.
+ * `backups` is core's (`backups.rs`, `BACKUP_VERSION`, design 2026-11-20-backups-before-updates): Settings › Updates'
+ * Backups — the list, Back up now and Restore… — and Update without a backup. An older core takes no backups, and Updates
+ * shows none.
+ * `discoverWorkflows` is both's (`allowlist.rs`, `DISCOVER_WORKFLOWS_VERSION`, design 2026-11-22-discover-workflows): the
+ * channels' `your-threads` and core's `activity writes`, which Workflows' Discover workflows reads, and the event
+ * service's `workflow discover`, which asks. With an older one Workflows offers none.
  */
 export const GATES = {
   behaviour: '0.22.0',
@@ -54,6 +83,18 @@ export const GATES = {
   search: '0.35.0',
   connections: '0.35.0',
   workflows: '0.36.0',
+  decisionModels: '0.37.0',
+  tenants: '0.37.0',
+  searchSeveralAccounts: '0.37.0',
+  messageText: '0.37.0',
+  searchFill: '0.37.0',
+  sessionReads: '0.37.0',
+  appApprovals: '0.37.0',
+  channelInstall: '0.37.0',
+  discoverProjects: '0.37.0',
+  discoverPeople: '0.37.0',
+  backups: '0.37.0',
+  discoverWorkflows: '0.37.0',
 } as const;
 
 /** The first core that takes messages (`taking.rs`, `TAKING_VERSION`). */

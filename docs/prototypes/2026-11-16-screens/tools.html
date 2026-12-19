@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tools for agents — board</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+html,body{height:100%}
+body{display:flex;flex-direction:column;overflow:hidden}
+.app{flex:1;min-height:0}
+.nav{overflow:auto}
+.main{min-height:0}
+.top .seg button{padding:4px 8px;font-size:12.5px}
+.apps{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.apps .opt.full{grid-column:1 / -1}
+.sub-opts{display:flex;flex-direction:column;gap:6px;margin:6px 0 2px 28px}
+.sub-opts .opt{padding:7px 10px}
+.sub-opts .opt .two{flex-direction:row;flex-wrap:wrap;gap:0 10px;align-items:baseline;min-width:0}
+.sub-opts .opt .two .a{flex:0 1 auto;white-space:normal}
+.sub-opts .opt .two .b{flex:1 1 auto;min-width:0}
+.part{display:flex;flex-direction:column;gap:8px;padding:10px 2px;border-top:1px solid var(--line)}
+.part:first-of-type{border-top:1px solid var(--line)}
+.part .r{display:flex;align-items:center;gap:12px}
+.part .r .two{flex:1}
+.acc{display:flex;flex-wrap:wrap;gap:6px 18px;margin-left:2px;color:var(--text2);font-size:12.5px;align-items:center}
+.acc label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.rb{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--text3);display:inline-block}
+.rb.on{border:4px solid var(--accent)}
+.cb{width:14px;height:14px;border-radius:4px;border:1.5px solid var(--text3);display:inline-flex;align-items:center;justify-content:center;font-size:10px}
+.cb.on{background:var(--accent);border-color:var(--accent);color:var(--accentText)}
+.jr.ag-wide .q{max-height:calc(100vh - 250px);overflow:auto}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+// Tools for agents (board): one-row list top, attention as a dot on the row and at most one strip; a connection is
+// Overview · Parts and accounts with a ⋯ menu; Add a connection in four steps, with your projects as the "where".
+// Prototype only; every name is made up.
+const ICON = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const MORE = ICON('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>');
+const PLUG = ICON('<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>');
+const FOLDER = ICON('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>');
+
+const STATES = [
+  ['list', 'List'], ['empty', 'Empty'], ['open', 'A connection'], ['menu', '⋯ menu'], ['parts', 'Parts'],
+  ['add1', 'Add: app'], ['add2', 'Add: where'], ['add3', 'Add: parts'], ['add4', 'Add: approve'], ['added', 'Added'],
+];
+const params = new URLSearchParams(location.search);
+const STATE = params.get('s') || 'list';
+
+const CONNS = [
+  { id: 'work', name: 'Work', app: 'Claude Code', where: 'every folder', when: '25 min', st: 'warn', word: 'Older version' },
+  { id: 'acme', name: 'Acme site', app: 'Claude Code', where: 'acme-site', when: '', st: 'idle', word: 'Not opened yet' },
+  { id: 'personal', name: 'Personal', app: 'Claude Desktop', where: '', when: '1 h', st: 'warn', word: 'Old key' },
+  { id: 'reviews', name: 'Reviews', app: 'Codex', where: '~/.codex-reviews', when: 'yesterday', st: 'warn', word: 'Older version' },
+  { id: 'raycast', name: 'Raycast', app: 'Pasted snippet', where: '', when: '', st: 'idle', word: 'Not used yet' },
+  { id: 'cursor', name: 'Cursor', app: 'Cursor', where: 'separate entries', when: '2 d', st: 'warn', word: 'Separate entries' },
+];
+const TONE = { ok: 'ag-ok', warn: 'ag-warn', idle: 'ag-idle' };
+
+const S = {
+  open: ['list', 'empty'].includes(STATE) ? null : 'work',
+  tab: STATE === 'parts' ? 'parts' : 'overview', menu: STATE === 'menu', approvingPart: STATE === 'parts' ? 'WhatsApp' : null,
+  add: null, toast: null,
+};
+if (STATE === 'list') S.open = 'work';
+const ADD_AT = { add1: 1, add2: 2, add3: 3, add4: 4, added: 5 }[STATE];
+if (ADD_AT) S.add = { step: ADD_AT, app: ADD_AT > 1 ? 'Claude Code' : null, where: ADD_AT > 2 ? 'billing-tool' : null, name: 'billing-tool', wa: false };
+
+frame({
+  board: 'tools', title: 'Tools for agents', active: 'tools',
+  extra: `<span class="seg" role="group" aria-label="State">${STATES.map(([k, n]) => `<button data-state="${k}" aria-pressed="${k === STATE}">${n}</button>`).join('')}</span>`,
+  note: '<b>Tools for agents</b>: the list top is one row (L2); what needs you is a dot on the row, plus at most one strip. A connection is <b>Overview · Parts and accounts</b> with a ⋯ menu (L3). <b>Add a connection</b> is four steps, your projects as the "where", approved with the one card (J1, J2).',
+});
+
+// ── List ───────────────────────────────────────────────────────────────────────────────────────────────────────
+function list() {
+  const rows = CONNS.map((c) => `<button class="row" data-open="${c.id}" ${c.id === S.open ? 'aria-current="true"' : ''}>
+    <span class="two" style="flex:1"><span class="a" style="display:flex;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis">${c.name}</span>${c.when ? `<span class="muted" style="margin-left:auto;font-weight:400;font-size:12px">${c.when}</span>` : ''}</span>
+    <span class="b" style="display:flex;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis;min-width:0">${c.app}${c.where ? ` · ${c.where}` : ''}</span><span class="ag-word" style="margin-left:auto"><span class="ag-st ${TONE[c.st]}"></span>${c.word}</span></span></span></button>`).join('');
+  return `<section class="ag-lcol" aria-label="Connections"><div class="ag-lh"><div class="t"><h1>Tools for agents</h1><button class="info" title="What this page is for">i</button><span class="end"><button class="btn sm pri" data-addopen="1">+ Add</button></span></div></div>
+    <div class="ag-strip"><span class="st"></span><span class="w">2 need an update</span><button class="btn sm" title="Approve the update for Work and Reviews">Update…</button></div>
+    <div class="ag-scroll">${rows}</div></section>`;
+}
+
+// ── One connection ─────────────────────────────────────────────────────────────────────────────────────────────
+function overview() {
+  return `<div class="ag-qcard"><div class="h"><span class="ag-st ag-warn"></span>Starts an older Agent Comms</div><div>0.35.0 here; 0.37.0 is on this Mac.</div>
+      <div class="acts"><button class="btn sm pri">Update…</button></div></div>
+    <section class="ag-sec"><div class="ag-sh">Running now</div>
+      ${[['Agent Comms itself', '', 'Running', 'ag-ok'], ['Gmail', 'ana@acme.example', 'Running', 'ag-ok'], ['Slack', 'Acme', 'Starting again', 'ag-warn'], ['Events', '', 'Running', 'ag-ok']]
+        .map(([n, a, w, t]) => `<div class="ag-r"><span class="k">${n}</span><span class="v">${a || '<span class="muted">—</span>'}</span><span class="end"><span class="ag-word"><span class="ag-st ${t}"></span>${w}</span></span></div>`).join('')}</section>
+    <section class="ag-sec"><div class="ag-sh">Use</div>
+      <div class="ag-r"><span class="k">Last used</span><span class="v">25 min ago · 14 calls today</span><span class="end"><button class="ag-link">See its activity ›</button></span></div>
+      <div class="ag-r"><span class="k">Key</span><span class="v">Issued 2 Nov</span></div>
+      <div class="ag-r"><span class="k">Added</span><span class="v">12 Oct</span></div></section>`;
+}
+function partRow(name, sub, on, extra = '', locked = false) {
+  return `<div class="part"><div class="r"><span class="two"><span class="a">${name}</span><span class="b">${sub}</span></span>
+    <button class="ag-sw" role="switch" aria-checked="${on}" ${locked ? 'aria-disabled="true" title="Always included"' : `data-part="${name}"`} aria-label="${name}"></button></div>${on ? extra : ''}</div>`;
+}
+function accounts(list, readOnly) {
+  return `<div class="acc"><label><span class="rb on"></span>Every account in Acme Studio</label>${list.map((a) => `<label><span class="rb"></span>Only ${a}</label>`).join('')}
+    ${readOnly ? '<label><span class="cb"></span>Read only</label>' : ''}<button class="ag-link" title="Accounts in Northwind">Other workspaces (1) ›</button></div>`;
+}
+function partsList(conn, approving) {
+  const wa = approving === 'WhatsApp';
+  const card = wa ? `<div style="margin:4px 0 6px">${approveCard({
+    title: `Approve: ${conn} can read WhatsApp`,
+    lines: `<div>Agents in ${conn} could then:</div><ul><li>read your WhatsApp chats on this Mac</li><li>draft replies; it never sends</li></ul>`,
+    exact: `Change the connection “${conn}”\n  + whatsapp (every account)\nRestart Claude Code to use it.`,
+  })}</div>` : '';
+  return partRow('Agent Comms itself', 'Setup, approvals and updates', true, '', true)
+    + partRow('Gmail', 'Read, search and draft; mail goes after your yes', true, accounts(['ana@acme.example'], true))
+    + partRow('Slack', 'Read and prepare posts that wait for your yes', true, accounts(['Acme'], false))
+    + partRow('Resend', 'See what was sent; prepare mail that waits for your yes', false)
+    + partRow('WhatsApp', 'Read chats and draft replies', wa || (S.add && S.add.wa)) + card
+    + partRow('Events', 'Work through the Queue and the workflows', true);
+}
+function detail() {
+  const c = CONNS.find((x) => x.id === S.open);
+  return `<div class="ag-detail">
+    <div class="ag-dh"><div class="r1"><h1>${c.name}</h1><span class="acts"><button class="btn sm">See its activity</button><button class="ag-ib" data-menu="1" aria-label="More for ${c.name}">${MORE}</button>
+      ${S.menu ? '<div class="ag-menu"><button>Rename…</button><button>Replace key…</button><button>Back to separate entries…</button><hr><button class="bad">Remove…</button></div>' : ''}</span></div>
+      <div class="ag-meta">${c.app} · ${c.where} · <span class="ag-word"><span class="st ${TONE[c.st]}"></span>${c.word}</span></div></div>
+    <div class="tabs" role="tablist"><button role="tab" data-tab="overview" aria-selected="${S.tab === 'overview'}">Overview</button><button role="tab" data-tab="parts" aria-selected="${S.tab === 'parts'}">Parts and accounts</button></div>
+    ${S.tab === 'overview' ? overview() : `<section class="ag-sec">${partsList(c.name, S.approvingPart)}</section>`}</div>`;
+}
+
+// ── The one approve card (J2) ──────────────────────────────────────────────────────────────────────────────────
+function approveCard({ title, lines, exact, approve = 'Approve' }) {
+  return `<div class="ag-approve" role="group" aria-label="${title}"><div class="ttl">${title}</div>${lines}
+    <details><summary>Exact change</summary><div class="ag-pre">${exact}</div></details>
+    <div class="acts"><button class="btn" data-j="cancelcard">Cancel</button><button class="btn pri" data-j="approvecard">${approve}</button></div></div>`;
+}
+
+// ── Add a connection (J1) ──────────────────────────────────────────────────────────────────────────────────────
+const APPS = [['Claude Code', 'CC', 'Every folder, one project, or another profile'], ['Claude Desktop', 'CD', 'The Claude app for Mac'], ['Codex', 'Co', 'This Codex, or another Codex home'],
+  ['Cursor', 'Cu', 'For every project'], ['Gemini', 'Ge', 'Google’s Gemini CLI'], ['VS Code', 'VS', 'Its agent mode']];
+const PROJECTS = [['acme-site', '~/work/acme-site', 'Acme site has it'], ['billing-tool', '~/archive/billing-tool', ''], ['Quarterly client reporting for the north region pilot', '~/Agent Comms/Projects/quarterly-client-reporting', ''], ['brand-site', '~/elsewhere/brand-site', '']];
+function opt(v, a, b, tagHtml = '', checked = false, icon = '', cls = 'opt') {
+  return `<button class="${cls}" role="radio" aria-checked="${checked}" data-a="${v}">${icon || '<span class="rad"></span>'}<span class="two"><span class="a">${a}</span><span class="b">${b}</span></span>${tagHtml}</button>`;
+}
+function addDialog() {
+  const a = S.add;
+  const n = Math.min(a.step, 4);
+  const done = [];
+  if (a.step > 1) done.push([a.app, 1]);
+  if (a.step > 2) done.push([`In ${a.where} · ~/archive/billing-tool`, 2]);
+  if (a.step > 3) done.push(['Gmail, Slack and Events · Acme Studio’s accounts', 3]);
+  let q;
+  let foot = '';
+  if (a.step === 1) {
+    q = `<h3>Which app is it for?</h3><div class="apps" role="radiogroup">${APPS.map(([nm, t, b]) => opt(`app:${nm}`, nm, b, '', a.app === nm, `<span class="tile">${t}</span>`)).join('')}
+      ${opt('app:Another app', 'Another app', 'Agent Comms gives you a snippet to paste', '', false, '<span class="tile">+</span>', 'opt full')}</div>`;
+    foot = '<button class="btn" data-j="close">Cancel</button>';
+  } else if (a.step === 2) {
+    q = `<h3>Where should Claude Code have it?</h3><div class="opts" role="radiogroup">
+      ${opt('w:every', 'Every folder', 'Wherever you open Claude Code', '<span class="tag">Work has it</span>')}
+      <div>${opt('w:projects', 'One of your projects', 'Only sessions in that project’s folder', '', true)}
+        <div class="sub-opts" role="radiogroup">${PROJECTS.map(([nm, f, has]) => opt(`p:${nm}`, nm, f, has ? `<span class="tag">${has}</span>` : '', a.where === nm)).join('')}</div></div>
+      ${opt('w:folder', 'Another folder…', 'Choose it on this Mac', '', false, `<span class="ag-ib" style="border:0;background:var(--s2)">${FOLDER}</span>`)}
+      ${opt('w:profile', 'Another Claude profile…', 'A second Claude config folder')}</div>`;
+    foot = '<button class="btn" data-j="back">Back</button>';
+  } else if (a.step === 3) {
+    q = `<h3>What may agents in ${a.where} reach?</h3><section class="ag-sec">${partsList(a.where, null)}</section>`;
+    foot = '<button class="btn" data-j="back">Back</button><button class="btn pri" data-j="next">Continue</button>';
+  } else if (a.step === 4) {
+    q = `<div class="field" style="margin-bottom:12px"><label for="cn">Name</label><input id="cn" value="${a.name}" autocomplete="off"></div>
+      ${approveCard({
+        title: `Approve: add ${a.name || 'this connection'} to Claude Code`,
+        lines: `<div>Agents in Claude Code, in ~/archive/billing-tool, could then:</div><ul><li>read and search mail in ana@acme.example; draft, and prepare mail that waits for your yes</li><li>read channels in Acme on Slack; prepare posts that wait for your yes</li><li>work through the Queue, and see the workflows</li></ul>`,
+        exact: `Add the connection “${a.name}”\n  Claude Code, in /Users/ana/archive/billing-tool\n  Agent Comms itself; Gmail (acme/gmail); Slack (acme/slack); Events`,
+        approve: 'Approve and add',
+      })}`;
+  } else {
+    q = `<div class="ans">${a.name} is added <span>· open ~/archive/billing-tool in Claude Code to use it</span></div>`;
+    foot = '<button class="btn" data-j="another">Add another</button><button class="btn pri" data-j="openit">Open it</button>';
+  }
+  return `<div class="scrim"><div class="jr ag-wide" role="dialog" aria-modal="true" aria-labelledby="ct">
+    <div class="jh"><h2 id="ct">Add a connection</h2><button class="info" title="What a connection is">i</button><button class="x" data-j="close" aria-label="Close">×</button></div>
+    <div class="prog" aria-hidden="true">${[1, 2, 3, 4].map((i) => `<i class="${i <= n ? 'on' : ''}"></i>`).join('')}</div><div class="stepn">${a.step > 4 ? 'Done' : `Step ${n} of 4`}</div>
+    ${done.length ? `<div class="done">${done.map(([t, k]) => `<div><span class="ck">✓</span>${t}${a.step <= 4 ? `<button data-j="to:${k}">Change</button>` : ''}</div>`).join('')}</div>` : ''}
+    <div class="q">${q}</div>${foot ? `<div class="jf">${foot}</div>` : '<div style="height:14px"></div>'}</div></div>`;
+}
+
+function emptyPage() {
+  return `<div class="ag-pane"><div class="ph"><h1>Tools for agents</h1><button class="info" title="What this page is for">i</button></div>
+    <div class="ag-empty"><span class="ic">${PLUG}</span><h2>No connections yet</h2><div class="muted">Cursor and Claude Code still use separate entries.</div>
+    <div class="acts"><button class="btn pri">Combine them into connections…</button><button class="btn" data-addopen="1">Add a connection…</button></div></div></div>`;
+}
+
+function render() {
+  document.getElementById('main').innerHTML = (STATE === 'empty' ? emptyPage() : list() + detail())
+    + (S.add ? addDialog() : '') + (S.toast ? `<div class="ag-toast"><span class="ag-st ag-ok"></span>${S.toast}</div>` : '');
+  const cn = document.getElementById('cn');
+  if (cn) cn.oninput = (e) => { S.add.name = e.target.value; const pos = e.target.selectionStart; render(); const el = document.getElementById('cn'); el.focus(); el.setSelectionRange(pos, pos); };
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button'); if (!t) return;
+  const d = t.dataset;
+  if (d.state) { location.search = `?s=${d.state}`; return; }
+  if (d.open) { S.open = d.open; S.menu = false; render(); return; }
+  if (d.tab) { S.tab = d.tab; S.approvingPart = null; render(); return; }
+  if (d.menu) { S.menu = !S.menu; render(); return; }
+  if (d.part) {
+    if (S.add) { if (d.part === 'WhatsApp') S.add.wa = !S.add.wa; render(); return; }
+    if (t.getAttribute('aria-checked') === 'false') S.approvingPart = d.part; else { S.toast = `${d.part} taken away from Work. Restart Claude Code to see it.`; setTimeout(() => { S.toast = null; render(); }, 3000); }
+    render(); return;
+  }
+  if (d.addopen) { S.add = { step: 1, app: null, where: null, name: 'billing-tool', wa: false }; render(); return; }
+  if (d.a) {
+    const a = S.add;
+    if (d.a.startsWith('app:')) { a.app = d.a.slice(4); a.step = 2; }
+    if (d.a.startsWith('p:')) { a.where = d.a.slice(2); a.name = a.where.length > 24 ? 'Quarterly reporting' : a.where; a.step = 3; }
+    render(); return;
+  }
+  const j = d.j; if (!j) return;
+  if (j === 'close') S.add = null;
+  if (j === 'back') S.add.step -= 1;
+  if (j.startsWith('to:')) S.add.step = +j.slice(3);
+  if (j === 'next') S.add.step += 1;
+  if (j === 'cancelcard') { if (S.add) S.add = null; else S.approvingPart = null; }
+  if (j === 'approvecard') { if (S.add) S.add.step = 5; else { S.toast = `${S.approvingPart} added to Work. Restart Claude Code to use it.`; S.approvingPart = null; setTimeout(() => { S.toast = null; render(); }, 3000); } }
+  if (j === 'another') S.add = { step: 1, app: null, where: null, name: 'billing-tool', wa: false };
+  if (j === 'openit') { CONNS.unshift({ id: 'billing', name: S.add.name, app: 'Claude Code', where: 'billing-tool', when: '', st: 'idle', word: 'Not opened yet' }); S.open = 'billing'; S.add = null; }
+  render();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { S.add = null; S.menu = false; render(); } });
+render();
+</script>
+</body>
+</html>

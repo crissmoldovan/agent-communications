@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>A question, one at a time</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#15151a}
+button:focus-visible,input:focus-visible{outline:2px solid #8b8cf8;outline-offset:2px}
+</style>
+</helmet>
+<div style="font-family: Inter, system-ui, sans-serif; color: #ececf1; background: #15151a; min-height: 900px; display: flex; flex-direction: column; font-size: 14px">
+  <div style="display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid #26262d">
+    <span style="font-weight: 600">Describe it</span>
+    <span style="font-size: 12px; color: #9a9aa5">· asking what it can't know</span>
+  </div>
+  <div style="padding: 16px; display: flex; flex-direction: column; gap: 14px; flex: 1 1 0">
+    <div style="display: flex; gap: 6px; flex-wrap: wrap">
+      <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="5">
+        <button onClick="{{ t.go }}" style="white-space: nowrap; background: {{ t.bg }}; color: {{ t.fg }}; border: 1px solid {{ t.border }}; border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px">{{ t.mark }} {{ t.label }}</button>
+      </sc-for>
+    </div>
+    <sc-if value="{{ asking }}">
+      <div style="background: #1c1c23; border: 1px solid #34344a; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #9a9aa5">
+          <span>Question {{ number }} of {{ total }}</span>
+          <span>·</span>
+          <span>about</span>
+          <span style="color: #c7c8ff; background: #23233a; border-radius: 6px; padding: 2px 6px; white-space: nowrap">{{ q.step }}</span>
+        </div>
+        <div style="font-weight: 500; font-size: 15px; line-height: 1.45">{{ q.text }}</div>
+        <div style="font-size: 13px; color: #9a9aa5; line-height: 1.5">{{ q.why }}</div>
+        <div role="radiogroup" aria-label="{{ q.text }}" style="display: flex; flex-direction: column; gap: 6px">
+          <sc-for list="{{ options }}" as="o" hint-placeholder-count="3">
+            <button role="radio" aria-checked="{{ o.checked }}" onClick="{{ o.pick }}" style="text-align: left; display: flex; gap: 10px; align-items: flex-start; background: {{ o.bg }}; color: #ececf1; border: 1px solid {{ o.border }}; border-radius: 10px; padding: 10px 12px; font: inherit; min-height: 44px">
+              <span style="font-size: 12px; color: #9a9aa5; border: 1px solid #3a3a44; border-radius: 6px; padding: 1px 6px; margin-top: 1px">{{ o.key }}</span>
+              <span style="display: flex; flex-direction: column; gap: 2px">
+                <span style="font-weight: 500">{{ o.label }}</span>
+                <span style="font-size: 12px; color: #9a9aa5; line-height: 1.4">{{ o.detail }}</span>
+              </span>
+            </button>
+          </sc-for>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #9a9aa5; margin-top: 4px">Something else
+            <input placeholder="Say it in your own words" style="background: #141418; border: 1px solid #2f2f37; border-radius: 8px; padding: 9px 10px; color: #ececf1; font: inherit; font-size: 13px">
+          </label>
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center">
+          <button onClick="{{ back }}" style="background: transparent; color: #9a9aa5; border: 1px solid #2f2f37; border-radius: 8px; padding: 7px 12px; font: inherit; font-size: 13px">Back</button>
+          <div style="flex: 1 1 0"></div>
+          <button onClick="{{ skip }}" style="background: transparent; color: #9a9aa5; border: 0; font: inherit; font-size: 13px">Skip — let it choose</button>
+          <button onClick="{{ next }}" style="background: #6466f1; color: #ffffff; border: 0; border-radius: 8px; padding: 7px 14px; font: inherit; font-size: 13px">{{ nextLabel }}</button>
+        </div>
+      </div>
+      <div style="font-size: 12px; color: #6f6f7a; line-height: 1.5">Keys: 1–3 to pick, Enter to go on. Each answer fills in its step on the draft straight away, so you see what it changed before the next question.</div>
+    </sc-if>
+    <sc-if value="{{ reviewing }}">
+      <div style="background: #1c1c23; border: 1px solid #34344a; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+        <div style="font-weight: 600">Your answers</div>
+        <sc-for list="{{ summary }}" as="s" hint-placeholder-count="4">
+          <div style="display: flex; gap: 10px; align-items: flex-start; border-top: 1px solid #26262d; padding-top: 10px">
+            <div style="flex: 1 1 0; display: flex; flex-direction: column; gap: 2px">
+              <span style="font-size: 12px; color: #9a9aa5">{{ s.step }}</span>
+              <span style="font-size: 13px">{{ s.question }}</span>
+              <span style="font-size: 13px; color: #c7c8ff">→ {{ s.answer }}</span>
+            </div>
+            <button onClick="{{ s.edit }}" style="background: transparent; color: #a5a6ff; border: 0; font: inherit; font-size: 13px">Change</button>
+          </div>
+        </sc-for>
+        <div style="display: flex; gap: 8px; justify-content: flex-end">
+          <button onClick="{{ restart }}" style="background: transparent; color: #9a9aa5; border: 1px solid #2f2f37; border-radius: 8px; padding: 7px 12px; font: inherit; font-size: 13px">Back</button>
+          <button style="background: #6466f1; color: #ffffff; border: 0; border-radius: 8px; padding: 7px 14px; font: inherit; font-size: 13px">Finish the draft</button>
+        </div>
+      </div>
+    </sc-if>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":520,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { at: 0, answers: {} };
+    this.questions = [
+      { id: 'where', step: 'When Dana writes', text: 'Where does Dana ask you to publish a report?', why: 'It only watches the conversations you name.',
+        options: [
+          { id: 'dm', label: 'In a direct message to me', detail: 'work/slack · your DM with Dana' },
+          { id: 'channel', label: 'In #reports', detail: 'work/slack · the channel the team posts in' },
+          { id: 'both', label: 'Both', detail: 'Either place starts the workflow' },
+        ] },
+      { id: 'nozip', step: 'Check whether the message has a .zip', text: "If Dana's message has no zip, what should happen?", why: "You didn't say, and a workflow never writes to Dana itself.",
+        options: [
+          { id: 'tell', label: 'Tell me', detail: 'So I can ask him myself' },
+          { id: 'draft', label: 'My agent drafts a reply asking for it', detail: 'You approve the reply before it goes' },
+          { id: 'nothing', label: 'Nothing', detail: 'His next message will start it again' },
+        ] },
+      { id: 'password', step: 'Check whether the text mentions a password', text: 'When the password comes in a message of its own, what should that message do?', why: 'A later message starts a run of its own.',
+        options: [
+          { id: 'same', label: 'Go to the session that took the zip', detail: 'It finds the session from earlier in this conversation' },
+          { id: 'next', label: 'Tell me the password came', detail: 'Nothing else happens' },
+          { id: 'never', label: 'Nothing', detail: 'The password always comes with the zip' },
+        ] },
+      { id: 'tell', step: 'Hand it to my agent', text: 'When everything is there, what should it do?', why: 'This is the last step of the draft.',
+        options: [
+          { id: 'tell', label: 'Tell me, with a link to the message', detail: 'Nothing else happens' },
+          { id: 'session', label: 'Start my agent on it', detail: 'In the reports project' },
+          { id: 'reply', label: 'My agent drafts a reply to Dana', detail: 'You approve it before it goes' },
+        ] },
+    ];
+  }
+  pick(id) { const a = { ...this.state.answers }; a[this.questions[this.state.at].id] = id; this.setState({ answers: a }); }
+  go(at) { this.setState({ at }); }
+  renderVals() {
+    const total = this.questions.length;
+    const at = this.state.at;
+    const asking = at < total;
+    const q = asking ? this.questions[at] : this.questions[0];
+    const chosen = this.state.answers[q.id];
+    const answerLabel = (qq) => { const o = qq.options.find((x) => x.id === this.state.answers[qq.id]); return o ? o.label : 'Let it choose'; };
+    return {
+      asking, reviewing: !asking, total, number: at + 1, q,
+      nextLabel: at === total - 1 ? 'Review answers' : 'Next',
+      tabs: this.questions.map((qq, i) => ({
+        label: qq.step,
+        mark: this.state.answers[qq.id] ? '✓' : (i === at ? '●' : '○'),
+        bg: i === at ? '#2b2c55' : 'transparent',
+        fg: i === at ? '#c7c8ff' : '#9a9aa5',
+        border: i === at ? '#4b4c8f' : '#2f2f37',
+        go: () => this.go(i),
+      })),
+      options: q.options.map((o, i) => ({
+        key: String(i + 1), label: o.label, detail: o.detail, checked: chosen === o.id ? 'true' : 'false',
+        bg: chosen === o.id ? '#2b2c55' : '#18181d', border: chosen === o.id ? '#6466f1' : '#2f2f37',
+        pick: () => this.pick(o.id),
+      })),
+      back: () => this.go(Math.max(0, at - 1)),
+      next: () => this.go(at + 1),
+      skip: () => this.go(at + 1),
+      restart: () => this.go(total - 1),
+      summary: this.questions.map((qq, i) => ({ step: qq.step, question: qq.text, answer: answerLabel(qq), edit: () => this.go(i) })),
+    };
+  }
+}
+</script>
+</body>
+</html>

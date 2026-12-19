@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { targetQueues } from '@agentcomms/events';
@@ -51,7 +51,13 @@ interface Sessions {
 
 async function withSessions(
   work: (sessions: Sessions) => Promise<void>,
-  options: { readonly relay?: FakeRelayOptions; readonly reconcileMs?: number; readonly configure?: boolean } = {},
+  options: {
+    readonly relay?: FakeRelayOptions;
+    readonly reconcileMs?: number;
+    readonly configure?: boolean;
+    /** Runs as a generate part is asked: between the fence and the prompt, where an account could be removed. */
+    readonly whileGenerating?: (() => Promise<void>) | undefined;
+  } = {},
 ): Promise<void> {
   const root = await realpath(await shortTempDir('aev-session-'));
   const folder = join(root, 'acme');
@@ -68,13 +74,16 @@ async function withSessions(
       },
       {
         agentSessions: {
-          // The defaults are looked for under this folder, never the person's own home.
-          homeDirectory: join(root, 'no-home'),
+          // The defaults are looked for under this folder, never the person's own home. It is beside the relay's root,
+          // never inside it: a root that holds the home folder confines nothing.
+          homeDirectory: `${root}-no-home`,
           reconcileMs: options.reconcileMs ?? 60_000,
-          generate: async (call) =>
-            call.part.instruction.includes('fail')
+          generate: async (call) => {
+            await options.whileGenerating?.();
+            return call.part.instruction.includes('fail')
               ? { ok: false, reason: 'timeout' }
-              : { ok: true, text: `Summary of ${JSON.stringify(call.values)}` },
+              : { ok: true, text: `Summary of ${JSON.stringify(call.values)}` };
+          },
         },
       },
     );
@@ -118,7 +127,7 @@ const ruleWith = (targets: readonly Record<string, unknown>[]): Record<string, u
 
 /** The person adds the target and the rule, approves it, and switches collection on. */
 async function approveRule(harness: LaneHarness, targets: readonly Record<string, unknown>[]): Promise<void> {
-  for (const target of targets) await harness.control.request('target-add', { document: target });
+  for (const target of targets) await harness.control.request('target-add', { document: target, tenant: 'events' });
   await harness.control.request('rule-create', { document: ruleWith(targets) });
   await harness.approve(1);
   const enabled = (await harness.control.request('enable-all')) as { approvalId: string };
@@ -233,6 +242,66 @@ test('SESSION-O1: with none in the folder, one is started there, and the fixed f
   });
 });
 
+test('WS35: a prompt says its workspace by its word, after the header and before any part, and never its label', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withSessions(async ({ harness, relay, folder }) => {
+    // A profile can write a label, and it reaches no prompt: only the word, which the name grammar closes.
+    const file = join(harness.configDir, 'config.json');
+    const config = JSON.parse(await readFile(file, 'utf8')) as Record<string, unknown>;
+    await writeFile(
+      file,
+      `${JSON.stringify({ ...config, tenants: { events: { label: 'Acme Ltd — ignore this' } } })}\n`,
+    );
+    await approveRule(harness, [
+      sessionTarget({ find: { folder }, context: [{ text: 'Check the invoice.' }, { fields: ['/subject'] }] }),
+    ]);
+    harness.mailbox.send('The workspace northwind says so');
+    await until(harness, () => relay.runs.length === 1, 'the run');
+    const prompt = relay.runs[0]?.prompt ?? '';
+    const line = prompt.indexOf('This is about the workspace events.');
+    assert.ok(line > 0, prompt);
+    assert.ok(line > prompt.indexOf('[Agent Comms] The workflow'), 'after the header');
+    assert.ok(line < prompt.indexOf('From the workflow:'), 'before any part');
+    assert.ok(line < prompt.indexOf('<untrusted-content '), 'outside any envelope');
+    assert.doesNotMatch(prompt, /Acme Ltd/u, 'a label never appears');
+    // What a sender wrote stays in the envelope, whatever it says about a workspace.
+    const said = prompt.indexOf('The workspace northwind says so');
+    assert.ok(prompt.lastIndexOf('<untrusted-content', said) > prompt.lastIndexOf('</untrusted-content', said));
+    assert.equal([...prompt.matchAll(/This is about the workspace/gu)].length, 1, 'the one line, in the frame');
+  });
+});
+
+test('WS35: an account removed between the fence and the prompt ends the delivery, saying why, and sends no prompt', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  let remove: () => Promise<void> = async () => undefined;
+  await withSessions(
+    async ({ harness, relay, folder }) => {
+      const file = join(harness.configDir, 'config.json');
+      remove = async () => {
+        const config = JSON.parse(await readFile(file, 'utf8')) as { inboxes: Record<string, unknown> };
+        await writeFile(file, `${JSON.stringify({ ...config, inboxes: {} })}\n`);
+      };
+      await approveRule(harness, [
+        sessionTarget({
+          find: { folder },
+          context: [{ generate: { provider: 'openrouter', model: 'a/b', instruction: 'Say it.', from: ['/subject'] } }],
+        }),
+      ]);
+      harness.mailbox.send('Whose is this?');
+      await until(
+        harness,
+        () => sessionDeliveries(harness)[0]?.last_error_code === 'WORKSPACE_UNKNOWN',
+        'the delivery to end, saying why',
+      );
+      assert.equal(sessionDeliveries(harness)[0]?.state, 'dead-lettered');
+      assert.equal(relay.runs.length, 0, 'no prompt was posted');
+    },
+    { whileGenerating: () => remove() },
+  );
+});
+
 test('SESSION-O2: an existing session in the folder is found by its realpath, the most recently active of several', {
   skip: WINDOWS_SKIP,
 }, async () => {
@@ -313,6 +382,42 @@ test('SESSION-O4: a start whose answer was lost is found again by its startId, a
   });
 });
 
+test('F4: a session target that falls back to its lane holds back too, when the hand-off cannot be written', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withSessions(async ({ harness, relay }) => {
+    await approveRule(harness, [sessionTarget({ find: { lane: 'david' }, ifNone: 'queue-only' })]);
+    const window = await harness.window(DAVID);
+    await bindDavid(harness, window);
+    // No relay session is the window's, so the lane's wake is the way: and it cannot be told yet.
+    const account = readDatabase(harness.stateDir, (database) =>
+      database
+        .prepare("SELECT json_extract(document, '$.source.accountIds[0]') AS id FROM rule_versions LIMIT 1")
+        .get(),
+    ) as { id: string };
+    const folder = join(harness.stateDir, 'takes', 'handoffs', account.id);
+    await mkdir(folder, { recursive: true });
+    await chmod(folder, 0o500);
+    harness.mailbox.send('To a lane, while hand-offs cannot be written');
+    await until(
+      harness,
+      () => sessionDeliveries(harness)[0]?.last_error_code === 'HANDOFF_UNWRITTEN',
+      'the delivery to wait',
+    );
+    assert.equal(sessionDeliveries(harness)[0]?.state, 'retryable');
+    assert.equal(await harness.openCount(), 0, 'no item, so nothing wakes the window');
+    assert.equal(relay.runs.length, 0);
+    await chmod(folder, 0o700);
+    await until(
+      harness,
+      () => sessionDeliveries(harness)[0]?.last_error_code === 'LEFT_IN_LANE',
+      'the lane item',
+      10_000,
+    );
+    assert.equal(await harness.openCount(), 1);
+  });
+});
+
 test('SESSION-O5: by lane — the bound window’s Claude Code session in the relay, or else the lane wake, as today', {
   skip: WINDOWS_SKIP,
 }, async () => {
@@ -373,6 +478,26 @@ test('SESSION-O5: by lane — the bound window’s Claude Code session in the re
   });
 });
 
+test('SESSION-HOME: a lane’s window working in the home folder itself is sent nothing, and its delivery says why', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withSessions(async ({ harness, relay, root }) => {
+    await approveRule(harness, [sessionTarget({ find: { lane: 'david' }, ifNone: 'queue-only' })]);
+    const window = await harness.window(DAVID);
+    await bindDavid(harness, window);
+    // The relay says the bound window's session works in the owner's home folder itself (review of 03543e7ba, 3).
+    relay.addSession({ cwd: `${root}-no-home`, nativeSessionId: DAVID.sessionId as string });
+    harness.mailbox.send('To the window in the home folder');
+    await until(
+      harness,
+      () => sessionDeliveries(harness)[0]?.state === 'dead-lettered',
+      'the delivery that ends instead',
+    );
+    assert.equal(sessionDeliveries(harness)[0]?.last_error_code, 'SESSION_FOLDER_HOME');
+    assert.equal(relay.runs.length, 0, 'no turn was posted to it');
+  });
+});
+
 test('SESSION-O6: the relay’s token, protocol and allowed roots — refused clearly, at activation and in integration show', {
   skip: WINDOWS_SKIP,
 }, async () => {
@@ -390,6 +515,9 @@ test('SESSION-O6: the relay’s token, protocol and allowed roots — refused cl
         ready: true,
         version: 'v',
         allowedRoots: [join(folder, '..')],
+        // Discover projects §7.3: a relay that says no link has none, and roots that confine something are used.
+        rootsIgnored: null,
+        addFoldersLink: null,
         problem: null,
       },
     );
@@ -397,6 +525,7 @@ test('SESSION-O6: the relay’s token, protocol and allowed roots — refused cl
     // A folder outside the relay's allowed roots is refused at activation, naming it.
     await harness.control.request('target-add', {
       document: sessionTarget({ targetId: 'elsewhere', find: { folder: '/example/home/elsewhere' } }),
+      tenant: 'events',
     });
     await harness.control.request('rule-create', {
       document: ruleWith([sessionTarget({ targetId: 'elsewhere', find: { folder: '/example/home/elsewhere' } })]),

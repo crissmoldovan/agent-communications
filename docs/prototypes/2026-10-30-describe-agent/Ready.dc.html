@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Conversation, graph and inspector</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#111114}
+button:focus-visible,input:focus-visible{outline:2px solid #8b8cf8;outline-offset:2px}
+</style>
+</helmet>
+<div style="font-family: Inter, system-ui, sans-serif; color: #ececf1; background: #111114; min-height: 900px; display: flex; font-size: 14px">
+  <nav aria-label="Sections" style="width: 49px; background: #141418; border-right: 1px solid #26262d; display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 14px">
+    <span style="width: 22px; height: 22px; border-radius: 6px; background: #6466f1"></span>
+    <span style="width: 32px; height: 32px; border-radius: 8px; background: #23233a"></span>
+  </nav>
+  <main style="flex: 1 1 0; display: flex; flex-direction: column; min-width: 0">
+    <div style="display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid #26262d">
+      <span style="color: #9a9aa5">←</span>
+      <span style="font-weight: 600; font-size: 16px">dana-deploy-requests</span>
+      <span style="font-size: 12px; color: #9a9aa5; border: 1px solid #2f2f37; border-radius: 999px; padding: 2px 8px; white-space: nowrap">new · a draft</span>
+      <span style="font-size: 12px; color: #6ccf8e; border: 1px solid #2f5a3f; border-radius: 999px; padding: 2px 8px; white-space: nowrap">Nothing to fix</span>
+      <div style="flex: 1 1 0"></div>
+      <button style="background: transparent; color: #ececf1; border: 0; font: inherit; font-size: 13px">Cancel</button>
+      <button style="background: transparent; color: #ececf1; border: 1px solid #2f2f37; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px">Save draft</button>
+      <button style="background: #6466f1; color: #ffffff; border: 0; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px">Review and approve…</button>
+    </div>
+    <div style="display: flex; align-items: center; gap: 8px; padding: 8px 20px; border-bottom: 1px solid #26262d">
+      <button style="background: #2a2a33; color: #ececf1; border: 0; border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 13px">Canvas</button>
+      <button style="background: transparent; color: #9a9aa5; border: 0; padding: 5px 10px; font: inherit; font-size: 13px">Text</button>
+      <span style="width: 1px; height: 18px; background: #2f2f37"></span>
+      <button style="background: #2b2c55; color: #c7c8ff; border: 1px solid #4b4c8f; border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px">Conversation</button>
+      <button style="background: transparent; color: #ececf1; border: 1px solid #2f2f37; border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px">Test · 5 of 5 pass</button>
+      <button style="background: transparent; color: #ececf1; border: 1px solid #2f2f37; border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px">Add a step</button>
+    </div>
+    <div style="display: flex; flex: 1 1 0; min-height: 0">
+      <section aria-label="Conversation" style="width: 34%; min-width: 320px; display: flex; flex-direction: column; background: #141418">
+        <div style="flex: 1 1 0; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+          <div style="align-self: flex-end; max-width: 85%; background: #26264a; border-radius: 12px 12px 4px 12px; padding: 10px 12px; line-height: 1.45; font-size: 13px">…call it Dana's upload handling session.</div>
+          <button style="align-self: flex-start; background: transparent; border: 0; color: #9a9aa5; font: inherit; font-size: 13px; padding: 0">› Looked up 7 things</button>
+          <div style="line-height: 1.55; font-size: 13.5px; color: #e2e2e8">Here's the draft. It watches #deploys and your DM with Dana in work/slack, keeps only his messages that ask for a deploy, then hands each to <b style="font-weight: 600">Dana's upload handling session</b> in the deploys project — starting it if it isn't running.</div>
+          <div style="display: flex; flex-direction: column; gap: 4px">
+            <div style="font-size: 13px; font-weight: 500">Drafted 5 steps</div>
+            <div style="font-size: 12px; color: #9a9aa5">Added: Is it a deploy request? · Find the session · Start it · Hand it over · Tell me if it can't</div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px">
+            <div style="flex: 1 1 0; font-size: 13px">It suggests 5 test cases, 3 from Dana's real messages.</div>
+            <button style="background: #6466f1; color: #fff; border: 0; border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px">Keep them</button>
+          </div>
+          <div style="border: 1px solid #34344a; border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: #1c1c23">
+            <div style="font-size: 12px; color: #9a9aa5">Question 1 of 1 · about Is it a deploy request?</div>
+            <div style="font-weight: 500; line-height: 1.4">When Dana says "push it to staging", is that a deploy?</div>
+            <button style="text-align: left; display: flex; gap: 10px; align-items: center; min-height: 44px; background: #2b2c55; color: #ececf1; border: 1px solid #6466f1; border-radius: 10px; padding: 8px 12px; font: inherit"><span style="font-size: 12px; color: #c7c8ff; border: 1px solid #4b4c8f; border-radius: 6px; padding: 1px 6px">1</span><span>Yes, staging counts</span></button>
+            <button style="text-align: left; display: flex; gap: 10px; align-items: center; min-height: 44px; background: #18181d; color: #ececf1; border: 1px solid #2f2f37; border-radius: 10px; padding: 8px 12px; font: inherit"><span style="font-size: 12px; color: #9a9aa5; border: 1px solid #3a3a44; border-radius: 6px; padding: 1px 6px">2</span><span>Only production</span></button>
+          </div>
+        </div>
+        <div style="padding: 10px 12px; border-top: 1px solid #26262d; display: flex; gap: 8px">
+          <input aria-label="Tell it what to change" placeholder="Tell it what to change…" style="flex: 1 1 0; background: #16161b; border: 1px solid #2f2f37; border-radius: 8px; padding: 8px 10px; color: #ececf1; font: inherit; font-size: 13px">
+          <button style="background: #2a2a33; color: #ececf1; border: 0; border-radius: 8px; padding: 8px 12px; font: inherit; font-size: 13px">Send</button>
+        </div>
+      </section>
+      <div aria-hidden="true" style="width: 1px; background: #26262d; position: relative"><span style="position: absolute; left: -2px; top: 48%; width: 5px; height: 28px; border-radius: 3px; background: #3a3a44"></span></div>
+      <section aria-label="Graph" style="flex: 1 1 0; min-width: 0; position: relative; background: #121216; padding: 28px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; gap: 16px; align-items: center">
+          <div style="border: 1px solid #3a3a44; border-radius: 10px; padding: 10px 12px; width: 200px; background: #1c1c22"><div style="font-size: 11px; color: #9a9aa5">When</div><div style="font-size: 13px">Dana writes in #deploys or your DM (work/slack)</div></div>
+          <span style="color: #4b4b55">→</span>
+          <div style="border: 1px solid #3a3a44; border-radius: 10px; padding: 10px 12px; width: 180px; background: #1c1c22"><div style="font-size: 11px; color: #9a9aa5">Ask a judge · <span style="color: #6ccf8e">new</span></div><div style="font-size: 13px">Is it a deploy request?</div></div>
+        </div>
+        <div style="display: flex; gap: 16px; align-items: center; margin-left: 216px">
+          <span style="color: #4b4b55">↓ yes</span>
+        </div>
+        <div style="display: flex; gap: 16px; align-items: center; margin-left: 216px">
+          <div style="border: 1px solid #3a3a44; border-radius: 10px; padding: 10px 12px; width: 180px; background: #1c1c22"><div style="font-size: 11px; color: #9a9aa5">Find a session · <span style="color: #6ccf8e">new</span></div><div style="font-size: 13px">Look for Dana's upload handling session</div></div>
+          <span style="color: #4b4b55">none →</span>
+          <div style="border: 1px solid #3a3a44; border-radius: 10px; padding: 10px 12px; width: 160px; background: #1c1c22"><div style="font-size: 11px; color: #9a9aa5">Start a session</div><div style="font-size: 13px">Start it in deploys</div></div>
+        </div>
+        <div style="display: flex; gap: 16px; align-items: center; margin-left: 216px">
+          <span style="color: #4b4b55">↓ idle</span>
+        </div>
+        <div style="margin-left: 216px; border: 2px solid #8b8cf8; border-radius: 10px; padding: 10px 12px; width: 200px; background: #1f1f2b; box-shadow: 0 0 0 4px rgba(139,140,248,.15)"><div style="font-size: 11px; color: #c7c8ff">Hand over · selected</div><div style="font-size: 13px">Hand it to Dana's upload handling session</div></div>
+      </section>
+      <div aria-hidden="true" style="width: 1px; background: #26262d"></div>
+      <section aria-label="Inspector" style="width: 300px; background: #15151a; padding: 16px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; align-items: center; gap: 8px"><span style="font-weight: 600">Hand it to Dana's upload handling session</span><div style="flex: 1 1 0"></div><button aria-label="Close the inspector" style="background: transparent; border: 0; color: #9a9aa5; font: inherit">×</button></div>
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #9a9aa5">Session
+          <input value="Dana's upload handling session" style="background: #18181d; border: 1px solid #2f2f37; border-radius: 8px; padding: 8px 10px; color: #ececf1; font: inherit; font-size: 13px">
+        </label>
+        <label style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #9a9aa5">What it's told
+          <input value="Dana asked for a deploy: see his message." style="background: #18181d; border: 1px solid #2f2f37; border-radius: 8px; padding: 8px 10px; color: #ececf1; font: inherit; font-size: 13px">
+        </label>
+        <div style="display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #9a9aa5">Goes to
+          <div style="display: flex; justify-content: space-between; color: #ececf1; font-size: 13px"><span>done</span><span>End</span></div>
+          <div style="display: flex; justify-content: space-between; color: #ececf1; font-size: 13px"><span>failed</span><span>Tell me</span></div>
+        </div>
+        <button style="align-self: flex-start; background: transparent; color: #a5a6ff; border: 0; font: inherit; font-size: 13px; padding: 0">Ask about this step in the conversation</button>
+      </section>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

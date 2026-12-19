@@ -162,6 +162,10 @@ policies, label style and what agents may do there; the approvals waiting for yo
 rules and the standing approvals; updates; the local events service; and every doctor check, with its fix to copy.
 The tray shows how many approvals wait, and closing the window hides it there.
 
+**AI accounts and Linear go by workspace.** AI accounts live on this Mac, your subscriptions, keys and Ollama, and a workspace
+can use only the ones you enable there, on the AI accounts page. Each workspace has its own Linear connections, none, one or
+several, each with its own key, on its Linear page.
+
 **From 0.27.0 it also runs the event service** (`agent-events run`), so it no longer needs a terminal left open.
 - **On by default,** with "Run the event service" on the Events screen to switch it off. The service collects nothing
   until you approve a workflow at the terminal, so an idle one costs little.
@@ -219,8 +223,8 @@ login is off until you switch it on there.
 
 On Windows and Linux nothing attests that the app started a command, so the app's person-only changes — adding
 servers to an app, bringing everything up to date, your agents' name, word and exceptions, what agents may do on an
-account, setting up a judge, an AI provider's or Linear's key, Settings → Integrations → Agent sessions, approving a
-workflow — go through a terminal: the app offers Approve in Terminal or Do it in Terminal, with the command to run
+account, setting up a judge, an AI account's key or where it may be used, Linear's key, Settings → Integrations → Agent
+sessions, approving a workflow — go through a terminal: the app offers Approve in Terminal or Do it in Terminal, with the command to run
 there. On macOS the app checks that it started the command itself: a speed bump against agents, not a boundary against
 code running as you.
 
@@ -456,11 +460,15 @@ on, and only you search it: at your terminal, or in the app.
   Agent Comms downloads nothing: `ollama pull qwen3-embedding:0.6b` first. A model Ollama runs elsewhere — listed with
   `remote_host` or `remote_model`, or named `…cloud` — is refused, and setting `OLLAMA_NO_CLOUD=1` is recommended.
   Without a model, search is by words only, and says so.
-- **The commands:** `agentcomms search on` (approved first), `search accounts add <account>`,
-  `search query <words…>`, `search people`, `search person <id>`, `search show <id>`, `search link` and `unlink`
-  (only you join a Gmail address and a Slack user as one person; names never join anyone), `search index` and
-  `rebuild`. `search off`, `accounts remove`, `model none` and `search delete --all --confirm` apply at once —
+- **The commands:** `agentcomms search on` (approved first), `search accounts add <account>…` (one or several,
+  approved together), `search query <words…>`, `search people`, `search person <id>`, `search show <id>`, `search link`
+  and `unlink` (only you join a Gmail address and a Slack user as one person; names never join anyone), `search index`
+  and `rebuild`. `search off`, `accounts remove`, `model none` and `search delete --all --confirm` apply at once —
   Delete everything removes the folder and its key, and only you can run it: it is refused to an agent.
+- **Fill from the past 30 days:** Search starts empty and keeps only what agents read from then on. Once, on People
+  in the app (or with `agentcomms search fill`, then `search fill --confirm`), it reads again each message agents read
+  in the past 30 days from the accounts it keeps — the activity record names them — through each account's own read,
+  and keeps it as that read is kept. It never copies a whole inbox or a whole Slack, and it asks you first.
 - **No agent searches it.** No MCP tool reads it, and every search command but `status` and the tightenings is
   refused inside an MCP server's process and from an agent's shell — a speed bump against agents, not a boundary
   against code running as you. Agents keep their own live searches, `gmail_search` and `slack_search`.
@@ -497,6 +505,10 @@ relay you already run — the Pilot app's, or `agentctl serve`'s — on this Mac
   prints it or puts it in a command line. It sends the token only to a port that a process of yours listens on — any
   local user can take a free loopback port — asking `lsof` on macOS and `/proc/net/tcp` on Linux first; on Windows that
   is not checked.
+- **When Claude Stream sets the folders a session may work in,** `integration show agent-sessions` says its link to add
+  working folders (`relay.addFoldersLink`), and `agent-events integration folders-ticket agent-sessions` asks the relay for
+  a single-use ticket to open it with, yours alone and printed only in its result. Claude Stream asks in its own dialog;
+  Agent Comms never writes its settings.
 - **The workflow says everything the session gets**, and you approve it like any workflow:
 
   ```
@@ -517,8 +529,11 @@ relay you already run — the Pilot app's, or `agentctl serve`'s — on this Mac
   untrusted-content envelope. Only fields the workflow's mapping keeps are sent. A model writes its part on your own
   OpenRouter or Anthropic key, at most 400 tokens, once for each match. A file is read only under the relay's allowed
   roots or a folder you add (`--allow-folder`), at most 64 KB, and only when it is a plain file of yours with no other
-  name (no link, hard link or FIFO), never in Agent Comms' own folders; a relay root of `/` or your home folder itself
-  confines nothing, so it is ignored, and `--allow-folder` refuses them. What a match's parts resolved to is kept,
+  name (no link, hard link or FIFO), never in Agent Comms' own folders; a relay root of `/`, your home folder itself, a
+  folder that holds it or a link to one of them confines nothing, so the relay's roots are then ignored
+  (`integration show agent-sessions` says `rootsIgnored`), and `--allow-folder` refuses them. No session is started in,
+  or sent to, your home folder, or a folder that is or holds one of Agent Comms' own, your Downloads, Claude's or
+  Codex's folders, or the relay's home. What a match's parts resolved to is kept,
   sealed with the match, only while it may still be sent: a match that fails keeps none of it, and one that waited
   sends a file's text only if its folder is still allowed — a folder you have since removed (`--remove-folder`) leaves
   a note in its place. The session runs in the mode the workflow fixes: `manual` (it asks before it acts) unless you

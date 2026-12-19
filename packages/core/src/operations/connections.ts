@@ -43,6 +43,7 @@ import {
   connectionOfEntry,
   type InstallContext,
   isProductServer,
+  keptLocalBuild,
   managedRuntimeDir,
   removeConnectionEntry,
   reusableRuntime,
@@ -278,9 +279,13 @@ export interface ConnectionView {
   readonly problems: readonly string[];
 }
 
-/** What `connection show` adds: the gateways running for it now, and each part's state there. */
+/**
+ * What `connection show` adds: the gateways running for it now, and each part's state there; and how many calls came
+ * through it today, in this Mac's time zone, as the activity log recorded them — null while recording is off.
+ */
 export interface ConnectionShown extends ConnectionView {
   readonly running: readonly GatewayStatus[];
+  readonly callsToday: number | null;
 }
 
 function partViews(config: Config, record: ConnectionRecord): ConnectionPartView[] {
@@ -415,7 +420,12 @@ export async function connectionShow(
   const read = requireConnection(await core.config.load(), id);
   const config = await core.config.load();
   const view = await viewOf(core, env, config, read);
-  return { ...view, running: await runningGateways(core.paths.stateDir, id) };
+  return {
+    ...view,
+    running: await runningGateways(core.paths.stateDir, id),
+    // A log that cannot be read leaves the count unsaid; the rest of the answer stands.
+    callsToday: await core.activity.callsToday(view.id).catch(() => null),
+  };
 }
 
 function requireConnection(config: Config, id: unknown): ConnectionRead {
@@ -793,6 +803,8 @@ async function runtimeInstalls(
     const facts = serverFacts(part.server);
     const pointer = await readPointer(core.paths.dataDir, launcherName(facts.packageName)).catch(() => undefined);
     if (pointer?.current === managedRuntimeDir(core.paths.dataDir, facts.packageName, VERSION)) continue;
+    // A local build of this release that the launcher starts is kept by an install, so none is needed.
+    if ((await keptLocalBuild(core.paths.dataDir, facts.packageName, VERSION, pointer)) !== null) continue;
     subs.push(
       serverInstallChange(core, env, { channel: part.server, client: 'json', noVerify: true }, undefined, deps),
     );

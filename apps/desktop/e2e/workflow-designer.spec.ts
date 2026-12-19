@@ -1,5 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { installMockIpc } from './support/mock-ipc.ts';
+import { openSection } from './support/sections.ts';
 
 /*
  * The workflow designer (0.36.0, plan E2, spec §11.3) against the built UI, with Tauri's IPC mocked: a workflow of two
@@ -109,17 +110,19 @@ test('a wire drawn from timed out on wait to tell writes next.timed-out', async 
   await page.setViewportSize({ width: 1600, height: 1000 });
   await installMockIpc(page, scenario());
   await page.goto('/');
-  await page.getByRole('navigation', { name: 'Sections' }).getByRole('button', { name: 'Events' }).click();
-  await page.getByRole('tab', { name: /^Workflows\b/ }).click();
+  await openSection(page, /^Workflows/);
   await page.locator('[data-rule="reminders"]').click();
   await page.getByRole('region', { name: 'Workflow reminders' }).getByRole('button', { name: 'Edit…' }).click();
   const editor = page.getByRole('region', { name: 'Edit reminders' });
+  // The canvas opens at a size its boxes can be read at, from the trigger (0.37 round 3): the whole flow is a press away.
+  await editor.getByRole('button', { name: 'Fit View' }).click();
   const from = editor.locator('[data-step="wait"] [data-outcome="timed-out"] .react-flow__handle');
   const to = editor.locator('[data-step="tell"] .react-flow__handle.target');
   await expect(from).toBeVisible();
   await expect(to).toBeVisible();
-  // The canvas in the middle of the window, so both handles are where the mouse can reach them: visible is not on
-  // screen, and the release workflow's macOS runner left them below the window (desktop-v0.36.0, 2026-10-28).
+  // The canvas fills the window below the app bar (0.37): nothing scrolls it away. It is still brought into view first,
+  // so both handles are where the mouse can reach them: visible is not on screen, and the release workflow's macOS
+  // runner once left them below the window (desktop-v0.36.0, 2026-10-28).
   await editor.locator('.react-flow').evaluate((element) => element.scrollIntoView({ block: 'center' }));
   await expect(from).toBeInViewport();
   await expect(to).toBeInViewport();
@@ -141,4 +144,40 @@ test('a wire drawn from timed out on wait to tell writes next.timed-out', async 
   expect(saved[0]?.args.call?.document?.flow.steps.wait.next).toEqual({ elapsed: 'tell', 'timed-out': 'tell' });
   // Where the boxes are is the app's own: no position went to the event service.
   expect(JSON.stringify(saved[0]?.args.call?.document)).not.toContain('position');
+});
+
+test('the builder fills the window, and Goes to wires timed out to tell as a drag does', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await installMockIpc(page, scenario());
+  await page.goto('/');
+  await openSection(page, /^Workflows/);
+  await page.locator('[data-rule="reminders"]').click();
+  await page.getByRole('region', { name: 'Workflow reminders' }).getByRole('button', { name: 'Edit…' }).click();
+  const editor = page.getByRole('region', { name: 'Edit reminders' });
+  // The window's own, below the app bar: the toolbar at its top and the status line at its foot, both on screen, with
+  // the steps, the canvas and the properties between them.
+  await expect(editor.getByRole('toolbar', { name: 'The workflow’s tools' })).toBeInViewport();
+  await expect(editor.locator('[data-slot="editor-footer"]')).toBeInViewport();
+  await expect(editor.getByRole('complementary', { name: 'Steps' })).toBeInViewport();
+  await expect(editor.getByRole('complementary', { name: 'Properties' })).toBeInViewport();
+  // The canvas opens at a size its boxes can be read at, from the trigger (0.37 round 3): the whole flow is a press away.
+  await editor.getByRole('button', { name: 'Fit View' }).click();
+  // The single-pointer way to wire: the wait's settings, and its timed out's "Goes to".
+  const wait = editor.locator('.react-flow__node[data-id="wait"]');
+  await expect(wait).toBeInViewport();
+  await wait.click();
+  const goesTo = editor.locator('[data-settings="wait"]').getByRole('group', { name: 'Goes to' });
+  const choice = goesTo.getByRole('combobox', { name: 'timed out goes to' });
+  await choice.scrollIntoViewIfNeeded();
+  await expect(choice).toBeInViewport();
+  await choice.click();
+  // A choice is its step's id, then what it does in its own words (`otherSteps`).
+  await page.getByRole('option', { name: /^tell · / }).click();
+  await expect(editor.locator('[data-step="wait"] [data-outcome="timed-out"] [data-slot="stops"]')).toHaveCount(0);
+  await editor.getByRole('button', { name: 'Save draft' }).click();
+  await expect(editor.getByText('Saved as version 2. Nothing runs until you approve it.')).toBeVisible();
+  const saved = (await calls(page)).filter((call) => call.cmd === 'cli' && call.args.call?.kind === 'eventsRuleUpdate');
+  expect(saved).toHaveLength(1);
+  // The same arrow the drag above draws.
+  expect(saved[0]?.args.call?.document?.flow.steps.wait.next).toEqual({ elapsed: 'tell', 'timed-out': 'tell' });
 });

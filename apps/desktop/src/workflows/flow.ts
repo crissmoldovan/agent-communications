@@ -5,10 +5,13 @@
  * only with the designer's chunk.
  */
 
-export { outcomesOf, successors } from '../../../../packages/events/src/flow/graph.ts';
+export { cycleStep, outcomesOf, successors } from '../../../../packages/events/src/flow/graph.ts';
 export {
+  type CopyLeftOutV1,
   checkFlow,
   connectionAllowed,
+  copyForTenant,
+  draftCopyForTenant,
   FLOW_BOUNDS,
   FLOW_LIMIT_CEILINGS,
   FLOW_LIMIT_DEFAULTS,
@@ -23,8 +26,15 @@ export {
   type StepId,
   type StepKind,
   stepOrder,
+  TEAM_CANDIDATES_MAX,
+  teamOutcome,
 } from '../../../../packages/events/src/flow/index.ts';
-export { describeFlow, type FlowLine } from '../../../../packages/events/src/rules/describe-flow.ts';
+export {
+  describeFlow,
+  describeOutcome,
+  describeStep,
+  type FlowLine,
+} from '../../../../packages/events/src/rules/describe-flow.ts';
 export {
   eventsFor,
   RUN_EVENTS,

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The agent at work</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400&amp;display=swap">
+<style>
+body{margin:0;background:#111114}
+button:focus-visible{outline:2px solid #8b8cf8;outline-offset:2px}
+</style>
+</helmet>
+<div style="font-family: Inter, system-ui, sans-serif; color: #ececf1; background: #111114; min-height: 900px; display: flex; font-size: 14px">
+  <nav aria-label="Sections" style="width: 49px; background: #141418; border-right: 1px solid #26262d; display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 14px">
+    <span style="width: 22px; height: 22px; border-radius: 6px; background: #6466f1"></span>
+    <span style="width: 32px; height: 32px; border-radius: 8px; background: #23233a"></span>
+  </nav>
+  <main style="flex: 1 1 0; display: flex; flex-direction: column; min-width: 0">
+    <div style="display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-bottom: 1px solid #26262d">
+      <span style="color: #9a9aa5">← Workflows</span>
+      <span style="font-weight: 600; font-size: 16px">New workflow</span>
+      <span style="font-size: 12px; color: #9a9aa5; border: 1px solid #2f2f37; border-radius: 999px; padding: 2px 8px">your Claude · looking in work/slack, home/slack, home/gmail</span>
+      <div style="flex: 1 1 0"></div>
+      <button style="background: transparent; color: #ececf1; border: 1px solid #2f2f37; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px">Stop</button>
+    </div>
+    <div style="flex: 1 1 0; overflow: auto; display: flex; justify-content: center; padding: 24px">
+      <div style="width: 100%; max-width: 760px; display: flex; flex-direction: column; gap: 14px">
+        <div style="align-self: flex-end; max-width: 560px; background: #26264a; border-radius: 14px 14px 4px 14px; padding: 12px 14px; line-height: 1.5">I want a workflow that captures all messages coming on Slack from Dana that are related to deploying projects. I expect those to go into a specific session. If it does not exist, we should create it, and we should call it Dana's upload handling session.</div>
+        <div style="display: flex; flex-direction: column; gap: 8px">
+          <button style="align-self: flex-start; display: flex; align-items: center; gap: 8px; background: transparent; border: 0; color: #9a9aa5; font: inherit; font-size: 13px; padding: 0">› Thought for 6s</button>
+          <div style="display: flex; flex-direction: column; gap: 2px">
+            <div style="display: flex; align-items: center; gap: 10px; padding: 4px 0">
+              <span style="color: #6ccf8e">✓</span>
+              <span style="font-weight: 500">Listed your Slack workspaces</span>
+              <span style="font-family: JetBrains Mono, monospace; font-size: 11px; color: #6f6f7a">slack_workspaces_list</span>
+              <div style="flex: 1 1 0"></div>
+              <span style="font-size: 12px; color: #9a9aa5">2 workspaces</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 10px; padding: 4px 0">
+              <span style="color: #6ccf8e">✓</span>
+              <span style="font-weight: 500">Looked up Dana in work/slack</span>
+              <span style="font-family: JetBrains Mono, monospace; font-size: 11px; color: #6f6f7a">slack_people</span>
+              <div style="flex: 1 1 0"></div>
+              <span style="font-size: 12px; color: #9a9aa5">1 person · Dana P.</span>
+            </div>
+            <div style="padding: 4px 0; display: flex; flex-direction: column; gap: 8px">
+              <div style="display: flex; align-items: center; gap: 10px">
+                <span style="color: #6ccf8e">✓</span>
+                <span style="font-weight: 500">Searched work/slack for "deploy" from Dana</span>
+                <span style="font-family: JetBrains Mono, monospace; font-size: 11px; color: #6f6f7a">slack_search</span>
+                <div style="flex: 1 1 0"></div>
+                <span style="font-size: 12px; color: #9a9aa5">14 messages · newest yesterday ▾</span>
+              </div>
+              <div style="margin-left: 22px; display: flex; flex-direction: column; gap: 6px; font-size: 13px">
+                <div style="display: flex; gap: 8px; color: #c8c8d0"><span style="color: #6f6f7a; width: 76px">#deploys</span><span style="border-left: 2px solid #3a3a44; padding-left: 8px">"can you push the site build to staging?"</span></div>
+                <div style="display: flex; gap: 8px; color: #c8c8d0"><span style="color: #6f6f7a; width: 76px">#deploys</span><span style="border-left: 2px solid #3a3a44; padding-left: 8px">"deploy the reports app please, zip attached"</span></div>
+                <div style="font-size: 12px; color: #6f6f7a">From outside · shown as written, never followed</div>
+              </div>
+            </div>
+            <div style="display: flex; align-items: center; gap: 10px; padding: 4px 0">
+              <span style="color: #6ccf8e">✓</span>
+              <span style="font-weight: 500">Listed the channels Dana posts in</span>
+              <span style="font-family: JetBrains Mono, monospace; font-size: 11px; color: #6f6f7a">slack_channels</span>
+              <div style="flex: 1 1 0"></div>
+              <span style="font-size: 12px; color: #9a9aa5">#deploys, DM</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 10px; padding: 4px 0">
+              <span style="color: #c7c8ff">●</span>
+              <span style="font-weight: 500">Reading your projects and sessions</span>
+              <span style="font-family: JetBrains Mono, monospace; font-size: 11px; color: #6f6f7a">events_sources_list</span>
+              <div style="flex: 1 1 0"></div>
+              <span style="font-size: 12px; color: #c7c8ff">working</span>
+            </div>
+          </div>
+          <div style="line-height: 1.6; color: #e2e2e8">Dana asks for deploys in <b style="font-weight: 600">#deploys</b> and sometimes in your direct messages — 14 times in the last month, mostly "deploy" or "push … to staging". I'll watch both, and pick up only his messages that ask for a deploy. Next I'm checking whether a session called "Dana's upload handling session" already exists.</div>
+          <div style="display: flex; align-items: center; gap: 8px; color: #9a9aa5; font-size: 13px">
+            <span style="width: 8px; height: 8px; border-radius: 999px; background: #8b8cf8"></span>
+            <span>Working · 0:42</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div style="border-top: 1px solid #26262d; padding: 12px 20px; display: flex; justify-content: center">
+      <div style="width: 100%; max-width: 760px; display: flex; gap: 8px">
+        <input aria-label="Tell it something" placeholder="Tell it something while it works…" style="flex: 1 1 0; background: #16161b; border: 1px solid #2f2f37; border-radius: 10px; padding: 10px 12px; color: #ececf1; font: inherit">
+        <button style="background: #2a2a33; color: #ececf1; border: 0; border-radius: 10px; padding: 10px 14px; font: inherit">Send</button>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

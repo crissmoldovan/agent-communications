@@ -16,7 +16,17 @@ import {
 } from '../runtime/laya/contracts.ts';
 import { isLayaTemplateId, LAYA_RUNNABLE_TEMPLATE_IDS, type LayaTemplateId } from '../runtime/laya/templates.ts';
 import {
+  isCloudModelName,
+  JUDGE_ROUTES,
+  type JudgeRouteProvider,
+  type JudgeSubscriptionProvider,
+  judgeSubscriptionRouteFor,
+} from './judge-routes.ts';
+import {
   EventDomainError,
+  type HostedJudgeKind,
+  isHostedJudgeKind,
+  JUDGE_KIND_DECISION_MODEL,
   JUDGE_KIND_LAYA,
   JUDGE_KIND_LOCAL_ENDPOINT,
   JUDGE_KIND_TYPESAFE,
@@ -31,65 +41,39 @@ export type {
   LayaReviewedAssetSource,
 } from '../runtime/laya/contracts.ts';
 
-export const TYPESAFE_SYSTEM_ONE_ENDPOINT = 'https://api.typesafe.ai/v1/systemone';
 export const JUDGE_BUDGET_ID = 'judge-budget';
-/** Provider record: docs/superpowers/plans/2026-10-10-events-phase-e-provider-record.md, read 2026-10-10. */
-export const APPROVED_TYPESAFE_MODELS = ['jev-1.13.0'] as const;
-type ApprovedTypeSafeModel = (typeof APPROVED_TYPESAFE_MODELS)[number];
 
-/**
- * Jev through OpenRouter (owner decision 2026-10-26): the same System One request as TypeSafe's own endpoint, at
- * OpenRouter's (https://openrouter.ai/docs/guides/community/jev, read 2026-10-26). Only the concrete model id is
- * approved; the `~typesafe/jev-latest` alias could change under an approval and is refused, as `jev-latest` is.
- */
-export const OPENROUTER_SYSTEM_ONE_ENDPOINT = 'https://openrouter.ai/api/v1/systemone';
-export const APPROVED_OPENROUTER_JEV_MODELS = ['typesafe/jev-1.14'] as const;
-type ApprovedOpenRouterJevModel = (typeof APPROVED_OPENROUTER_JEV_MODELS)[number];
+/** TypeSafe's endpoint, which Jev's kind enablement document names whichever route serves Jev (D11's note). */
+export const TYPESAFE_SYSTEM_ONE_ENDPOINT = 'https://api.typesafe.ai/v1/systemone';
 
-/** Who serves a Jev judge: TypeSafe itself, or OpenRouter, which passes the request to TypeSafe's Jev. */
-export const JEV_PROVIDERS: readonly [typeof JUDGE_KIND_TYPESAFE, 'openrouter'] = [JUDGE_KIND_TYPESAFE, 'openrouter'];
-export type JevProvider = (typeof JEV_PROVIDERS)[number];
+/** Who serves a Jev judge: every provider a Jev row of the routes table names. */
+export const JEV_PROVIDERS: readonly JudgeRouteProvider[] = Object.freeze([
+  ...new Set(JUDGE_ROUTES.filter((route) => route.kind === JUDGE_KIND_TYPESAFE).map((route) => route.provider)),
+]);
+export type JevProvider = JudgeRouteProvider;
 
 export function isJevProvider(value: unknown): value is JevProvider {
   return typeof value === 'string' && (JEV_PROVIDERS as readonly string[]).includes(value);
 }
 
-/** The endpoint and model each Jev provider's judge document names; the provider sets both. */
-export const JEV_PROVIDER_ROUTES: Readonly<
-  Record<JevProvider, { readonly endpoint: string; readonly model: string; readonly name: string }>
-> = Object.freeze({
-  typesafe: { endpoint: TYPESAFE_SYSTEM_ONE_ENDPOINT, model: APPROVED_TYPESAFE_MODELS[0], name: 'TypeSafe' },
-  openrouter: {
-    endpoint: OPENROUTER_SYSTEM_ONE_ENDPOINT,
-    model: APPROVED_OPENROUTER_JEV_MODELS[0],
-    name: 'OpenRouter',
-  },
-});
-
 export type JudgeProtocol =
   | { readonly protocol: 'noul' }
   | { readonly protocol: 'json-score'; readonly scorePointer: string };
 
-interface JevJudgeBase {
+/**
+ * A hosted judge: Jev, or another decision model (J3). Its provider, model and endpoint are one row of the routes table,
+ * or, for a decision model on the person's own subscription, one subscription route's (owner decision 2026-11-18).
+ */
+export interface HostedJudgeDocument {
   readonly judgeId: string;
   readonly version: number;
-  readonly kind: typeof JUDGE_KIND_TYPESAFE;
+  readonly kind: HostedJudgeKind;
+  readonly provider: JudgeRouteProvider | JudgeSubscriptionProvider;
+  readonly model: string;
+  readonly endpoint: string;
   readonly promptTemplate: string;
   readonly protocol: 'noul';
 }
-
-/** Jev, the TypeSafe judge kind: served by TypeSafe itself, or through OpenRouter (2026-10-26). */
-export type TypeSafeJudgeDocument =
-  | (JevJudgeBase & {
-      readonly provider: typeof JUDGE_KIND_TYPESAFE;
-      readonly model: ApprovedTypeSafeModel;
-      readonly endpoint: typeof TYPESAFE_SYSTEM_ONE_ENDPOINT;
-    })
-  | (JevJudgeBase & {
-      readonly provider: 'openrouter';
-      readonly model: ApprovedOpenRouterJevModel;
-      readonly endpoint: typeof OPENROUTER_SYSTEM_ONE_ENDPOINT;
-    });
 
 interface LocalEndpointJudgeBase {
   readonly judgeId: string;
@@ -120,7 +104,7 @@ export interface LayaJudgeDocument {
   readonly promptTemplate: LayaTemplateId;
 }
 
-export type CanonicalJudgeDocument = TypeSafeJudgeDocument | LocalEndpointJudgeDocument | LayaJudgeDocument;
+export type CanonicalJudgeDocument = HostedJudgeDocument | LocalEndpointJudgeDocument | LayaJudgeDocument;
 
 export interface JudgeBudgetLimits {
   readonly callsPerRollingHour: number;
@@ -146,6 +130,18 @@ export type CanonicalJudgeKindEnablementDocument =
       readonly id: 'judge-kind:local-endpoint';
       readonly kind: typeof JUDGE_KIND_LOCAL_ENDPOINT;
       readonly version: number;
+    }
+  | {
+      /** It names no endpoint: each judge version binds its route, as a local judge binds its address (J3). */
+      readonly id: 'judge-kind:decision-model';
+      readonly kind: typeof JUDGE_KIND_DECISION_MODEL;
+      readonly version: number;
+      /**
+       * The person's own subscriptions too (owner decision 2026-11-18; security review of that day, item 3): only an
+       * enablement that says so, approved with a preview that says so, lets a judge on Claude Code or Codex be asked.
+       * One approved before, which named only hosted hosts, never covers them.
+       */
+      readonly subscriptions?: true;
     }
   | CanonicalLayaEnablement;
 
@@ -210,6 +206,7 @@ export const JUDGE_KIND_DEFINITIONS: readonly JudgeKindDefinition[] = [
     implementation: LAYA_JUDGE_KIND_DEFINITION,
   },
   { kind: JUDGE_KINDS[2], availability: 'available' },
+  { kind: JUDGE_KINDS[3], availability: 'available' },
 ];
 
 function fail(message: string, code: EventDomainError['code'] = 'VERSION_DOCUMENT_INVALID'): never {
@@ -422,29 +419,13 @@ export function canonicalJudge(value: unknown): CanonicalJudgeDocument {
       promptTemplate: judge.promptTemplate,
     };
   }
-  if (kind === JUDGE_KIND_TYPESAFE) {
+  if (isHostedJudgeKind(kind)) {
     exactKeys(
       judge,
       ['judgeId', 'version', 'kind', 'provider', 'model', 'endpoint', 'promptTemplate', 'protocol'],
-      'a typesafe judge document',
+      `${hostedLabel(kind)} document`,
     );
-    if (judge.provider === 'openrouter') return openRouterJev(judge);
-    if (judge.provider !== JUDGE_KIND_TYPESAFE) return fail('a typesafe judge names the TypeSafe Jev adapter');
-    if (!(APPROVED_TYPESAFE_MODELS as readonly string[]).includes(judge.model as string))
-      return fail('a typesafe judge names one concrete model listed in the provider record');
-    if (judge.endpoint !== TYPESAFE_SYSTEM_ONE_ENDPOINT)
-      return fail('a typesafe judge has its fixed System One endpoint');
-    const parsedProtocol = protocol({ protocol: judge.protocol }, 'a typesafe judge document');
-    if (parsedProtocol.protocol !== 'noul') return fail('a typesafe judge uses the noul protocol');
-    return {
-      ...identity(judge, 'a typesafe judge'),
-      kind: JUDGE_KIND_TYPESAFE,
-      provider: JUDGE_KIND_TYPESAFE,
-      model: judge.model as ApprovedTypeSafeModel,
-      endpoint: TYPESAFE_SYSTEM_ONE_ENDPOINT,
-      promptTemplate: text(judge.promptTemplate, 'a typesafe judge prompt template'),
-      protocol: 'noul',
-    };
+    return hostedJudge(judge, kind);
   }
   const localProtocol = protocol(
     judge.protocol === 'json-score'
@@ -485,11 +466,13 @@ export function canonicalJudge(value: unknown): CanonicalJudgeDocument {
   try {
     const local = validateLocalEndpoint(endpoint, approvedAddressSet);
     if (local.url.search !== '') return fail('a local judge endpoint has no query');
+    const model = text(judge.model, 'a local judge model');
+    if (isCloudModelName(model)) return fail('a local judge names a model that runs on this machine, not a cloud one');
     return {
       ...identity(judge, 'a local judge'),
       kind: JUDGE_KIND_LOCAL_ENDPOINT,
       provider: text(judge.provider, 'a local judge provider'),
-      model: text(judge.model, 'a local judge model'),
+      model,
       endpoint: local.url.href,
       approvedAddressSet,
       promptTemplate: text(judge.promptTemplate, 'a local judge prompt template'),
@@ -501,24 +484,49 @@ export function canonicalJudge(value: unknown): CanonicalJudgeDocument {
   }
 }
 
+function hostedLabel(kind: HostedJudgeKind): string {
+  return kind === JUDGE_KIND_TYPESAFE ? 'a typesafe judge' : 'a decision-model judge';
+}
+
 /**
- * Jev through OpenRouter: the provider fixes the endpoint and the one approved concrete model, so a document cannot
- * point an OpenRouter judge anywhere else or at a moving alias.
+ * A hosted judge: its provider, model and endpoint must be one row of the routes table, so a document cannot point a
+ * provider anywhere else or at a moving alias.
  */
-function openRouterJev(judge: Record<string, unknown>): TypeSafeJudgeDocument {
-  if (!(APPROVED_OPENROUTER_JEV_MODELS as readonly string[]).includes(judge.model as string))
-    return fail('an OpenRouter Jev judge names one concrete approved model, never an alias');
-  if (judge.endpoint !== OPENROUTER_SYSTEM_ONE_ENDPOINT)
-    return fail('an OpenRouter Jev judge has its fixed System One endpoint');
-  const parsedProtocol = protocol({ protocol: judge.protocol }, 'a typesafe judge document');
-  if (parsedProtocol.protocol !== 'noul') return fail('a typesafe judge uses the noul protocol');
+function hostedJudge(judge: Record<string, unknown>, kind: HostedJudgeKind): HostedJudgeDocument {
+  const label = hostedLabel(kind);
+  // A decision model on the person's own subscription: exactly one subscription route's provider, model and endpoint.
+  const subscription =
+    kind === JUDGE_KIND_DECISION_MODEL
+      ? judgeSubscriptionRouteFor(judge.provider, judge.model, judge.endpoint)
+      : undefined;
+  if (subscription !== undefined) {
+    const parsedProtocol = protocol({ protocol: judge.protocol }, `${label} document`);
+    if (parsedProtocol.protocol !== 'noul') return fail(`${label} uses the noul protocol`);
+    return {
+      ...identity(judge, label),
+      kind,
+      provider: subscription.provider,
+      model: subscription.model,
+      endpoint: subscription.endpoint,
+      promptTemplate: text(judge.promptTemplate, `${label} prompt template`),
+      protocol: 'noul',
+    };
+  }
+  const routes = JUDGE_ROUTES.filter((route) => route.kind === judge.kind && route.provider === judge.provider);
+  if (routes.length === 0) return fail(`${label} names a provider of the routes table`);
+  const named = routes.filter((route) => route.model === judge.model);
+  if (named.length === 0) return fail(`${label} names one concrete model listed in the provider record`);
+  const route = named.find((candidate) => candidate.endpoint === judge.endpoint);
+  if (route === undefined) return fail(`${label} has its route's fixed endpoint`);
+  const parsedProtocol = protocol({ protocol: judge.protocol }, `${label} document`);
+  if (parsedProtocol.protocol !== 'noul') return fail(`${label} uses the noul protocol`);
   return {
-    ...identity(judge, 'a typesafe judge'),
-    kind: JUDGE_KIND_TYPESAFE,
-    provider: 'openrouter',
-    model: judge.model as ApprovedOpenRouterJevModel,
-    endpoint: OPENROUTER_SYSTEM_ONE_ENDPOINT,
-    promptTemplate: text(judge.promptTemplate, 'a typesafe judge prompt template'),
+    ...identity(judge, label),
+    kind,
+    provider: route.provider,
+    model: route.model,
+    endpoint: route.endpoint,
+    promptTemplate: text(judge.promptTemplate, `${label} prompt template`),
     protocol: 'noul',
   };
 }
@@ -609,6 +617,22 @@ export function canonicalJudgeKindEnablement(
       kind: JUDGE_KIND_TYPESAFE,
       version: positiveInteger(enablement.version, 'a judge-kind version'),
       endpoint: TYPESAFE_SYSTEM_ONE_ENDPOINT,
+    };
+  }
+  if (kind === JUDGE_KIND_DECISION_MODEL) {
+    const covers = Object.hasOwn(enablement, 'subscriptions');
+    exactKeys(
+      enablement,
+      covers ? ['id', 'kind', 'version', 'subscriptions'] : ['id', 'kind', 'version'],
+      'a decision-model judge-kind document',
+    );
+    if (covers && enablement.subscriptions !== true)
+      return fail('a decision-model judge-kind document covers subscriptions with true, or says nothing of them');
+    return {
+      id: 'judge-kind:decision-model',
+      kind: JUDGE_KIND_DECISION_MODEL,
+      version: positiveInteger(enablement.version, 'a judge-kind version'),
+      ...(covers ? { subscriptions: true as const } : {}),
     };
   }
   exactKeys(enablement, ['id', 'kind', 'version'], 'a local-endpoint judge-kind document');

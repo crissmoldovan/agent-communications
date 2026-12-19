@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { type SecretStore, sha256Hex } from '@agentcomms/core';
 import type { HumanSecret } from '../domain/human-secret.ts';
-import { JUDGE_KIND_TYPESAFE } from '../domain/lifecycle.ts';
+import { subscriptionRouteOfJudge } from '../domain/judge-routes.ts';
+import { isHostedJudgeKind } from '../domain/lifecycle.ts';
 import { canonicalWebhookSubscriber } from '../domain/webhook-subscriber.ts';
 import { canonicalWebhookTarget, secretWebhookUrlDescriptor } from '../domain/webhook-target.ts';
 import {
@@ -17,6 +18,8 @@ import {
   providerSecretOwner,
 } from '../store/event-secrets.ts';
 import type { EventRecordCipher } from '../store/records.ts';
+import { AiKeys } from './ai-keys.ts';
+import type { LinearConnections } from './linear-connections.ts';
 import type { EventPaths } from './paths.ts';
 import type { SubscriberStreams } from './subscriber-streams.ts';
 import { type WriterQuiescer, withEventWriterLease } from './writer-quiescer.ts';
@@ -45,6 +48,11 @@ export interface ProviderKeyReceipt {
   readonly hasKey: boolean;
   /** How many live Jev judge versions of this provider now hold this key, or, after a removal, hold none. */
   readonly judges: number;
+  /**
+   * After removing Linear's key: how many Linear connections keep a key of their own. Removing the old slot's doesn't touch
+   * theirs, so what uses them goes on adding issues, and "no key" alone would say otherwise.
+   */
+  readonly connectionsWithKey?: number;
 }
 
 /** A live Jev judge version, and the provider that serves it (a document from before 2026-10-26 names no provider: TypeSafe serves it). */
@@ -115,6 +123,8 @@ export class B3SecretControl {
   readonly #subscriberStreams: Pick<SubscriberStreams, 'rotate'> | undefined;
   /** Test-only deterministic material seam; production always uses fresh random material below. */
   readonly #secretMaterial: Readonly<{ nextSigningSecret(): string; nextSubscriberToken(): string }> | undefined;
+  readonly #judgeSetupKeys: Pick<AiKeys, 'copyForJudgeSetup'>;
+  readonly #linearConnections: Pick<LinearConnections, 'slotMirror' | 'sealKey'> | undefined;
 
   constructor(input: {
     readonly database: DatabaseSync;
@@ -124,6 +134,8 @@ export class B3SecretControl {
     readonly quiescer: WriterQuiescer;
     readonly subscriberStreams?: Pick<SubscriberStreams, 'rotate'> | undefined;
     readonly secretMaterial?: Readonly<{ nextSigningSecret(): string; nextSubscriberToken(): string }> | undefined;
+    /** What `provider key set linear` mirrors, until the old slot goes (workspaces design §13). */
+    readonly linearConnections?: Pick<LinearConnections, 'slotMirror' | 'sealKey'> | undefined;
   }) {
     this.#database = input.database;
     this.#paths = input.paths;
@@ -134,6 +146,18 @@ export class B3SecretControl {
       throw new Error('B3 secret control and record cipher must use the same owner writer quiescer');
     this.#subscriberStreams = input.subscriberStreams;
     this.#secretMaterial = input.secretMaterial;
+    this.#linearConnections = input.linearConnections;
+    // Judge setup's one copy asks nothing of the configuration (workspaces design WS20.4), and it is all this one is asked.
+    this.#judgeSetupKeys = new AiKeys({
+      secrets: input.secrets,
+      cipher: input.cipher,
+      database: input.database,
+      config: {
+        load: async () => {
+          throw new Error('judge setup copies a key, and reads no configuration');
+        },
+      },
+    });
   }
 
   async targetSecretCreate(input: { readonly targetId: string; readonly version: number }): Promise<SecretReceipt> {
@@ -433,20 +457,26 @@ export class B3SecretControl {
   /**
    * Stores a provider's key, replacing any it had, and gives the same key to every live Jev judge version that provider
    * serves, so a replaced key takes effect at once. The key arrives as hidden input and is consumed once.
+   *
+   * Until the old slot goes (workspaces design §13), Linear's also replaces the only connection's key, and is refused with
+   * several, or if it sees another Linear workspace. Linear is asked before the lease, which no network call holds up.
    */
   async providerKeySet(input: {
     readonly provider: EventSecretProvider;
     readonly hidden: HumanSecret;
   }): Promise<ProviderKeyReceipt> {
+    const material = input.hidden.consume();
+    const mirror = input.provider === 'linear' ? ((await this.#linearConnections?.slotMirror(material)) ?? null) : null;
     return this.#quiescer.withExclusive(async () => {
       const owner = providerSecretOwner(input.provider);
-      const material = input.hidden.consume();
       const judges = this.#hostedJudgesOf(input.provider);
       const prior = currentGeneration(this.#database, owner, 'provider-key');
-      const rotating = prior !== null || judges.some((judge) => this.#judgeKeyDigest(judge) !== null);
+      const rotating =
+        prior !== null || mirror !== null || judges.some((judge) => this.#judgeKeyDigest(judge) !== null);
       const retired = rotating ? await this.#secrets.currentMaster() : undefined;
       if (rotating) await this.#cipher.rotateAndReencrypt();
       await this.#store(owner, 'provider-key', material, prior, true);
+      if (mirror !== null) await this.#linearConnections?.sealKey(mirror.id, material, mirror.viewer);
       for (const judge of judges) await this.#giveJudgeKey(judge, material);
       if (rotating && retired !== undefined) {
         await this.#secrets.reconcileRetiredGenerations(this.#cipher);
@@ -475,8 +505,23 @@ export class B3SecretControl {
           purpose: 'judge-key',
         });
       await this.#secrets.reconcileRetiredGenerations(this.#cipher);
-      return { provider: input.provider, hasKey: false, judges: judges.length };
+      return {
+        provider: input.provider,
+        hasKey: false,
+        judges: judges.length,
+        ...(input.provider === 'linear' ? { connectionsWithKey: this.#linearConnectionsWithKey() } : {}),
+      };
     });
+  }
+
+  #linearConnectionsWithKey(): number {
+    const { n } = this.#database
+      .prepare(
+        `SELECT COUNT(*) AS n FROM event_secret_generations
+          WHERE owner_kind = 'linear-connection' AND purpose = 'linear-key' AND lifecycle = 'current'`,
+      )
+      .get() as { n: number };
+    return n;
   }
 
   /**
@@ -489,11 +534,8 @@ export class B3SecretControl {
     readonly provider: EventSecretProvider;
   }): Promise<'stored' | 'unchanged'> {
     return this.#quiescer.withExclusive(async () => {
-      const owner = providerSecretOwner(input.provider);
-      const current = (
-        await this.#secrets.readLiveGenerations({ owner, purpose: 'provider-key', cipher: this.#cipher })
-      ).find((generation) => generation.lifecycle === 'current');
-      if (current === undefined) throw new Error('the AI provider has no key to give its judge');
+      const current = await this.#judgeSetupKeys.copyForJudgeSetup({ provider: input.provider });
+      if (current === null) throw new Error('the AI provider has no key to give its judge');
       const judge = { judgeId: input.judgeId, version: input.version, provider: input.provider };
       this.#hostedJudge(judge.judgeId, judge.version);
       if (this.#judgeKeyDigest(judge) === current.secretDigest) return 'unchanged';
@@ -503,7 +545,23 @@ export class B3SecretControl {
     });
   }
 
-  /** Every live Jev judge version the provider serves. */
+  /** The key in the old Linear slot, for adoption to seal again under a connection (workspaces design §13). */
+  linearSlotKey(): Promise<{ generation: number; secretDigest: string; material: string } | null> {
+    return this.#judgeSetupKeys.copyForJudgeSetup({ provider: 'linear' });
+  }
+
+  /**
+   * `work`, under the exclusive lease, with the old slot's key, as long as it is still the one with this digest; else null.
+   * Asking Linear about a key is done before the lease, so what it answered may no longer be about what the slot holds.
+   */
+  async withLinearSlotKey<T>(digest: string, work: (material: string) => Promise<T>): Promise<T | null> {
+    return this.#quiescer.withExclusive(async () => {
+      const current = await this.linearSlotKey();
+      return current?.secretDigest === digest ? work(current.material) : null;
+    });
+  }
+
+  /** Every live hosted judge version the provider serves. */
   #hostedJudgesOf(provider: EventSecretProvider): readonly HostedJudgeVersion[] {
     const rows = this.#database
       .prepare(
@@ -512,7 +570,7 @@ export class B3SecretControl {
       .all() as Array<{ judge_id: string; version: number; document: string }>;
     return rows.flatMap((row) => {
       const document = JSON.parse(row.document) as { kind?: unknown; provider?: unknown };
-      if (document.kind !== JUDGE_KIND_TYPESAFE || document.provider !== provider) return [];
+      if (!isHostedJudgeKind(document.kind) || document.provider !== provider) return [];
       return [{ judgeId: row.judge_id, version: row.version, provider }];
     });
   }
@@ -541,7 +599,9 @@ export class B3SecretControl {
     const document = this.#database
       .prepare('SELECT document FROM judge_versions WHERE judge_id = ? AND version = ?')
       .get(judgeId, version) as { document: string };
-    if ((JSON.parse(document.document) as { kind?: unknown }).kind !== JUDGE_KIND_TYPESAFE)
+    const judge = JSON.parse(document.document) as { kind?: unknown };
+    // A judge on the person's own subscription holds no key: its program signs in itself (owner decision 2026-11-18).
+    if (!isHostedJudgeKind(judge.kind) || subscriptionRouteOfJudge(judge) !== undefined)
       throw new Error('only the hosted judge kind has a credential slot');
     return owner;
   }

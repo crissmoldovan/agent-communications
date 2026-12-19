@@ -134,8 +134,12 @@ const FIELD_NAMES: Readonly<Record<string, string>> = {
   '/kind': 'the kind of message',
 };
 
-/** A judge as a person knows it: Jev by TypeSafe, a local model server, Laya, or the judge's id. */
-export function judgeName(judge: { readonly judgeId: string; readonly kind?: unknown }): string {
+/** A judge as a person knows it: Jev by TypeSafe, a local model server, Laya, a decision model, or the judge's id. */
+export function judgeName(judge: {
+  readonly judgeId: string;
+  readonly kind?: unknown;
+  readonly model?: unknown;
+}): string {
   switch (judge.kind) {
     case 'typesafe':
       return 'Jev';
@@ -143,6 +147,8 @@ export function judgeName(judge: { readonly judgeId: string; readonly kind?: unk
       return 'the local model';
     case 'laya':
       return 'Laya';
+    case 'decision-model':
+      return typeof judge.model === 'string' ? `the decision model ${judge.model}` : 'a decision model';
     default:
       return judge.judgeId;
   }
@@ -209,24 +215,52 @@ function comparison(op: 'gt' | 'gte' | 'lt' | 'lte', operandValue: number | stri
   }
 }
 
-/** One leaf as a predicate: "the subject contains 'invoice'". */
+/**
+ * Whether a field's name is a plural — "the files", "the attachments", "the labels" — so its verb agrees with it ("the
+ * files are present", not "is"): its last word ends in an s that is not a singular's (address, status, analysis).
+ */
+function plural(field: readonly RulePart[]): boolean {
+  const word = /([A-Za-z]+)[^A-Za-z]*$/u.exec(field.at(-1)?.text ?? '')?.[1] ?? '';
+  return word.length > 3 && /[Ss]$/u.test(word) && !/(?:[Ss][Ss]|[Uu][Ss]|[Ii][Ss])$/u.test(word);
+}
+
+/** One leaf as a predicate: "the subject contains 'invoice'", "the files are present". */
 function leaf(condition: Leaf, name: PathNamer): readonly RulePart[] {
   const field = named(name, condition.path);
+  // The verb agrees with the field: one subject, several files (round 4: "the files is present" read wrong).
+  const many = plural(field);
+  const is = many ? ' are' : ' is';
+  const verb = (singular: string, plural: string) => (many ? plural : singular);
   switch (condition.op) {
     case 'exists':
-      return [...field, plain(' is present')];
+      return [...field, plain(`${is} present`)];
     case 'equals':
-      return [...field, plain(' is '), ...quoted(condition.value), ...caseText(condition.caseSensitive)];
+      return [...field, plain(`${is} `), ...quoted(condition.value), ...caseText(condition.caseSensitive)];
     case 'notEquals':
-      return [...field, plain(' is not '), ...quoted(condition.value), ...caseText(condition.caseSensitive)];
+      return [...field, plain(`${is} not `), ...quoted(condition.value), ...caseText(condition.caseSensitive)];
     case 'contains':
-      return [...field, plain(' contains '), ...quoted(condition.value), ...caseText(condition.caseSensitive)];
+      return [
+        ...field,
+        plain(verb(' contains ', ' contain ')),
+        ...quoted(condition.value),
+        ...caseText(condition.caseSensitive),
+      ];
     case 'startsWith':
-      return [...field, plain(' starts with '), ...quoted(condition.value), ...caseText(condition.caseSensitive)];
+      return [
+        ...field,
+        plain(verb(' starts with ', ' start with ')),
+        ...quoted(condition.value),
+        ...caseText(condition.caseSensitive),
+      ];
     case 'endsWith':
-      return [...field, plain(' ends with '), ...quoted(condition.value), ...caseText(condition.caseSensitive)];
+      return [
+        ...field,
+        plain(verb(' ends with ', ' end with ')),
+        ...quoted(condition.value),
+        ...caseText(condition.caseSensitive),
+      ];
     case 'in':
-      return [...field, plain(' is one of '), ...list(condition.values.map(quoted), ', ')];
+      return [...field, plain(`${is} one of `), ...list(condition.values.map(quoted), ', ')];
     case 'gt':
     case 'gte':
     case 'lt':

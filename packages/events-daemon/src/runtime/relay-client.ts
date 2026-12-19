@@ -3,6 +3,7 @@ import { lstat, open } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { inspect } from 'node:util';
 import { CommsError, homeForDiscovery } from '@agentcomms/core';
+import { addWorkingFoldersLinkOf, FOLDERS_TICKET } from '../domain/working-folders-link.ts';
 import {
   addressSetDigest,
   connectPinnedTcp,
@@ -62,9 +63,16 @@ const MAX_SSE_FRAME = 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 10_000;
 /** The relay answers on loopback only (claude-stream refuses a non-loopback bind): 127.0.0.1, the one approved address. */
 const LOOPBACK = '127.0.0.1';
+/** An ISO 8601 UTC time, as the relay writes one: `2026-11-19T10:00:00Z` or `…00.000Z`. */
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/u;
 
-/** Why the relay could not be used, as a closed reason the person can act on. */
+/**
+ * Why the relay could not be used, as a closed reason the person can act on. `CLAUDE_STREAM_OFF`: the event service's
+ * switch for Claude Stream is off (no Claude Stream for now, design 2026-11-19 §1), so nothing of the relay is read; it
+ * is never a failure to retry.
+ */
 export type RelayRefusal =
+  | 'CLAUDE_STREAM_OFF'
   | 'RELAY_NOT_FOUND'
   | 'RELAY_TOKEN_UNSAFE'
   | 'RELAY_NOT_YOURS'
@@ -74,6 +82,13 @@ export type RelayRefusal =
   | 'RELAY_REFUSED'
   | 'RELAY_FAILED'
   | 'RELAY_BAD_RESPONSE';
+
+/** The reasons that are the person's setting to change, not the relay's to come back from: nothing retries them. */
+const CONFIG_REFUSALS: ReadonlySet<RelayRefusal> = new Set<RelayRefusal>([
+  'CLAUDE_STREAM_OFF',
+  'RELAY_REFUSED',
+  'RELAY_PROTOCOL',
+]);
 
 /** A refusal with its reason; its message names what to do, and never holds the token. */
 export class RelayError extends CommsError {
@@ -86,7 +101,7 @@ export class RelayError extends CommsError {
     message: string,
     extra: { readonly status?: number | undefined; readonly relayCode?: string | undefined } = {},
   ) {
-    super(reason === 'RELAY_REFUSED' || reason === 'RELAY_PROTOCOL' ? 'CONFIG' : 'TRANSIENT', message, {
+    super(CONFIG_REFUSALS.has(reason) ? 'CONFIG' : 'TRANSIENT', message, {
       details: {
         reason,
         ...(extra.status === undefined ? {} : { status: extra.status }),
@@ -97,6 +112,19 @@ export class RelayError extends CommsError {
     this.status = extra.status ?? null;
     this.relayCode = extra.relayCode ?? null;
   }
+}
+
+/** The refusal every relay read meets while Claude Stream's switch is off: made before any of the relay is read. */
+export function claudeStreamOff(): RelayError {
+  return new RelayError(
+    'CLAUDE_STREAM_OFF',
+    "Claude Stream isn't used: work goes to your sessions through their lanes",
+  );
+}
+
+/** Whether `error` is the switch-off refusal (`claudeStreamOff`): an end, never a reason to wait or try again. */
+export function isClaudeStreamOff(error: unknown): error is RelayError {
+  return error instanceof RelayError && error.reason === 'CLAUDE_STREAM_OFF';
 }
 
 /**
@@ -356,6 +384,32 @@ export interface RelayEventV1 {
   readonly type: string;
 }
 
+/**
+ * One record of a finite page of `GET /v1/events` (`follow=0`), the fields a session's area reads (screens rework design
+ * §10). Its `payload` is the relay's as it came — the prompt, the assistant's text, a tool's input — which another
+ * client, an agent or an outside sender may have written: never trusted, never stored, and enveloped before it reaches a
+ * result (`session-reads.ts`).
+ */
+export interface RelayPageEventV1 {
+  readonly id: string;
+  readonly cursor: number;
+  readonly sessionId: string;
+  readonly runId?: string | undefined;
+  readonly type: string;
+  readonly observedAt?: string | undefined;
+  readonly payload: Readonly<Record<string, unknown>>;
+}
+
+/** A finite page of `GET /v1/events`: its records, the cursor to ask after next, and whether more come after it. */
+export interface RelayEventsPageV1 {
+  readonly events: readonly RelayPageEventV1[];
+  readonly nextCursor: number;
+  readonly hasMore: boolean;
+}
+
+/** The most records one page may hold: the relay's own hard maximum (api-contract `GET /v1/events`, read 2026-11-16). */
+export const RELAY_PAGE_MAX = 500;
+
 export type RelayStartResult =
   | { readonly kind: 'started'; readonly run: RelayRunV1; readonly repeated: boolean }
   | { readonly kind: 'busy' };
@@ -479,12 +533,48 @@ export class RelayClient {
 
   /** `GET /v1/workspace`: the folders a session may work in, when the relay tells a control token (`session-files`). */
   async allowedRoots(): Promise<readonly string[] | null> {
+    return (await this.workspace()).allowedRoots;
+  }
+
+  /**
+   * `GET /v1/workspace`, read once: the folders a session may work in, and the link that asks Claude Stream's own app to
+   * add working folders (discover projects design §7.3), which only a relay its app started says, to a control token.
+   * The link is kept only when it is exactly one of the two apps' (`addWorkingFoldersLinkOf`); anything else is null.
+   */
+  async workspace(): Promise<{
+    readonly allowedRoots: readonly string[] | null;
+    readonly addWorkingFoldersLink: string | null;
+  }> {
     const body = await this.#json('GET', '/v1/workspace', undefined, [200, 404, 405]);
-    if (body.status !== 200 || !isRecord(body.value) || !Array.isArray(body.value.allowedRoots)) return null;
-    const roots = body.value.allowedRoots.filter(
-      (root): root is string => typeof root === 'string' && root.startsWith('/'),
-    );
-    return roots;
+    if (body.status !== 200 || !isRecord(body.value)) return { allowedRoots: null, addWorkingFoldersLink: null };
+    const roots = Array.isArray(body.value.allowedRoots)
+      ? body.value.allowedRoots.filter((root): root is string => typeof root === 'string' && root.startsWith('/'))
+      : null;
+    return { allowedRoots: roots, addWorkingFoldersLink: addWorkingFoldersLinkOf(body.value.addWorkingFoldersLink) };
+  }
+
+  /**
+   * `POST /v1/workspace/add-folders-ticket`: a single-use ticket Claude Stream mints, to a control token, for one opening of
+   * its add-working-folders link (discover projects design §7.3). Refused unless it is base64url of 22 to 64 characters with
+   * an ISO time it ends at. The ticket is never put in an error, a log or an audit line: it goes back in the result alone.
+   */
+  async addFoldersTicket(): Promise<{ readonly ticket: string; readonly expiresAt: string }> {
+    const body = await this.#json('POST', '/v1/workspace/add-folders-ticket', {}, [200, 201]);
+    const value = isRecord(body.value) ? body.value : {};
+    const ticket = value.ticket;
+    const expiresAt = value.expiresAt;
+    if (
+      typeof ticket !== 'string' ||
+      !FOLDERS_TICKET.test(ticket) ||
+      typeof expiresAt !== 'string' ||
+      !ISO_TIME.test(expiresAt) ||
+      !Number.isFinite(Date.parse(expiresAt))
+    )
+      throw new RelayError(
+        'RELAY_BAD_RESPONSE',
+        'the relay answered its folders ticket in a shape this client cannot read',
+      );
+    return { ticket, expiresAt };
   }
 
   /** `GET /v1/sessions`. */
@@ -519,6 +609,64 @@ export class RelayClient {
       )
         return event.payload.value;
     return null;
+  }
+
+  /**
+   * `GET /v1/events` (one page, not followed): one session's records after `after`, of `types` only, and of one run when
+   * `runId` is given — at most `limit`, which the relay clamps to its own maximum. A record that is not of the protocol's
+   * shape, or names another session, is left out; its payload is kept only when it is an object, and never read here.
+   */
+  async eventsPage(input: {
+    readonly sessionId: string;
+    readonly runId?: string | undefined;
+    readonly after: number;
+    readonly types: readonly string[];
+    readonly limit: number;
+  }): Promise<RelayEventsPageV1> {
+    if (!SESSION_ID.test(input.sessionId))
+      throw new RelayError('RELAY_BAD_RESPONSE', 'a relay session id is sess_<uuid>');
+    if (input.runId !== undefined && !RUN_ID.test(input.runId))
+      throw new RelayError('RELAY_BAD_RESPONSE', 'a relay run id is run_<uuid>');
+    if (!Number.isSafeInteger(input.after) || input.after < 0)
+      throw new RelayError('RELAY_BAD_RESPONSE', 'a relay cursor is a whole number');
+    if (input.types.length === 0 || !input.types.every((type) => /^[a-z][a-z_.]{0,63}$/u.test(type)))
+      throw new RelayError('RELAY_BAD_RESPONSE', 'the record types asked for are not ones the relay names');
+    const limit = Math.max(1, Math.min(RELAY_PAGE_MAX, Math.trunc(input.limit)));
+    const query = new URLSearchParams({
+      sessionId: input.sessionId,
+      ...(input.runId === undefined ? {} : { runId: input.runId }),
+      after: String(input.after),
+      types: input.types.join(','),
+      follow: '0',
+      limit: String(limit),
+    });
+    const body = await this.#json('GET', `/v1/events?${query.toString()}`);
+    if (!isRecord(body.value) || !Array.isArray(body.value.events))
+      throw new RelayError('RELAY_BAD_RESPONSE', 'the relay answered its events in a shape this client cannot read');
+    const events: RelayPageEventV1[] = [];
+    for (const event of body.value.events) {
+      if (!isRecord(event) || typeof event.id !== 'string' || !EVENT_ID.test(event.id)) continue;
+      if (typeof event.cursor !== 'number' || !Number.isSafeInteger(event.cursor)) continue;
+      if (event.sessionId !== input.sessionId || typeof event.type !== 'string') continue;
+      const runId = typeof event.runId === 'string' && RUN_ID.test(event.runId) ? event.runId : undefined;
+      if (input.runId !== undefined && runId !== input.runId) continue;
+      events.push({
+        id: event.id,
+        cursor: event.cursor,
+        sessionId: event.sessionId,
+        ...(runId === undefined ? {} : { runId }),
+        type: event.type,
+        ...(typeof event.observedAt === 'string' ? { observedAt: event.observedAt } : {}),
+        payload: isRecord(event.payload) ? event.payload : {},
+      });
+    }
+    const last = events.at(-1)?.cursor ?? input.after;
+    const next =
+      typeof body.value.nextCursor === 'number' && Number.isSafeInteger(body.value.nextCursor)
+        ? Math.max(body.value.nextCursor, last)
+        : last;
+    // A page that says more come but moves the cursor nowhere would be asked again forever: it is the last.
+    return { events, nextCursor: next, hasMore: body.value.hasMore === true && next > input.after };
   }
 
   /** `GET /v1/sessions/:id`: the session, its runs and the journal cursor it reflects; null when there is none. */

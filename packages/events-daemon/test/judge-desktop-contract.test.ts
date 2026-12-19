@@ -3,6 +3,7 @@ import { appendFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
+import type { DesktopOrigin } from '@agentcomms/core';
 import Ajv2020Runtime, { type Ajv2020 as Ajv2020Class, type Options } from 'ajv/dist/2020.js';
 import { assertLoopbackSeal } from '../../../test/helpers/loopback-seal-preload.mjs';
 import { run } from '../src/cli/program.ts';
@@ -450,8 +451,14 @@ test('E2 desktop Laya contract: every status vector is the real owner’s answer
   ]);
 });
 
-/** Runs the events CLI as the app's launcher would, with stdin closed, and gives back its exit and what it printed. */
-async function cli(argv: readonly string[]): Promise<{ readonly code: number; readonly stdout: string }> {
+/**
+ * Runs the events CLI as the app's launcher would, with stdin closed, and gives back its exit and what it printed. A
+ * test that runs one of the person's own acts names where this process came from (core's `desktopAppOrigin`).
+ */
+async function cli(
+  argv: readonly string[],
+  desktopOrigin?: () => Promise<DesktopOrigin>,
+): Promise<{ readonly code: number; readonly stdout: string }> {
   const stdin = new PassThrough();
   stdin.end();
   const stdout = new PassThrough();
@@ -464,7 +471,11 @@ async function cli(argv: readonly string[]): Promise<{ readonly code: number; re
   stderr.setEncoding('utf8').on('data', (chunk: string) => {
     complained += chunk;
   });
-  const code = await run(argv, { streams: { stdin, stdout, stderr }, env: { PATH: '/usr/bin:/bin' } });
+  const code = await run(argv, {
+    streams: { stdin, stdout, stderr },
+    env: { PATH: '/usr/bin:/bin' },
+    ...(desktopOrigin === undefined ? {} : { desktopOrigin }),
+  });
   assert.equal(complained, '', 'the CLI wrote nothing to stderr');
   return { code, stdout: printed };
 }
@@ -538,7 +549,11 @@ test('E2 desktop Laya contract: the Enable line prepares the enablement in the t
     json: false,
     terminal: true,
   });
-  assert.equal(frozen.calls.length, 3, 'the app has two calls and one terminal line for Laya, and nothing else');
+  assert.equal(
+    frozen.calls.length,
+    4,
+    'the app has three calls and one terminal line for Laya, and nothing else (from 0.37.0 its own enable, judge setup laya)',
+  );
   for (const entry of frozen.calls) {
     assert.ok(!entry.words.some((word) => word.startsWith('--approval') || word === 'approve'), entry.call);
   }
@@ -566,6 +581,71 @@ test('E2 desktop Laya contract: the Enable line prepares the enablement in the t
         { kind: LAYA, state: 'disabled', version: null },
       );
       assert.equal(((await control.request('judgeModelStatus')) as Record<string, unknown>).state, 'idle');
+    } finally {
+      await stopped(running);
+    }
+  });
+});
+
+test('screens rework §8: the app turns Laya on with judge setup laya, as the person’s act, only from the attested app', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  const setup = callNamed('layaSetup');
+  assert.deepEqual(setup, {
+    call: 'layaSetup',
+    operation: 'layaSetup',
+    words: ['judge', 'setup', LAYA],
+    json: true,
+    terminal: false,
+  });
+  const laya = await syntheticLaya();
+  await withRoot('events-e2-laya-setup-', async (root) => {
+    let running: Running | undefined;
+    try {
+      running = await startOwner(root, {
+        assets: laya.assets,
+        platform: macPlatform(),
+        network: layaArtifactOrigin(laya).network,
+      });
+      const { control, pins } = running;
+      const kind = async () =>
+        ((await control.request('judgeKindsList')) as readonly Record<string, unknown>[]).find(
+          (entry) => entry.kind === LAYA,
+        );
+      // A process the app did not start turns nothing on, and is told so before the owner is asked.
+      const refused = await run([...setup.words, '--json', ...pins], {
+        streams: {
+          stdin: Object.assign(new PassThrough(), { isTTY: false }),
+          stdout: new PassThrough(),
+          stderr: new PassThrough(),
+        },
+        env: { PATH: '/usr/bin:/bin' },
+        desktopOrigin: async () => ({ ok: false, reason: 'not-agent-comms' }),
+      });
+      assert.equal(refused, 10);
+      assert.deepEqual(await kind(), { kind: LAYA, state: 'disabled', version: null });
+      // The attested app: the enablement is prepared, approved on the app's channel and claimed, as judge setup's are.
+      const release = async (): Promise<DesktopOrigin> => ({
+        ok: true,
+        build: 'release',
+        identifier: 'com.cueplusplus.agentcomms',
+      });
+      const on = await cli([...setup.words, '--json', ...pins], release);
+      assert.equal(on.code, 0);
+      const answer = JSON.parse(on.stdout) as Record<string, unknown>;
+      assert.equal(answer.kind, LAYA);
+      assert.equal(answer.enabled, true);
+      assert.equal(answer.enabledNow, true);
+      assert.equal(answer.approvedBy, 'desktop-app');
+      assert.equal((await kind())?.state, 'enabled');
+      // Its runtime and model then come, as after a terminal approval.
+      await until(control, (status) => status.state === 'ready');
+      // Again: nothing new is approved.
+      const again = JSON.parse((await cli([...setup.words, '--json', ...pins], release)).stdout) as Record<
+        string,
+        unknown
+      >;
+      assert.equal(again.enabledNow, false);
     } finally {
       await stopped(running);
     }

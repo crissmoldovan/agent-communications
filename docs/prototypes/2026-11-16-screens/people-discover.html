@@ -1,0 +1,849 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>People · Discover people — board</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+html,body{height:100%}
+body{display:flex;flex-direction:column;overflow:hidden}
+.app{flex:1;min-height:0}
+.nav{overflow:auto}
+.main{min-height:0}
+.statesel{display:inline-flex;align-items:center;gap:6px;color:var(--text2)}
+.statesel select,.span select{font:inherit;color:var(--text);background:var(--s2);border:1px solid var(--line);border-radius:8px;padding:4px 8px;max-width:300px}
+.wsmk{width:18px;height:18px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;flex:0 0 18px}
+.wsmk.s{width:14px;height:14px;flex-basis:14px;border-radius:4px;font-size:8.5px}
+.ico{display:inline-flex}
+.ico svg{width:15px;height:15px}
+/* The list's head: People · ⓘ, and at its end Discover people as an icon, pressed while its pane is open (owner, 20 Nov). */
+.disc{margin-left:auto;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--s1);color:var(--text)}
+.disc:hover{background:var(--s2)}
+.disc svg{width:15px;height:15px;color:var(--text3)}
+.disc[aria-pressed="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+.disc[aria-pressed="true"] svg{color:var(--accent)}
+.row .new{font-size:11px;padding:0 7px;border-radius:999px;background:var(--accentSoft);color:var(--accent);font-weight:500;line-height:16px}
+/* Discover people: its own pane beside the list, as Discover projects is. The banner or the selection bar sticks. */
+.dv{flex:1;min-width:0;display:flex;flex-direction:column;min-height:0}
+.dv-h{padding:16px 24px 8px;display:flex;align-items:center;gap:8px;position:relative}
+.dv-h h1{margin:0;font-size:20px;font-weight:600;white-space:nowrap}
+.dv-h .wch{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;padding:2px 9px 2px 4px;border-radius:999px;background:var(--s2);color:var(--text2);white-space:nowrap}
+.dv-h .x{margin-left:auto;width:28px;height:28px;border:0;border-radius:8px;background:transparent;color:var(--text3);font-size:18px;line-height:1;flex:0 0 28px}
+.dv-h .x:hover{background:var(--s2);color:var(--text)}
+.dv-s{flex:1;min-height:0;overflow:auto;padding:0 24px 32px;display:flex;flex-direction:column;gap:14px}
+.dv-s .ag-empty{padding-bottom:120px}
+.stk{position:sticky;top:0;z-index:4;background:var(--bg);padding:4px 0 10px;margin-bottom:-14px}
+.bn,.sb{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;background:var(--s1);border:1px solid var(--line);box-shadow:var(--shadow);min-width:0;flex-wrap:wrap}
+.bn .ttl{font-weight:600;white-space:nowrap}
+.chipx{font-size:12px;padding:2px 9px;border-radius:999px;background:var(--accentSoft);color:var(--accent);white-space:nowrap;font-variant-numeric:tabular-nums}
+.chipx.q{background:var(--s2);color:var(--text2)}
+.bar{flex:1;min-width:60px;height:6px;border-radius:3px;background:var(--s3);overflow:hidden}
+.bar i{display:block;height:100%;background:var(--accent);border-radius:3px;transition:width .25s}
+/* Each source, its own progress, under the banner's line. */
+.srcs{flex:1 0 100%;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--text2)}
+.sc{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sc svg{width:13px;height:13px;color:var(--text3)}
+.sc.wait{color:var(--text3)}
+.sc .ok{color:var(--ok);font-weight:700}
+.spin{width:16px;height:16px;flex:0 0 16px;border-radius:50%;border:2px solid var(--s3);border-top-color:var(--accent);animation:spin .8s linear infinite}
+.spin.s12{width:12px;height:12px;flex-basis:12px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none;border-color:var(--accent);border-right-color:var(--s3)}.bar i{transition:none}}
+.btn.pri{display:inline-flex;align-items:center;gap:7px}
+/* The Add button while it works (the owner, 2026-11-20): busy, its spinner in the button's own colour, and off. */
+.btn .spin{width:13px;height:13px;flex-basis:13px;border-color:transparent;border-top-color:currentColor;border-right-color:currentColor}
+.sb label{display:inline-flex;align-items:center;gap:8px;font-weight:500;white-space:nowrap}
+.sb .cnt{color:var(--text3);font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sb .end{margin-left:auto;display:flex;align-items:center;gap:8px}
+.btn[disabled]{opacity:.45;cursor:default}
+.btn[aria-busy="true"]{opacity:.8;cursor:progress}
+input[type=checkbox]{width:15px;height:15px;margin:0;accent-color:var(--accent);flex:0 0 15px}
+/* Choose what to read. */
+.src{display:flex;align-items:center;gap:10px;padding:9px 2px;border-top:1px solid var(--line);cursor:pointer}
+.src .sn{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.src .kw{color:var(--text3);font-size:12.5px}
+.src svg{width:15px;height:15px;color:var(--text3);flex:0 0 15px}
+.span{display:flex;align-items:center;gap:10px;padding:9px 2px;border-top:1px solid var(--line)}
+.runon{display:flex;align-items:center;gap:8px;padding:9px 2px;border-top:1px solid var(--line);position:relative}
+.runon .k{color:var(--text3);width:140px;flex:0 0 140px}
+.go{display:flex;gap:8px;padding-top:4px}
+/* Same person?: one card a question, two people and why, Not them · Join them. */
+.same{position:relative}
+.same .ag-sh .end{position:relative}
+.pq{display:flex;align-items:center;gap:12px;padding:10px 12px;background:var(--s1);border:1px solid var(--line);border-radius:10px;min-width:0;flex-wrap:wrap}
+.pq+.pq{margin-top:8px}
+.pp{display:flex;flex-direction:column;min-width:0;flex:0 1 auto}
+.pp .pn{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pp .ps{color:var(--text3);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pq .eq{color:var(--text3)}
+.pq .why{font-size:12px;padding:1px 8px;border-radius:999px;background:var(--s2);color:var(--text2);white-space:nowrap}
+.pq .end{margin-left:auto;display:flex;gap:8px}
+.qline{display:flex;align-items:center;gap:10px;padding:10px 2px;border-top:1px solid var(--line);color:var(--text2)}
+/* One person: tick · name (editable) · their status and ⋯; their handles; where they were seen, which opens. */
+.pr{display:grid;grid-template-columns:15px minmax(0,1fr) auto;column-gap:12px;row-gap:4px;padding:10px 4px;border-top:1px solid var(--line);align-items:center}
+.pr>.ck{grid-column:1;grid-row:1}
+.pr .nm{grid-column:2;grid-row:1;justify-self:start;font-size:14px;font-weight:600;border:1px solid transparent;border-radius:6px;background:transparent;padding:3px 6px;margin-left:-7px;width:min(300px,100%);min-width:0}
+.pr .nm:hover{border-color:var(--line)}
+.pr .nm:focus{border-color:var(--accent);background:var(--s1);outline:none}
+.pr .nmx{grid-column:2;grid-row:1;font-size:14px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pr .rt{grid-column:3;grid-row:1;position:relative;display:flex;align-items:center;gap:8px}
+.pr .hs{grid-column:2 / -1;display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.hc{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:1px 8px;border-radius:999px;background:var(--s2);color:var(--text2);font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hc svg{width:12px;height:12px;flex:0 0 12px;color:var(--text3)}
+.hc.known{background:transparent;border:1px dashed var(--line);color:var(--text3)}
+.pr .ev{grid-column:2 / -1;justify-self:start;border:0;background:transparent;padding:2px 6px;margin-left:-6px;border-radius:6px;color:var(--text2);font-size:12.5px;display:inline-flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
+.pr .ev:hover{background:var(--s2);color:var(--text)}
+.pr .ev .cv{color:var(--text3);font-size:10px}
+.pr .det{grid-column:2 / -1;margin-top:4px;background:var(--s2);border-radius:10px;padding:2px 12px}
+.det .dr{display:grid;grid-template-columns:84px minmax(0,1fr) auto;gap:10px;padding:7px 0;border-top:1px solid var(--line);align-items:baseline;font-size:12.5px}
+.det .dr:first-child{border-top:0}
+.det .dr .k{color:var(--text3)}
+.det .dr .n{color:var(--text3);white-space:nowrap;font-variant-numeric:tabular-nums}
+.pr .rt .ag-menu{top:32px;min-width:250px}
+.pr .rt .ag-pop{right:0;top:32px}
+.ag-ib[disabled]{opacity:.45;cursor:default}
+.pjb{height:28px;display:inline-flex;align-items:center;gap:7px;padding:0 9px;border:1px solid var(--line);border-radius:8px;background:var(--s1);font-size:12.5px;white-space:nowrap}
+.pjb .ch{color:var(--text3)}
+.pjb[aria-expanded="true"]{border-color:var(--accent)}
+.runon .ag-menu{left:150px;right:auto;top:40px;min-width:230px}
+.ag-menu .tk{color:var(--accent);width:12px;flex:0 0 12px}
+.ag-menu button{display:flex;align-items:center;gap:8px}
+.rs{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text2);white-space:nowrap}
+.sk{display:block;height:10px;border-radius:5px;background:var(--s3);animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.55}}
+@media (prefers-reduced-motion: reduce){.sk{animation:none}}
+/* A source that couldn't be read: a dot and its words, with Try again. */
+.fail{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text2);padding:2px 2px 0}
+.fail .w{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* ⓘ: what a thing means, in an overlay — never on the page. */
+.pop{position:absolute;z-index:9;background:var(--s1);border:1px solid var(--line);border-radius:12px;box-shadow:0 14px 34px rgba(0,0,0,.28);padding:12px 14px;display:flex;flex-direction:column;gap:8px;font-size:12.5px;color:var(--text2);white-space:normal;font-weight:400;width:min(380px,calc(100vw - 48px))}
+.dv-h .pop{top:44px;left:24px}
+.ainfo{top:28px;right:0}
+.pop b{color:var(--text);font-size:13px}
+.pop p{margin:0}
+.info[aria-expanded="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+/* Done. */
+.dn{display:flex;flex-direction:column;gap:14px;padding-top:6px}
+.dn .hd{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:600}
+.dn .ok{width:22px;height:22px;border-radius:50%;background:var(--okSoft);color:var(--ok);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+.dn .card .line{flex-wrap:nowrap}
+.dn .card .line .two{flex:1;min-width:0}
+.dn .acts{display:flex;gap:8px}
+.ag-empty .fact{color:var(--text3);font-size:12.5px;margin-top:-4px}
+.note a{color:var(--accent);font-weight:500}
+/* A source with no emails yet (Slack, before it signs in again): a dot, two words, and Sign in again…. */
+.src .nomail{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);white-space:nowrap}
+.src .ag-link{font-size:12px}
+/* The sign-in sheet: numbered steps, Cancel. */
+.scrim{position:fixed;inset:0;background:var(--scrim);display:flex;align-items:center;justify-content:center;z-index:20;padding:16px}
+.sheet{width:min(440px,100%);background:var(--s1);border-radius:14px;box-shadow:0 20px 50px rgba(0,0,0,.35);padding:16px 18px;display:flex;flex-direction:column;gap:12px;position:relative}
+.sheet .sh-h{display:flex;align-items:center;gap:8px;position:relative}
+.sheet .sh-h b{font-size:15px}
+.sheet .sh-h .pop{top:30px;left:0}
+.steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.steps li{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line);min-width:0}
+.steps li:first-child{border-top:0}
+.steps .n{width:22px;height:22px;flex:0 0 22px;border-radius:50%;background:var(--s2);color:var(--text2);display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600}
+.steps li.done .n{background:var(--okSoft);color:var(--ok)}
+.steps .t{flex:1;min-width:0;font-weight:500}
+.steps li.off .t{color:var(--text3)}
+.steps .end{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text2);white-space:nowrap}
+.sheet .sh-f{display:flex;justify-content:flex-end}
+/* The profile: the name, Identities by provider, Also known as, What they asked. */
+.idr .end{position:relative}
+.idr .end .ag-menu{top:32px;min-width:160px}
+.newt{font-size:11px;padding:0 7px;border-radius:999px;background:var(--accentSoft);color:var(--accent);font-weight:500;line-height:16px;margin-left:6px;vertical-align:1px}
+.aks{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 2px;border-top:1px solid var(--line)}
+.ak{display:inline-flex;align-items:center;gap:5px;padding:2px 4px 2px 8px;border-radius:999px;background:var(--s2);border:1px solid var(--line);font-size:12.5px;white-space:nowrap}
+.ak svg{width:12px;height:12px;color:var(--text3)}
+.ak button{border:0;background:transparent;color:var(--text3);padding:0 4px;line-height:1}
+.akadd{display:inline-flex;align-items:center;gap:6px}
+.akadd input{border:1px solid var(--accent);border-radius:8px;padding:4px 8px;background:var(--s1);font-size:12.5px;width:150px}
+.ag-sh .pop{top:26px;left:0}
+.ag-dh .acts .ag-pop{right:0;top:34px}
+.back{align-self:flex-start;margin-bottom:4px}
+.ag-dh .nm{font-size:20px;font-weight:600;border:1px solid transparent;border-radius:6px;background:transparent;padding:2px 6px;margin-left:-7px;min-width:0;flex:1}
+.ag-dh .nm:hover{border-color:var(--line)}
+.ag-dh .nm:focus{border-color:var(--accent);background:var(--s1);outline:none}
+.ag-dh .tkl{display:inline-flex;align-items:center;gap:6px;font-weight:500;white-space:nowrap}
+.pdet{flex:1;min-width:0;overflow:auto;padding:0 24px 32px;display:flex;flex-direction:column;gap:16px}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+// People · Discover people (board, 2026-11-20). The owner: "When I'm in the People tab, I want a similar thing like in
+// Project Discover … scan things like previous sessions, things from people from Linear, people from my email
+// conversations … select and choose which emails within this workspace, then which Slack things and which Linear things.
+// If there are people that are technically the same, they should be merged into one … I'm expecting an agent to be able
+// to determine which one is which. (A first name alone, and the full name, can be the same person.)"
+// Their answers the same day: Slack asks for people's emails (users:read.email), so Slack and mail join by address;
+// mail counts the threads you wrote in; Not them and Separate are remembered. And a person is a profile: a name, their
+// identities by provider, and the names they are also known as.
+// One read per source the person ticks (this workspace's alone), exact joins by address, an agent's "Same person?" for
+// the rest — never joined until the person says so — and one Add into Search's People. Prototype only; all made up.
+
+// ── Board kit (as projects-discover.html) ─────────────────────────────────────────────────────────────────────────
+const $ = (s, r = document) => r.querySelector(s);
+function stateSelect(states, current) {
+  return `<label class="statesel">State <select id="statesel">${states.map(([k, n]) => `<option value="${k}" ${k === current ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`;
+}
+function bindStates(apply) {
+  const sel = $('#statesel');
+  // The address and the State menu follow each other (2026-11-17): picking a state writes #state, and a new #state in
+  // the address shows that state at once, without reloading the page.
+  if (sel) sel.addEventListener('change', () => { history.replaceState(null, '', `#${sel.value}`); apply(sel.value); });
+  window.addEventListener('hashchange', () => {
+    const k = decodeURIComponent(location.hash.slice(1));
+    if (k && sel && [...sel.options].some((o) => o.value === k)) { sel.value = k; apply(k); }
+  });
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h && sel && [...sel.options].some((o) => o.value === h)) { sel.value = h; apply(h); return true; }
+  return false;
+}
+function setState(k) { const sel = $('#statesel'); if (sel) sel.value = k; }
+// A move inside the board to one of the named states: the menu and the address follow it (replaceState fires no
+// hashchange, so this never loops).
+function moveTo(k) { setState(k); try { history.replaceState(null, '', `#${k}`); } catch {} }
+
+const ICON = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const MORE = ICON('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>');
+const USEARCH = ICON('<circle cx="10" cy="7" r="4"/><path d="M10.3 15H7a4 4 0 0 0-4 4v2"/><circle cx="17" cy="17" r="3"/><path d="m21 21-1.9-1.9"/>');
+const USERS = ICON('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>');
+const USER = ICON('<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>');
+const MAIL = ICON('<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>');
+const CHAT = ICON('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>');
+const ISSUE = ICON('<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/>');
+const HISTORY = ICON('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>');
+const PENCIL = ICON('<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>');
+const CHEV = ICON('<path d="m9 18 6-6-6-6"/>');
+const KIND_ICON = { mail: MAIL, slack: CHAT, linear: ISSUE, sessions: HISTORY, you: USER };
+const PROV = { mail: 'Mail', slack: 'Slack', linear: 'Linear', you: 'Yours' };
+
+const STATES = [
+  ['ready', 'People · a profile'],
+  ['choose', 'Choose · Slack has no emails yet'],
+  ['signin', 'Emails: your own app (2 steps)'],
+  ['signin-org', 'Emails: an organisation’s app (1 step)'],
+  ['signin-wait', 'Emails: waiting for Slack'],
+  ['slack-account', 'The Slack account'],
+  ['choose-ready', 'Choose · all set'],
+  ['runon', 'Run on menu open'],
+  ['reading', 'Reading'],
+  ['stopped', 'Stopped early'],
+  ['asking', 'Asking Claude'],
+  ['results', 'Results, 5 ticked'],
+  ['results-no-email', 'Results, Slack without emails'],
+  ['agent-info', 'What Claude is sent (ⓘ)'],
+  ['joined', 'After Join them'],
+  ['split', 'A row’s menu (Separate)'],
+  ['join', 'Join with… by hand'],
+  ['row-profile', 'A row opened'],
+  ['source-failed', 'A source couldn’t be read'],
+  ['no-agent', 'No AI account'],
+  ['agent-failed', 'Couldn’t ask Claude'],
+  ['adding', 'Adding'],
+  ['done', 'Done'],
+  ['nothing', 'Nobody new found'],
+  ['profile', 'Profile: Dana Reyes'],
+  ['profile-aka', 'Profile: adding a name'],
+  ['profile-separate', 'Profile: an identity’s menu'],
+  ['profile-join', 'Profile: Join with…'],
+  ['profile-menu', 'Profile: ⋯ (Kept apart)'],
+];
+
+const WS = { acme: ['Acme Studio', 'A', 'var(--ok)'] };
+const mk = (w, small) => `<span class="wsmk${small ? ' s' : ''}" style="background:${WS[w][2]}">${WS[w][1]}</span>`;
+const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const DAYS = 30;
+
+// Acme Studio's sources: only this workspace's accounts (the wall); Northwind's mailbox is never offered here.
+// `ends`: the tick its read finishes on; `total` and `unit`: what its progress counts. Mail reads the threads you wrote
+// in, at most 500 (owner, 2026-11-20).
+const SRC = [
+  { id: 'm1', kind: 'mail', name: 'ana@acme.example', word: 'Mail', ends: 12, total: 120, unit: 'threads' },
+  { id: 'm2', kind: 'mail', name: 'studio@acme.example', word: 'Mail', ends: 18, total: 64, unit: 'threads' },
+  { id: 's1', kind: 'slack', name: 'Acme', word: 'Slack', ends: 16, total: 31, unit: 'conversations' },
+  { id: 'l1', kind: 'linear', name: 'Acme', word: 'Linear', ends: 22, total: 140, unit: 'issues' },
+  { id: 'a1', kind: 'sessions', name: 'Past sessions', word: 'Activity', ends: 8, total: DAYS, unit: 'days' },
+];
+const SRC_OF = (id) => SRC.find((s) => s.id === id);
+const LAST = Math.max(...SRC.map((s) => s.ends));
+const RUN_ON = [['claude', 'Claude · this Mac'], ['codex', 'Codex · this Mac'], ['openrouter', 'OpenRouter · Acme key']];
+
+// Today's People list in Acme Studio, each a profile: identities by provider (`where`: seen in, and how much), and the
+// names they are also known as (`aka`: provider, name).
+const id_ = (kind, value, where) => ({ kind, value, where });
+const KNOWN = [
+  { id: 'noor', name: 'Noor Hale', sub: 'noor@harbor.example · Slack', n: 12,
+    identities: [id_('mail', 'noor@harbor.example', 'ana@acme.example · 12 messages'), id_('slack', '@Noor', 'Acme · 4 conversations')],
+    aka: [['slack', 'Noor'], ['mail', 'Noor Hale']] },
+  { id: 'jonas', name: 'Jonas Berg', sub: 'jonas@harbor.example', n: 7,
+    identities: [id_('mail', 'jonas@harbor.example', 'ana@acme.example · 7 messages')], aka: [['mail', 'Jonas Berg']] },
+  { id: 'hana', name: 'Hana Mori', sub: 'Slack', n: 9, identities: [id_('slack', '@Hana Mori', 'Acme · 9 conversations')], aka: [['slack', 'Hana Mori']] },
+  { id: 'ravi', name: 'Ravi Shah', sub: 'ravi@quarry.example', n: 2, identities: [id_('mail', 'ravi@quarry.example', 'ana@acme.example · 2 messages')], aka: [['mail', 'Ravi Shah']] },
+];
+// Dana Reyes, after Discover and a Join them: what the profile states draw.
+const DANA = {
+  id: 'dana', name: 'Dana Reyes', sub: 'dana.reyes@harbor.example · Slack · Linear', isNew: true, linked: true,
+  identities: [
+    id_('mail', 'dana.reyes@harbor.example', 'ana@acme.example · 9 messages'),
+    id_('mail', 'dana.reyes@pinemail.example', 'studio@acme.example · 2 messages'),
+    id_('slack', '@Dana', 'Acme · 3 conversations'),
+    id_('linear', 'Dana Reyes', 'Acme · 2 issues'),
+  ],
+  aka: [['slack', 'Dana'], ['linear', 'Dana Reyes'], ['mail', 'D. Reyes'], ['you', 'Dana R.']],
+};
+const OTHERS = [['Kofi Mensah', 'kofi.mensah@lumen.example'], ['Hana Mori', 'Slack · Acme'], ['Noor Hale', 'noor@harbor.example'], ['Ravi Shah', 'ravi@quarry.example']];
+
+// What the reads find, already joined where it is exact. `h`: kind, words, source, known (already in People).
+// Left out, so not here: Noor Hale (nothing new), Ana's own mailbox and Slack, Slack's bots and Linear's apps.
+const h = (kind, text, src, known = false) => ({ kind, text, src, known });
+// Slack signed in again with emails: its people join mail and Linear by address, with no agent.
+const ROWS_ON = [
+  { id: 'r1', name: 'Dana Reyes', handles: [h('mail', 'dana.reyes@harbor.example', 'm1'), h('slack', '@Dana · Acme', 's1'), h('linear', 'Dana Reyes · Acme', 'l1')], seen: { m1: 9, s1: 3, l1: 2 }, exact: 'Slack and Linear give the same address' },
+  { id: 'r3', name: 'Mira Okafor', handles: [h('mail', 'mira@lumen.example', 'm1'), h('slack', '@Mira Okafor · Acme', 's1')], seen: { m1: 11, a1: 4, s1: 5 }, exact: 'Slack gives the same address' },
+  { id: 'r5', name: 'Priya Natarajan', handles: [h('mail', 'priya@acme.example', 'm2'), h('slack', '@Priya N. · Acme', 's1'), h('linear', 'Priya Natarajan · Acme', 'l1')], seen: { m2: 4, s1: 7, l1: 6 }, exact: 'Slack and Linear give the same address' },
+  { id: 'r7', name: 'Jonas Berg', known: 'Jonas Berg', handles: [h('mail', 'jonas@harbor.example', 'm1', true), h('linear', 'Jonas Berg · Acme', 'l1')], seen: { m1: 5, l1: 3 }, exact: 'Linear gives the same address' },
+  { id: 'r8', name: 'Lea Fischer', handles: [h('mail', 'lea@printworks.example', 'm2')], seen: { m2: 6 } },
+  { id: 'r12', name: 'Kofi Mensah', handles: [h('linear', 'Kofi Mensah · Acme', 'l1'), h('mail', 'kofi.mensah@lumen.example', 'l1')], seen: { l1: 5 } },
+  { id: 'r9', name: 'Tomas Reyes', handles: [h('linear', 'Tomas Reyes · Acme', 'l1'), h('mail', 'tomas@kestrel.example', 'l1')], seen: { l1: 4 } },
+  { id: 'r11', name: 'Dana Reyes', handles: [h('mail', 'dana.reyes@pinemail.example', 'm2')], seen: { m2: 2 } },
+  { id: 'r10', name: 'Kofi M.', handles: [h('mail', 'kofi@pinemail.example', 'a1')], seen: { a1: 2 } },
+];
+// A Slack workspace that hasn't signed in again: its people stand apart, and the agent is asked about them.
+const ROWS_OFF = [
+  { id: 'r1', name: 'Dana Reyes', handles: [h('mail', 'dana.reyes@harbor.example', 'm1'), h('linear', 'Dana Reyes · Acme', 'l1')], seen: { m1: 9, l1: 2 }, exact: 'Linear gives the same address' },
+  { id: 'r2', name: 'Dana', handles: [h('slack', '@Dana · Acme', 's1')], seen: { s1: 3 } },
+  { id: 'r3', name: 'Mira Okafor', handles: [h('mail', 'mira@lumen.example', 'm1')], seen: { m1: 11, a1: 4 } },
+  { id: 'r4', name: 'Mira Okafor', handles: [h('slack', '@Mira Okafor · Acme', 's1')], seen: { s1: 5 } },
+  { id: 'r5', name: 'Priya Natarajan', handles: [h('mail', 'priya@acme.example', 'm2'), h('linear', 'Priya Natarajan · Acme', 'l1')], seen: { m2: 4, l1: 6 }, exact: 'Linear gives the same address' },
+  { id: 'r6', name: 'Priya N.', handles: [h('slack', '@Priya N. · Acme', 's1')], seen: { s1: 7 } },
+  ...ROWS_ON.slice(3),
+];
+// The agent's proposals: `a` joins into `b`, with a reason from its closed set, in the app's own words.
+const P_ON = [
+  { id: 'p4', a: 'r11', b: 'r1', why: 'Same name, other address' },
+  { id: 'p5', a: 'r10', b: 'r12', why: 'Initial' },
+];
+const P_OFF = [
+  { id: 'p1', a: 'r2', b: 'r1', why: 'Short name' },
+  { id: 'p2', a: 'r4', b: 'r3', why: 'Same name' },
+  { id: 'p3', a: 'r6', b: 'r5', why: 'Initial' },
+  ...P_ON,
+];
+
+let S = null;
+let timer = null;
+function stop() { if (timer) { clearInterval(timer); clearTimeout(timer); timer = null; } }
+const clone = (rows) => rows.map((r) => ({ ...r, handles: r.handles.map((x) => ({ ...x })), seen: { ...r.seen } }));
+function fresh(state, email = true) {
+  return {
+    state, mode: 'list', view: 'people', open: 'noor', picked: new Set(SRC.map((s) => s.id)), span: 30, runOn: 'claude', tick: 0,
+    stopped: false, email, failed: new Set(), agent: 'ok', asking: false, rows: clone(email ? ROWS_ON : ROWS_OFF), gone: new Set(),
+    answered: new Set(), ticks: new Set(), names: {}, det: new Set(), menu: null, picker: null, info: false, ainfo: false,
+    busy: false, rowState: {}, added: [], toast: null, n: 0, sheet: null, step1: false, waiting: false, sinfo: false,
+    rowOpen: null, profile: null, akaAdd: false, akaInfo: false, imenu: null, pmenu: false, pjoin: false,
+  };
+}
+const proposalsAll = () => (S.email ? P_ON : P_OFF);
+const srcState = (id) => !S.picked.has(id) ? 'off' : S.failed.has(id) ? 'failed' : S.tick >= SRC_OF(id).ends ? 'done' : S.stopped ? 'stopped' : S.tick > 0 ? 'running' : 'waiting';
+const R = (id) => S.rows.find((r) => r.id === id);
+// A row shows what its finished sources found; a row whose new handles are all already in People drops.
+const shownHandles = (r) => r.handles.filter((x) => srcState(x.src) === 'done');
+const newHandles = (r) => shownHandles(r).filter((x) => !x.known);
+function visible() { return S.rows.filter((r) => !S.gone.has(r.id) && newHandles(r).length > 0); }
+function seenOf(r) {
+  const by = { mail: 0, slack: 0, linear: 0, sessions: 0 };
+  for (const [src, n] of Object.entries(r.seen)) if (srcState(src) === 'done') by[SRC_OF(src).kind] += n;
+  return by;
+}
+function evidence(r) {
+  const s = seenOf(r);
+  return [s.mail && pl(s.mail, 'message', 'messages'), s.slack && pl(s.slack, 'Slack conversation', 'Slack conversations'),
+    s.linear && pl(s.linear, 'Linear issue', 'Linear issues'), s.sessions && `${s.sessions} read in sessions`].filter(Boolean).join(' · ');
+}
+function proposals() {
+  if (S.agent !== 'ok' || S.asking || (S.tick < LAST && !S.stopped)) return [];
+  const rows = new Set(visible().map((r) => r.id));
+  return proposalsAll().filter((p) => !S.answered.has(p.id) && rows.has(p.a) && rows.has(p.b));
+}
+function joinRows(into, from) {
+  const a = R(from); const b = R(into);
+  b.handles.push(...a.handles);
+  for (const [k, n] of Object.entries(a.seen)) b.seen[k] = (b.seen[k] || 0) + n;
+  S.gone.add(from);
+  if (S.ticks.has(from)) { S.ticks.delete(from); S.ticks.add(into); }
+}
+const handleName = (x, row) => (x.kind === 'mail' ? row.name : x.text.replace(/^@/, '').replace(/ · .*$/, ''));
+function separate(rowId, index) {
+  const r = R(rowId);
+  const [x] = r.handles.splice(index, 1);
+  const name = x.kind === 'mail' ? x.text : handleName(x, r);
+  S.n += 1;
+  const seen = {};
+  if (r.handles.every((y) => y.src !== x.src)) { seen[x.src] = r.seen[x.src] || 0; delete r.seen[x.src]; }
+  S.rows.splice(S.rows.indexOf(r) + 1, 0, { id: `${rowId}s${S.n}`, name, handles: [x], seen });
+}
+
+function apply(k) {
+  stop();
+  const noMail = ['choose', 'signin', 'signin-org', 'signin-wait', 'slack-account', 'results-no-email'].includes(k);
+  S = fresh(k, !noMail);
+  const all = () => { S.mode = 'discover'; S.tick = LAST; };
+  if (['choose', 'signin', 'signin-org', 'signin-wait', 'choose-ready', 'runon'].includes(k)) S.mode = 'choose';
+  if (k === 'signin' || k === 'signin-wait') S.sheet = 'own';
+  if (k === 'signin-org') S.sheet = 'org';
+  if (k === 'signin-wait') { S.step1 = true; S.waiting = true; }
+  if (k === 'slack-account') { S.view = 'account'; }
+  if (k === 'runon') S.menu = 'runon';
+  if (k === 'reading') { S.mode = 'discover'; S.tick = 14; }
+  if (k === 'stopped') { S.mode = 'discover'; S.tick = 17; S.stopped = true; }
+  if (k === 'asking') { all(); S.asking = true; }
+  if (['results', 'results-no-email', 'agent-info', 'joined', 'split', 'join', 'row-profile', 'source-failed', 'no-agent', 'agent-failed'].includes(k)) {
+    all(); S.ticks = new Set(['r1', 'r3', 'r5', 'r7', 'r8']);
+  }
+  if (k === 'agent-info') S.ainfo = true;
+  if (k === 'joined') { joinRows('r1', 'r11'); S.answered.add('p4'); }
+  if (k === 'split') S.menu = 'r1';
+  if (k === 'join') S.picker = 'r10';
+  if (k === 'row-profile') S.rowOpen = 'r1';
+  if (k === 'source-failed') { S.failed.add('l1'); S.ticks = new Set(['r1', 'r3', 'r8']); }
+  if (k === 'no-agent') S.agent = 'none';
+  if (k === 'agent-failed') S.agent = 'failed';
+  if (k === 'adding') { all(); S.ticks = new Set(['r1', 'r3', 'r5', 'r7', 'r8']); S.busy = true; S.rowState = { r1: 'added', r3: 'added', r5: 'adding' }; }
+  if (k === 'done') { all(); S.ticks = new Set(['r1', 'r3', 'r5', 'r7', 'r8']); finishAdd(['r1', 'r3', 'r5', 'r7', 'r8']); S.toast = null; }
+  if (k === 'nothing') { all(); S.rows = []; }
+  if (k.startsWith('profile')) { S.added = [{ id: 'dana', name: DANA.name, sub: DANA.sub, into: null }]; S.open = 'dana'; }
+  if (k === 'profile-aka') S.akaAdd = true;
+  if (k === 'profile-separate') S.imenu = 'dana:2';
+  if (k === 'profile-join') S.pjoin = true;
+  if (k === 'profile-menu') S.pmenu = true;
+  render();
+}
+
+// ── The list (People, for the workspace shown): Discover people, an icon at the end of its title row ──────────────────────────────────
+function listRow(p) {
+  const cur = S.mode === 'list' && S.view === 'people' && p.id === S.open;
+  return `<button class="row" data-open="${p.id}" ${cur ? 'aria-current="true"' : ''}>
+    <span class="two" style="flex:1"><span class="a" style="display:flex;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis">${p.name}</span>${p.isNew ? '<span class="new" style="margin-left:auto">New</span>' : `<span class="muted" style="margin-left:auto;font-weight:400;font-size:12px">${p.n}</span>`}</span>
+    <span class="b">${p.sub}</span></span></button>`;
+}
+function people() {
+  const made = S.added.filter((a) => !a.into).map((a) => ({ id: a.id, name: a.name, sub: a.sub, isNew: true }));
+  return [...made, ...KNOWN];
+}
+function list() {
+  if (S.view === 'account') {
+    const acc = [['ana@acme.example', 'Mail'], ['studio@acme.example', 'Mail'], ['Acme', 'Slack', true], ['Acme', 'Linear']];
+    return `<section class="ag-lcol" aria-label="Accounts"><div class="ag-lh"><div class="t"><h1>Accounts</h1><span class="end"><button class="btn sm pri">+ Add</button></span></div></div>
+      <div class="ag-scroll">${acc.map(([n, k, cur]) => `<button class="row" ${cur ? 'aria-current="true"' : ''}><span class="two" style="flex:1"><span class="a">${n}</span><span class="b">${k}</span></span></button>`).join('')}</div></section>`;
+  }
+  return `<section class="ag-lcol" aria-label="People"><div class="ag-lh">
+      <div class="t"><h1>People</h1><button class="info" title="What this page is for">i</button><button class="disc" data-discover="1" aria-pressed="${S.mode !== 'list'}" aria-label="Discover people" title="Discover people">${USEARCH}</button></div></div>
+    <div class="ag-scroll">${people().map(listRow).join('')}</div></section>`;
+}
+
+// ── A profile: the name; Identities by provider; Also known as; What they asked ──────────────────────────────────
+function profileOf(id) {
+  if (id === 'dana') return DANA;
+  const k = KNOWN.find((x) => x.id === id);
+  // Someone Discover added identities to: theirs, with the new ones after.
+  const more = S.added.filter((x) => x.into === id);
+  if (k) return more.length ? { ...k, identities: [...k.identities, ...more.flatMap((x) => x.identities.filter((i) => !k.identities.some((j) => j.value === i.value)))] } : k;
+  const a = S.added.find((x) => x.id === id);
+  return { ...a, identities: a.identities || [], aka: a.aka || [], linked: true };
+}
+function identitiesHtml(p, key, draft) {
+  const groups = ['mail', 'slack', 'linear'].map((k) => [k, p.identities.map((i, n) => [i, n]).filter(([i]) => i.kind === k)]).filter(([, l]) => l.length);
+  const many = p.identities.length > 1;
+  const rows = groups.map(([k, list]) => list.map(([i, n], j) => {
+    const mid = `${key}:${n}`;
+    const menu = S.imenu === mid ? `<div class="ag-menu" role="menu"><button data-isep="${mid}">Separate</button></div>` : '';
+    return `<div class="ag-r idr"><span class="k">${j === 0 ? PROV[k] : ''}</span>
+      <span class="v">${i.value}${draft && i.isNew ? '<span class="newt">New</span>' : ''}<span class="sub">${i.where}</span></span>
+      <span class="end">${many ? `<button class="ag-ib" data-imenu="${mid}" aria-haspopup="menu" aria-expanded="${S.imenu === mid}" aria-label="More for ${i.value}" ${S.busy ? 'disabled' : ''}>${MORE}</button>${menu}` : ''}</span></div>`;
+  }).join('')).join('');
+  const others = draft ? visible().filter((o) => o.id !== key).map((o) => [o.known || o.name, sideText(o)]) : OTHERS;
+  const join = S.pjoin ? `<div class="ag-pop" role="listbox" aria-label="Join with" style="right:0;top:24px"><input value="" placeholder="Search people" aria-label="Search people">
+      ${others.map(([n, b]) => `<button class="o" role="option" aria-selected="false">${n}<span class="b">${b}</span></button>`).join('')}</div>` : '';
+  return `<section class="ag-sec"><div class="ag-sh">Identities<span class="end" style="position:relative"><button class="ag-link" data-pjoin="1">Join with…</button>${join}</span></div>${rows}</section>`;
+}
+function akaHtml(p) {
+  const chips = p.aka.map(([kind, name], i) => `<span class="ak" title="${PROV[kind]}">${KIND_ICON[kind]}${name}<button aria-label="Remove ${name}" data-akarm="${i}">×</button></span>`).join('');
+  const adding = S.akaAdd ? '<span class="akadd"><input placeholder="Another name" aria-label="Another name" value="Dana from Harbor"><button class="btn sm pri" data-akasave="1">Add</button><button class="btn sm" data-akacancel="1">Cancel</button></span>' : '';
+  const pop = S.akaInfo ? '<div class="pop" role="dialog" aria-label="Also known as"><b>Also known as</b><p>The names they go by, as each provider shows them, and the ones you add. Same person? reads them.</p><p>Remove one and it is no longer used.</p></div>' : '';
+  return `<section class="ag-sec"><div class="ag-sh"><span style="position:relative;display:inline-flex;align-items:center;gap:8px">Also known as<button class="info" data-akainfo="1" aria-expanded="${S.akaInfo}" aria-label="About Also known as">i</button>${pop}</span>
+    <span class="end">${S.akaAdd ? '' : '<button class="ag-link" data-akaadd="1">+ Add</button>'}</span></div><div class="aks">${chips}${adding}</div></section>`;
+}
+function asked() {
+  return `<section class="ag-sec"><div class="ag-sh">What they asked</div>
+    <div class="ag-r go"><span class="v">Launch page copy, second pass<span class="sub">Mail · ana@acme.example</span></span><span class="end">2 d ›</span></div>
+    <div class="ag-r go"><span class="v">Can we move the review to Thursday?<span class="sub">Slack · Acme</span></span><span class="end">5 d ›</span></div></section>`;
+}
+function person() {
+  const p = profileOf(S.open);
+  const menu = S.pmenu ? '<div class="ag-menu" role="menu"><button>Kept apart · 1…</button><hr><button>Copy the person’s id</button></div>' : '';
+  return `<div class="ag-detail">
+    <div class="ag-dh"><div class="r1"><h1>${p.name}</h1><button class="ag-ib" aria-label="Rename" title="Rename" style="border:0;background:transparent">${PENCIL}</button>
+      <span class="acts"><button class="ag-ib" data-pmenu="1" aria-haspopup="menu" aria-expanded="${S.pmenu}" aria-label="More for ${p.name}">${MORE}</button>${menu}</span></div>
+      ${p.linked ? '<div class="ag-meta">Joined by you</div>' : ''}</div>
+    ${identitiesHtml(p, p.id, false)}${akaHtml(p)}${asked()}</div>`;
+}
+function account() {
+  const on = S.email;
+  return `<div class="ag-detail">
+    <div class="ag-dh"><div class="r1"><h1>Acme</h1><span class="acts"><button class="ag-ib" aria-label="More for Acme">${MORE}</button></span></div>
+      <div class="ag-meta">Slack · Read · <span class="ag-word"><span class="st ag-ok"></span>Signed in</span></div></div>
+    <section class="ag-sec"><div class="ag-sh">Permissions</div>
+      <div class="ag-r"><span class="k">Read</span><span class="v">On</span></div>
+      <div class="ag-r"><span class="k">Post</span><span class="v muted">Off</span></div>
+      <div class="ag-r"><span class="k">Emails</span><span class="v">${on ? 'On' : '<span class="ag-word"><span class="ag-st ag-warn"></span>Off</span>'}</span>${on ? '' : '<span class="end"><button class="ag-link" data-signin="own">Sign in again…</button></span>'}</div></section></div>`;
+}
+
+// ── Discover people ──────────────────────────────────────────────────────────────────────────────────────────────
+function infoPop() {
+  return `<div class="pop" role="dialog" aria-label="About Discover people"><b>Discover people</b>
+    <p>Reads ${WS.acme[0]}’s mail threads you wrote in, the Slack conversations you’re in, Linear’s members and issues, and who past sessions heard from. Never what a message says.</p>
+    <p>The same address joins two rows by itself: from mail, Slack or Linear. Anything less sure is asked under Same person?</p>
+    <p>Not them and Separate are remembered. Nothing is added until you press Add. Another workspace’s accounts are never read here.</p></div>`;
+}
+function agentPop() {
+  const on = RUN_ON.find(([k]) => k === S.runOn)[1];
+  return `<div class="pop ainfo" role="dialog" aria-label="What it is sent"><b>${on}</b>
+    <p>Sent: each person’s names and the names they are also known as, their addresses, Slack and Linear names, and how often each was seen. Never what a message says.</p>
+    <p>It only suggests. Nobody is joined until you press Join them.</p></div>`;
+}
+function head() {
+  return `<div class="dv-h"><h1>Discover people</h1><span class="wch">${mk('acme', true)}${WS.acme[0]}</span>
+    <button class="info" data-info="1" aria-expanded="${S.info}" aria-label="About Discover people" title="About Discover people">i</button>
+    <button class="x" data-close="1" aria-label="Close" title="Close">×</button>${S.info ? infoPop() : ''}</div>`;
+}
+function runOnMenu() {
+  return `<div class="ag-menu" role="menu" aria-label="Run on">${RUN_ON.map(([k, n]) => `<button role="menuitemradio" aria-checked="${k === S.runOn}" data-runon="${k}"><span class="tk">${k === S.runOn ? '✓' : ''}</span>${n}</button>`).join('')}</div>`;
+}
+function choose() {
+  const on = RUN_ON.find(([k]) => k === S.runOn)[1];
+  const extra = (s) => (s.kind === 'slack' && !S.email
+    ? '<span class="nomail"><span class="ag-st ag-warn"></span>No emails</span><button class="ag-link" data-signin="own">Sign in again…</button>' : '');
+  return `<section class="ag-sec"><div class="ag-sh">Read</div>
+      ${SRC.map((s) => `<label class="src"><input type="checkbox" data-pick="${s.id}" ${S.picked.has(s.id) ? 'checked' : ''}>${KIND_ICON[s.kind]}<span class="sn">${s.name}</span>${extra(s)}<span class="kw">${s.word}</span></label>`).join('')}</section>
+    <section class="ag-sec"><div class="ag-sh">From</div>
+      <div class="span"><select aria-label="From" data-span="1">${[7, 30, 90].map((d) => `<option value="${d}" ${d === S.span ? 'selected' : ''}>Last ${d} days</option>`).join('')}</select></div></section>
+    <section class="ag-sec"><div class="ag-sh">Same person?</div>
+      <div class="runon"><span class="k">Run on</span><button class="pjb" data-runmenu="1" aria-haspopup="menu" aria-expanded="${S.menu === 'runon'}">${on}<span class="ch">▾</span></button>
+        <span style="position:relative"><button class="info" data-ainfo="1" aria-expanded="${S.ainfo}" aria-label="What it is sent" title="What it is sent">i</button>${S.ainfo ? agentPop() : ''}</span>
+        ${S.menu === 'runon' ? runOnMenu() : ''}</div></section>
+    <div class="go"><button class="btn pri" data-start="1" ${S.picked.size ? '' : 'disabled'}>Discover</button></div>`;
+}
+// Emails from a Slack workspace (owner, 2026-11-20): your own app takes two steps — its page gains the permission, then
+// Slack is asked; an organisation's app, whose admin adds the permission once for everyone, takes one.
+function sheet() {
+  if (!S.sheet) return '';
+  const org = S.sheet === 'org';
+  const info = S.sinfo ? `<div class="pop" role="dialog" aria-label="About emails"><b>Emails from Slack</b>
+      <p>Slack gives an app people’s email addresses only with this permission. With them, Slack people join the same people from mail and Linear by themselves.</p>
+      <p>${org ? 'Acme’s organisation app asks for it. Slack shows you the permission before you allow it.' : 'Open its page copies the app’s new settings: paste them there and save. Then Slack shows you the permission before you allow it.'}</p></div>` : '';
+  const sign = S.waiting
+    ? '<span class="spin s12" aria-hidden="true"></span>Waiting for Slack'
+    : `<button class="btn sm pri" data-signgo="1" ${org || S.step1 ? '' : 'disabled'}>Sign in…</button>`;
+  const steps = org
+    ? `<li><span class="n">1</span><span class="t">Sign in again</span><span class="end">${sign}</span></li>`
+    : `<li class="${S.step1 ? 'done' : ''}"><span class="n">${S.step1 ? '✓' : '1'}</span><span class="t">Update the app</span><span class="end">${S.step1 ? 'Done' : '<button class="btn sm" data-openapp="1">Open its page</button><button class="btn sm" data-step1="1">Done</button>'}</span></li>
+       <li class="${S.step1 ? '' : 'off'}"><span class="n">2</span><span class="t">Sign in again</span><span class="end">${sign}</span></li>`;
+  return `<div class="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="Emails from Acme Slack">
+    <div class="sh-h"><b>Emails from Acme Slack</b><button class="info" data-sinfo="1" aria-expanded="${S.sinfo}" aria-label="About emails">i</button>${info}</div>
+    <ol class="steps">${steps}</ol>
+    <div class="sh-f"><button class="btn" data-sclose="1">Cancel</button></div></div></div>`;
+}
+function srcChip(s) {
+  const st = srcState(s.id);
+  if (st === 'off') return '';
+  const done = Math.min(s.total, Math.round((S.tick / s.ends) * s.total));
+  const lead = st === 'done' ? '<span class="ok">✓</span>' : st === 'running' ? '<span class="spin s12" aria-hidden="true"></span>'
+    : st === 'failed' ? '<span class="ag-st ag-bad"></span>' : st === 'stopped' ? '<span class="ag-st ag-idle"></span>' : KIND_ICON[s.kind];
+  const tail = st === 'running' || st === 'stopped' ? ` · ${done} of ${s.total} ${s.unit}` : st === 'failed' ? ' · Couldn’t read' : '';
+  return `<span class="sc ${st === 'waiting' ? 'wait' : ''}">${lead}${s.word === 'Mail' || s.kind === 'sessions' ? s.name : `${s.name} ${s.word}`}${tail}</span>`;
+}
+function banner() {
+  const pct = (SRC.filter((s) => S.picked.has(s.id)).reduce((a, s) => a + Math.min(1, S.tick / s.ends), 0) / S.picked.size) * 100;
+  return `<div class="stk"><div class="bn" role="status" aria-live="polite" aria-busy="true"><span class="spin" aria-hidden="true"></span>
+    <span class="ttl">Discovering people</span>
+    <span class="bar" role="progressbar" aria-label="Discovering people" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></span>
+    <button class="btn sm" data-stop="1">Stop</button>
+    <span class="srcs">${SRC.map(srcChip).join('')}</span></div></div>`;
+}
+function selectBar(rs) {
+  const n = rs.filter((r) => S.ticks.has(r.id)).length;
+  const all = rs.length > 0 && n === rs.length;
+  const busy = S.busy;
+  const stopped = SRC.filter((s) => srcState(s.id) === 'stopped').length;
+  const label = n ? `Add ${pl(n, 'person', 'people')}` : 'Add people';
+  return `<div class="stk"><div class="sb"><label><input type="checkbox" data-all="1" ${all ? 'checked' : ''} ${n > 0 && !all ? 'data-mixed="1"' : ''} ${busy ? 'disabled' : ''} aria-label="Select all">Select all</label>
+    <span class="cnt">${n} of ${rs.length}</span>
+    ${stopped ? `<span class="chipx q">${SRC.filter((s) => srcState(s.id) === 'done').length} of ${S.picked.size} read</span><button class="ag-link" data-goon="1">Go on</button>` : ''}
+    <span class="end"><button class="btn pri" data-add="1" ${n && !busy ? '' : 'disabled'} ${busy ? 'aria-busy="true"' : ''}>${busy ? '<span class="spin" aria-hidden="true"></span>' : ''}${label}</button></span></div></div>`;
+}
+function noteLines() {
+  const fails = SRC.filter((s) => srcState(s.id) === 'failed').map((s) => `<div class="fail" role="alert"><span class="ag-st ag-bad"></span>
+    <span class="w">Couldn’t read ${s.name} ${s.word}: its key was refused</span><button class="ag-link" data-retrysrc="${s.id}">Try again</button></div>`).join('');
+  const mail = !S.email && srcState('s1') === 'done' ? '<div class="fail"><span class="ag-st ag-warn"></span><span class="w">Acme Slack: no emails</span><button class="ag-link" data-signin="own">Sign in again…</button></div>' : '';
+  return fails + mail;
+}
+const sideText = (r) => shownHandles(r).map((x) => x.text).slice(0, 2).join(' · ');
+function sameSection() {
+  const on = RUN_ON.find(([k]) => k === S.runOn)[1];
+  const headEnd = `<span class="end">${S.agent === 'none' ? '' : `<span class="muted">${on}</span>`}<span style="position:relative;display:inline-flex"><button class="info" data-ainfo="1" aria-expanded="${S.ainfo}" aria-label="What it is sent" title="What it is sent">i</button>${S.ainfo ? agentPop() : ''}</span></span>`;
+  let body;
+  if (S.agent === 'none') body = '<div class="qline"><span class="ag-st ag-idle"></span>No AI account<button class="ag-link" style="margin-left:auto">Set up…</button></div>';
+  else if (S.agent === 'failed') body = `<div class="qline" role="alert"><span class="ag-st ag-bad"></span>Couldn’t ask ${on.split(' · ')[0]}<button class="ag-link" data-ask="1" style="margin-left:auto">Try again</button></div>`;
+  else if (S.asking) body = `<div class="qline" role="status"><span class="spin s12" aria-hidden="true"></span>Asking ${on.split(' · ')[0]}…</div>`;
+  else {
+    const ps = proposals();
+    if (!ps.length) return '';
+    body = ps.map((p) => {
+      const a = R(p.a); const b = R(p.b);
+      return `<div class="pq"><span class="pp"><span class="pn" title="From outside">${a.name}</span><span class="ps">${sideText(a)}</span></span><span class="eq">≈</span>
+        <span class="pp"><span class="pn" title="From outside">${b.name}</span><span class="ps">${sideText(b)}</span></span><span class="why">${p.why}</span>
+        <span class="end"><button class="btn sm" data-no="${p.id}" ${S.busy ? 'disabled' : ''}>Not them</button><button class="btn sm pri" data-yes="${p.id}" ${S.busy ? 'disabled' : ''}>Join them</button></span></div>`;
+    }).join('');
+  }
+  return `<section class="ag-sec same" aria-label="Same person?"><div class="ag-sh">Same person?${headEnd}</div>${body}</section>`;
+}
+function rowMenu(r) {
+  const hs = r.handles.map((x, i) => [x, i]).filter(([x]) => srcState(x.src) === 'done');
+  return `<div class="ag-menu" role="menu"><button data-joinpick="${r.id}">Join with…</button>${hs.length > 1 ? `<hr>${hs.map(([x, i]) => `<button data-sep="${r.id}:${i}">Separate ${x.text}</button>`).join('')}` : ''}</div>`;
+}
+function picker(r) {
+  const others = visible().filter((o) => o.id !== r.id);
+  return `<div class="ag-pop" role="listbox" aria-label="Join with"><input value="" placeholder="Search people" aria-label="Search people">
+    ${others.map((o) => `<button class="o" role="option" aria-selected="false" data-joinwith="${r.id}:${o.id}">${o.known || o.name}<span class="b">${sideText(o)}</span></button>`).join('')}</div>`;
+}
+function details(r) {
+  const lines = Object.entries(r.seen).filter(([src]) => srcState(src) === 'done').map(([src, n]) => {
+    const s = SRC_OF(src);
+    const what = s.kind === 'mail' ? pl(n, 'message', 'messages') : s.kind === 'slack' ? pl(n, 'conversation', 'conversations') : s.kind === 'linear' ? pl(n, 'issue', 'issues') : `${n} read`;
+    return `<div class="dr"><span class="k">${s.word}</span><span>${s.name}</span><span class="n">${what}</span></div>`;
+  });
+  if (r.exact && shownHandles(r).length > 1) lines.push(`<div class="dr"><span class="k">Joined</span><span>${r.exact}</span><span class="n"></span></div>`);
+  return `<div class="det" id="det-${r.id}">${lines.join('')}</div>`;
+}
+function row(r) {
+  const on = S.ticks.has(r.id);
+  const busy = S.busy;
+  const open = S.det.has(r.id);
+  const st = S.rowState[r.id];
+  const adds = newHandles(r).length;
+  const chips = shownHandles(r).map((x) => `<span class="hc ${x.known ? 'known' : ''}" title="${x.known ? 'Already in People' : x.kind === 'mail' ? x.text : 'From outside'}">${KIND_ICON[x.kind]}${x.text}</span>`).join('');
+  const status = st === 'added' ? '<span class="rs"><span class="ag-st ag-ok"></span>Added</span>'
+    : st === 'adding' ? '<span class="rs"><span class="spin s12" aria-hidden="true"></span>Adding</span>'
+      : r.known ? `<span class="rs"><span class="ag-st ag-acc"></span>Adds ${adds} to ${r.known}</span>` : '';
+  const acts = st ? '' : `<button class="ag-ib" data-menu="${r.id}" aria-haspopup="menu" aria-expanded="${S.menu === r.id}" aria-label="More for ${r.name}" ${busy ? 'disabled' : ''}>${MORE}</button>
+    <button class="ag-ib" data-rowopen="${r.id}" aria-label="Open ${r.known || r.name}" title="Open" ${busy ? 'disabled' : ''}>${CHEV}</button>`;
+  const name = r.known
+    ? `<span class="nmx">${r.known}</span>`
+    : `<input class="nm" value="${S.names[r.id] ?? r.name}" data-name="${r.id}" aria-label="Name for ${r.name}" autocomplete="off" ${S.names[r.id] === undefined ? 'title="From outside"' : ''} ${busy ? 'disabled' : ''}>`;
+  return `<div class="pr">
+    <input class="ck" type="checkbox" data-tick="${r.id}" ${on ? 'checked' : ''} ${busy ? 'disabled' : ''} aria-label="Add ${r.known || r.name}">
+    ${name}
+    <span class="rt">${status}${acts}${S.menu === r.id ? rowMenu(r) : ''}${S.picker === r.id ? picker(r) : ''}</span>
+    <span class="hs">${chips}</span>
+    <button class="ev" data-det="${r.id}" aria-expanded="${open}" aria-controls="det-${r.id}">${evidence(r)}<span class="cv">${open ? '▴' : '▾'}</span></button>
+    ${open ? details(r) : ''}</div>`;
+}
+// A row opened: the profile it would make (or add to), with what is new marked; Add ticks it, as its row does.
+function rowProfile(r) {
+  const p = {
+    identities: shownHandles(r).map((x) => ({
+      kind: x.kind, value: x.kind === 'mail' ? x.text : x.kind === 'slack' ? x.text.replace(/ · .*$/, '') : x.text.replace(/ · .*$/, ''),
+      where: x.kind === 'mail' ? `${SRC_OF(x.src).kind === 'sessions' ? 'Past sessions' : SRC_OF(x.src).name} · ${pl(r.seen[x.src] || 0, 'message', 'messages')}` : x.kind === 'slack' ? `Acme · ${pl(r.seen[x.src] || 0, 'conversation', 'conversations')}` : `Acme · ${pl(r.seen[x.src] || 0, 'issue', 'issues')}`,
+      isNew: !x.known,
+    })),
+    aka: [...new Map(shownHandles(r).map((x) => [handleName(x, r), [x.kind, handleName(x, r)]])).values()],
+  };
+  const name = r.known ? `<h1>${r.known}</h1>` : `<input class="nm" value="${S.names[r.id] ?? r.name}" data-name="${r.id}" aria-label="Name" autocomplete="off" title="From outside">`;
+  return `<div class="pdet"><div class="ag-dh"><button class="ag-link back" data-rowback="1">‹ Found</button>
+      <div class="r1">${name}<span class="acts"><label class="tkl"><input type="checkbox" data-tick="${r.id}" ${S.ticks.has(r.id) ? 'checked' : ''}>Add</label></span></div>
+      <div class="ag-meta">${r.known ? `Adds ${newHandles(r).length} to ${r.known}` : 'New'}</div></div>
+    ${identitiesHtml(p, r.id, true)}${akaHtml(p)}</div>`;
+}
+function skRow(i) {
+  return `<div class="pr" aria-hidden="true"><span class="sk" style="width:15px;height:15px;border-radius:4px"></span>
+    <span class="sk" style="height:13px;width:${[30, 22, 36][i % 3]}%;margin:6px 0"></span><span></span>
+    <span class="sk" style="grid-column:2 / -1;height:16px;width:${[34, 26, 40][i % 3]}%;border-radius:999px"></span>
+    <span class="sk" style="grid-column:2 / -1;height:10px;width:${[28, 24, 32][i % 3]}%;margin:3px 0"></span></div>`;
+}
+function doneView() {
+  const left = visible().length;
+  const n = S.added.length;
+  return `<div class="dn" role="status"><div class="hd"><span class="ok">✓</span>Added ${pl(n, 'person', 'people')}</div>
+    <div class="card">${S.added.map((a) => `<div class="line"><span class="ico" style="color:var(--text3)">${USER}</span>
+      <span class="two"><span class="a">${a.name}</span><span class="b">${a.into ? `${pl(a.count, 'identity', 'identities')} added` : pl(a.count, 'identity', 'identities')}</span></span>
+      <span class="end"><button class="ag-link" data-open="${a.into || a.id}">Open ›</button></span></div>`).join('')}</div>
+    <div class="acts"><button class="btn pri" data-close="1">Done</button>${left ? `<button class="btn" data-back="1">Show the other ${left}</button>` : ''}</div></div>`;
+}
+
+function discover() {
+  if (S.rowOpen) return `<div class="dv">${head()}${rowProfile(R(S.rowOpen))}</div>`;
+  let body;
+  if (S.mode === 'choose') body = choose();
+  else if (S.state === 'done') body = doneView();
+  else if (S.tick >= LAST && !S.asking && visible().length === 0) {
+    body = `<div class="ag-empty"><span class="ic">${USERS}</span><h2>Nobody new found</h2><span class="fact">Last ${S.span} days</span>
+      <div class="acts"><button class="btn" data-close="1">Done</button></div></div>`;
+  } else {
+    const reading = S.tick < LAST && !S.stopped;
+    const rs = S.busy ? visible().filter((r) => S.ticks.has(r.id)) : visible();
+    body = (reading ? banner() : selectBar(visible())) + noteLines() + (reading || S.busy ? '' : sameSection())
+      + `<section class="ag-sec" aria-label="Found"><div class="ag-sh">Found</div><div class="prs">${rs.map(row).join('')}${reading ? [0, 1].map(skRow).join('') : ''}</div></section>`;
+  }
+  return `<div class="dv">${head()}<div class="dv-s">${body}</div></div>`;
+}
+
+function render() {
+  const main = document.getElementById('main');
+  const a = document.activeElement;
+  const keep = a && a.dataset && a.dataset.name;
+  const pos = keep ? a.selectionStart : 0;
+  const right = S.view === 'account' ? account() : S.mode === 'list' ? person() : discover();
+  main.innerHTML = list() + right + sheet()
+    + (S.toast ? `<div class="ag-toast" role="status"><span class="ag-st ag-ok"></span>${S.toast}</div>` : '');
+  document.querySelectorAll('[data-mixed]').forEach((c) => { c.indeterminate = true; });
+  if (keep) { const el = document.querySelector(`[data-name="${keep}"]`); if (el) { el.focus(); el.setSelectionRange(pos, pos); } }
+}
+
+// ── Moving through it (only a press starts an animation; a state picked from the menu stays still) ────────────────
+function read(from = 0) {
+  stop();
+  S.mode = 'discover'; S.state = 'reading'; S.tick = from; S.stopped = false; S.menu = null; S.ainfo = false; S.info = false;
+  S.rows = clone(S.email ? ROWS_ON : ROWS_OFF);
+  moveTo('reading');
+  render();
+  timer = setInterval(() => {
+    S.tick += 1;
+    if (S.tick >= LAST) { stop(); ask(); return; }
+    render();
+  }, 140);
+}
+// The agent is asked once every source is read (or the person stopped): exact joins never wait for it.
+function ask() {
+  stop();
+  S.asking = true; S.agent = 'ok'; S.state = 'asking';
+  moveTo('asking');
+  render();
+  timer = setTimeout(() => { timer = null; S.asking = false; S.state = 'results'; moveTo(S.email ? 'results' : 'results-no-email'); render(); }, 1400);
+}
+// Slack is asked; once it answers, the sheet closes and Slack's people carry their addresses.
+function signIn() {
+  stop();
+  S.waiting = true;
+  moveTo('signin-wait');
+  render();
+  timer = setTimeout(() => {
+    timer = null;
+    S.sheet = null; S.waiting = false; S.step1 = false; S.email = true; S.toast = 'Emails on for Acme Slack.';
+    if (S.mode === 'discover' && S.tick >= LAST) S.rows = clone(ROWS_ON);
+    moveTo(S.view === 'account' ? 'slack-account' : S.mode === 'choose' ? 'choose-ready' : 'results');
+    render();
+    setTimeout(() => { if (S) { S.toast = null; render(); } }, 3000);
+  }, 1600);
+}
+// Add N people, row by row: a new person is made with its identities and named (`search add`); a row that meets someone
+// already in People adds its identities to them. The button stays busy, and Add stays off, until the last row is done.
+function finishAdd(ids) {
+  for (const id of ids) {
+    const r = R(id);
+    const count = newHandles(r).length;
+    S.added.push({ id, name: r.known || S.names[id] || r.name, into: r.known ? KNOWN.find((k) => k.name === r.known).id : null, count,
+      sub: newHandles(r).map((x) => x.text).slice(0, 2).join(' · '),
+      identities: shownHandles(r).map((x) => ({ kind: x.kind, value: x.text.replace(/ · .*$/, ''), where: SRC_OF(x.src).kind === 'sessions' ? 'Past sessions' : `${SRC_OF(x.src).name} ${x.kind === 'mail' ? '' : SRC_OF(x.src).word}`.trim() })),
+      aka: [...new Map(shownHandles(r).map((x) => [handleName(x, r), [x.kind, handleName(x, r)]])).values()] });
+    S.gone.add(id);
+  }
+  S.busy = false; S.rowState = {}; S.ticks = new Set(); S.state = 'done';
+}
+function add() {
+  stop();
+  const ids = visible().filter((r) => S.ticks.has(r.id)).map((r) => r.id);
+  if (!ids.length) return;
+  S.busy = true; S.state = 'adding'; S.menu = null; S.picker = null; S.det = new Set(); S.ainfo = false; S.info = false; S.rowOpen = null;
+  S.rowState = { [ids[0]]: 'adding' };
+  let i = 0;
+  moveTo('adding');
+  render();
+  timer = setInterval(() => {
+    S.rowState[ids[i]] = 'added';
+    i += 1;
+    if (i >= ids.length) {
+      stop(); finishAdd(ids);
+      S.toast = `Added ${pl(ids.length, 'person', 'people')}.`;
+      moveTo('done'); setTimeout(() => { if (S) { S.toast = null; render(); } }, 3000);
+    } else S.rowState[ids[i]] = 'adding';
+    render();
+  }, 550);
+}
+function closeAll() { S.menu = null; S.picker = null; S.info = false; S.ainfo = false; S.sinfo = false; S.akaInfo = false; S.imenu = null; S.pmenu = false; S.pjoin = false; }
+const open_ = () => S.menu || S.picker || S.info || S.ainfo || S.sinfo || S.akaInfo || S.imenu || S.pmenu || S.pjoin;
+function toList(id) { stop(); const kept = S.added; const email = S.email; S = fresh('ready', email); S.added = kept; S.open = id; moveTo('ready'); render(); }
+
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button,input[type=checkbox]');
+  if (!t) { if (open_()) { closeAll(); render(); } return; }
+  if (t.closest('.top') || t.closest('.nav') || t.closest('.note')) return;
+  const d = t.dataset;
+  if (d.discover) { stop(); const kept = S.added; const email = S.email; S = fresh('choose', email); S.added = kept; S.mode = 'choose'; moveTo(email ? 'choose-ready' : 'choose'); render(); return; }
+  if (d.open) { toList(d.open); return; }
+  if (d.close) { toList(S.added.length ? (S.added[0].into || S.added[0].id) : 'noor'); return; }
+  if (d.info) { const v = !S.info; closeAll(); S.info = v; render(); return; }
+  if (d.ainfo) { const v = !S.ainfo; closeAll(); S.ainfo = v; render(); return; }
+  if (d.sinfo) { const v = !S.sinfo; closeAll(); S.sinfo = v; render(); return; }
+  if (d.akainfo) { const v = !S.akaInfo; closeAll(); S.akaInfo = v; render(); return; }
+  if (d.signin) { closeAll(); S.sheet = d.signin; S.step1 = false; S.waiting = false; render(); return; }
+  if (d.openapp) { S.toast = 'The app’s settings are copied. Paste them on its page and save.'; render(); setTimeout(() => { if (S) { S.toast = null; render(); } }, 2500); return; }
+  if (d.step1) { S.step1 = true; render(); return; }
+  if (d.signgo) { signIn(); return; }
+  if (d.sclose) { stop(); S.sheet = null; S.waiting = false; S.sinfo = false; render(); return; }
+  if (d.runmenu) { const v = S.menu === 'runon' ? null : 'runon'; closeAll(); S.menu = v; render(); return; }
+  if (d.runon) { S.runOn = d.runon; S.menu = null; render(); return; }
+  if (d.pick) { if (S.picked.has(d.pick)) S.picked.delete(d.pick); else S.picked.add(d.pick); render(); return; }
+  if (d.start) { read(0); return; }
+  if (d.stop) { stop(); S.stopped = true; S.state = 'stopped'; moveTo('stopped'); render(); return; }
+  if (d.goon) { read(S.tick); return; }
+  if (d.retrysrc) { S.failed.delete(d.retrysrc); render(); return; }
+  if (d.ask) { ask(); return; }
+  if (d.back) { stop(); S.state = 'results'; moveTo('results'); render(); return; }
+  if (d.add) { add(); return; }
+  if (d.all !== undefined) { const rs = visible(); const every = rs.every((r) => S.ticks.has(r.id)); S.ticks = every ? new Set() : new Set(rs.map((r) => r.id)); render(); return; }
+  if (d.tick) { if (S.ticks.has(d.tick)) S.ticks.delete(d.tick); else S.ticks.add(d.tick); render(); return; }
+  if (d.det) { if (S.det.has(d.det)) S.det.delete(d.det); else S.det.add(d.det); render(); return; }
+  if (d.menu) { const v = S.menu === d.menu ? null : d.menu; closeAll(); S.menu = v; render(); return; }
+  if (d.rowopen) { closeAll(); S.rowOpen = d.rowopen; moveTo('row-profile'); render(); return; }
+  if (d.rowback) { closeAll(); S.rowOpen = null; moveTo('results'); render(); return; }
+  if (d.sep) { const [id, i] = d.sep.split(':'); separate(id, Number(i)); S.menu = null; render(); return; }
+  if (d.joinpick) { const id = d.joinpick; closeAll(); S.picker = id; render(); return; }
+  if (d.joinwith) { const [into, from] = d.joinwith.split(':'); joinRows(into, from); S.picker = null; render(); return; }
+  if (d.yes) { const p = proposalsAll().find((x) => x.id === d.yes); joinRows(p.b, p.a); S.answered.add(p.id); render(); return; }
+  if (d.no) { S.answered.add(d.no); render(); return; }
+  if (d.imenu) { const v = S.imenu === d.imenu ? null : d.imenu; closeAll(); S.imenu = v; render(); return; }
+  if (d.isep) { S.imenu = null; S.toast = 'Separated. They stay apart.'; render(); setTimeout(() => { if (S) { S.toast = null; render(); } }, 2500); return; }
+  if (d.pmenu) { const v = !S.pmenu; closeAll(); S.pmenu = v; render(); return; }
+  if (d.pjoin) { const v = !S.pjoin; closeAll(); S.pjoin = v; render(); return; }
+  if (d.akaadd) { closeAll(); S.akaAdd = true; render(); return; }
+  if (d.akacancel || d.akasave) { S.akaAdd = false; render(); return; }
+  if (d.akarm) { render(); return; }
+  if (open_()) { closeAll(); render(); }
+});
+document.addEventListener('change', (e) => { const v = e.target.dataset && e.target.dataset.span; if (v) S.span = Number(e.target.value); });
+document.addEventListener('input', (e) => { const n = e.target.dataset && e.target.dataset.name; if (n) { S.names[n] = e.target.value; render(); } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (S.sheet && !S.waiting) { S.sheet = null; render(); return; } if (open_()) { closeAll(); render(); } } });
+
+frame({
+  board: 'people · discover people · 20 Nov', title: 'People', active: 'people',
+  extra: stateSelect(STATES, 'ready'),
+  note: '<b>Discover people</b> (20 Nov), in People, for the workspace shown, with the owner’s three answers: Slack asks for emails (a Slack workspace not signed in again says <b>No emails</b>, with <b>Sign in again…</b>), mail reads the threads you wrote in (at most 500), and Not them and Separate are remembered. A person is a <b>profile</b>: their identities by provider and the names they are also known as; a row’s › opens the profile it would make. Not drawn, left out: Noor Hale (nothing new), your own accounts, bots and apps. Spec: <code>2026-11-20-discover-people-design.md</code>; plan: <code>plans/2026-11-20-discover-people.md</code>.',
+});
+if (!bindStates(apply)) apply('ready');
+</script>
+</body>
+</html>

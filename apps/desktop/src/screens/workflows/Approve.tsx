@@ -111,7 +111,7 @@ export function FlowApproval({
           </ol>
         </section>
         <section aria-label={APPROVE_COPY.drawn} className="min-w-0 flex-[1_1_20rem]">
-          <Designer document={rule} onChange={() => undefined} context={viewOnly(names)} readOnly fresh />
+          <Designer document={rule} onChange={() => undefined} context={viewOnly(names)} readOnly fresh overview />
         </section>
       </div>
       {beforeVersion === null ? null : (

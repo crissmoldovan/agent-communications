@@ -3,6 +3,7 @@ import type { SourceOptions } from '../domain/source-options.ts';
 import type { EventSecretStore } from '../store/event-secrets.ts';
 import type { EventRecordCipher } from '../store/records.ts';
 import { B3SecretControl } from './b3-secret-control.ts';
+import type { LinearConnections } from './linear-connections.ts';
 import { assertObjectSecretReady } from './object-secret-readiness.ts';
 import type { EventPaths } from './paths.ts';
 import type { SubscriberStreams } from './subscriber-streams.ts';
@@ -71,6 +72,8 @@ export function createB3ControlPorts(input: {
   readonly quiescer: WriterQuiescer;
   /** Required at the production composition root: token rotation closes every registered old-generation stream. */
   readonly subscriberStreams: Pick<SubscriberStreams, 'rotate'>;
+  /** What `provider key set linear` mirrors, until the old slot goes (workspaces design §13). */
+  readonly linearConnections?: Pick<LinearConnections, 'slotMirror' | 'sealKey'> | undefined;
 }): B3ControlPorts {
   const secrets = new B3SecretControl({
     database: input.database,
@@ -79,6 +82,7 @@ export function createB3ControlPorts(input: {
     cipher: input.cipher,
     quiescer: input.quiescer,
     subscriberStreams: input.subscriberStreams,
+    linearConnections: input.linearConnections,
   });
   return {
     quiescer: input.quiescer,

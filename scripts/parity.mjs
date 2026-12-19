@@ -859,6 +859,8 @@ async function gatewayList(env, id, key, expected, timeoutMs) {
   let err = '';
   let exited = false;
   const answers = new Map();
+  // Decoded across chunks: a character a pipe's chunk cuts in two would otherwise read as another tool's schema differing.
+  child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk) => {
     buffer += chunk;
     const lines = buffer.split('\n');
@@ -924,6 +926,7 @@ async function connectionParts(env, id) {
   );
   let out = '';
   let err = '';
+  child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk) => {
     out += chunk;
   });

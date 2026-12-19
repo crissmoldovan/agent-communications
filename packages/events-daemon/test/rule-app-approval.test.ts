@@ -82,7 +82,7 @@ test('rule approve refuses an agent, the MCP server and a pipe the app did not s
       const ran = await cli(stateDir, args, { env: { [marker]: '1' } });
       assert.equal(ran.code, APPROVAL_EXIT, `under ${marker}: ${ran.stderr}`);
       assert.match(ran.stderr, /only a person can approve a workflow, in the app or at their terminal, not an agent/u);
-      assert.match(ran.stderr, /Ask the person to do it in the app: Events → Workflows, Review and approve\./u);
+      assert.match(ran.stderr, /Ask the person to do it in the app: Workflows, Review and approve\./u);
       assert.equal(ran.stdout, '', 'nothing reached the owner');
     }
     const mcp = await cli(stateDir, args, { env: { AGENTCOMMS_MCP_SERVER: 'events' } });
@@ -182,7 +182,13 @@ test('the app approves only the rule activation it was shown, for its digest, an
     // The owner's audit line says where the person was, and never holds a challenge.
     const approvals = (await core.audit.tail({ limit: 50 })).filter((line) => line.operation === 'events.ruleApprove');
     assert.equal(approvals.at(-1)?.outcome, 'ok');
-    assert.deepEqual(approvals.at(-1)?.ids, { approvalId, ruleId: RULE, ruleVersion: '1', approvedBy: 'desktop-app' });
+    assert.deepEqual(approvals.at(-1)?.ids, {
+      approvalId,
+      ruleId: RULE,
+      ruleVersion: '1',
+      approvedBy: 'desktop-app',
+      originCheck: 'claimed',
+    });
 
     // Used once: the same press again approves nothing.
     const again = await cli(stateDir, ['rule', 'approve', approvalId, '--digest', digest]);

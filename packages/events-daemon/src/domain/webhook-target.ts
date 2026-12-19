@@ -89,6 +89,50 @@ function canonicalUrl(
   };
 }
 
+/**
+ * The webhook hosts whose address is itself the secret (security review of the screens rework, L3): Slack's incoming
+ * webhooks (`hooks.slack.com/services/…/<token>`), Discord's (`/api/webhooks/<id>/<token>`), Microsoft Teams' (`…
+ * .webhook.office.com/webhookb2/…`, `outlook.office.com/webhook/…`), Zapier's catch hooks, IFTTT's (`/with/key/<key>`)
+ * and Telegram's bot API (`/bot<token>/…`). A plain URL is public — it is stored, listed and shown — so one of these is
+ * refused as a plain URL, and is added as a secret URL, with `target url set` (or `subscriber url set`), instead.
+ */
+const SECRET_PATH_HOSTS: readonly string[] = [
+  'hooks.slack.com',
+  'discord.com',
+  'discordapp.com',
+  'canary.discord.com',
+  'ptb.discord.com',
+  'outlook.office.com',
+  'hooks.zapier.com',
+  'maker.ifttt.com',
+  'api.telegram.org',
+];
+
+/** Whole host suffixes of the same: every Teams tenant's incoming-webhook host. */
+const SECRET_PATH_HOST_SUFFIXES: readonly string[] = ['.webhook.office.com'];
+
+/** Whether a plain URL's host is one whose address carries its secret (`SECRET_PATH_HOSTS`). */
+export function secretPathWebhookHost(value: string): boolean {
+  let host: string;
+  try {
+    host = new URL(value).hostname.toLowerCase().replace(/\.$/u, '');
+  } catch {
+    return false;
+  }
+  return SECRET_PATH_HOSTS.includes(host) || SECRET_PATH_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+}
+
+/**
+ * Refuses a new plain URL whose host keeps the secret in its address (`secretPathWebhookHost`), with the command that
+ * takes it hidden. Checked where a version is made, never when one already kept is read.
+ */
+export function assertPlainUrlHoldsNoSecret(url: PlainWebhookUrl | SecretWebhookUrl, command: string): void {
+  if (url.kind !== 'plain' || !secretPathWebhookHost(url.value)) return;
+  fail(
+    `that host keeps the webhook's secret in its address, so the address is a secret and is never a plain URL: add it with a secret URL, typed hidden at a terminal with ${command}`,
+  );
+}
+
 /** Canonicalises the complete hidden URL only for the daemon's secret-store factory. */
 export function secretWebhookUrlDescriptor(value: string): SecretWebhookUrl {
   const canonical = canonicalUrl(value, true);

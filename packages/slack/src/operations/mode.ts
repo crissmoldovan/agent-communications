@@ -99,11 +99,13 @@ export function wideningSteps(
   appId?: string | undefined,
 ): string[] {
   const p = portText(port);
-  const manifest = handoffs.own(['manifest', '--mode', 'send', '--port', p]);
+  // The workspace named, so the manifest is its app's as it is: PKCE off for an app that signs in with its client secret
+  // (`appManifestFor`), which a new app's manifest would turn on for good.
+  const manifest = handoffs.own(['manifest', '--workspace', alias, '--mode', 'send', '--port', p]);
   const appUpdate = handoffs.own(['app', 'update', alias, '--mode', 'send', '--port', p]);
   const move = handoffs.own(['workspace', 'mode', alias, 'send', '--app-updated', '--port', p]);
-  // With no command here, the manifest slack_manifest prints, and the move from a chat.
-  const fromChat = 'the send manifest slack_manifest prints';
+  // With no command here, the manifest slack_manifest prints for this workspace, and the move from a chat.
+  const fromChat = `the send manifest slack_manifest prints with workspace "${alias}"`;
   return [
     appId
       ? handoffsSentence(
@@ -147,7 +149,8 @@ export function narrowingSteps(
   options: { knowsItsApp?: boolean } = {},
 ): string[] {
   const p = portText(port);
-  const manifest = handoffs.own(['manifest', '--mode', 'read', '--port', p]);
+  // The workspace named, as in `wideningSteps`: the read manifest for its app as it is, PKCE and all.
+  const manifest = handoffs.own(['manifest', '--workspace', alias, '--mode', 'read', '--port', p]);
   const remove = handoffs.own(['workspace', 'remove', alias]);
   const add = handoffs.own(['workspace', 'add', alias, '--client-id', "<the app's Client ID>", '--port', p]);
   const reauth = handoffs.own(['workspace', 'reauth', alias, '--mode', 'read', '--port', p]);
@@ -157,8 +160,7 @@ export function narrowingSteps(
       (shown) =>
         `(Recommended) Open the workspace's existing app at https://api.slack.com/apps → App Manifest, and replace it with ${shown}, so the app itself can no longer offer posting.`,
       {
-        instead:
-          "(Recommended) Open the workspace's existing app at https://api.slack.com/apps → App Manifest, and replace it with the read manifest slack_manifest prints, so the app itself can no longer offer posting.",
+        instead: `(Recommended) Open the workspace's existing app at https://api.slack.com/apps → App Manifest, and replace it with the read manifest slack_manifest prints with workspace "${alias}", so the app itself can no longer offer posting.`,
       },
     ),
     'In Slack, remove the app from the workspace: Workspace settings → Manage apps → the app → Remove app. That revokes every token it holds, which is the only way Slack takes a scope back.',

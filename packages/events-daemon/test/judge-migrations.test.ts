@@ -145,11 +145,10 @@ test('E4 schema: an absent-kind disable has a durable monotonically increasing g
 
 test('E5 schema: every fresh and upgraded judge-kind CHECK admits exactly JUDGE_KINDS', async () => {
   const source = await readFile(new URL('../src/store/schema-v1.ts', import.meta.url), 'utf8');
-  assert.match(source, /import \{ JUDGE_KINDS \} from '..\/domain\/lifecycle\.ts';/u);
   assert.match(
     source,
-    /const JUDGE_KIND_SQL_VALUES = JUDGE_KINDS\.map\(\(kind\) => `'\$\{kind\.replaceAll\("'", "''"\)\}'`\)\.join\(', '\);/u,
-    'the schema must not freeze a second judge-kind vocabulary',
+    /const JUDGE_KIND_SQL_VALUES = \[JUDGE_KIND_TYPESAFE, JUDGE_KIND_LAYA, JUDGE_KIND_LOCAL_ENDPOINT\]/u,
+    'version 1 keeps its own released vocabulary; migration 38 widens it, and the loop below proves the result',
   );
   assert.match(
     source,
@@ -1051,4 +1050,36 @@ test('E5 migration: upgraded attempt rows reject released-to-reserved and in-fli
   } finally {
     database.close();
   }
+});
+
+test('J3: migration 38 adds the decision-model kind and keeps every row, index and trigger of the three tables', () => {
+  const database = new DatabaseSync(':memory:');
+  applyMigrations(database);
+  const objects = () =>
+    database
+      .prepare(
+        "SELECT type, name FROM sqlite_master WHERE tbl_name IN ('judge_kind_versions', 'judge_kind_disable_generations', 'judge_budget_reservations') AND name NOT LIKE 'sqlite_autoindex%' ORDER BY type, name",
+      )
+      .all();
+  assert.equal(objects().filter((object) => object.type === 'index').length, 8);
+  assert.deepEqual(
+    objects()
+      .filter((object) => object.type === 'trigger')
+      .map((object) => object.name),
+    ['judge_budget_reservations_state_machine'],
+  );
+  database
+    .prepare('INSERT INTO judge_kind_versions (id, kind, version, document, digest) VALUES (?, ?, 1, ?, ?)')
+    .run('judge-kind:decision-model', 'decision-model', '{}', 'fake-digest');
+  database
+    .prepare('INSERT INTO judge_kind_disable_generations (kind, generation, disabled_at) VALUES (?, 1, 1)')
+    .run('decision-model');
+  assert.throws(
+    () =>
+      database
+        .prepare('INSERT INTO judge_kind_versions (id, kind, version, document, digest) VALUES (?, ?, 1, ?, ?)')
+        .run('judge-kind:other', 'other', '{}', 'fake-digest'),
+    /CHECK/u,
+  );
+  database.close();
 });

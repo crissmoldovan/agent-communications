@@ -70,6 +70,24 @@ const REQUIRED_WRITER_INVENTORY = Object.freeze([
   'packages/events-daemon/src/sources/whatsapp.ts',
   'packages/events-daemon/src/store/event-secrets.ts',
   'packages/events-daemon/src/store/records.ts',
+  // A workflow's test cases (0.37.0 round 3 §2.2): a case copied from a real message is sealed through the same centrally
+  // leased cipher, and opened through it for a run.
+  'packages/events-daemon/src/store/workflow-cases.ts',
+  // Workspaces (design 2026-11-06-workspaces §13): which workspace a target or subscriber is in. It seals nothing today;
+  // it is named so that a placement that ever does has to come through this list.
+  'packages/events-daemon/src/store/tenant-items.ts',
+  // Native sessions (design 2026-11-21 §2): the key a started session's sender hash is made with is sealed, and opened,
+  // through the same centrally leased cipher.
+  'packages/events-daemon/src/runtime/native-sessions.ts',
+  // A started session's hand-over (design 2026-11-21 §9): what it marks handed over is sealed through the same centrally
+  // leased projection cipher.
+  'packages/events-daemon/src/runtime/native-session-handover.ts',
+  // The thread's issue (design 2026-11-22-describe-linear §7.1): the key a conversation's hash is made with is sealed,
+  // and opened, through the same centrally leased cipher.
+  'packages/events-daemon/src/runtime/workflow/conversation-issues.ts',
+  // Kept findings (design 2026-11-23 §4): what Discover found is sealed, and opened, through the same centrally leased
+  // cipher.
+  'packages/events-daemon/src/store/discover-findings.ts',
 ]);
 
 async function filesBelow(root, directory = join(root, 'packages/events-daemon/src')) {

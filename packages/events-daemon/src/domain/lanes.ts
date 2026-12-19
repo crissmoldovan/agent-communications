@@ -1,3 +1,4 @@
+import { parseOrganisation } from '@agentcomms/core';
 import { sessionOfferLine } from '@agentcomms/events';
 import type { QueueChannel } from './queue-target.ts';
 
@@ -175,6 +176,11 @@ export interface LanePointer {
   readonly itemId: string;
   readonly channel: QueueChannel;
   readonly ruleId: string;
+  /**
+   * The workspace the item's account belongs to, by its word (design 2026-11-06-workspaces WS35), or null when the
+   * account is in no workspace this file knows. Anything but a word is written as not known, and never as it is.
+   */
+  readonly workspace: string | null;
   /** How many open items in the lane this window has not been woken for, the named one included. */
   readonly waiting: number;
   /**
@@ -189,12 +195,15 @@ const CLOCK_TIME = /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u;
 
 /**
  * The pointer a wake carries (§2, §3.4). It lands in a privileged spot — a task result the model starts a turn on — so
- * it is only what the service itself writes: the lane, the item's id, its channel and its rule, and — when the item's
- * message is offered to this window (taking T4) — the offer's one fixed line with its clock time. No sender, subject or
- * text; those come only through `events_lane_item`, enveloped.
+ * it is only what the service itself writes: the lane, the item's id, its channel, its rule and its workspace's word,
+ * and — when the item's message is offered to this window (taking T4) — the offer's one fixed line with its clock time.
+ * No sender, subject or text; those come only through `events_lane_item`, enveloped.
  */
 export function lanePointerText(pointer: LanePointer): string {
-  const where = `(${LANE_POINTER_CHANNEL_NAMES[pointer.channel]}, workflow ${pointerRuleId(pointer.ruleId)})`;
+  const word = pointer.workspace === null ? null : parseOrganisation(pointer.workspace);
+  const where = `(${LANE_POINTER_CHANNEL_NAMES[pointer.channel]}, workflow ${pointerRuleId(pointer.ruleId)}, workspace ${
+    word ?? 'not known'
+  })`;
   const offered =
     pointer.offeredUntil !== undefined && CLOCK_TIME.test(pointer.offeredUntil)
       ? ` ${sessionOfferLine(pointer.offeredUntil)}`

@@ -1,5 +1,7 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { askFor } from '../navigation.tsx';
+import { APPEARANCE_COPY } from '../screens/settings/AppearancePart.tsx';
 import { LOOKS, prepaintSource, STORAGE_KEY } from '../theme.ts';
 import { createFakeBridge } from './fake-bridge.ts';
 import { renderApp } from './render.tsx';
@@ -46,7 +48,7 @@ describe('the look the app opens in', () => {
     expect(html.getAttribute('data-mode')).toBe('system');
 
     renderApp(createFakeBridge());
-    await screen.findByRole('button', { name: 'Appearance' });
+    await screen.findByRole('navigation', { name: 'Sections' });
     // The provider's own element carries the set and the pack (the font pairing lives only on <html>).
     const provider = document.querySelector('[data-cue-root]');
     await waitFor(() => expect(provider?.getAttribute('data-style')).toBe('soft'));
@@ -58,7 +60,7 @@ describe('the look the app opens in', () => {
   for (const theme of ['cue', 'terminal'] as const) {
     it(`a stored ${theme} opens with its own look, on the first frame and after the restore, never soft's`, async () => {
       const { styleSet: style, font, paint } = LOOKS[theme];
-      // What the appearance menu writes when the person picks it (foundations.test.tsx).
+      // What Settings → Appearance writes when the person picks it (foundations.test.tsx).
       window.localStorage.setItem(
         STORAGE_KEY,
         JSON.stringify({ theme, density: 'compact', mode: 'dark', font, style, paint }),
@@ -69,7 +71,7 @@ describe('the look the app opens in', () => {
       expect(paint).not.toBe('glaze');
 
       renderApp(createFakeBridge());
-      await screen.findByRole('button', { name: 'Appearance' });
+      await screen.findByRole('navigation', { name: 'Sections' });
       const provider = document.querySelector('[data-cue-root]');
       await waitFor(() => expect(provider?.getAttribute('data-theme')).toBe(theme));
       expect(provider?.getAttribute('data-style')).toBe(style);
@@ -88,7 +90,7 @@ describe('the look the app opens in', () => {
     expect(stamped()).toEqual(SOFT);
 
     renderApp(createFakeBridge());
-    await screen.findByRole('button', { name: 'Appearance' });
+    await screen.findByRole('navigation', { name: 'Sections' });
     await waitFor(() => expect(document.querySelector('[data-cue-root]')?.getAttribute('data-style')).toBe('soft'));
     expect(stamped()).toEqual(SOFT);
     expect(html.getAttribute('data-density')).toBe('normal');
@@ -96,34 +98,28 @@ describe('the look the app opens in', () => {
 });
 
 describe('the typeface under the soft look', () => {
-  /** Opens the appearance menu, unless a choice left it open, and returns its checkbox items. */
-  async function openMenu() {
-    if (screen.queryAllByRole('menuitemcheckbox').length === 0) {
-      fireEvent.click(await screen.findByRole('button', { name: 'Appearance' }));
-    }
-    return screen.findAllByRole('menuitemcheckbox');
-  }
-
   it('offers Inter and SF Pro, keeps the one chosen, and keeps it when soft is picked again', async () => {
     localStorage.clear();
-    renderApp(createFakeBridge());
-    const items = await openMenu();
-    const names = items.map((item) => item.textContent);
-    expect(names).toEqual(expect.arrayContaining(['Inter', 'SF Pro']));
-    expect(screen.getByText('Typeface')).toBeTruthy();
+    askFor({ screen: 'settings', section: 'appearance' });
+    renderApp(createFakeBridge(), { screen: 'settings' });
+    const part = await screen.findByRole('region', { name: APPEARANCE_COPY.title });
+    const faces = within(part).getByRole('group', { name: APPEARANCE_COPY.typeface });
+    expect(
+      within(faces)
+        .getAllByRole('button')
+        .map((button) => button.textContent),
+    ).toEqual(['Inter', 'SF Pro']);
 
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'SF Pro' }));
+    fireEvent.click(within(faces).getByRole('button', { name: 'SF Pro' }));
     await waitFor(() => expect(html.getAttribute('data-font')).toBe('apple'));
 
-    // cue has no typeface choice: its own system pairing comes back, and the group is gone.
-    await openMenu();
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'cue' }));
+    // cue has no typeface choice: its own system pairing comes back, and the choice is gone.
+    fireEvent.click(part.querySelector('[data-theme-choice="cue"]') as HTMLElement);
     await waitFor(() => expect(html.getAttribute('data-font')).toBe(LOOKS.cue.font));
-    await openMenu();
-    expect(screen.queryByText('Typeface')).toBeNull();
+    expect(within(part).queryByRole('group', { name: APPEARANCE_COPY.typeface })).toBeNull();
 
     // Picking soft again brings back the face chosen for it.
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'soft' }));
+    fireEvent.click(part.querySelector('[data-theme-choice="soft"]') as HTMLElement);
     await waitFor(() => expect(html.getAttribute('data-font')).toBe('apple'));
   });
 });

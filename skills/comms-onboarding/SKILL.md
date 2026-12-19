@@ -2,7 +2,7 @@
 name: comms-onboarding
 description: "Set a person up with agent-communications from chat: which channels and accounts, which mode each account should have, the servers registered, every sign-in started, and the steps only they can take named. Symptoms: 'set up my email and Slack', 'install agent-communications', 'connect Gmail and Slack to Claude', 'onboard me', 'set this up on my other computer'. Not for one account's settings once it works — gmail-setup and slack-setup do those."
 license: MIT
-compatibility: "@agentcomms/core@0.37.0"
+compatibility: "@agentcomms/core@0.38.0"
 metadata:
   group: communications
   lifecycle: release
@@ -37,6 +37,11 @@ Ask in one message, and wait:
    (the chats WhatsApp for Mac keeps, read-only).
 2. **Which accounts:** each mailbox address, each Slack workspace, each Resend team, the WhatsApp store.
    Names are `organisation/platform` — `acme/gmail`, `acme/slack`, `acme/resend`, `personal/whatsapp`.
+   The first word is the account's workspace: it stays in it, `comms_tenants_list` shows them and
+   `comms_tenant_show` one. `comms_tenant_add` makes an empty one; `comms_tenant_remove` takes one that
+   nothing belongs to, unless the person has named it or given it a job, which is theirs to take.
+   `comms_tenant_move` moves an account to another workspace (or puts one that is in none into one); the
+   workflows that watched it stop until they are approved again there.
 3. **What each account may do.**
    - Gmail: `read` (Google itself refuses to send), `draft` (also writes drafts) or `organize` (also
      labels, archives, bins). `draft` and `organize` can both send once a person approves — only this
@@ -51,7 +56,8 @@ Ask in one message, and wait:
    there then holds for 24 hours. A send policy can also be `never`: nothing is sent or posted from
    here, and they do it in Gmail, Slack or Resend themselves.
 
-`comms_channels_available` says what is already installed, at which version, and registered where;
+`comms_channels_available` says what is already installed, at which version, and registered where, and
+`comms_channel_install` puts a channel that is not here yet on this machine, at this core's release;
 start from that rather than from nothing.
 
 ## 2. Register the servers
@@ -86,7 +92,10 @@ preview, yes, `approvalId`. The preview names the organisation, the file and its
 client and the client name it gets here — or the client of theirs it uses — and the Slack apps; the
 client secret is never shown. Pass `forOtherAddresses: true` only if they ask for the organisation's client to serve their
 other addresses too. It is added beside what they have; nothing of theirs is replaced, and
-`comms_orgs_list` lists every profile added on this machine.
+`comms_orgs_list` lists every profile added on this machine. It makes the workspace of its word. In the
+app, Add workspace does the same from a file they choose. `comms_org_check` says whether the file still
+matches; it applies nothing. A private copy, without the secret, keeps checks working if the file goes: an
+update then reads it and reports, and whatever differs asks first.
 
 Gmail picks the eligible client before consent. Name the mailbox in `gmail_setup` and
 `gmail_inbox_add`: an explicit `client` wins; otherwise `<organisation>/gmail` uses that profile's

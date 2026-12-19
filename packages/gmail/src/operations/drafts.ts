@@ -1,4 +1,5 @@
-import { readFile, stat } from 'node:fs/promises';
+import { type BigIntStats, constants } from 'node:fs';
+import { type FileHandle, lstat, open, realpath } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import {
   type ActivityDetail,
@@ -117,6 +118,76 @@ export interface DraftInput {
   as?: string | undefined;
 }
 
+/*
+ * A file is opened without following a link at its own name, and without waiting on one that is not a file: a FIFO put
+ * in its place would hold a blocking open until something wrote to it. Neither flag exists on Windows, where the
+ * identity checks below refuse a link all the same.
+ */
+const READ_FLAGS =
+  process.platform === 'win32' ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+function sameFile(a: BigIntStats, b: BigIntStats): boolean {
+  return a.dev === b.dev && a.ino === b.ino;
+}
+
+function moved(shown: string): CommsError {
+  return new CommsError('BAD_DATA', `${shown} moved while it was being read`, {
+    hint: 'Wait until nothing is moving or replacing it, or a folder above it, then try again.',
+  });
+}
+
+/** What a look or an open that failed says: gone, or a link where the file was, is a file that moved; else as it was. */
+function movedOr(error: unknown, shown: string): unknown {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP' ? moved(shown) : error;
+}
+
+/**
+ * The bytes of the file the attachment jail judged, and of no other.
+ *
+ * The jail judges the file's real path. It was then looked at and read by that path again, so a link put in its place
+ * between the two — or a folder above it swapped for one — was followed, and whatever it led to, a key, went into the
+ * draft under the file's name (code scanning, js/file-system-race). So: the file is looked at without following its
+ * name, opened without following it either, and the open file must be the one looked at — the same device, the same
+ * file on it — and a regular file; it is read through that open file; and after the read the path must still be its
+ * own real path and still name that file, so no folder above it was swapped in either gap.
+ */
+async function readJudged(real: string, shown: string): Promise<Buffer> {
+  let judged: BigIntStats;
+  try {
+    judged = await lstat(real, { bigint: true });
+  } catch (error) {
+    throw movedOr(error, shown);
+  }
+  if (!judged.isFile()) throw moved(shown);
+  let handle: FileHandle;
+  try {
+    handle = await open(real, READ_FLAGS);
+  } catch (error) {
+    throw movedOr(error, shown);
+  }
+  let content: Buffer;
+  try {
+    const info = await handle.stat({ bigint: true });
+    if (!info.isFile()) {
+      throw new CommsError('BAD_DATA', `${real} is not a file`, { hint: 'Attach files, not directories.' });
+    }
+    if (!sameFile(info, judged)) throw moved(shown);
+    content = await handle.readFile();
+  } finally {
+    await handle.close();
+  }
+  let where: string;
+  let after: BigIntStats;
+  try {
+    [where, after] = await Promise.all([realpath(real), lstat(real, { bigint: true })]);
+  } catch (error) {
+    throw movedOr(error, shown);
+  }
+  if (where !== real || !sameFile(after, judged)) throw moved(shown);
+  return content;
+}
+
 async function attachmentsFor(
   context: GmailContext,
   paths: readonly string[],
@@ -148,11 +219,7 @@ async function attachmentsFor(
     // The jail decides: under an allowed root, and not inside anything on the deny list (credentials, dot-files,
     // the config directory itself). The name that goes on the wire is the file's own, never something an agent typed.
     const allowed = await checkAttachable(path, policy);
-    const info = await stat(allowed);
-    if (!info.isFile()) {
-      throw new CommsError('BAD_DATA', `${allowed} is not a file`, { hint: 'Attach files, not directories.' });
-    }
-    const content = await readFile(allowed);
+    const content = await readJudged(allowed, given);
     total += content.byteLength;
     attachments.push({ filename: basename(allowed), content });
     described.push({
@@ -405,9 +472,10 @@ function quoteOf(original: RawMessage, mode: 'reply' | 'reply_all' | 'forward'):
 /** Removes a trailing block from a body, if it is there. Used to take the signature off before it is re-added. */
 function stripTrailing(text: string, trailing: string | undefined): string {
   if (!trailing?.trim()) return text;
-  const trimmed = text.replace(/\s+$/, '');
-  const block = trailing.replace(/\s+$/, '');
-  return trimmed.endsWith(block) ? trimmed.slice(0, -block.length).replace(/\s+$/, '') : text;
+  // `trimEnd` takes off what `/\s+$/` did, in one pass; the pattern took seconds on a long run of spaces in the body.
+  const trimmed = text.trimEnd();
+  const block = trailing.trimEnd();
+  return trimmed.endsWith(block) ? trimmed.slice(0, -block.length).trimEnd() : text;
 }
 
 /**

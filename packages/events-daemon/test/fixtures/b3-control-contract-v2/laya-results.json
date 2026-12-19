@@ -20,6 +20,11 @@
         "kind": "local-endpoint",
         "state": "disabled",
         "version": null
+      },
+      {
+        "kind": "decision-model",
+        "state": "disabled",
+        "version": null
       }
     ]
   },
@@ -59,6 +64,11 @@
       },
       {
         "kind": "local-endpoint",
+        "state": "disabled",
+        "version": null
+      },
+      {
+        "kind": "decision-model",
         "state": "disabled",
         "version": null
       }

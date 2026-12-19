@@ -1,5 +1,10 @@
 import { canonicalJudge, JUDGE_KIND_DEFINITIONS } from '../domain/judges.ts';
-import { JUDGE_KIND_LAYA, JUDGE_KIND_LOCAL_ENDPOINT, JUDGE_KIND_TYPESAFE } from '../domain/lifecycle.ts';
+import {
+  JUDGE_KIND_DECISION_MODEL,
+  JUDGE_KIND_LAYA,
+  JUDGE_KIND_LOCAL_ENDPOINT,
+  JUDGE_KIND_TYPESAFE,
+} from '../domain/lifecycle.ts';
 import {
   B3_CAPABILITIES,
   B3_CONTROL_CONTRACT,
@@ -437,9 +442,12 @@ export function assertPhaseEPrerequisites(): void {
   );
 
   required(
-    JUDGE_KIND_DEFINITIONS.length === 3 &&
+    JUDGE_KIND_DEFINITIONS.length === 4 &&
       JUDGE_KIND_DEFINITIONS.some(
         (entry) => entry.kind === JUDGE_KIND_TYPESAFE && entry.availability === 'available',
+      ) &&
+      JUDGE_KIND_DEFINITIONS.some(
+        (entry) => entry.kind === JUDGE_KIND_DECISION_MODEL && entry.availability === 'available',
       ) &&
       JUDGE_KIND_DEFINITIONS.some(
         (entry) => entry.kind === JUDGE_KIND_LOCAL_ENDPOINT && entry.availability === 'available',

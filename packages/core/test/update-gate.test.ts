@@ -1603,9 +1603,11 @@ test('the doctor gives the check one line: the level, when last checked, the lat
   try {
     const report = (await call('comms_doctor')).structuredContent as {
       ok: boolean;
-      checks: { name: string; detail: string; warn?: boolean; fix?: string }[];
+      checks: { name: string; detail: string; warn?: boolean; fix?: string; actions?: unknown }[];
     };
     const line = report.checks.filter((check) => check.name === 'update check');
+    // Installing it is the app's own call, approved there (screens rework §9).
+    assert.deepEqual(line[0]?.actions, [{ kind: 'update' }]);
     assert.equal(line.length, 1);
     // The level now, where it said on or off (design 2026-10-16, U2): auto, until its background job is set up.
     assert.equal(
@@ -1626,6 +1628,9 @@ test('the doctor gives the check one line: the level, when last checked, the lat
     assert.ok((await fixFor({ registered: ['core'], global: [] })).startsWith(runUpdate));
     assert.ok((await fixFor({ registered: [], global: ['core'] })).startsWith(runUpdate));
     assert.match(await fixFor({ registered: ['core'], global: ['core'] }), /is installed on this machine: restart/);
+    // A restart is no call of the app's: the words alone.
+    const restart = (await call('comms_doctor')).structuredContent as { checks: { name: string; actions?: unknown }[] };
+    assert.equal(restart.checks.find((check) => check.name === 'update check')?.actions, undefined);
     // A pause, with when it ends (design 2026-10-16, U3).
     await updatePause(m.core, { days: 7 });
     const paused = (await call('comms_doctor')).structuredContent as { checks: { name: string; detail: string }[] };

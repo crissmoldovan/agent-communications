@@ -9,6 +9,8 @@
  * sender text; a project's name and a step's label are the person's words, and every other word is the app's own or a
  * closed word the event service wrote.
  */
+import { CLAUDE_STREAM_COPY, isStreamOff } from '../claude-stream.ts';
+import { isRelaySessionId } from '../grammar.ts';
 import { shownFolder } from '../lanes.ts';
 import { isObject, type Json, type JsonObject } from '../rule-editor/model.ts';
 import {
@@ -23,6 +25,7 @@ import {
 } from './canvas.ts';
 import { outcomeWords } from './copy.ts';
 import { stepOrder } from './flow.ts';
+import type { LayoutDirection } from './layout.ts';
 import { isLive, routeBecause, sessionWords, waitingWords, worktreeRefusalLine } from './runs.ts';
 import type { Output, RunShowResultV1, RunStepV1 } from './types.ts';
 
@@ -103,18 +106,19 @@ function routeOfPlace(step: JsonObject | undefined): string | null {
 }
 
 /**
- * The session a step found, started or was given, as the run names it: its project and provider. A wait names the
- * step it waits on (`for: { sessionIdle: <find> }`, `for: { turnEnd: <deliver> }`); a delivery names the steps whose
- * session it takes (`to.session`).
+ * The session a step found, started or was given, as the run names it: its project and provider, and its id in Claude
+ * Stream's relay once the step that found or started it settled (`sess_…`). A wait names the step it waits on (`for: {
+ * sessionIdle: <find> }`, `for: { turnEnd: <deliver> }`); a delivery names the steps whose session it takes
+ * (`to.session`).
  */
 export function sessionOf(
   document: JsonObject,
   run: RunShowResultV1,
   stepId: string,
-): { project: string | null; provider: Json | null } {
+): { project: string | null; provider: Json | null; session: string | null } {
   const steps = stepsOf(document);
   const seen = new Set<string>();
-  const find = (id: string): { project: string | null; provider: Json | null } | null => {
+  const find = (id: string): { project: string | null; provider: Json | null; session: string | null } | null => {
     if (seen.has(id)) return null;
     seen.add(id);
     const step = steps[id];
@@ -122,7 +126,12 @@ export function sessionOf(
     if (step.kind === 'find-session' || step.kind === 'start-session') {
       const output = outputOf(run, id);
       const provider = output?.provider ?? step.provider ?? null;
-      return { project: projectOf(run, steps, routeOfPlace(step)), provider };
+      const session = text(output?.session);
+      return {
+        project: projectOf(run, steps, routeOfPlace(step)),
+        provider,
+        session: session !== null && isRelaySessionId(session) ? session : null,
+      };
     }
     if (step.kind === 'wait' && isObject(step.for)) {
       const on = text(step.for.sessionIdle) ?? text(step.for.turnEnd);
@@ -135,7 +144,7 @@ export function sessionOf(
     }
     return null;
   };
-  return find(stepId) ?? { project: projectOf(run, steps), provider: null };
+  return find(stepId) ?? { project: projectOf(run, steps), provider: null, session: null };
 }
 
 /** A step's line once it settled, by its kind and the closed words of its output. */
@@ -161,6 +170,22 @@ function settledLine(
       const project = text(output.projectName) ?? text(output.project) ?? 'A project';
       const because = routeBecause(output.reason, project, output.score);
       return because === null ? project : `${project}, because ${because.long}`;
+    }
+    case 'team': {
+      // Which team? (design 2026-11-22-describe-linear §6.1): its output names the team by its key, never by a name.
+      if (outcome === 'none') return 'No team fitted';
+      if (outcome === 'unsure') return 'Not sure which team';
+      const key = text(output.teamKey) ?? outcome;
+      const score = output.score;
+      return output.reason === 'judge' && typeof score === 'number' && Number.isFinite(score)
+        ? `${key}, the judge said yes at ${score.toFixed(2)}`
+        : key;
+    }
+    case 'find-issue': {
+      // Find the thread's issue (§6.2): the issue an earlier run made for this conversation, by Linear's identifier.
+      const found = outcome === 'found' && isObject(output.issue) ? text(output.issue.identifier) : null;
+      if (outcome !== 'found') return 'No issue made for this conversation';
+      return found === null ? 'Found the issue' : `Found ${found}`;
     }
     case 'find-session': {
       if (outcome === 'none') return 'No session found';
@@ -251,7 +276,8 @@ function lineOf(
     case 'running':
       return record.attempts > 1 ? `Trying again: try ${record.attempts}` : 'Running';
     case 'failed':
-      return record.lastErrorCode === null ? 'Failed' : `Failed: ${record.lastErrorCode}`;
+      if (record.lastErrorCode === null) return 'Failed';
+      return `Failed: ${isStreamOff(record.lastErrorCode) ? CLAUDE_STREAM_COPY.off : record.lastErrorCode}`;
     case 'cancelled':
       return 'Cancelled with the run';
     case 'skipped':
@@ -366,16 +392,18 @@ export interface RunBox {
 }
 
 /**
- * The version's canvas with the run on it: each step's box marked, the wires the run went along lit (the one into the
- * step it is at now live), and the rest muted. The gate's boxes are all taken, since a run starts only past them.
+ * The version's canvas with the run on it, read `direction` (top to bottom unless the person chose otherwise): each
+ * step's box marked, the wires the run went along lit (the one into the step it is at now live), and the rest muted. The
+ * gate's boxes are all taken, since a run starts only past them.
  */
 export function runGraph(
   document: JsonObject,
   run: RunShowResultV1,
   positions: Positions,
   context: RunContext,
+  direction: LayoutDirection = 'down',
 ): { nodes: CanvasNode[]; edges: CanvasEdge[]; marks: ReadonlyMap<string, RunBox> } {
-  const graph = toGraph(document, positions);
+  const graph = toGraph(document, positions, { direction });
   const steps = stepsOf(document);
   const records = recordsOf(run);
   const views = new Map(runSteps(document, run, context).map((view) => [view.stepId, view]));

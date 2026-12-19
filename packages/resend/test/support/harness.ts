@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { type Config, type Core, type LooseningConsent, openCore } from '@agentcomms/core';
+import { type AppOriginCheck, type Config, type Core, type LooseningConsent, openCore } from '@agentcomms/core';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import {
@@ -69,7 +69,16 @@ export interface Harness {
   }): Promise<ResendAccount>;
   cli(
     argv: string[],
-    options?: { env?: NodeJS.ProcessEnv; tty?: boolean; input?: string[]; platform?: NodeJS.Platform },
+    options?: {
+      env?: NodeJS.ProcessEnv;
+      tty?: boolean;
+      input?: string[];
+      /** What stdin holds, ended: the answer the desktop app hands `approve --app-answer`. */
+      stdin?: string;
+      platform?: NodeJS.Platform;
+      /** Where an `--app-approval` came from: a test is never the signed app, so it says what the check would. */
+      appOrigin?: AppOriginCheck;
+    },
   ): Promise<Captured>;
   mcp(options?: { account?: string; platform?: NodeJS.Platform }): Promise<{
     client: Client;
@@ -87,7 +96,16 @@ export function tempDir(prefix = 'agent-resend-'): string {
 }
 
 /** Every `agentLabel` path a change to the label settings can loosen (design 2026-10-15-agent-label, L5). */
-const AGENT_LABEL_PATHS = ['agentLabel.word', 'agentLabel.name', 'agentLabel.rules', 'agentLabel.slackIcons'];
+const AGENT_LABEL_PATHS = [
+  'agentLabel.word',
+  'agentLabel.name',
+  'agentLabel.rules',
+  'agentLabel.slackIcons',
+  'agentLabel.icon',
+  'agentLabel.repeatName',
+  'agentLabel.show',
+  'agentLabel.accounts',
+];
 
 /** Replaces the person's label settings, `agentLabel`, with the consent a person's change to them carries. */
 export async function setAgentLabel(harness: Harness, settings: Record<string, unknown>): Promise<void> {
@@ -183,6 +201,7 @@ export async function newHarness(): Promise<Harness> {
         stderr += String(chunk);
       });
       const tty = options.tty ?? false;
+      if (options.stdin !== undefined) input.end(options.stdin);
       if (options.input) {
         // One line each time a prompt is shown — every prompt here ends in ": " on stderr — so a line is never read
         // by a question it was not meant for.
@@ -198,6 +217,7 @@ export async function newHarness(): Promise<Harness> {
         env: { ...env, ...options.env },
         fetch: fake.fetch,
         throttle: { intervalMs: 0 },
+        ...(options.appOrigin === undefined ? {} : { appOrigin: options.appOrigin }),
         // Tests that need Windows override this. Every other printed-command assertion is intentionally POSIX-pinned.
         platform: options.platform ?? 'darwin',
         streams: {

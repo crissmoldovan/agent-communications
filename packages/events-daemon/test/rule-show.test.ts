@@ -169,6 +169,8 @@ test('0.32 B6: rule show entries keep their fields and gain their times, their s
       'activatedAt',
       'supersededAt',
       'revokedAt',
+      'removedAt',
+      'savedAt',
       'summary',
       'counts7d',
     ]);
@@ -208,6 +210,39 @@ test('0.32 B6: rule show entries keep their fields and gain their times, their s
       ['invoice', 'Is this an invoice?'],
     );
   });
+});
+
+test('migration 44: a version says when it was saved, and one saved before the event service kept it says null', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withReader(async (reader) => {
+    // The seeded versions were written as a release before 44 wrote them: no time.
+    assert.deepEqual(
+      (await reader.show('invoices')).map((entry) => entry.savedAt),
+      [null, null, null],
+    );
+  });
+  const stateDir = await shortTempDir('aev-rule-saved-');
+  try {
+    const store = await openEventDatabase({ stateDir });
+    try {
+      seed(store);
+      store.database.prepare("UPDATE rule_versions SET created_at = ? WHERE id = 'invoices@3'").run(NOW - DAY);
+      const entries = await new RuleReader({ store, now: () => NOW }).show('invoices');
+      assert.deepEqual(
+        entries.map((entry) => entry.savedAt),
+        [null, null, NOW - DAY],
+      );
+      assert.deepEqual(
+        (await new RuleReader({ store, now: () => NOW }).show('invoices', 3)).map((entry) => entry.savedAt),
+        [NOW - DAY],
+      );
+    } finally {
+      store.close();
+    }
+  } finally {
+    await rm(stateDir, { recursive: true, force: true });
+  }
 });
 
 test('0.32 B6: an unknown rule is still not found', { skip: WINDOWS_SKIP }, async () => {

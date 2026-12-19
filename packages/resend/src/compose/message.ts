@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { type BigIntStats, constants } from 'node:fs';
+import { type FileHandle, lstat, open, realpath } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import {
   AGENT_LABEL_WORDS,
@@ -16,6 +17,7 @@ import {
   homeDirectory,
   isControl,
   isInvisible,
+  isLabelIcon,
   type MessageIdentity,
   safeFilename,
   sha256Hex,
@@ -162,10 +164,17 @@ export function labelledFrom(phrase: string, fromAddress: string): string {
   return `"${phrase}" <${fromAddress}>`;
 }
 
-/** Who a prepared From says the email comes from: the label this package wrote, with its phrase, or the person. */
+/**
+ * Who a prepared From says the email comes from: the label this package wrote, with its phrase, or the person. Only
+ * `labelledFrom` writes a quoted From, so a quoted one is a label: ending with the word, or, with the word off (L9), led
+ * by the icon.
+ */
 export function identityOfFrom(from: string): { identity: MessageIdentity; phrase?: string } {
   const phrase = /^"(.+)" <[^<>]+>$/.exec(from)?.[1];
-  return phrase !== undefined && AGENT_LABEL_WORDS.some((word) => phrase.endsWith(` (${word})`))
+  if (phrase === undefined) return { identity: 'me' };
+  const space = phrase.indexOf(' ');
+  return AGENT_LABEL_WORDS.some((word) => phrase.endsWith(` (${word})`) || phrase === `(${word})`) ||
+    isLabelIcon(space < 0 ? phrase : phrase.slice(0, space))
     ? { identity: 'agent', phrase }
     : { identity: 'me' };
 }
@@ -208,6 +217,78 @@ export interface AttachPolicyInput {
   handoffs: CliHandoffs;
 }
 
+/*
+ * A file is opened without following a link at its own name, and without waiting on one that is not a file: a FIFO put
+ * in its place would hold a blocking open until something wrote to it. Neither flag exists on Windows, where the
+ * identity checks below refuse a link all the same.
+ */
+const READ_FLAGS =
+  process.platform === 'win32' ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
+function sameFile(a: BigIntStats, b: BigIntStats): boolean {
+  return a.dev === b.dev && a.ino === b.ino;
+}
+
+function moved(shown: string): CommsError {
+  return bad(
+    `${shown} moved while it was being read`,
+    'Wait until nothing is moving or replacing it, or a folder above it, then try again.',
+  );
+}
+
+/** What a look or an open that failed says: gone, or a link where the file was, is a file that moved; else as it was. */
+function movedOr(error: unknown, shown: string): unknown {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP' ? moved(shown) : error;
+}
+
+/**
+ * The bytes of the file the attachment jail judged, and of no other — as Gmail's attachments are read.
+ *
+ * The jail judges the file's real path. It was then looked at and read by that path again, so a link put in its place
+ * between the two — or a folder above it swapped for one — was followed, and whatever it led to, a key, was what the
+ * preview's size and hash described under the file's name (code scanning, js/file-system-race). So: the file is looked
+ * at without following its name, opened without following it either, and the open file must be the one looked at —
+ * the same device, the same file on it — and a regular file no larger than Resend accepts, refused before a byte is
+ * read; it is read through that open file; and after the read the path must still be its own real path and still
+ * name that file, so no folder above it was swapped in either gap.
+ */
+async function readJudged(real: string, shown: string): Promise<Uint8Array> {
+  let judged: BigIntStats;
+  try {
+    judged = await lstat(real, { bigint: true });
+  } catch (error) {
+    throw movedOr(error, shown);
+  }
+  if (!judged.isFile()) throw moved(shown);
+  let handle: FileHandle;
+  try {
+    handle = await open(real, READ_FLAGS);
+  } catch (error) {
+    throw movedOr(error, shown);
+  }
+  let bytes: Uint8Array;
+  try {
+    const info = await handle.stat({ bigint: true });
+    if (!info.isFile() || !sameFile(info, judged)) throw moved(shown);
+    if (info.size > BigInt(MAX_ATTACHMENT_BASE64_BYTES)) throw bad(`${basename(real)} is larger than Resend accepts`);
+    bytes = new Uint8Array(await handle.readFile());
+  } finally {
+    await handle.close();
+  }
+  // Grown while it was read: still refused, as it would have been had it been that size when it was looked at.
+  if (bytes.byteLength > MAX_ATTACHMENT_BASE64_BYTES) throw bad(`${basename(real)} is larger than Resend accepts`);
+  let where: string;
+  let after: BigIntStats;
+  try {
+    [where, after] = await Promise.all([realpath(real), lstat(real, { bigint: true })]);
+  } catch (error) {
+    throw movedOr(error, shown);
+  }
+  if (where !== real || !sameFile(after, judged)) throw moved(shown);
+  return bytes;
+}
+
 /** Reads an attachment through core's attachment jail, and says exactly what it is. */
 export async function readAttachment(
   path: string,
@@ -220,9 +301,7 @@ export async function readAttachment(
     home,
     handoffs: policy.handoffs,
   });
-  const info = await stat(real);
-  if (info.size > MAX_ATTACHMENT_BASE64_BYTES) throw bad(`${basename(real)} is larger than Resend accepts`);
-  const bytes = new Uint8Array(await readFile(real));
+  const bytes = await readJudged(real, path);
   const filename = safeFilename(basename(real));
   return {
     attachment: {

@@ -1,7 +1,14 @@
 import { CommsError } from '@agentcomms/core';
 import { parseIpLiteral } from '../network/address-policy.ts';
-import { type CanonicalJudgeBudgetDocument, JEV_PROVIDER_ROUTES, type JevProvider, JUDGE_BUDGET_ID } from './judges.ts';
-import { JUDGE_KIND_LOCAL_ENDPOINT, JUDGE_KIND_TYPESAFE } from './lifecycle.ts';
+import { isCloudModelName } from './judge-routes.ts';
+import { type CanonicalJudgeBudgetDocument, JUDGE_BUDGET_ID } from './judges.ts';
+import {
+  type HostedJudgeKind,
+  isHostedJudgeKind,
+  JUDGE_KIND_DECISION_MODEL,
+  JUDGE_KIND_LOCAL_ENDPOINT,
+  JUDGE_KIND_TYPESAFE,
+} from './lifecycle.ts';
 
 /*
  * `judge setup` (owner decision 2026-10-26): the person sets up and turns on Jev, or a model server on this machine, in
@@ -170,27 +177,30 @@ export function testBuildOutsideProfile(outside: string): CommsError {
   );
 }
 
-/** The two kinds `judge setup` sets up. Laya is not one: no release offers it yet. */
-export type SetupJudgeKind = typeof JUDGE_KIND_TYPESAFE | typeof JUDGE_KIND_LOCAL_ENDPOINT;
+/** The kinds `judge setup` sets up. Laya is not one: no release offers it yet. */
+export type SetupJudgeKind = HostedJudgeKind | typeof JUDGE_KIND_LOCAL_ENDPOINT;
 export const SETUP_JUDGE_KINDS: readonly SetupJudgeKind[] = Object.freeze([
   JUDGE_KIND_TYPESAFE,
   JUDGE_KIND_LOCAL_ENDPOINT,
+  JUDGE_KIND_DECISION_MODEL,
 ]);
 
 export function isSetupJudgeKind(value: unknown): value is SetupJudgeKind {
   return typeof value === 'string' && (SETUP_JUDGE_KINDS as readonly string[]).includes(value);
 }
 
-/** The judge each kind's setup makes and keeps: Jev, as the README names it, and the person's local model server. */
+/** The judge each kind's setup makes and keeps: Jev, as the README names it, the person's local server, or their model. */
 export const SETUP_JUDGE_IDS: Readonly<Record<SetupJudgeKind, string>> = Object.freeze({
   typesafe: 'jev',
   [JUDGE_KIND_LOCAL_ENDPOINT]: 'local-model',
+  [JUDGE_KIND_DECISION_MODEL]: JUDGE_KIND_DECISION_MODEL,
 });
 
-/** The prompt templates the two judges are made with, as the README's Jev document and the local examples name them. */
+/** The prompt templates the judges are made with, as the README's Jev document and the local examples name them. */
 export const SETUP_PROMPT_TEMPLATES: Readonly<Record<SetupJudgeKind, string>> = Object.freeze({
   typesafe: 'typesafe-jev-noul-v1',
   [JUDGE_KIND_LOCAL_ENDPOINT]: 'local-noul-v1',
+  [JUDGE_KIND_DECISION_MODEL]: 'decision-noul-v1',
 });
 
 /** Ollama's System One path, the only one a local `noul` judge is called at (provider record, read 2026-10-10). */
@@ -261,43 +271,72 @@ export function localSetupEndpoint(value: unknown): LocalSetupEndpoint {
   };
 }
 
-/** A local model name, as a judge document holds it: 1 to 128 of letters, digits and `._:/-`. */
+/** A local model name, as a judge document holds it: 1 to 128 of letters, digits and `._:/-`, and never a cloud one. */
+/**
+ * Whether a model's name names a registry before it: a first part, before its first `/`, with a `.` or a `:` in it, or
+ * `localhost`, as Ollama and Docker read a host (`registry.example.net/ns/m:tag`, `localhost:5000/m`). A name from
+ * Ollama's own library has none (`nimble`, `qwen2.5:7b`, `org/model_v1`), so only those are taken: a pull from the app
+ * never fetches from a host somebody else named.
+ */
+export function namesARegistry(name: string): boolean {
+  const slash = name.indexOf('/');
+  if (slash === -1) return false;
+  const first = name.slice(0, slash);
+  return first.includes('.') || first.includes(':') || first.toLowerCase() === 'localhost';
+}
+
 export function localSetupModel(value: unknown): string {
   if (value === undefined) return DEFAULT_LOCAL_MODEL;
   if (typeof value !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/u.test(value))
     throw new CommsError('USAGE', "the local model's name is 1 to 128 letters, digits and . _ : / -");
+  if (namesARegistry(value))
+    throw new CommsError(
+      'USAGE',
+      "that name starts with a registry's host: name a model from Ollama's library, such as nimble or qwen3:0.6b",
+    );
+  if (isCloudModelName(value))
+    throw new CommsError(
+      'USAGE',
+      'that is a cloud model, so what a workflow asks it would leave this machine: name a model that runs here',
+    );
   return value;
 }
 
-/** The judge document setup wants, without its version: Jev from the chosen provider, or the local server's. */
+/** The judge document setup wants, without its version: a hosted judge on its route, or the local server's. */
 export function setupJudgeDocument(
   input:
-    | { readonly kind: typeof JUDGE_KIND_TYPESAFE; readonly provider: JevProvider }
+    | {
+        readonly kind: HostedJudgeKind;
+        readonly route: { readonly provider: string; readonly model: string; readonly endpoint: string };
+      }
     | {
         readonly kind: typeof JUDGE_KIND_LOCAL_ENDPOINT;
         readonly endpoint: LocalSetupEndpoint;
         readonly model: string;
       },
 ): Record<string, unknown> {
-  if (input.kind === JUDGE_KIND_TYPESAFE) {
-    const route = JEV_PROVIDER_ROUTES[input.provider];
+  if (isHostedJudgeKind(input.kind)) {
+    const { route } = input as {
+      readonly route: { readonly provider: string; readonly model: string; readonly endpoint: string };
+    };
     return {
-      judgeId: SETUP_JUDGE_IDS.typesafe,
-      kind: JUDGE_KIND_TYPESAFE,
-      provider: input.provider,
+      judgeId: SETUP_JUDGE_IDS[input.kind],
+      kind: input.kind,
+      provider: route.provider,
       model: route.model,
       endpoint: route.endpoint,
-      promptTemplate: SETUP_PROMPT_TEMPLATES.typesafe,
+      promptTemplate: SETUP_PROMPT_TEMPLATES[input.kind],
       protocol: 'noul',
     };
   }
+  const { endpoint, model } = input as { readonly endpoint: LocalSetupEndpoint; readonly model: string };
   return {
     judgeId: SETUP_JUDGE_IDS[JUDGE_KIND_LOCAL_ENDPOINT],
     kind: JUDGE_KIND_LOCAL_ENDPOINT,
     provider: 'ollama',
-    model: input.model,
-    endpoint: input.endpoint.endpoint,
-    approvedAddressSet: [input.endpoint.address],
+    model,
+    endpoint: endpoint.endpoint,
+    approvedAddressSet: [endpoint.address],
     promptTemplate: SETUP_PROMPT_TEMPLATES[JUDGE_KIND_LOCAL_ENDPOINT],
     protocol: 'noul',
   };

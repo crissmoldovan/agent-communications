@@ -2,14 +2,16 @@ import { CommsError, canonicalJson } from '@agentcomms/core';
 import { TEST_CLOUD_EVENT } from '@agentcomms/events';
 import type { CanonicalFullRuleDocument } from '../domain/activation-documents.ts';
 import { canonicalFullRuleDocument } from '../domain/activation-documents.ts';
+import { subscriptionRouteOfJudge } from '../domain/judge-routes.ts';
 import {
   assertLayaJudgeKindAvailable,
   type CanonicalJudgeDocument,
   type LayaJudgeDocument,
   layaEnablementInputsFor,
 } from '../domain/judges.ts';
-import { EventDomainError, JUDGE_KIND_LAYA, JUDGE_KIND_TYPESAFE } from '../domain/lifecycle.ts';
+import { EventDomainError, isHostedJudgeKind, JUDGE_KIND_LAYA } from '../domain/lifecycle.ts';
 import type { EventDatabase } from '../store/database.ts';
+import type { HostedJudgeKeyFor } from './ai-keys.ts';
 import {
   assertPendingRuleJudgeTestAuthority,
   type PendingRuleJudgeTestAuthority,
@@ -21,8 +23,14 @@ import {
   reserveJudgeTest,
   settleJudgeWork,
 } from './judge-budget.ts';
-import { type HostedJudgeCredential, JudgeTransport, prepareJudgeTransportRequest } from './judge-transport.ts';
+import { type HostedJudgeCredential, JudgeTransport } from './judge-transport.ts';
 import { layaJudgeExecutorFor } from './laya/worker-supervisor.ts';
+import { type LocalModelCheck, prepareJudgeRequestHere } from './local-judge-check.ts';
+import {
+  prepareSubscriptionJudgementHere,
+  SUBSCRIPTION_JUDGE_RUNNER,
+  type SubscriptionJudgeRunner,
+} from './subscription-judge.ts';
 import type { EventTaintRecorder } from './untrusted.ts';
 
 const TEST_ACCOUNT_ID = 'synthetic-judge-test';
@@ -32,6 +40,8 @@ const TEST_QUESTION_NAME = 'judge-test';
 interface ActiveRuleAuthority {
   readonly ruleId: string;
   readonly ruleVersion: number;
+  /** The authority rule's trigger accounts: a judge test has no run, so these say which workspace it is in. */
+  readonly accountIds: readonly string[];
   readonly judge: CanonicalJudgeDocument;
   readonly question: string;
   readonly maxInputTokens: number;
@@ -97,6 +107,7 @@ function activeRuleAuthority(
     return {
       ruleId: row.rule_id,
       ruleVersion: row.version,
+      accountIds: rule.source.accountIds,
       judge: agentic.judge,
       question: agentic.question,
       maxInputTokens: agentic.maxInputTokens,
@@ -162,10 +173,13 @@ export class JudgeTestControl {
   readonly #transport: JudgeTransport;
   readonly #now: () => number;
   readonly #newId: () => string;
-  readonly #hostedApiKeyFor: (input: {
-    readonly judgeId: string;
-    readonly judgeVersion: number;
-  }) => Promise<HostedJudgeCredential | null>;
+  readonly #judgeAccount: (input: {
+    readonly accountIds: readonly string[];
+    readonly judge: CanonicalJudgeDocument;
+  }) => Promise<void>;
+  readonly #hostedApiKeyFor: HostedJudgeKeyFor;
+  readonly #localModels: Pick<LocalModelCheck, 'staysHere'> | undefined;
+  readonly #subscriptions: Pick<SubscriptionJudgeRunner, 'execute'>;
 
   constructor(input: {
     readonly store: EventDatabase;
@@ -173,16 +187,26 @@ export class JudgeTestControl {
     readonly transport?: JudgeTransport | undefined;
     readonly now?: (() => number) | undefined;
     readonly newId?: (() => string) | undefined;
-    readonly hostedApiKeyFor?:
-      | ((input: { readonly judgeId: string; readonly judgeVersion: number }) => Promise<HostedJudgeCredential | null>)
-      | undefined;
+    /** Whether this judge's AI account is enabled in the authority rule's workspace (WS20.3). */
+    readonly judgeAccount: (input: {
+      readonly accountIds: readonly string[];
+      readonly judge: CanonicalJudgeDocument;
+    }) => Promise<void>;
+    readonly hostedApiKeyFor?: HostedJudgeKeyFor | undefined;
+    /** What a local judge's server says of its model, asked before the test's question goes to it. */
+    readonly localModels?: Pick<LocalModelCheck, 'staysHere'> | undefined;
+    /** What runs a judge on the person's own subscription (owner decision 2026-11-18): the owner process's one. */
+    readonly subscriptions?: Pick<SubscriptionJudgeRunner, 'execute'> | undefined;
   }) {
     this.#store = input.store;
     this.#taint = input.taint;
     this.#transport = input.transport ?? new JudgeTransport();
     this.#now = input.now ?? Date.now;
     this.#newId = input.newId ?? (() => crypto.randomUUID());
+    this.#judgeAccount = input.judgeAccount;
     this.#hostedApiKeyFor = input.hostedApiKeyFor ?? (async () => null);
+    this.#localModels = input.localModels;
+    this.#subscriptions = input.subscriptions ?? SUBSCRIPTION_JUDGE_RUNNER;
   }
 
   async test(input: { readonly judgeId: string; readonly version: number }): Promise<JudgeTestResult> {
@@ -216,6 +240,12 @@ export class JudgeTestControl {
     input: { readonly judgeId: string; readonly version: number },
     authority: JudgeTestAuthority,
   ): Promise<JudgeTestResult> {
+    // Before the Laya and hosted branches, so a local judge and a Laya judge meet it with no key in play.
+    try {
+      await this.#judgeAccount({ accountIds: authority.accountIds, judge: authority.judge });
+    } catch {
+      return { kind: 'refused', judgeId: input.judgeId, version: input.version, code: 'AI_ACCOUNT_NOT_ENABLED' };
+    }
     // This deliberately records the same ordinary taint phase used by evaluations. The fixed event contains no
     // untrusted observation, so the recorder has nothing content-bearing to persist, but a failed flush still blocks
     // the reservation and network boundary.
@@ -230,12 +260,29 @@ export class JudgeTestControl {
     // while the kind is enabled and its model is ready, under the same reservation and gate.
     if (authority.judge.kind === JUDGE_KIND_LAYA) return this.#testLaya(input, authority, authority.judge);
 
+    // A decision model on the person's own subscription (owner decision 2026-11-18): the same fixed synthetic input, run
+    // by the signed-in program on this Mac, with no key in play, under the same reservation and gate.
+    if (subscriptionRouteOfJudge(authority.judge) !== undefined) return this.#testSubscription(input, authority);
+
     let hostedApiKey: HostedJudgeCredential | undefined;
-    if (authority.judge.kind === JUDGE_KIND_TYPESAFE) {
-      const key = await this.#hostedApiKeyFor({
-        judgeId: authority.judge.judgeId,
-        judgeVersion: authority.judge.version,
-      });
+    if (isHostedJudgeKind(authority.judge.kind)) {
+      let key: HostedJudgeCredential | null;
+      try {
+        key = await this.#hostedApiKeyFor({
+          judgeId: authority.judge.judgeId,
+          judgeVersion: authority.judge.version,
+          judge: authority.judge,
+          accountIds: authority.accountIds,
+        });
+      } catch (error) {
+        // Taken out between the gate above and this read: the same refusal.
+        if (
+          error instanceof CommsError &&
+          (error.details as { reason?: unknown } | undefined)?.reason === 'AI_ACCOUNT_NOT_ENABLED'
+        )
+          return { kind: 'refused', judgeId: input.judgeId, version: input.version, code: 'AI_ACCOUNT_NOT_ENABLED' };
+        throw error;
+      }
       if (key === null || !Number.isSafeInteger(key.generation) || key.generation < 1 || key.material.length === 0)
         return { kind: 'refused', judgeId: input.judgeId, version: input.version, code: 'HOSTED_KEY_UNAVAILABLE' };
       hostedApiKey = key;
@@ -249,7 +296,8 @@ export class JudgeTestControl {
       maxOutputTokens: authority.maxOutputTokens,
       ...(hostedApiKey === undefined ? {} : { hostedApiKey }),
     } as const;
-    const prepared = prepareJudgeTransportRequest(call);
+    // The question is the person's own: a local judge's server is asked first, as before a case (keys review, finding 5).
+    const prepared = await prepareJudgeRequestHere(call, this.#localModels);
     if (!('adapter' in prepared)) {
       if (prepared.kind !== 'refused') throw new Error('a prepared judge transport refusal is malformed');
       return { kind: 'refused', judgeId: input.judgeId, version: input.version, code: prepared.code };
@@ -375,6 +423,79 @@ export class JudgeTestControl {
           );
       },
     });
+  }
+
+  async #testSubscription(
+    input: { readonly judgeId: string; readonly version: number },
+    authority: JudgeTestAuthority,
+  ): Promise<JudgeTestResult> {
+    const syntheticState = canonicalJson(TEST_CLOUD_EVENT);
+    const prepared = prepareSubscriptionJudgementHere(
+      {
+        judge: authority.judge,
+        state: syntheticState,
+        instructions: authority.question,
+        maxInputTokens: authority.maxInputTokens,
+        maxOutputTokens: authority.maxOutputTokens,
+      },
+      this.#store.database,
+    );
+    if ('kind' in prepared)
+      return { kind: 'refused', judgeId: input.judgeId, version: input.version, code: prepared.code };
+    let reservation: ReturnType<typeof reserveJudgeTest>;
+    try {
+      reservation = this.#reserve(input, authority, prepared.request);
+    } catch (error) {
+      return refusal(input.judgeId, input.version, error);
+    }
+    const ioGate = new JudgeReservationIoGate({
+      store: this.#store,
+      reservationId: reservation.id,
+      judgeKind: authority.judge.kind,
+      now: this.#now,
+    });
+    const result = await this.#subscriptions.execute(
+      prepared,
+      {
+        // A hosted judge's reservation enters at its first physical action; here that is the program's start.
+        beforeStart: () => ioGate.finalGate('dns'),
+        beforeWrite: () => ioGate.finalGate('write'),
+      },
+      { root: this.#store.paths.root },
+    );
+    if (result.kind === 'answer') {
+      settleJudgeWork({
+        store: this.#store,
+        reservationId: reservation.id,
+        result: 'completed',
+        actualInputTokens: result.inputTokens ?? prepared.request.byteLength,
+        now: this.#now(),
+      });
+      return {
+        kind: 'completed',
+        judgeId: input.judgeId,
+        version: input.version,
+        value: result.value,
+        valueLabel: result.valueLabel,
+        reservationId: reservation.id,
+      };
+    }
+    finalizeJudgeTransportRefusal({
+      store: this.#store,
+      reservationId: reservation.id,
+      result: result.code === 'PROGRAM_DEADLINE_EXCEEDED' ? 'timeout' : 'transport-failure',
+      now: this.#now(),
+    });
+    if (ioGate.firstGateError !== undefined) return refusal(input.judgeId, input.version, ioGate.firstGateError);
+    // The program never started: it is not on this Mac where it is looked for, or another user could change it.
+    if (result.preIo) return { kind: 'refused', judgeId: input.judgeId, version: input.version, code: result.code };
+    return {
+      kind: 'deferred',
+      judgeId: input.judgeId,
+      version: input.version,
+      code: result.code,
+      reservationId: reservation.id,
+    };
   }
 
   async #testLaya(

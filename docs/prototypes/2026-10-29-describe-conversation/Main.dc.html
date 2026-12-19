@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Describe it, as a conversation</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#111114}
+a{color:#a5a6ff}a:hover{color:#c7c8ff}
+</style>
+</helmet>
+<div style="font-family: Inter, system-ui, sans-serif; color: #ececf1; background: #111114; min-height: 900px; display: flex; flex-direction: column; font-size: 14px">
+  <div style="display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid #26262d; background: #16161a; flex-wrap: wrap">
+    <a href="#" style="color: #9a9aa5; text-decoration: none; font-size: 13px">← All workflows</a>
+    <span style="font-weight: 600; font-size: 15px">dana-report-requests</span>
+    <span style="font-size: 12px; color: #9a9aa5; border: 1px solid #2f2f37; border-radius: 999px; padding: 2px 8px">v1 · draft</span>
+    <div style="display: flex; gap: 2px; background: #1d1d22; border-radius: 8px; padding: 2px; margin-left: 8px">
+      <button style="background: #2a2a33; color: #ececf1; border: 0; border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 13px">Canvas</button>
+      <button style="background: transparent; color: #9a9aa5; border: 0; border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 13px">Text</button>
+      <button style="background: transparent; color: #9a9aa5; border: 0; border-radius: 6px; padding: 5px 10px; font: inherit; font-size: 13px">JSON</button>
+    </div>
+    <button style="background: #2b2c55; color: #c7c8ff; border: 1px solid #4b4c8f; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px">✦ Describe it — on</button>
+    <button style="background: transparent; color: #ececf1; border: 1px solid #2f2f37; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px">Try it</button>
+    <div style="flex: 1 1 0"></div>
+    <span style="font-size: 13px; color: #f0a35c">2 to fix ▾</span>
+    <button style="background: transparent; color: #ececf1; border: 0; padding: 6px 10px; font: inherit; font-size: 13px">Cancel</button>
+    <button style="background: transparent; color: #ececf1; border: 1px solid #2f2f37; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px">Save draft</button>
+    <button style="background: #6466f1; color: #ffffff; border: 0; border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px">Review and approve…</button>
+  </div>
+  <div style="display: flex; flex: 1 1 0; min-height: 0">
+    <div style="flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; border-right: 1px solid #26262d">
+      <div style="display: flex; flex: 1 1 0; min-height: 0">
+        <div style="flex: 1 1 0; border-right: 1px dashed #2f2f37; display: flex; flex-direction: column; padding: 16px; gap: 12px; min-width: 0">
+          <div style="display: flex; align-items: center; gap: 8px"><span style="font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #9a9aa5">Now</span><span style="font-size: 12px; color: #6f6f7a">what is saved</span></div>
+          <div style="flex: 1 1 0; border-radius: 12px; background: #141418; display: flex; align-items: center; justify-content: center; color: #6f6f7a; font-size: 13px">An empty workflow: nothing saved yet.</div>
+        </div>
+        <div style="flex: 1.4 1 0; display: flex; flex-direction: column; padding: 16px; gap: 12px; min-width: 0; background: #131317">
+          <div style="display: flex; align-items: center; gap: 8px"><span style="font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #c7c8ff">Draft</span><span style="font-size: 12px; color: #9a9aa5">being built — it fills in as you answer</span></div>
+          <div style="flex: 1 1 0; border-radius: 12px; background: #16161b; position: relative; padding: 24px; display: flex; flex-direction: column; gap: 14px">
+            <div style="display: flex; gap: 14px; align-items: center">
+              <div style="border: 1px solid #3a3a44; border-radius: 10px; padding: 10px 12px; width: 190px; background: #1c1c22"><div style="font-size: 11px; color: #9a9aa5">When</div><div style="font-weight: 500">Dana writes in Slack</div><div style="font-size: 12px; color: #f0a35c">which conversation? — asked</div></div>
+              <span style="color: #4b4b55">→</span>
+              <div style="border: 1px solid #3a3a44; border-radius: 10px; padding: 10px 12px; width: 190px; background: #1c1c22"><div style="font-size: 11px; color: #9a9aa5">Which messages</div><div style="font-weight: 500">About publishing or uploading</div></div>
+            </div>
+            <div style="display: flex; gap: 14px; align-items: center; margin-left: 60px">
+              <span style="color: #4b4b55">↓</span>
+            </div>
+            <div style="display: flex; gap: 14px; align-items: flex-start">
+              <div style="border: 2px solid #8b8cf8; border-radius: 10px; padding: 10px 12px; width: 210px; background: #1f1f2b; box-shadow: 0 0 0 4px rgba(139,140,248,.15)"><div style="font-size: 11px; color: #c7c8ff">Check · being asked about</div><div style="font-weight: 500">Is a zip attached?</div><div style="font-size: 12px; color: #9a9aa5">yes → Is there a password? · no → Tell me</div></div>
+              <div style="border: 1px dashed #3a3a44; border-radius: 10px; padding: 10px 12px; width: 190px; background: #18181d; color: #9a9aa5"><div style="font-size: 11px">Tell me · not finished</div><div style="font-weight: 500; color: #c8c8d0">"Dana asked for a report but sent no zip"</div></div>
+              <div style="border: 1px dashed #3a3a44; border-radius: 10px; padding: 10px 12px; width: 190px; background: #18181d; color: #9a9aa5"><div style="font-size: 11px">Hand over · not finished</div><div style="font-weight: 500; color: #c8c8d0">My agent drafts a reply asking for it — you approve it</div></div>
+            </div>
+            <div style="display: flex; gap: 14px; align-items: flex-start">
+              <div style="border: 1px dashed #3a3a44; border-radius: 10px; padding: 10px 12px; width: 210px; background: #18181d; color: #9a9aa5"><div style="font-size: 11px">Check · not finished</div><div style="font-weight: 500; color: #c8c8d0">Is there a password?</div></div>
+            </div>
+            <div style="position: absolute; right: 16px; bottom: 14px; font-size: 12px; color: #6f6f7a">Click any box to talk about it · solid = settled · dashed = still being decided</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div style="width: 400px; display: flex; flex-direction: column; background: #15151a; min-width: 0">
+      <div style="display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid #26262d">
+        <span style="font-weight: 600">Describe it</span>
+        <span style="font-size: 12px; color: #9a9aa5">· your Claude, on this Mac</span>
+        <div style="flex: 1 1 0"></div>
+        <button style="background: transparent; color: #9a9aa5; border: 1px solid #2f2f37; border-radius: 6px; padding: 4px 8px; font: inherit; font-size: 12px">Stop</button>
+      </div>
+      <div style="flex: 1 1 0; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+        <div style="align-self: flex-end; max-width: 300px; background: #26264a; border-radius: 12px 12px 4px 12px; padding: 10px 12px; line-height: 1.45">When Dana asks me to publish a report, check he sent the zip and a password. If something is missing, let me know.</div>
+        <div style="display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #9a9aa5">
+          <div>✓ Read your description</div>
+          <div>✓ Looked at your accounts: home/slack, work/slack</div>
+          <div>✓ Drafted 6 steps</div>
+          <div>✓ Checked the draft: fixed 2 problems itself</div>
+          <div style="color: #c7c8ff">● Asking you what it can't know · 2 of 5</div>
+        </div>
+        <div style="background: #1c1c23; border: 1px solid #34344a; border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+          <div style="font-size: 12px; color: #9a9aa5">Question 2 of 5 · about <span style="color: #c7c8ff">Is a zip attached?</span></div>
+          <div style="font-weight: 500; line-height: 1.4">If Dana's message has no zip, what should happen?</div>
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <sc-for list="{{ choices }}" as="c" hint-placeholder-count="3">
+              <button onClick="{{ c.pick }}" style="text-align: left; background: {{ c.bg }}; color: #ececf1; border: 1px solid {{ c.border }}; border-radius: 8px; padding: 9px 12px; font: inherit; font-size: 13px">{{ c.label }}</button>
+            </sc-for>
+            <label style="display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #9a9aa5">Something else
+              <input placeholder="Say it in your words" style="background: #141418; border: 1px solid #2f2f37; border-radius: 8px; padding: 8px 10px; color: #ececf1; font: inherit; font-size: 13px">
+            </label>
+          </div>
+          <div style="display: flex; gap: 8px; justify-content: flex-end">
+            <button style="background: transparent; color: #9a9aa5; border: 0; font: inherit; font-size: 13px">Skip — let it choose</button>
+            <button style="background: #6466f1; color: #ffffff; border: 0; border-radius: 8px; padding: 7px 14px; font: inherit; font-size: 13px">Answer</button>
+          </div>
+        </div>
+      </div>
+      <div style="padding: 12px 16px; border-top: 1px solid #26262d; display: flex; gap: 8px; align-items: center">
+        <input placeholder="Tell it what to change…" style="flex: 1 1 0; background: #141418; border: 1px solid #2f2f37; border-radius: 8px; padding: 9px 10px; color: #ececf1; font: inherit; font-size: 13px">
+        <button style="background: #2a2a33; color: #ececf1; border: 0; border-radius: 8px; padding: 9px 12px; font: inherit; font-size: 13px">Send</button>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { picked: 'five' }; }
+  renderVals() {
+    const opts = [
+      { id: 'five', label: 'Tell me, so I can ask him' },
+      { id: 'fifteen', label: 'My agent drafts a reply asking for it (you approve it)' },
+      { id: 'none', label: 'Nothing' },
+    ];
+    return {
+      choices: opts.map((o) => ({
+        label: o.label,
+        bg: this.state.picked === o.id ? '#2b2c55' : '#18181d',
+        border: this.state.picked === o.id ? '#6466f1' : '#2f2f37',
+        pick: () => this.setState({ picked: o.id }),
+      })),
+    };
+  }
+}
+</script>
+</body>
+</html>

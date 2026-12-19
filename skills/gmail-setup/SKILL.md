@@ -2,7 +2,7 @@
 name: gmail-setup
 description: "Install agent-gmail and connect mailboxes: the Google Cloud OAuth client, inbox add and reauth, policies, import and removal, from chat or a terminal — every loosening and removal shown to the user as a change approval first — plus doctor and wiring MCP clients. Symptoms: 'set up Gmail', 'connect my work inbox', 'no mailbox is connected', 'it stopped working after a week'. Not for reading or writing mail — gmail-search and gmail-compose do that."
 license: MIT
-compatibility: "@agentcomms/gmail@0.37.0"
+compatibility: "@agentcomms/gmail@0.38.0"
 metadata:
   group: communications
   lifecycle: release
@@ -54,8 +54,8 @@ here:
 
 - **Name the mailbox. Always.** This skill is where the names come from, so it is also where a bad one is
   cheap to fix: a name is `organisation/platform`, lowercase — `acme/gmail`, `acme/gmail-support` for a second one —
-  and a few (meaning "every inbox") are
-  reserved. `gmail_inboxes_list` (CLI: `agent-gmail inbox list --json`) is the register of what exists.
+  and a few (meaning "every inbox") are reserved. The first word is its workspace, and it stays in it.
+  `gmail_inboxes_list` (CLI: `agent-gmail inbox list --json`) is the register of what exists.
 - **Confirm the mailbox before the first write.** `gmail_whoami` asks Google which account an alias
   actually is. Here it is the closing step of connecting one, not an afterthought: it is the only check
   that catches an account chooser that handed back the wrong login.
@@ -147,8 +147,8 @@ send policy?" either: `gmail_inboxes_list` answers that in one call.
 1. **A Google account, and a Cloud project you may edit — unless their organisation provides the client.**
    Otherwise the OAuth client is created by the user in their own project; there is no stranger's client
    to borrow, and the 100-user lifetime cap on one project makes a widely shared one a bad idea anyway.
-   An organisation can make one client for its members and hand them a profile, a small
-   `.agentcomms.json` file: `agentcomms org add <file>` (`comms_org_add` from a chat, a change they
+   An organisation can make one client for its members and hand them a profile, a small `.agentcomms.json`
+   file: `agentcomms org add <file>` (`comms_org_add` from a chat, or Add workspace in the app, a change they
    approve) registers its client here, and no Cloud project is needed. Do not guess the client's name:
    it is often `<organisation>-1`, but another number when that name is taken, or a name of the
    person's own when they had registered the same client already. `setup --profile <file>` adds the

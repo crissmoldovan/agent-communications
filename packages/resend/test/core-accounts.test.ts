@@ -69,6 +69,8 @@ test('an account is added to core’s accounts map as the generic record, and no
       grantedScopes: ['full_access'],
       secretRef: secretRefFor(id),
       createdAt: 'T',
+      // The team's verified sending domains, kept as who the account is (account names design §3): not a setting.
+      domains: ['acme.test'],
     },
   );
   assert.match(String(record.workspace), /^key_[0-9a-f]{8}$/, 'a fingerprint of the key, and nothing of the key');

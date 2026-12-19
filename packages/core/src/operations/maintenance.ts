@@ -1,8 +1,10 @@
 import { access, constants, stat } from 'node:fs/promises';
+import { aiAccountProblems } from '../ai-accounts.ts';
 import { type PublicApprovalView, publicApproval } from '../approval-outcome.ts';
 import { integrityRefusal, kindOf, type StoredApproval } from '../approval-stored.ts';
-import type { ApprovalState } from '../approvals.ts';
+import { type ApprovalState, excerptSpent } from '../approvals.ts';
 import type { AuditRecord } from '../audit.ts';
+import { backupsFolder, backupTimeMachine, readBackupFailure } from '../backups.ts';
 import { behaviourAccountsOf, readBehaviourSettings } from '../behaviour.ts';
 import { revokeChange } from '../changes.ts';
 import { type Channel, type ServerId, serverFacts } from '../channel-servers.ts';
@@ -12,7 +14,9 @@ import { inlineCommand } from '../cli-runtime.ts';
 import { externalCommand } from '../command-brands.ts';
 import { type Config, emptyConfig, hasNames, secretsStoreOf } from '../config.ts';
 import type { Core } from '../core.ts';
+import type { DoctorAction } from '../doctor-action.ts';
 import { CommsError } from '../errors.ts';
+import { askEventServiceUses } from '../event-service-ask.ts';
 import { isGroupOrWorldAccessible } from '../fs.ts';
 import {
   type CliHandoffs,
@@ -26,6 +30,7 @@ import {
 import { launcherCanStartSync, launcherExists, launcherName, launcherPaths, readPointer } from '../launcher.ts';
 import { inspectManagedShim, managedShimsSupported, managedShimUnsupportedNotice } from '../managed-shims.ts';
 import { managedRuntimeEntry } from '../mcp-install.ts';
+import { parseOrganisation } from '../name-grammar.ts';
 import { findById, resolveName } from '../names.ts';
 import { nodeProgram } from '../node-program.ts';
 import { compareVersions } from '../npm.ts';
@@ -39,11 +44,12 @@ import {
   shownPath,
   shownText,
 } from '../organisations.ts';
-import type { ResolvedPaths } from '../paths.ts';
+import { homeDirectory, type ResolvedPaths, shortenHome } from '../paths.ts';
 import type { SearchDeps } from '../search/indexer.ts';
 import { type KeyringModule, keychainNamespace, loadKeyringModule, probeKeychain } from '../secrets.ts';
 import { endStanding } from '../standing-flow.ts';
 import { readTakingSettings } from '../taking.ts';
+import { TENANT_PERSONAL, tenantProblems, tenantStampMismatches } from '../tenants.ts';
 import { newBoundary, wrapUntrusted } from '../untrusted.ts';
 import { inspectUpdateJob, type UpdateJobDeps, updateJobContext, updateJobHealth } from '../update-job.ts';
 import {
@@ -62,6 +68,9 @@ import { connectionList } from './connections.ts';
 import { searchDoctorCheck } from './search.ts';
 import { type ChannelRegistration, CLIENTS, channelsAvailable } from './servers.ts';
 import { type StandingReport, standingReport } from './standing.ts';
+
+/** Doctor is read at a glance, so it waits less for the event service than a removal does. */
+const DOCTOR_ASK_TIMEOUT_MS = 5000;
 
 /**
  * The core's own read-only and housekeeping operations: where things live, whether this machine is healthy, what the
@@ -89,6 +98,8 @@ export interface DoctorCheck {
   detail: string;
   /** What fixes it, a step a line: commands — located, or why there is none here — and the words around them. */
   fix?: Remedy;
+  /** The app's calls that carry `fix` out, the first the one the words lead with (`DoctorAction`). */
+  actions?: readonly DoctorAction[];
 }
 
 export interface DoctorReport {
@@ -228,6 +239,9 @@ export async function doctor(core: Core, env: NodeJS.ProcessEnv, options: Doctor
   if (readable) checks.push(...organisationChecks(config, handoffs));
   if (readable) checks.push(...behaviourChecks(config, handoffs));
   if (readable) checks.push(...takingChecks(config, handoffs));
+  if (readable) checks.push(...tenantChecks(config));
+  if (readable) checks.push(...(await linearConnectionChecks(core)));
+  checks.push(...(await takeRecordChecks(core, platform)));
 
   /*
    * Approval records that cannot be used (design 2026-10-05 §D2): a file that cannot be read, or a record whose binding
@@ -288,16 +302,26 @@ export async function doctor(core: Core, env: NodeJS.ProcessEnv, options: Doctor
   checks.push(await standingCheck(core, readable, handoffs));
   checks.push(...(await standingLedgerChecks(core, readable ? config : null, handoffs)));
 
-  const keyring = options.keyring !== undefined ? options.keyring : await loadKeyringModule();
-  // `probeKeychain` loads the real module when handed none, so a machine without it is answered here instead.
-  const probe = keyring
-    ? await probeKeychain(keyring, keychainNamespace(core.paths.configDir), handoffs)
-    : { ok: false, reason: 'the optional @napi-rs/keyring package is not installed for this platform' };
   const usesKeychain = secretsStoreOf(config) === 'keychain';
+  // The probe writes, reads and deletes an item in the login keychain: only where secrets are kept there, or would be
+  // by default. Secrets kept in files never touch it, and a configuration that can't be read says neither — so a
+  // keychain the person does not use, or a test's child process in a throwaway home, is never written to (2026-11-21).
+  const probeIt = async () => {
+    const keyring = options.keyring !== undefined ? options.keyring : await loadKeyringModule();
+    // `probeKeychain` loads the real module when handed none, so a machine without it is answered here instead.
+    return keyring
+      ? await probeKeychain(keyring, keychainNamespace(core.paths.configDir), handoffs)
+      : { ok: false, reason: 'the optional @napi-rs/keyring package is not installed for this platform' };
+  };
+  const probe = !readable
+    ? { ok: true, skipped: 'not checked: the configuration cannot be read' }
+    : !usesKeychain
+      ? { ok: true, skipped: 'not used: secrets are kept in files' }
+      : await probeIt();
   checks.push({
     name: 'system keychain',
     ok: probe.ok || !usesKeychain,
-    detail: probe.ok ? 'readable and writable' : `unavailable: ${probe.reason}`,
+    detail: 'skipped' in probe ? probe.skipped : probe.ok ? 'readable and writable' : `unavailable: ${probe.reason}`,
     ...(probe.ok || !usesKeychain
       ? {}
       : {
@@ -322,9 +346,51 @@ export async function doctor(core: Core, env: NodeJS.ProcessEnv, options: Doctor
   );
   checks.push(await updateCheckLine(core, env, handoffs, (options.now ?? (() => new Date()))()));
   checks.push(...(await updateJobLines(core, env, handoffs, platform, options)));
+  checks.push(...(await backupChecks(core, handoffs, platform)));
   checks.push(...(await registrationChecks(core, env, readable ? config : null, handoffs, platform)));
   if (readable) checks.push(...(await connectionChecks(core, env)));
   return { checks, ok: checks.every((c) => c.ok) };
+}
+
+/**
+ * The backups taken before updates (design 2026-11-20-backups-before-updates §3): said only when the last one failed —
+ * an update's, the background job's or the app's — since an update waits for one. Something to look at, as the
+ * background job is: the machine works without it.
+ */
+async function backupChecks(core: Core, handoffs: CliHandoffs, platform: NodeJS.Platform): Promise<DoctorCheck[]> {
+  const checks: DoctorCheck[] = [];
+  // Whichever path took them — an update, the background job, the app's updater, by hand — the folder's marker says.
+  if ((await backupTimeMachine(core.paths.dataDir, platform).catch(() => null)) === 'not-excluded') {
+    checks.push({
+      name: 'backups in Time Machine',
+      ok: true,
+      warn: true,
+      detail: `${backupsFolder(core.paths.dataDir)} is not left out of Time Machine yet, so a Time Machine backup may copy it, the secrets folder in it included`,
+      fix: remedy(
+        handoffSentence(
+          handoffs.core(['backup', 'create']),
+          (command) => `It is asked again with the next backup: ${command}.`,
+        ),
+      ),
+    });
+  }
+  const failure = await readBackupFailure(core.paths.dataDir);
+  if (failure === null) return checks;
+  return [
+    ...checks,
+    {
+      name: 'backups',
+      ok: true,
+      warn: true,
+      detail: `the last backup before an update failed at ${failure.at}: ${failure.reason}. Updates wait for one.`,
+      fix: remedy(
+        handoffSentence(
+          handoffs.core(['backup', 'create']),
+          (command) => `Fix what it says, then take one with ${command}; the next update takes its own.`,
+        ),
+      ),
+    },
+  ];
 }
 
 /**
@@ -439,6 +505,114 @@ function takingChecks(config: Config, handoffs: CliHandoffs): DoctorCheck[] {
       ),
     },
   ];
+}
+
+/**
+ * Workspaces (design 2026-11-06-workspaces WS17): a value in `tenants` this release cannot read counts as no record, and
+ * an account's stamp can disagree with its name after an older release's rename. Both are to look at, not failures: the
+ * readers have already read each as allowing less, and this says which account it is and what it reads as.
+ */
+/**
+ * Take and hand-off records that can't be read (workspaces, security review F8). The preflight fails closed on any of them,
+ * so every send on this computer asks for a yes until it is cleared, and without this line nobody could say why. Something
+ * to look at, not a failure: nothing goes out unasked. Only paths, which the store names itself: never what a record holds.
+ */
+async function takeRecordChecks(core: Core, platform: NodeJS.Platform): Promise<DoctorCheck[]> {
+  const { files, folders } = await core.takes.unreadableRecords();
+  const paths = [...files, ...folders];
+  if (paths.length === 0) return [];
+  return [
+    {
+      name: 'take records',
+      ok: true,
+      warn: true,
+      detail: `${paths.length === 1 ? '1 record' : `${paths.length} records`} of who has a message or what a session was handed could not be read: ${paths.join(', ')}. This is why sends are asking for a yes, and why an act on such a message is refused: what the record said is not known, so nothing can be ruled out`,
+      fix: remedy(
+        ...(files.length === 0 ? [] : [removeRecords(files, platform)]),
+        ...folders.map((folder) => ownerOnly(folder, platform)),
+      ),
+    },
+  ];
+}
+
+/** Clearing an unreadable record: nothing else can, as none of them can say which message it was for. */
+function removeRecords(files: readonly string[], platform: NodeJS.Platform): Remedy {
+  const after = 'It forgets who had that message, and changes nothing else.';
+  const words = `delete ${files.join(', ')}. ${after}`;
+  if (platform === 'win32') return remedy(words);
+  try {
+    return remedy([
+      externalCommand(['rm', ...files], 'rm is the system command that removes a file', platform),
+      ` ${after}`,
+    ]);
+  } catch {
+    return remedy(words);
+  }
+}
+
+/**
+ * A Linear connection's row this release cannot read counts as no connection, so its workflows stop at the wall (design
+ * 2026-11-06-workspaces, Global Constraints: readers fail closed, and `doctor` says so). Those rows are the event service's, and
+ * its own doctor report is a closed schema, so it is said here, where a warning is already something to look at, from the
+ * count the service gives. With the service off, or not answering in time, nobody knows and nothing is said.
+ */
+async function linearConnectionChecks(core: Pick<Core, 'paths'>): Promise<DoctorCheck[]> {
+  const uses = await askEventServiceUses(core, TENANT_PERSONAL, { timeoutMs: DOCTOR_ASK_TIMEOUT_MS });
+  if (typeof uses === 'string' || uses.unreadableLinear === 0) return [];
+  const count = uses.unreadableLinear;
+  return [
+    {
+      name: 'Linear connections',
+      ok: true,
+      warn: true,
+      detail: `${count} Linear connection${count === 1 ? '' : 's'} cannot be read, so ${count === 1 ? 'it counts' : 'they count'} as no connection, and what needs ${count === 1 ? 'it' : 'them'} stops — until it is corrected`,
+      fix: remedy(
+        'If a later release wrote it, update agent-communications. Otherwise, connect that Linear workspace again.',
+      ),
+    },
+  ];
+}
+
+function tenantChecks(config: Config): DoctorCheck[] {
+  const checks: DoctorCheck[] = [];
+  const problems = tenantProblems(config);
+  if (problems.length > 0) {
+    checks.push({
+      name: 'workspaces',
+      ok: true,
+      warn: true,
+      detail: `${problems.map((problem) => shownText(problem, 240)).join('; ')} — until it is corrected`,
+      fix: remedy('Correct tenants in config.json — or, if a later release wrote it, update agent-communications.'),
+    });
+  }
+  const aiProblems = aiAccountProblems(config);
+  if (aiProblems.length > 0) {
+    checks.push({
+      name: 'AI accounts',
+      ok: true,
+      warn: true,
+      detail: `${aiProblems.map((problem) => shownText(problem, 240)).join('; ')} — until it is corrected`,
+      fix: remedy('Correct aiAccounts in config.json — or, if a later release wrote it, update agent-communications.'),
+    });
+  }
+  const mismatches = tenantStampMismatches(config);
+  if (mismatches.length > 0) {
+    const lines = mismatches.map(({ name, stamp, word }) =>
+      parseOrganisation(stamp) === null
+        ? `${shownText(name)}: its workspace stamp ("${shownText(stamp, 40)}") cannot be read, so it counts as in ${shownText(word)}`
+        : `${shownText(name)}: it is stamped as in ${shownText(stamp)}, and its name says ${shownText(word)}, so it counts as in ${shownText(stamp)}`,
+    );
+    checks.push({
+      name: 'workspace stamps',
+      ok: true,
+      warn: true,
+      detail: lines.join('; '),
+      fix: remedy(
+        'A rename keeps an account in its workspace, so give it a name in the workspace it is stamped with. To have it in another, move it there with workspace move.',
+      ),
+    });
+  }
+  return checks;
 }
 
 function behaviourChecks(config: Config, handoffs: CliHandoffs): DoctorCheck[] {
@@ -641,6 +815,10 @@ async function updateCheckLine(
     ...(pending === null
       ? {}
       : {
+          // Installing it is the app's `update`, approved there; a release already installed needs a restart, not that.
+          ...(asServer?.kind === 'restart' && asCommand?.kind === 'restart'
+            ? {}
+            : { actions: [{ kind: 'update' }] satisfies DoctorAction[] }),
           fix: remedy(
             asServer?.kind === 'restart' && asCommand?.kind === 'restart'
               ? `${pending.latest} is installed on this machine: restart the MCP clients, and run commands from it.`
@@ -688,6 +866,9 @@ async function updateJobLines(
   }
   const on = handoffs.core(['update', '--background-job', 'on']);
   const off = handoffs.core(['update', '--background-job', 'off']);
+  // The same two, as the app's calls (`DoctorAction`): setting it up is approved there, removing it applies at once.
+  const setUp: DoctorAction = { kind: 'updateBackgroundJob', on: true };
+  const remove: DoctorAction = { kind: 'updateBackgroundJob', on: false };
   const since =
     seen.marker === null
       ? ''
@@ -702,6 +883,7 @@ async function updateJobLines(
         warn: true,
         detail: `an organisation profile turns background updates off here: ${seen.where} is still set up${since}, and its next run removes it`,
         fix: remedy(handoffSentence(off, (command) => `Remove it now with ${command}.`)),
+        actions: [remove],
       },
     ];
   }
@@ -725,6 +907,7 @@ async function updateJobLines(
                   `${silentWhere(platform)} If it is there and allowed, set it up again with ${again}, and run the doctor tomorrow.`,
               ),
             ),
+            actions: [setUp],
           },
         ];
       }
@@ -744,6 +927,7 @@ async function updateJobLines(
               handoffSentence(off, (forget) => `Set it up again with ${again}, or forget it with ${forget}.`),
             ),
           ),
+          actions: [setUp, remove],
         },
       ];
     case 'foreign':
@@ -767,9 +951,10 @@ async function updateJobLines(
           detail: `stale: ${seen.where} is this installation's, but ${seen.reason}${since}`,
           fix: remedy(
             handoffSentence(on, (again) =>
-              handoffSentence(off, (remove) => `Write it again with ${again}, or remove it with ${remove}.`),
+              handoffSentence(off, (forget) => `Write it again with ${again}, or remove it with ${forget}.`),
             ),
           ),
+          actions: [setUp, remove],
         },
       ];
   }
@@ -1156,15 +1341,35 @@ export const APPROVAL_STATES: readonly (ApprovalState | 'corrupt')[] = Object.fr
 ]);
 
 /**
+ * Who asks for a list, when it may be the person's own surface: `personsSurface` says whether the caller is the Agent
+ * Comms app, attested by its running code — the CLI hands in that check (`attestedApp`); no MCP tool hands in anything.
+ * A function, never a value a request could carry. `env` and `platform` say whose home a folder is shown under, as `~`:
+ * this process's when left out.
+ */
+export interface ListApprovalsPerson {
+  readonly personsSurface?: (() => Promise<boolean>) | undefined;
+  readonly env?: NodeJS.ProcessEnv | undefined;
+  readonly platform?: NodeJS.Platform | undefined;
+}
+
+/**
  * Every approval on this machine, in its public shape (`publicApproval`): a version-2 record, a record an earlier
  * release prepared, a corrupt record shown to its owner, or the stub of one that cannot be read — none of them skipped.
  *
  * `inbox` keeps the records owned by that mailbox (`ownerOf`), so a record whose owner cannot be trusted never matches
  * it; `state` keeps those in that state (`stateOf`).
+ *
+ * What only the person's surface sees of a send the preflight raised (WS36) — what it says (`bodyExcerpt`), and the
+ * folder of the session that prepared it (`sessionFolder`) — is shown only when `person.personsSurface` answers yes: the
+ * list is every agent's, over MCP and from any shell, and both are the person's view (the security review of
+ * feat/0.37-left2, finding 1). It is asked once, and only when a listed record could show one — a send the preflight
+ * raised that can still be used — since the app's check can take seconds on a busy Mac; a check that fails shows
+ * neither, and the list still answers.
  */
 export async function listApprovals(
   core: Core,
   options: { inbox?: string | undefined; state?: string | undefined } = {},
+  person: ListApprovalsPerson = {},
 ): Promise<PublicApprovalView[]> {
   // A state that does not exist matched nothing, and read as "no approvals" — the one answer that is never a
   // reason to look again.
@@ -1179,7 +1384,66 @@ export async function listApprovals(
     ...(inboxId ? { inboxId } : {}),
     ...(options.state ? { states: [options.state as ApprovalState | 'corrupt'] } : {}),
   });
-  return records.map(({ stored, outcome }) => publicApproval(stored, outcome));
+  const raised = records.flatMap(({ stored, outcome }) =>
+    stored.form === 'v2' &&
+    (stored.record.otherWorkspaceLine !== undefined || stored.record.bodyExcerpt !== undefined) &&
+    !excerptSpent(outcome.approval.state)
+      ? [stored.record]
+      : [],
+  );
+  const persons = raised.length > 0 && person.personsSurface !== undefined && (await yes(person.personsSurface));
+  const sessionFolders = persons ? await sessionFoldersOf(core, raised, person) : undefined;
+  return records.map(({ stored, outcome }) =>
+    publicApproval(stored, outcome, {
+      bodyExcerpt: persons,
+      ...(sessionFolders === undefined ? {} : { sessionFolders }),
+    }),
+  );
+}
+
+/** Whether a check answers yes: false for any other answer, and for one that throws, so a failed check shows nothing. */
+async function yes(check: () => Promise<boolean>): Promise<boolean> {
+  try {
+    return (await check()) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** How far before the oldest of them a session's folder is looked for: the day before, whole days. */
+const SESSION_FOLDER_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The folders of the sessions that prepared `records`, by session key, with the home as `~` (WS36's "The session"): as
+ * the activity log records each session — the person's view, `activity sessions` — read from the start of the day before
+ * the oldest of them was made, so a past day is read from its index. A key no line names, or whose lines hold no folder,
+ * is left out, and reads as not known; so is every key when the log cannot be read, and the list still answers.
+ */
+async function sessionFoldersOf(
+  core: Core,
+  records: readonly { readonly createdAt: string; readonly preparedSessionKey?: string | undefined }[],
+  person: ListApprovalsPerson,
+): Promise<ReadonlyMap<string, string>> {
+  const keys = new Set(records.flatMap((record) => record.preparedSessionKey ?? []));
+  if (keys.size === 0) return new Map();
+  const oldest = Math.min(...records.map((record) => Date.parse(record.createdAt)));
+  const since = Number.isFinite(oldest)
+    ? `${new Date(oldest - SESSION_FOLDER_LOOKBACK_MS).toISOString().slice(0, 10)}T00:00:00.000Z`
+    : undefined;
+  const home = homeDirectory(person.env ?? process.env);
+  const platform = person.platform ?? process.platform;
+  try {
+    const sessions = await core.activity.sessions(since === undefined ? {} : { since });
+    return new Map(
+      sessions.flatMap((session) =>
+        keys.has(session.key) && session.folder !== null
+          ? [[session.key, shortenHome(session.folder, home, platform)] as const]
+          : [],
+      ),
+    );
+  } catch {
+    return new Map();
+  }
 }
 
 /**

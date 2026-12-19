@@ -1,11 +1,7 @@
-import { Chip, EmptyState, Panel, Row, Spinner } from '@cueplusplus/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useBridge } from '../bridge-context.tsx';
-import { COPY } from '../copy.ts';
 import { useReloadOnReturn } from '../hooks/use-reload-on-return.ts';
 import { errorMessage, FINISHED_APPROVAL_STATES } from '../ipc.ts';
-import { productLabel } from './ApprovalCard.tsx';
-import { UntrustedText } from './UntrustedText.tsx';
 
 /** Recent's words. */
 export const RECENT_COPY = {
@@ -17,7 +13,11 @@ export const RECENT_COPY = {
 /** How far back Recent looks: 30 days (design 2026-10-25-activity §4.5). The store keeps 90. */
 export const RECENT_DAYS = 30;
 
-/** One finished approval, as Recent shows it: never anything a sender wrote. */
+/**
+ * One finished approval, as Recent shows it: which it was — its recipients, subject and files, each a sender's words in
+ * its untrusted-content envelope, as Waiting shows them (screens rework design 2026-11-16: "Recent says which send") —
+ * and how it ended.
+ */
 export interface FinishedApproval {
   approvalId: string;
   kind: string | null;
@@ -29,11 +29,19 @@ export interface FinishedApproval {
   at: string | null;
   /** Why it failed, was revoked or ended unknown, in core's words. */
   reason: string | null;
+  /** Each inside its untrusted-content envelope, as the CLI gave it. */
+  to: string[];
+  subject: string | null;
+  files: string[];
+  /** When the person approved it, where they did. */
+  approvedAt: string | null;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const text = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : [];
 
 /** The moment a record's state names: when it was used, approved, failed, expired or revoked; its creation else. */
 function decidedAt(record: Record<string, unknown>, state: string): string | null {
@@ -64,6 +72,8 @@ export function readFinished(value: unknown): FinishedApproval[] | null {
     const approvalId = text(record.approvalId);
     if (approvalId === null) return [];
     const state = text(record.state) ?? 'unknown';
+    const expected = isRecord(record.expect) ? record.expect : {};
+    const files = isRecord(record.files) ? record.files : {};
     return [
       {
         approvalId,
@@ -73,6 +83,10 @@ export function readFinished(value: unknown): FinishedApproval[] | null {
         state,
         at: decidedAt(record, state),
         reason: state === 'failed' || state === 'unknown' || state === 'revoked' ? text(record.reason) : null,
+        to: strings(expected.to),
+        subject: text(expected.subject),
+        files: strings(files.names),
+        approvedAt: text(record.approvedAt),
       },
     ];
   });
@@ -118,51 +132,27 @@ export function decisionOf(approval: FinishedApproval): { words: string; tone: T
     case 'failed':
       return { words: 'Failed', tone: 'danger' };
     case 'unknown':
-      return { words: 'Outcome unknown', tone: 'warn' };
+      return { words: approval.kind === 'send' ? 'Not known if sent' : 'Outcome unknown', tone: 'warn' };
     case 'expired':
       return { words: 'Expired', tone: 'neutral' };
     case 'revoked':
-      return { words: 'Revoked', tone: 'neutral' };
+      return { words: 'Turned down', tone: 'neutral' };
     default:
       return { words: approval.state, tone: 'neutral' };
   }
 }
 
-const KIND_WORDS: Readonly<Record<string, string>> = {
-  send: 'Send',
-  change: 'Change',
-  download: 'Download',
-  disclosure: 'Disclosure',
-  standing: 'Standing approval',
-};
-
-const FULL = { dateStyle: 'medium', timeStyle: 'short' } as const;
-
-/** When, short: the time when it is today, the day otherwise, and the full moment on hover. */
-function When({ at }: { at: string }) {
-  const date = new Date(at);
-  if (Number.isNaN(date.getTime())) return <UntrustedText text={at} />;
-  const today = date.toDateString() === new Date().toDateString();
-  return (
-    <time dateTime={date.toISOString()} title={date.toLocaleString(undefined, FULL)}>
-      {today
-        ? date.toLocaleTimeString(undefined, { timeStyle: 'short' })
-        : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-    </time>
-  );
-}
-
-type Lists =
+export type Lists =
   | { state: 'loading' }
   | { state: 'ready'; approvals: FinishedApproval[]; problems: string[] }
   | { state: 'error'; message: string };
 
 /**
- * Every finished state's list (S5), read together when Recent opens and again when the window comes back: one
- * allow-listed `approvalsFinished` call for each state, since `approvals list` takes one. A list that fails is said,
- * beside what the others found.
+ * Every finished state's list (S5), read together when Recent opens (`enabled`) and again when the window comes back:
+ * one allow-listed `approvalsFinished` call for each state, since `approvals list` takes one. A list that fails is said,
+ * beside what the others found. `reload` reads them again (Read again).
  */
-function useFinished(): Lists {
+export function useFinished(enabled = true): { lists: Lists; reload: () => Promise<void> } {
   const bridge = useBridge();
   const [lists, setLists] = useState<Lists>({ state: 'loading' });
   const asked = useRef(0);
@@ -192,76 +182,11 @@ function useFinished(): Lists {
     );
   }, [bridge]);
   useEffect(() => {
-    void run();
-  }, [run]);
-  useReloadOnReturn(run);
-  return lists;
-}
-
-/**
- * Approvals → Recent (design 2026-10-25-activity S5): what was approved, used, refused, expired or revoked in the last
- * 30 days, from the approval store, newest first. Read-only: a row is a record, with its kind and channel, the account
- * by its id, the decision and when, and its id in mono. Nothing a sender wrote is shown here.
- */
-export function RecentApprovals() {
-  const lists = useFinished();
-  if (lists.state === 'loading') return <Spinner label={COPY.loading} />;
-  if (lists.state === 'error') {
-    return (
-      <p role="alert" className="text-danger">
-        <UntrustedText text={lists.message} />
-      </p>
-    );
-  }
-  return (
-    <div className="flex flex-col gap-(--cue-space-3)">
-      {lists.problems.length === 0 ? null : (
-        <p role="alert" className="text-danger">
-          <UntrustedText text={`${RECENT_COPY.someUnreadable} ${lists.problems.join(' ')}`} />
-        </p>
-      )}
-      <Panel>
-        {lists.approvals.length === 0 ? (
-          <EmptyState title={RECENT_COPY.nothing} />
-        ) : (
-          <ul aria-label="Finished approvals">
-            {lists.approvals.map((approval) => {
-              const decision = decisionOf(approval);
-              const kind =
-                (approval.kind === null ? undefined : KIND_WORDS[approval.kind]) ?? approval.kind ?? 'Approval';
-              return (
-                <li key={approval.approvalId} data-approval={approval.approvalId} data-state={approval.state}>
-                  <Row className="items-center gap-(--cue-space-4)">
-                    <span className="flex min-w-0 flex-1 flex-col gap-(--cue-space-1)">
-                      <span className="text-fg">{`${kind} · ${productLabel(approval.channel)}`}</span>
-                      <span className="flex min-w-0 flex-wrap gap-x-(--cue-space-2) text-(length:--cue-text-label) text-fg-muted">
-                        <span className="break-all font-mono">{approval.approvalId}</span>
-                        {approval.account === null ? null : (
-                          <span className="break-all">
-                            <span className="text-fg-subtle">Account </span>
-                            <span className="font-mono">{approval.account}</span>
-                          </span>
-                        )}
-                      </span>
-                      {approval.reason === null ? null : (
-                        <span className="text-(length:--cue-text-label) text-fg-muted">
-                          <UntrustedText text={approval.reason} />
-                        </span>
-                      )}
-                    </span>
-                    <Chip tone={decision.tone} variant="tinted" data-slot="decision">
-                      {decision.words}
-                    </Chip>
-                    <span className="shrink-0 text-right text-(length:--cue-text-label) text-fg-muted">
-                      {approval.at === null ? null : <When at={approval.at} />}
-                    </span>
-                  </Row>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </Panel>
-    </div>
-  );
+    if (enabled) void run();
+  }, [run, enabled]);
+  const onReturn = useCallback(async () => {
+    if (enabled) await run();
+  }, [enabled, run]);
+  useReloadOnReturn(onReturn);
+  return { lists, reload: run };
 }

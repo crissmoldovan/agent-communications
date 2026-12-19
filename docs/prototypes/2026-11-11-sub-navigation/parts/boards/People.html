@@ -1,0 +1,38 @@
+<div class="pg">
+  <div class="hd"><h1 class="h1">People</h1>%%INFO%%</div>
+  %%RAILMENU%%
+  <sc-if value="{{said}}"><p role="status" class="said">{{said}}</p></sc-if>
+  <div class="sub">
+    %%RAIL:Where people wrote%%
+    <div class="pane">
+      <div class="note"><span class="grow">{{keptWords}}</span><button type="button" class="btn q" onClick="{{whyFew}}">Why so few?</button><sc-if value="{{notFilled}}"><button type="button" class="btn" onClick="{{fill}}">{{fillWord}}</button></sc-if></div>
+      <div class="row wrap">
+        <input class="fsearch" type="search" placeholder="Find someone: a name, an address or a Slack name (press Return)" aria-label="Find someone" value="{{q}}" onChange="{{setQ}}">
+        <select class="dd" aria-label="Sort" onChange="{{setSort}}"><sc-for list="{{sorts}}" as="o"><option value="{{o.id}}" selected="{{o.on}}">{{o.name}}</option></sc-for></select>
+      </div>
+      <div class="tabs" role="radiogroup" aria-label="Show">
+        <sc-for list="{{shows}}" as="t"><button type="button" class="tab {{t.cls}}" role="radio" aria-checked="{{t.on}}" onClick="{{t.pick}}">{{t.name}}<span class="tc">{{t.n}}</span></button></sc-for>
+      </div>
+      <sc-if value="{{none}}"><div class="card"><span class="muted">{{noneWords}}</span></div></sc-if>
+      <sc-if value="{{some}}">
+        <div class="list">
+          <sc-for list="{{rows}}" as="p">
+            <div class="rw" role="button" tabindex="0" onClick="{{p.open}}" style="cursor:pointer"><span class="tile" aria-hidden="true">{{p.ini}}</span><div class="who"><span><span class="nm">{{p.name}}</span><sc-if value="{{p.outside}}"> <span class="chip c-n" style="height:18px;font-size:11px">From outside</span></sc-if></span><span class="faint">{{p.handles}}</span></div><div class="st"><sc-for list="{{p.where}}" as="w"><span class="chip c-n">{{w}}</span></sc-for></div><div class="say faint" style="flex:0 1 220px;text-align:right">{{p.facts}}</div></div>
+          </sc-for>
+        </div>
+      </sc-if>
+    </div>
+  </div>
+</div>
+<sc-if value="{{info}}">
+<div class="scrim"><aside class="sheet" role="dialog" aria-modal="true" aria-labelledby="inf">
+  <div class="row"><h2 id="inf" class="h2 grow">People</h2><button type="button" class="btn q" onClick="{{closeInfo}}">Close</button></div>
+  <h3 class="h3">What this page is for</h3>
+  <p class="muted">Everyone who wrote a message that Search on this Mac kept, with what they asked and what happened.</p>
+  <h3 class="h3">Why the list is short</h3>
+  <p class="muted">Search keeps only messages an agent read through Agent Comms, from the accounts you switched on, and only from the moment you switched them on. It never copies a whole inbox or a whole Slack. So People starts empty and grows as agents work.</p>
+  <p class="muted">Fill from the past 30 days adds, once, the messages agents already read in the last 30 days: the activity record names them, and each is read again from Gmail or Slack and kept. It asks you first.</p>
+  <h3 class="h3">How to use it</h3>
+  <ol><li>On the left, pick where they wrote: a channel or one account.</li><li>Find someone by name, address or Slack name; sort by who wrote last, most, or by name.</li><li>Open a person to see their messages, join two entries that are the same person, or give them your own name for them.</li></ol>
+</aside></div>
+</sc-if>

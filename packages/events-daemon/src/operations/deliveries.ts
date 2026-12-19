@@ -1,5 +1,6 @@
 import { EventControlClient } from '../control/client.ts';
 
+import type { PersonSetupOrigin } from '../domain/judge-setup.ts';
 import type { LaneWindowIdentity } from '../domain/lanes.ts';
 import type { DeliveryShowResultV1 } from '../runtime/delivery-show.ts';
 
@@ -30,6 +31,20 @@ export async function deliveryShow(deliveryId: string, options: Options = {}): P
 
 export async function retryDelivery(deliveryId: string, options: Options = {}): Promise<unknown> {
   return new EventControlClient({ stateDir: options.stateDir }).request('retryDelivery', { deliveryId });
+}
+
+/**
+ * Sends again a webhook delivery that gave up (screens rework §8): one more try, now, as the person's own act. The CLI
+ * finds where the person is — the attested app or an interactive terminal — and names it as the control client; the
+ * owner refuses any other origin. No MCP tool calls it.
+ */
+export async function resendDelivery(
+  deliveryId: string,
+  options: Options & { readonly origin: PersonSetupOrigin },
+): Promise<unknown> {
+  return new EventControlClient({ stateDir: options.stateDir, clientName: options.origin }).request('delivery-resend', {
+    deliveryId,
+  });
 }
 
 /**

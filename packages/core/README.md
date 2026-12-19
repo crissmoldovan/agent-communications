@@ -25,12 +25,18 @@ npx @agentcomms/core label name "Jo Example"  # your name, for where a channel h
 npx @agentcomms/core label rule add acme/slack --kinds reaction --as me  # reactions sent as you, unlabelled (you approve it)
 npx @agentcomms/core label icon acme/slack :jo-agent:  # the workspace emoji the app's Slack posts show (you approve it)
 npx @agentcomms/core label style acme/slack labelled  # every agent message there as you, labelled, not as the app (you approve it)
+npx @agentcomms/core label --icon 🤖   # one emoji that leads the label — "🤖 Jo Example (agent)" — everywhere (applies at once)
+npx @agentcomms/core label --repeat-name off --account acme/slack  # posts there say "🤖 (agent)", no name (you approve it)
+npx @agentcomms/core label show word off --account acme/gmail  # its From says "🤖 Jo Example", no word (you approve it)
+npx @agentcomms/core label word twin --account acme/slack  # that account's own word (you approve it)
+npx @agentcomms/core label show reset --account acme/gmail  # that account back to the defaults
 npx @agentcomms/core channels      # which servers exist, which are installed, where each is registered, and what each takes as a connection's part
 npx @agentcomms/core mcp install --client claude-code   # register the core MCP server
 npx @agentcomms/core mcp install --server events --client claude-code   # register the events MCP server
 npx @agentcomms/core mcp uninstall --client cursor --server gmail   # take one server out of one client, at once
 npx @agentcomms/core activity sessions   # the agent windows that read or sent anything, newest first
 npx @agentcomms/core activity items --json   # every call that names a message, grouped by the message
+npx @agentcomms/core activity transcript <session>   # a session's own transcript's last lines, read for you, kept nowhere
 npx @agentcomms/core search status   # Search on this machine: on or off, what is kept by count, the model, backups
 npx @agentcomms/core search query -- what did David ask about invoices   # by words, and by meaning with a local model
 npx @agentcomms/core update --check  # what is behind the latest release; `update` brings it there, as one change
@@ -50,14 +56,19 @@ cannot be reached changes nothing. The check is skipped when `CI` is set, `AGENT
 Every command takes `--json` and prints `{ "ok": true, "schemaVersion": 1, "data": … }` or
 `{ "ok": false, "schemaVersion": 1, "error": { "code", "message", "hint" } }`. `doctor --json` prints its report as that
 one `ok` envelope even when a check fails, as the channels' doctors do: read `data.ok`, which is false then, and the
-exit status, `78`.
+exit status, `78`. A check whose fix the desktop app can carry
+out itself also has `actions` (0.37.0): the app's own calls, first the one the fix's words lead with —
+`{ "kind": "update" }`, `{ "kind": "updateBackgroundJob", "on": true }`, and from Gmail's and Slack's doctors
+`{ "kind": "signInStart", "channel", "account", "again": true }` — each still asking the person as the app's changes do;
+a fix that needs a terminal stays words.
 
 A command that loosens something or cannot be undone — `policy chat`, `attach roots add`, `attach deny remove`,
 `label word`, `label name`, `label icon`, `label rule add --as me`, `label rule remove --as agent`,
-`label style … labelled`, a `behaviour allow` or `behaviour clear` that lets an agent do more, `mcp install`,
+`label style … labelled`, `label --icon none` or another icon, `label show word|icon off`, `label word|name … --account`, a `behaviour allow` or `behaviour clear` that lets an agent do more, `mcp install`,
 `mcp prune`, `update`, `secrets migrate`, `names migrate` — shows the change first (`policy confirm`,
 `attach roots remove`, `attach deny add`, `label rule add --as agent`, `label rule remove --as me`,
-`label style … app`, `mcp uninstall` and a `behaviour allow` that only narrows tighten, so they apply at once). At a terminal you approve it there; anything else gets the preview and an
+`label style … app`, `label --icon` where there was none, `label show … on`, `label show name off` and `label --repeat-name off` but where a Slack workspace's agent posts as the app, `mcp uninstall` and a
+`behaviour allow` that only narrows tighten, so they apply at once). At a terminal you approve it there; anything else gets the preview and an
 approval id and exits `10`, and runs the same command again with `--approval <id>` once the person has agreed.
 Every channel CLI, and the declared events service through core, registers and prunes its server through the same change, so an approval
 `comms_server_install` or `comms_server_prune` prepared is claimed by their `mcp install` or `mcp prune` for the same
@@ -71,7 +82,10 @@ again. `--name` and the pins (`--account`, `--inbox`, `--workspace`, `--read-onl
 
 Some of these changes are also approved in the desktop app, as the person's own act: `mcp install` (0.32.0, when the
 app adds servers to an app), and from 0.34.0 `label word`, `label name`, `label rule add|remove`, `label icon`,
-`label style`, `behaviour allow|clear` and `update`. The app shows core's preview, and once the person presses its
+`label style`, `behaviour allow|clear` and `update` — and from 0.37.0 `label --icon`, `label --repeat-name`, `label show`, and
+`update --level`, `update --rollback` and `update --background-job` (a level that updates less, and setting the job up,
+each touch the home folder the job is set up under, so the local test build is refused them), and `activity retention`
+(keeping activity longer; recording on or off is not the app's). The app shows core's preview, and once the person presses its
 confirm it runs the same command with `--app-approval <id>`. That plans the change first, checks the approval is a
 waiting one for exactly that change, and only then approves it through the app channel (`approvedVia: app`) and
 applies it; an approval for anything else, or a plan that refuses, approves nothing. A tightening — `label rule add
@@ -100,6 +114,33 @@ posts as the app with Slack's APP tag where it can, and as you, labelled, elsewh
 labelled in its words, even where the app could post. Choosing `labelled` waits for your yes, because it trades Slack's
 own tag, which no one can fake, for words in the message; going back to `app` applies at once.
 
+`label --icon <emoji|none>` puts one emoji before your name in every label, on every channel: `🤖 Jo Example (agent)`.
+It is exactly one emoji — no letters, digits or spaces — and it counts toward each platform's limit, so a name that
+would no longer fit is refused, not cut. Adding one where there was none applies at once; taking it away or changing it
+waits for your yes.
+
+`label show <name|word|icon> on|off|default … [--account <account>]` chooses which parts of the label show, by default
+or on one account; `default` on an account follows the defaults again. `label word <word|default>`, `label name
+<name>|--clear` and `label --icon <emoji|default>` with `--account <account>` give one account its own word, name and
+icon; its own name is used there before the channel's name for you. `label show reset --account <account>` puts every
+switch and value of one account back to the defaults. With the word off the label is `🤖 Jo Example`; with the name off, `🤖 (agent)`. A Slack workspace's own
+emoji (`label icon`) leads what an agent posts there as you, and is the app post's picture. A label keeps the word or an
+icon: an account left with neither sends everything as you, with no label, and its previews say so. Switching the word
+or the icon off, an account's own name or word, its icon changed or taken away, any change to an icon that is a Slack
+emoji by its name, your name off in a Slack workspace whose agent posts as the app, and a reset that shows less or
+other wait for your yes; switching a part on, the name off elsewhere, and an icon where there was none apply at once,
+even beside a part that waits. An icon must show as an emoji; with the word off, only such an emoji marks the label. `label --repeat-name on|off --account <workspace>` is the same name switch for one Slack workspace.
+
+`account name <kind> <id> <label> [--identity <identity>]` gives an account a name for your own screens — `kind` is
+`gmail`, `slack`, `resend`, `whatsapp`, `linear` or `ai`, and `id` the name agents use, `cue/gmail`, a Linear
+connection's id or an AI account's id, which never changes. `--identity` is who the account is now (its email, its
+Slack workspace and your name there, its sending domain), and the name shows only while it still is: an account
+removed and connected again as someone else never inherits it. `account name <kind> <id> --reset` takes it away, so
+the account shows its email or default name again, and `account names [--json]` lists them as `{ "names": [{ kind, id,
+label, identity? }] }`, by kind and then id. A name is 1–60 characters, with no control, line-break or bidirectional
+formatting characters. All three are yours alone: refused inside an MCP server's process and under an agent's marker,
+and naming one also needs your terminal or the app, as `workspace label` does. No tool offers them.
+
 A managed install also writes the package's CLI shim in `~/.local/bin` on macOS/Linux. It starts that managed runtime
 with the locator's Node and entry. Updates repoint an owned shim, prune removes it with the runtime, and `doctor`
 reports one that is missing, stale or foreign. A foreign file is never overwritten or removed; a symlinked bin
@@ -118,10 +159,11 @@ days. It holds ids, subjects, senders and file names, and never a message body, 
   did.
 - `agentcomms activity items [--since <ms>] [--ids <id,…>] --json` lists every call that names an item, grouped by
   the item: a Gmail message by its id, a Slack message as `<channelId>/<ts>`. Each line names the window (its key,
-  folder and client), the operation, when, and how it ended. A reply also links to what it answers: a Gmail reply
-  draft and its send's prepare carry `replyTo`, a send carries its `draftId` and `threadId`, a Slack post its
-  `thread` (null for a new message), and a Slack acknowledgement its `act`: `reply` or `reaction`. That is how the app
-  tells which message an agent read, answered or only marked seen. Subjects and senders are the sender's words, inside
+  folder and client; for a command, the processes above it, nearest first, as `ancestors`), the operation, when, and
+  how it ended. A reply also links to what it answers: a Gmail reply draft and its send's prepare carry `replyTo`, a
+  send carries its `draftId` and `threadId`, a Slack post its `thread` (null for a new message), and a Slack
+  acknowledgement its `act`: `reply` or `reaction`. That is how the app tells which message an agent read, answered or
+  only marked seen, and, by `ancestors`, which reads were its own, made to show you a message. Subjects and senders are the sender's words, inside
   the untrusted-content envelope. It is your view: refused inside an MCP server's process, with exit `10`, and has no
   tool, as `agentcomms activity show` has none. Every MCP server of this suite marks its own process as it starts
   (`AGENTCOMMS_MCP_SERVER`) — core's, each channel's and the event service's — so the refusal holds in any program one
@@ -147,6 +189,12 @@ is the person's alone, refused to an agent as their searches are.
   position kept. The vectors and the handles are not encrypted.
 - **Meaning:** a loopback Ollama only, a reviewed model only (`qwen3-embedding:0.6b`, `embeddinggemma`, `bge-m3`),
   checked against `/api/tags` before any word is sent; words only without one.
+- **Fill from the past 30 days** (0.37.0, `search fill`): once, the messages agents read whole in the past 30 days —
+  as the activity record names them, for the accounts Search keeps — are read again through each channel's own CLI
+  read (`<data>/launch/gmail read`, `<data>/launch/slack read|thread`, this core's folders pinned) and captured there
+  as any read is. Core never opens what those reads print, only how they ended. Without `--confirm` it says what it
+  would read; with it, 10 reads a run, only for a person at a terminal or the attested app. A sign-in, a rate limit or a
+  channel out of reach leaves that account's messages for the next run; `<state>/search/fill.json` holds the ids done.
 - **Who reads it:** the person alone. Every command but `status` and the tightenings is refused inside an MCP
   server's process and under an agent's marker, and there is no MCP tool; doctor's `search` check is content-free.
   Every sender-derived field of a hit comes back in the untrusted-content envelope, and a search writes one activity
@@ -308,7 +356,7 @@ is the one registration that cannot come from chat. After a restart of the clien
 | `comms_update` | what is behind the latest release (`check`), and bringing every registration, runtime and global package there as one change; `level` sets how this machine updates (`auto`, `every-14-days`, `never`), `pause` holds the notice for 1, 7 or 14 days and `resume` ends a pause |
 | `comms_change_policy` | report or set the change policy of the defaults, a mailbox or a workspace |
 | `comms_attach` | which files may be attached, as `attach`; `rootsAdd` allows another folder once the person approves, and `rootsRemove`, `denyAdd` and `denyRemove` change the rest |
-| `comms_label` | how what an agent sends is labelled, as `label`, with each Slack workspace's style; `word`, `name`, `icon`, `addRule` with `as: "me"`, `removeRule` of an `agent` rule and `style` set to `labelled` are approved first, and the other rule changes and `style` back to `app` apply at once |
+| `comms_label` | how what an agent sends is labelled, as `label`, with each Slack workspace's style; `word`, `name`, `icon`, `addRule` with `as: "me"`, `removeRule` of an `agent` rule, `style` set to `labelled`, `labelIcon` taken away or changed `show` with the word or the icon off, an account's own `values` and a `reset` that shows less or other are approved first, and the other rule changes, `style` back to `app`, a first `labelIcon` or account icon, `show` turning a part on, and the name either way (`show` or `repeatName`) apply at once |
 | `comms_behaviour`, `comms_profile` | what an agent may do, and how it writes: see above |
 | `comms_standing` | the standing approvals, as `standing list`: what an agent may send without asking, each one's uses and last acts; `narrow`, `revoke` and `off` only take away, so each applies at once, and `off` ends every one. Creating or widening one is Slack's, approved only with the code at a terminal |
 | `comms_names_migrate` | rename every account to `organisation/platform`; `dryRun` shows the mapping |
@@ -373,6 +421,11 @@ agentcomms connection migrate            # your app's separate entries into one 
   `comms_connection_change`, `comms_connection_rename`, `comms_connection_key_replace`, `comms_connection_remove` and
   `comms_connection_migrate` over MCP; a Manual connection is the one thing they do not do. Inside a connection,
   `comms_connection_show` with no id says which connection this is.
+- **Describe it has a gateway of its own**: `agentcomms mcp --describe --accounts rgc/slack,cue/gmail`, which the app
+  starts for its agent for one turn of drafting a workflow, and no app's entry ever holds. It serves the read-only
+  look-ups of the describe-agent design's allow-list (§3.2) and nothing else — by exact name, so a tool outside it is
+  neither listed nor reached — starts Gmail read-only and WhatsApp and Resend not at all, refuses a call that names an
+  account not in `--accounts`, and lists only those accounts. Without `--accounts` it looks in none.
 
 The design: [docs/superpowers/specs/2026-10-26-single-server-design.md](../../docs/superpowers/specs/2026-10-26-single-server-design.md).
 

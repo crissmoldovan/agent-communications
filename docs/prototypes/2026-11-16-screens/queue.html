@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Queue board</title>
+<link rel="stylesheet" href="shared.css">
+<style>/* Today + Conversations boards (overview, queue, approvals, messages, ask, people): board-local parts, all prefixed t-.
+   The page is the window's height; the list column and the detail scroll on their own. */
+.app{height:calc(100vh - var(--toph,54px));min-height:0}
+.app>.nav{overflow-y:auto;min-height:0}
+#main{min-height:0;overflow:hidden;position:relative}
+.t-col{width:340px;flex:0 0 340px;border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;background:var(--bg)}
+.t-col.t-full{flex:1 1 auto;width:auto;border-right:0}
+.t-lh{padding:14px 12px 10px 14px;display:flex;flex-direction:column;gap:10px;border-bottom:1px solid var(--line)}
+.t-tr{display:flex;align-items:center;gap:8px;min-width:0;height:24px}
+.t-tr h1{margin:0;font-size:17px;font-weight:600;white-space:nowrap}
+.t-ctl{display:flex;align-items:center;gap:6px;min-width:0;height:28px;position:relative}
+.t-ib{width:28px;height:28px;flex:0 0 28px;border:0;border-radius:8px;background:transparent;color:var(--text2);display:inline-flex;align-items:center;justify-content:center;position:relative;padding:0}
+.t-ib:hover{background:var(--s2);color:var(--text)}
+.t-ib[aria-pressed="true"]{background:var(--accentSoft);color:var(--accent)}
+.t-ib .t-dot{position:absolute;top:4px;right:4px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.t-ib svg,.t-mb svg,.t-sf svg,.t-btn svg{width:15px;height:15px;flex:0 0 15px}
+.t-mb{height:28px;flex:1 1 auto;min-width:0;display:inline-flex;align-items:center;gap:6px;padding:0 8px 0 10px;border:1px solid var(--line);border-radius:8px;background:var(--s1);font-size:12.5px;font-weight:500;color:var(--text);box-shadow:var(--shadow)}
+.t-mb[aria-expanded="true"]{border-color:var(--accent)}
+.t-mb .t-lb{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t-mb .t-cnt{color:var(--text3);font-weight:400;font-variant-numeric:tabular-nums}
+.t-mb svg{margin-left:auto;color:var(--text3)}
+.t-sf{height:28px;flex:1 1 auto;min-width:0;display:flex;align-items:center;gap:6px;padding:0 2px 0 8px;border:1px solid var(--line);border-radius:8px;background:var(--s1);color:var(--text3)}
+.t-sf.on{border-color:var(--accent)}
+.t-sf input{border:0;background:transparent;outline:0;min-width:0;flex:1;font-size:12.5px;color:var(--text);height:26px;padding:0}
+.t-sf input::placeholder{color:var(--text3)}
+.t-btn{height:28px;flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:transparent;font-size:12.5px;font-weight:500;color:var(--text);white-space:nowrap}
+.t-btn:hover{background:var(--s2)}
+.t-btn.pri{border-color:transparent;background:transparent;color:var(--accent)}
+.t-btn.pri:hover{background:var(--accentSoft)}
+.t-btn.ghost{border-color:transparent;background:transparent;color:var(--text2)}
+.t-btn.ghost:hover{background:var(--s2);color:var(--text)}
+.t-btn[disabled]{opacity:.45;cursor:default}
+.t-link{text-decoration:none;border:0;background:transparent;padding:0;color:var(--accent);font-size:12.5px;font-weight:500;white-space:nowrap}
+.t-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;padding:6px}
+.t-foot{display:flex;align-items:center;gap:12px;padding:8px 10px 4px;font-size:12.5px;color:var(--text3)}
+.t-rw{display:flex;align-items:flex-start;gap:4px;width:100%;padding:8px 10px;border:0;border-radius:8px;background:transparent;text-align:left;color:var(--text)}
+.t-rw:hover{background:var(--s2)}
+.t-rw[aria-current="true"]{background:var(--accentSoft)}
+.t-rw.t-in{padding-left:42px}
+.t-fold{width:18px;height:18px;flex:0 0 18px;margin:1px 0 0 -6px;display:inline-flex;align-items:center;justify-content:center;color:var(--text3)}
+.t-fold svg{width:14px;height:14px}
+.t-rb{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.t-l1,.t-l2{display:flex;align-items:baseline;gap:8px;min-width:0}
+.t-n{font-weight:500;flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t-rw.t-quiet .t-n{font-weight:400;color:var(--text2)}
+.t-w{font-size:12px;color:var(--text3);white-space:nowrap;font-variant-numeric:tabular-nums;flex:0 0 auto}
+.t-k{font-size:11.5px;color:var(--text3);font-variant-numeric:tabular-nums;flex:0 0 auto}
+.t-m{flex:1 1 auto;min-width:0;font-size:12px;color:var(--text3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t-dw{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--text2);white-space:nowrap;flex:0 0 auto}
+.t-dw i{width:7px;height:7px;border-radius:50%;background:var(--text3);flex:0 0 7px}
+.t-dw.ok i{background:var(--ok)}.t-dw.warn i{background:var(--warn)}.t-dw.acc i{background:var(--accent)}.t-dw.bad i{background:#E5484D}
+.t-flag{display:inline-flex;color:var(--warn);flex:0 0 auto}
+.t-flag svg{width:13px;height:13px}
+.t-det{flex:1 1 auto;min-width:0;overflow-y:auto;padding:18px 28px 96px;display:flex;flex-direction:column;gap:20px}
+.t-up{align-self:flex-start;border:0;background:transparent;color:var(--text3);font-size:12px;padding:0;display:inline-flex;align-items:center;gap:2px;margin-bottom:-14px}
+.t-up:hover{color:var(--text)}
+.t-up svg{width:13px;height:13px}
+.t-dh{display:flex;align-items:flex-start;gap:12px;min-width:0}
+.t-dh h2{margin:0;font-size:19px;font-weight:600;line-height:1.3;flex:1 1 auto;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}
+.t-dh .t-back{margin:1px -4px 0 -8px}
+.t-act{display:flex;gap:6px;flex:0 0 auto;align-items:center;position:relative}
+.t-meta{display:flex;flex-wrap:nowrap;align-items:center;color:var(--text3);font-size:12.5px;margin-top:-14px;min-width:0;white-space:nowrap}
+.t-meta>span{flex:0 0 auto}
+.t-meta>span:first-child{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.t-meta>span+span::before{content:"·";margin:0 7px;color:var(--text3)}
+.t-meta .t-dw{font-size:12.5px}
+.t-sec{display:flex;flex-direction:column;gap:8px;min-width:0}
+.t-sh{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;color:var(--text3);min-height:24px}
+.t-sh .t-x{margin-left:auto;display:flex;gap:4px;align-items:center;font-weight:400}
+.t-text{font-size:14px;line-height:1.6;color:var(--text);max-width:68ch;margin:0}
+.t-text+.t-text{margin-top:-2px}
+.t-fact{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-size:13px;color:var(--text);max-width:72ch}
+.t-fact .t-fk{color:var(--text3);font-size:12.5px;min-width:64px}
+.t-tl{display:flex;flex-direction:column;margin:0;padding:0;list-style:none;max-width:72ch}
+.t-tl li{display:grid;grid-template-columns:16px 1fr auto;column-gap:10px;padding:5px 0;position:relative}
+.t-tl li::before{content:"";position:absolute;left:3px;top:18px;bottom:-6px;width:1px;background:var(--line)}
+.t-tl li:last-child::before{display:none}
+.t-tl .t-td{width:7px;height:7px;border-radius:50%;background:var(--text3);margin-top:6px}
+.t-tl .t-td.acc{background:var(--accent)}.t-tl .t-td.ok{background:var(--ok)}.t-tl .t-td.warn{background:var(--warn)}.t-tl .t-td.bad{background:#E5484D}
+.t-tl .t-tw{font-weight:500}
+.t-tl .t-ts{grid-column:2;font-size:12px;color:var(--text3)}
+.t-tl time{font-size:12px;color:var(--text3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.t-ex{display:flex;flex-direction:column;gap:2px;max-width:72ch}
+.t-exh{font-size:12px;font-weight:600;color:var(--text3);padding:10px 0 4px;border-top:1px solid var(--line)}
+.t-exh:first-child{border-top:0;padding-top:0}
+.t-tm{display:flex;flex-direction:column;gap:3px;padding:8px 10px;margin:0 -10px;border:0;border-radius:8px;background:transparent;text-align:left;width:calc(100% + 20px);color:var(--text)}
+.t-tm:hover{background:var(--s2)}
+.t-tm[aria-current="true"]{background:var(--accentSoft)}
+.t-tm .t-l1 b{font-weight:600}
+.t-tm p{margin:0;font-size:13.5px;line-height:1.55;color:var(--text)}
+.t-card{background:var(--s1);border-radius:12px;box-shadow:var(--shadow);border:1px solid var(--line);padding:14px 16px;display:flex;flex-direction:column;gap:12px;max-width:640px}
+.t-card.warn{border-color:var(--warn);background:linear-gradient(var(--warnSoft),var(--warnSoft)),var(--s1)}
+.t-card h3{margin:0;font-size:15px;font-weight:600}
+.t-card .t-cf{display:flex;gap:8px;justify-content:flex-end;align-items:center}
+.t-check{display:flex;gap:10px;align-items:flex-start;font-size:13px;color:var(--text)}
+.t-check input{margin:2px 0 0;width:15px;height:15px;accent-color:var(--accent)}
+.t-na{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px;align-items:baseline}
+.t-na .t-fk{color:var(--text3);font-size:12.5px}
+.t-na .t-arrow{color:var(--text3);margin:0 6px}
+details.t-fold-x{font-size:12.5px;color:var(--text3)}
+details.t-fold-x summary{cursor:pointer;width:max-content}
+details.t-fold-x pre{margin:8px 0 0;padding:10px 12px;background:var(--bg);border-radius:8px;border:1px solid var(--line);font-size:12px;color:var(--text2);white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.t-empty{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:40px 24px 120px}
+.t-empty .t-ei{width:44px;height:44px;border-radius:12px;background:var(--s2);color:var(--text3);display:flex;align-items:center;justify-content:center}
+.t-empty .t-ei svg{width:22px;height:22px}
+.t-empty h2{margin:4px 0 0;font-size:16px;font-weight:600}
+.t-empty .t-ea{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;justify-content:center}
+.t-page{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;overflow-y:auto;padding:18px 28px 96px;gap:18px}
+.t-pt{display:flex;align-items:center;gap:8px;height:24px}
+.t-pt h1{margin:0;font-size:17px;font-weight:600}
+.t-menu{position:absolute;z-index:30;min-width:250px;max-width:300px;background:var(--s1);border-radius:10px;box-shadow:0 14px 36px rgba(0,0,0,.30);border:1px solid var(--line);padding:6px;display:flex;flex-direction:column}
+.t-menu h4{margin:6px 8px 2px;font-size:11.5px;font-weight:500;color:var(--text3)}
+.t-menu hr{border:0;border-top:1px solid var(--line);margin:5px 2px}
+.t-mi{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border:0;border-radius:6px;background:transparent;text-align:left;font-size:13px;color:var(--text);width:100%}
+.t-mi:hover{background:var(--s2)}
+.t-mi .t-ck{width:14px;flex:0 0 14px;color:var(--accent)}
+.t-mi .t-ck svg{width:14px;height:14px}
+.t-mi .t-ml{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t-mi .t-mc{color:var(--text3);font-size:12px;font-variant-numeric:tabular-nums}
+.t-mi.warn .t-mc{color:var(--warn)}
+.t-sk{display:block;border-radius:6px;background:var(--s2);animation:t-pulse 1.4s ease-in-out infinite}
+@keyframes t-pulse{50%{opacity:.55}}
+.t-badge{margin-left:auto;min-width:20px;height:18px;padding:0 6px;border-radius:9px;background:var(--accentSoft);color:var(--accent);font-size:11.5px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums}
+.nav.folded .t-badge{position:absolute;top:2px;right:2px;margin:0;min-width:16px;height:14px;font-size:10px;padding:0 4px}
+.t-banner{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;background:var(--warnSoft);color:var(--text);font-size:13px}
+.t-banner .t-dw{font-size:13px;color:var(--text)}
+.t-banner .t-btn{margin-left:auto}
+.t-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.t-tile{display:flex;flex-direction:column;gap:4px;padding:14px 16px;border-radius:12px;border:1px solid transparent;background:var(--s1);box-shadow:var(--shadow);text-align:left;color:var(--text);min-width:0}
+.t-tile:hover{border-color:var(--accent)}
+.t-tile .t-tl1{display:flex;align-items:center;gap:8px;color:var(--text2);font-size:12.5px}
+.t-tile .t-tl1 svg{width:15px;height:15px;margin-left:auto;color:var(--text3)}
+.t-tile b{font-size:28px;font-weight:600;line-height:1.15;font-variant-numeric:tabular-nums}
+.t-tile.zero b{color:var(--text3)}
+.t-tile .t-tsub{font-size:12px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t-list{background:var(--s1);border-radius:12px;box-shadow:var(--shadow);padding:4px 0}
+.t-li{display:flex;align-items:center;gap:10px;padding:10px 14px;width:100%;border:0;background:transparent;text-align:left;color:var(--text)}
+.t-li+.t-li{border-top:1px solid var(--line)}
+.t-li:hover{background:var(--s2)}
+.t-li .t-n{flex:1 1 auto}
+.t-li svg{width:15px;height:15px;color:var(--text3)}
+.t-try{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 14px;font-size:12.5px;color:var(--text3)}
+.t-dialog{position:fixed;inset:var(--toph,54px) 0 0 0;background:var(--scrim);display:flex;align-items:center;justify-content:center;z-index:40}
+.t-dialog .t-card{max-width:440px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.t-dialog p{margin:0;color:var(--text2);font-size:13px}
+.t-ren{display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0}
+.t-ren input{flex:1 1 auto;min-width:0;height:32px;font-size:17px;font-weight:600;border:1px solid var(--accent);border-radius:8px;background:var(--s1);padding:0 10px;color:var(--text)}
+.t-narrow{width:1000px}
+.note a{color:var(--accent);font-weight:500}
+.t-wtag{font-size:11.5px;color:var(--text3);border:1px dashed var(--line);border-radius:6px;padding:1px 6px;margin-left:6px}
+.t-col.t-full .t-ctl{max-width:640px}
+.t-col.t-full .t-mb{flex:0 1 320px}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+// Today + Conversations boards: icons, a calm row, a menu, and the State switch. A board calls
+// T.board({ board, title, active, note, states, render, act }) — render(ctx) returns #main's HTML for ctx.state, with
+// ctx.sel (the item open), ctx.menu (the menu open) and ctx.ui (anything else the board keeps).
+const T = (() => {
+  const S = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const ICON = {
+    search: S('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>'),
+    chevD: S('<path d="m6 9 6 6 6-6"/>'),
+    chevR: S('<path d="m9 18 6-6-6-6"/>'),
+    chevL: S('<path d="m15 18-6-6 6-6"/>'),
+    filter: S('<path d="M22 3H2l8 9.46V19l4 2v-8.54z"/>'),
+    refresh: S('<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>'),
+    tree: S('<path d="M21 12h-8"/><path d="M21 6H8"/><path d="M21 18h-8"/><path d="M3 6v4c0 1.1.9 2 2 2h3"/><path d="M3 10v6c0 1.1.9 2 2 2h3"/>'),
+    ask: S('<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>'),
+    more: S('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>'),
+    ext: S('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
+    check: S('<path d="M20 6 9 17l-5-5"/>'),
+    x: S('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
+    pencil: S('<path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/>'),
+    sort: S('<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>'),
+    flag: S('<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/>'),
+    inbox: S('<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>'),
+    approvals: S('<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>'),
+    messages: S('<path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z"/><path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1"/>'),
+    users: S('<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>'),
+    searchOff: S('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M8 8l6 6"/>'),
+    arrowR: S('<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>'),
+  };
+  const ico = (n) => ICON[n] || '';
+  const dw = (tone, word) => `<span class="t-dw ${tone || ''}"><i></i>${word}</span>`;
+  const ib = (icon, label, attrs = '', dot = false) =>
+    `<button class="t-ib" aria-label="${label}" title="${label}" ${attrs}>${ico(icon)}${dot ? '<span class="t-dot"></span>' : ''}</button>`;
+
+  /** A calm row (L4): name + when, then quiet meta + a dot and a word. */
+  function row(r) {
+    const fold = r.fold === 'none' ? '<span class="t-fold"></span>' : r.fold ? `<span class="t-fold">${ico(r.fold === 'open' ? 'chevD' : 'chevR')}</span>` : '';
+    return `<button class="t-rw${r.in ? ' t-in' : ''}${r.quiet ? ' t-quiet' : ''}" data-row="${r.id}" ${r.attrs || ''} ${r.cur ? 'aria-current="true"' : ''}>${fold}
+      <span class="t-rb"><span class="t-l1"><span class="t-n" title="${r.title || r.n}">${r.n}</span>${r.k ? `<span class="t-k" title="${r.kt || ''}">${r.k}</span>` : ''}<span class="t-w">${r.w}</span></span>
+      <span class="t-l2"><span class="t-m">${r.m}</span>${r.flag ? `<span class="t-flag" title="${r.flag}">${ico('flag')}</span>` : ''}${r.st ? dw(r.st[0], r.st[1]) : ''}</span></span></button>`;
+  }
+
+  /** A menu's items: { h } a caption, { hr } a rule, { l, c, on, warn, act } an item. */
+  function menu(items, style) {
+    return `<div class="t-menu" role="menu" style="${style}">${items
+      .map((it) =>
+        it.h ? `<h4>${it.h}</h4>` : it.hr ? '<hr>' :
+        `<button class="t-mi${it.warn ? ' warn' : ''}" role="menuitemradio" aria-checked="${!!it.on}" ${it.act ? `data-act="${it.act}"` : 'data-close'}><span class="t-ck">${it.on ? ico('check') : ''}</span><span class="t-ml">${it.l}</span>${it.c !== undefined ? `<span class="t-mc">${it.c}</span>` : ''}</button>`)
+      .join('')}</div>`;
+  }
+
+  /** Skeleton rows shaped like calm rows (L6). */
+  function skRows(n) {
+    return Array.from({ length: n }, (_, i) => `<div class="t-rw" aria-hidden="true"><span class="t-rb" style="gap:7px">
+      <span class="t-l1"><span class="t-sk" style="height:12px;width:${[62, 48, 70, 55, 66, 44][i % 6]}%"></span><span class="t-sk" style="height:10px;width:34px;margin-left:auto"></span></span>
+      <span class="t-l1"><span class="t-sk" style="height:10px;width:${[40, 52, 36, 46, 30, 42][i % 6]}%"></span><span class="t-sk" style="height:10px;width:60px;margin-left:auto"></span></span></span></div>`).join('');
+  }
+
+  function board(cfg) {
+    const seg = `<span class="seg" role="group" aria-label="State">${cfg.states.map(([k, l]) => `<button data-st="${k}" aria-pressed="false">${l}</button>`).join('')}</span>`;
+    frame({ board: cfg.board, title: cfg.title, active: cfg.active, note: cfg.note, extra: seg, ...(cfg.frame || {}) });
+    const top = document.querySelector('.top');
+    const fit = () => document.documentElement.style.setProperty('--toph', `${top.offsetHeight}px`);
+    fit();
+    addEventListener('resize', fit);
+    // W4: Waiting for you's one count (what Queue held, folded into Active work), the same in the badge, Overview's
+    // tile and Active work's Show.
+    const q = document.querySelector('.nav a.it[href="active-work.html"]') || document.querySelector('.nav a.it[href="queue.html"]');
+    // The shell now draws Active work's count itself (`.qb`): then the board adds none, so the sidebar shows one.
+    if (q && cfg.queueBadge !== 0 && !document.querySelector('.nav .qb')) q.insertAdjacentHTML('beforeend', `<span class="t-badge" title="5 wait for you">${cfg.queueBadge ?? 5}</span>`);
+    const main = document.getElementById('main');
+    const ctx = { state: null, sel: null, menu: null, ui: {} };
+    const draw = () => {
+      main.innerHTML = cfg.render(ctx);
+      document.body.classList.toggle('t-narrow', !!(cfg.narrow && cfg.narrow(ctx)));
+      fit();
+      if (cfg.after) cfg.after(ctx, main);
+    };
+    ctx.set = (o) => { Object.assign(ctx, o); draw(); };
+    ctx.go = (k) => {
+      ctx.state = k;
+      ctx.menu = cfg.startMenu ? cfg.startMenu(k) : null;
+      ctx.ui = {};
+      ctx.sel = cfg.first ? cfg.first(k) : null;
+      document.querySelectorAll('[data-st]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.st === k)));
+      try { history.replaceState(null, '', `#${k}`); } catch {}
+      draw();
+    };
+    document.querySelectorAll('[data-st]').forEach((b) => b.addEventListener('click', () => ctx.go(b.dataset.st)));
+    document.addEventListener('click', (e) => {
+      const t = e.target.closest('button, [data-row], summary');
+      if (!t) { if (ctx.menu && !e.target.closest('.t-menu')) ctx.set({ menu: null }); return; }
+      if (t.closest('.top') || t.closest('.nav') || t.closest('.note')) return;
+      if (t.dataset.menu) { ctx.set({ menu: ctx.menu === t.dataset.menu ? null : t.dataset.menu }); return; }
+      if (t.dataset.act) { e.preventDefault(); if (cfg.act) cfg.act(t.dataset.act, ctx, t); return; }
+      if (t.dataset.go) { ctx.go(t.dataset.go); return; }
+      if (t.dataset.row) { ctx.set({ sel: t.dataset.row, menu: null }); return; }
+      if (t.hasAttribute('data-close') || (ctx.menu && !t.closest('.t-menu'))) ctx.set({ menu: null });
+    });
+    addEventListener('hashchange', () => {
+      const k = location.hash.slice(1);
+      if (k !== ctx.state && cfg.states.some(([s]) => s === k)) ctx.go(k);
+    });
+    const wanted = location.hash.slice(1);
+    ctx.go(cfg.states.some(([k]) => k === wanted) ? wanted : cfg.states[0][0]);
+  }
+
+  return { ico, dw, ib, row, menu, skRows, board };
+})();
+
+
+// Prototype only, nothing here is built. Names and addresses are made up.
+const { ico, dw, ib, row, menu, skRows } = T;
+
+const OPEN = [
+  { id: 'Q1', n: 'Can you send the March invoice?', w: '3:05 AM', m: 'David Example · Invoices', st: ['acc', 'Yes · 86%'], kt: '' },
+  { id: 'Q2', n: 'Can you look at the deploy before 5? It fails on the second step.', w: '2:56 AM', m: 'David Example · David on Slack · lane david', st: ['acc', 'Yes · 71%'] },
+  { id: 'Q3', n: 'Re: Revised quotation for the Q1 lighting rig hire, including the extra truss', w: '1:58 AM', m: 'Alexandria Montgomery-Fitzgerald · Invoices · lane billing', st: ['acc', 'Yes · 91%'] },
+  { id: 'Q4', n: 'Are you coming on Sunday?', w: 'Yesterday', m: 'Mum · Family chat', st: ['', 'Let through'] },
+];
+const NOBODY = [
+  { id: 'N1', n: 'Can we move the site visit to Thursday?', w: '1:28 AM', m: 'Priya Example · Invoices · lane billing', st: ['warn', 'Waiting 2 h'] },
+  { id: 'N2', n: 'Can someone check the stage plot for Friday?', w: '12:40 AM', m: 'Noor Hale · Mail that asks something', st: ['warn', 'Waiting 2 h'] },
+];
+const DONE = [
+  { id: 'D1', n: 'Could you approve the release notes?', w: 'Nov 15', m: 'David Example · David on Slack · lane david', st: ['ok', 'Done 11:31 PM'] },
+  { id: 'D2', n: 'Lunch on Friday?', w: 'Nov 15', m: 'Jo Example · Mail that asks something', st: ['ok', 'Done 7:21 AM'] },
+  { id: 'D3', n: 'Your receipt #1042', w: 'Nov 13', m: 'Receipts · Receipts · lane billing', st: ['', 'Dismissed'] },
+];
+const SESSIONS = [['~/work/acme-site · Claude Code', '2 h ago'], ['~/work/billing-tool · Cursor', '58 min ago']];
+const SHOW = { open: ['Open', 4], nobody: ['Nobody took it', 2], done: ['Done', 12] };
+
+function showOf(ctx) {
+  return ctx.state === 'nobody' ? 'nobody' : ctx.state === 'done' ? 'done' : 'open';
+}
+
+function head(ctx) {
+  const show = showOf(ctx);
+  const [lb, cnt] = SHOW[show];
+  const filtered = ctx.state === 'filter';
+  const m = ctx.menu === 'show' ? menu([
+    { h: 'Show' }, { l: 'Open', c: 4, on: show === 'open' }, { l: 'Nobody took it', c: 2, warn: true, on: show === 'nobody' }, { l: 'Done', c: 12, on: show === 'done' }, { l: 'Dismissed', c: 3 },
+    { h: 'Where' }, { l: 'All accounts', on: true }, { l: 'ana@acme.example', c: 3 }, { l: 'Acme (Slack)', c: 2 }, { l: 'Personal (WhatsApp)', c: 1 },
+    ...(show === 'done' ? [{ hr: true }, { l: 'Clear done and dismissed…' }] : []),
+  ], 'top:34px;left:0;width:260px') : '';
+  const f = ctx.menu === 'filter' ? menu([
+    { h: 'Workflow' }, { l: 'All workflows', on: true }, { l: 'Invoices', c: 2 }, { l: 'Mail that asks something', c: 1 }, { l: 'David on Slack', c: 1 }, { l: 'Family chat', c: 1 },
+    { h: 'Lane' }, { l: 'All lanes', on: true }, { l: 'billing', c: 2 }, { l: 'david', c: 1 },
+  ], 'top:34px;right:34px;width:250px') : '';
+  return `<div class="t-lh"><div class="t-tr"><h1>Queue</h1><button class="info" title="About this page">i</button></div>
+    <div class="t-ctl"><button class="t-mb" data-menu="show" aria-haspopup="menu" aria-expanded="${ctx.menu === 'show'}"><span class="t-lb">${lb}</span><span class="t-cnt">${cnt}</span>${ico('chevD')}</button>
+      ${ib('filter', 'Workflow and lane', 'data-menu="filter"', filtered && ctx.menu !== 'filter')}${ib('refresh', 'Read again')}${m}${f}</div></div>`;
+}
+
+function list(ctx) {
+  const show = showOf(ctx);
+  const items = show === 'nobody' ? NOBODY : show === 'done' ? DONE : OPEN;
+  return `<section class="t-col" aria-label="Queue">${head(ctx)}<div class="t-scroll">${items.map((r) => row({ ...r, cur: r.id === ctx.sel })).join('')}</div></section>`;
+}
+
+const ITEM = {
+  Q1: { from: 'David Example', addr: 'david@example.com', acct: 'Gmail · ana@acme.example', when: '3:05 AM', st: ['acc', 'Open'], link: 'Open in Gmail',
+    text: ['Hi Ana, could you send the invoice for March? Our accounts team needs it this week.', 'Thanks, David'],
+    why: ['Invoices matched it.', 'Jev said yes, 86% sure, to “Does this message ask us to send an invoice?”'],
+    tl: [['', 'Arrived in ana@acme.example', '3:05 AM'], ['acc', 'Matched Invoices', ''], ['acc', 'Put in the Queue', '3:05 AM']] },
+  N1: { from: 'Priya Example', addr: 'priya@example.com', acct: 'Gmail · ana@acme.example', when: '1:28 AM', st: ['warn', 'Nobody took it'], link: 'Open in Gmail', nobody: true,
+    text: ['Hi Ana — could we move the site visit to Thursday morning? The crew can only get access to the loading bay after 10.', 'Priya'],
+    why: ['Invoices matched it, lane billing.', 'No session took it within 15 minutes.'],
+    tl: [['', 'Arrived in ana@acme.example', '1:28 AM'], ['acc', 'Matched Invoices', ''], ['acc', 'Put in the Queue, lane billing', '1:28 AM'], ['warn', 'No session took it', '1:43 AM']] },
+  D1: { from: 'David Example', addr: 'Slack · Acme', acct: 'direct message', when: 'Nov 15, 11:11 PM', st: ['ok', 'Done at 11:31 PM'], link: 'Open in Slack', done: true,
+    text: ['Could you approve the release notes? They go out with tomorrow’s build.'],
+    why: ['David on Slack matched it, lane david.', 'Jev said yes, 93% sure.'],
+    tl: [['', 'Arrived in Acme', '11:11 PM'], ['acc', 'Woke the session bound to david', '11:11 PM'], ['ok', 'You marked it done', '11:31 PM']] },
+};
+
+function item(ctx) {
+  const r = OPEN.concat(NOBODY, DONE).find((x) => x.id === ctx.sel) || OPEN[0];
+  const title = r.n;
+  const [who, flow] = r.m.split(' · ');
+  const it = ITEM[ctx.sel] || { from: who, acct: r.id.startsWith('Q4') ? 'WhatsApp · Personal' : 'Gmail · ana@acme.example', when: r.w, link: 'Open in Gmail',
+    st: NOBODY.includes(r) ? ['warn', 'Nobody took it'] : DONE.includes(r) ? r.st : ['acc', 'Open'], nobody: NOBODY.includes(r), done: DONE.includes(r),
+    text: [r.n], why: [`${flow} matched it.`], tl: [['', 'Arrived', r.w], ['acc', `Matched ${flow}`, '']] };
+  const give = ctx.menu === 'give' ? menu([{ h: 'Give it to a session' }, ...SESSIONS.map(([l, c]) => ({ l, c }))], 'top:34px;right:0;width:300px') : '';
+  const more = ctx.menu === 'more' ? menu([{ l: 'See its story in Messages' }, { hr: true }, { l: 'Copy the item’s id' }], 'top:34px;right:0;width:230px') : '';
+  const acts = it.nobody
+    ? `<button class="t-btn pri" data-menu="give">Give to…</button><button class="t-btn">I’ll handle it</button>`
+    : it.done ? `<button class="t-btn">Reopen</button>`
+    : `<button class="t-btn pri">${ico('check')}Done</button><button class="t-btn">Dismiss</button>`;
+  return `<div class="t-det">
+    <div class="t-dh"><h2>${title}</h2><span class="t-act">${acts}<button class="t-btn" title="${it.link}" aria-label="${it.link}">${ico('ext')}</button>${ib('more', 'More', 'data-menu="more"')}${give}${more}</span></div>
+    <div class="t-meta"><span>${it.addr ? `${it.from} · ${it.addr}` : it.from}</span><span>${it.acct}</span><span>${it.when}</span><span>${dw(it.st[0], it.st[1])}</span></div>
+    <div class="t-sec">${it.text.map((p) => `<p class="t-text" title="From outside">${p}</p>`).join('')}</div>
+    <div class="t-sec"><div class="t-sh">Why it’s here</div>${it.why.map((w) => `<div class="t-fact">${w}</div>`).join('')}</div>
+    <div class="t-sec"><div class="t-sh">What happened<span class="t-x"><a class="t-link" href="messages.html">Its story in Messages ›</a></span></div>
+      <ol class="t-tl">${it.tl.map(([tone, w, at]) => `<li><span class="t-td ${tone}"></span><span class="t-tw">${w}</span><time>${at}</time></li>`).join('')}</ol></div>
+  </div>`;
+}
+
+T.board({
+  board: 'Queue (folded into Active work)', title: 'Queue', active: 'active-work',
+  note: '<b>Folded into Active work</b> (the owner, 2026-11-16): Queue is now Active work’s <a href="active-work.html#waityou">Waiting for you</a> view, with these same actions, and leaves the sidebar. This board stays only as the record of the step between.',
+  states: [['open', 'Open'], ['nobody', 'Nobody took it'], ['done', 'Done'], ['show', 'Show menu'], ['filter', 'Filter'], ['loading', 'Loading'], ['empty', 'Empty']],
+  first: (k) => ({ open: 'Q1', nobody: 'N1', done: 'D1', show: 'Q1', filter: 'Q1' }[k] || null),
+  startMenu: (k) => ({ show: 'show', filter: 'filter' }[k] || null),
+  frame: {},
+  render(ctx) {
+    if (ctx.state === 'empty') {
+      return `<div class="t-page"><div class="t-pt"><h1>Queue</h1><button class="info" title="About this page">i</button></div>
+        <div class="t-empty"><span class="t-ei">${ico('inbox')}</span><h2>Nothing comes to the Queue yet</h2>
+        <div class="t-ea"><a class="t-btn pri" href="workflows.html" style="text-decoration:none">Make a workflow…</a></div></div></div>`;
+    }
+    if (ctx.state === 'loading') {
+      return `<section class="t-col">${head(ctx)}<div class="t-scroll" aria-busy="true">${skRows(5)}</div></section>
+        <div class="t-det" aria-busy="true"><span class="t-sk" style="height:22px;width:52%"></span><span class="t-sk" style="height:12px;width:46%;margin-top:-10px"></span>
+        <span class="t-sk" style="height:14px;width:76%"></span><span class="t-sk" style="height:14px;width:40%;margin-top:-12px"></span></div>`;
+    }
+    return list(ctx) + (ctx.sel ? item(ctx) : '<div class="t-det"></div>');
+  },
+});
+</script>
+</body>
+</html>

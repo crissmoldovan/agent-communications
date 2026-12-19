@@ -607,6 +607,8 @@ mod tests {
                         "Let sessions act on messages in example/slack without taking them first"
                             .into(),
                     expires_at: None,
+                    profile: None,
+                    label: None,
                 },
             );
             record
@@ -648,6 +650,8 @@ mod tests {
                 approval_id: ID.to_string(),
                 preview: String::new(),
                 expires_at: None,
+                profile: None,
+                label: None,
             },
         );
         assert!(run_app_approval(&record, &approved, ok).is_err());

@@ -165,7 +165,7 @@ Save a received email’s attachments — one, or all — under the downloads fo
 
 ### `resend_take`
 
-Take a received email before acting on it — replying — so no other session answers it; or hand it back (`step: "hand-back"`, with a `reason`: not-mine, wrong-account, needs-the-person, duplicate, other) when it is not this session's, or mark it done (`step: "done"`). A take is this session's for 60 minutes after its last act on the email, and longer while a send prepared under it waits. Another session's take is refused with TAKEN_ELSEWHERE: leave the email. A `note`, for the person alone, may say more on a hand-back or a done; other sessions never see it. Reads the email from Resend to check it was received here; says nothing to its sender.
+Take a received email before acting on it — replying — so no other session answers it; or hand it back (`step: "hand-back"`, with a `reason`: not-mine, wrong-account, needs-the-person, duplicate, other) when it is not this session's, or mark it done (`step: "done"`). A take is this session's for 60 minutes after its last act on the email, and longer while a send prepared under it waits. Another session's take is refused with TAKEN_ELSEWHERE: leave the email. A `note`, for the person alone, may say more on a hand-back or a done; other sessions never see it. Reads the email from Resend to check it was received here; says nothing to its sender. If the record of who has it can't be read, it is refused with TAKE_UNREADABLE: nothing was done, so tell the person, and the doctor names the record.
 
 *writes · idempotent*
 

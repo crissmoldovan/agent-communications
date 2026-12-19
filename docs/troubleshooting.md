@@ -517,6 +517,57 @@ Every prepare leaves a local draft. `agent-slack draft list --workspace <name>` 
 `agent-slack draft delete <draftId> --workspace <name>` removes one; over MCP, `slack_draft_list` and
 `slack_draft_delete`.
 
+## Workspaces
+
+### "That AI account is not enabled here" (`AI_ACCOUNT_NOT_ENABLED`)
+
+A workspace can use only the AI accounts enabled in it. Open AI accounts in the app, press Available in on the row, and tick the
+workspace, or run `agent-events ai enable <account> --workspace <word>` at your terminal. One with no key or sign-in says Set it up
+first: add its key, or sign in with its own program. A workflow it stopped comes back by itself.
+
+### A Linear workspace "is already connected"
+
+One Linear workspace belongs to one workspace, so connecting it a second time is refused, and says where it is. Use the connection
+there, or disconnect it there and connect it here: the workflows using it stop until a new version names the new one.
+
+### A Linear step says it has no connection
+
+The workspace has none, so the step offers Connect one here. A stored step that names no connection finds one by its team: if no
+connection in its workspace may use that team, the workflow stops. Tick the team on the Linear page, and it picks up again.
+
+### "This workflow can't be approved"
+
+It reaches something outside its own workspace: its trigger accounts' workspace. The app lists each step and its fix: enable
+the AI account in the workspace or use one that is, connect Linear there, create a project from the step's folder, or take a
+plain folder out of a step that makes a worktree. At your terminal, `agent-events workflow check` with the workflow says the
+same. Save, then approve again.
+
+### A workflow says Stopped
+
+Something it uses has left its workspace since you approved it: an AI account taken out, a project moved, a Linear team taken
+away. Nothing is revoked and nothing is retried; messages that arrive meanwhile are let go. Fix what the line says, with Enable
+it here where the app can, and it is back on with the next message. A folder or a project needs a new version of the workflow
+that names one of its own workspace.
+
+### A workflow says Waiting
+
+It only waits for this Mac to move over to workspaces. Nothing goes out meanwhile. Say yes when the app offers to move you
+over, or run `agentcomms workspace adopt` and then `agent-events workspace adopt` at your terminal, and it starts again by
+itself.
+
+### A folder "can't be a project"
+
+A project can't be your home folder, `/`, a system folder or one of Agent Comms' own, and can't hold or sit inside another
+workspace's project, since it would reach into that workspace. Choose the folder of the work itself. A folder outside the
+folders a session may work in has to be allowed first: Allow this folder adds it to your own list, and where Claude Stream
+decides the list, allow it in Claude Stream.
+
+### Adding a target or a subscriber is refused for its workspace
+
+With several workspaces, an add has to say which one it is in: the app's do, from the workflow's accounts or the workspace you
+choose. One from before workspaces is placed by moving this Mac over, and one that has gone, or only ever wrote to the dry-run
+log, is made again, under a new name, in its workspace.
+
 ## Still stuck
 
 `agent-gmail <command> --help` for any command, [the CLI reference](reference/cli.md) for all of them, and

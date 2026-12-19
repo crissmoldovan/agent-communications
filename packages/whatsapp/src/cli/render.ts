@@ -3,7 +3,7 @@ import type { AddedAccount, RemovedAccount } from '../operations/accounts.ts';
 import type { ChatListsResult } from '../operations/chat-lists.ts';
 import type { DraftResult } from '../operations/draft.ts';
 import type { ChatsResult, ReadResult, SearchResult } from '../operations/read.ts';
-import type { StatusResult } from '../operations/status.ts';
+import type { AccountStatus, StatusResult } from '../operations/status.ts';
 import type { SyncResult } from '../operations/sync.ts';
 import { innerText, type MessageView, type UntrustedField } from '../present.ts';
 
@@ -25,9 +25,16 @@ function size(bytes: number | null): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** Which WhatsApp a store is, in words, when its record says. */
+function appWords(app: AccountStatus['app']): string {
+  if (app === 'mac') return ' (WhatsApp for Mac)';
+  if (app === 'business') return ' (WhatsApp Business)';
+  return '';
+}
+
 export function renderAdded(result: AddedAccount, color: boolean): string {
   return [
-    `${paint(color, 'green', 'Added')} ${result.account} → ${escapeForDisplay(result.store.path)}${result.store.default ? ' (WhatsApp for Mac)' : ''}`,
+    `${paint(color, 'green', 'Added')} ${result.account} → ${escapeForDisplay(result.store.path)}${appWords(result.app)}`,
     `Next: ${handoffText(result.next)}`,
   ].join('\n');
 }
@@ -42,9 +49,7 @@ export function renderStatus(result: StatusResult, color: boolean, handoffs: Cli
   if (result.accounts.length === 0) lines.push(`No WhatsApp account yet. ${result.setup ?? ''}`);
   for (const account of result.accounts) {
     lines.push(paint(color, 'bold', account.account));
-    lines.push(
-      `  store   ${escapeForDisplay(account.store.path)}${account.store.default ? ' (WhatsApp for Mac)' : ''}`,
-    );
+    lines.push(`  store   ${escapeForDisplay(account.store.path)}${appWords(account.app)}`);
     const access =
       account.access.state === 'readable'
         ? paint(color, 'green', 'readable')

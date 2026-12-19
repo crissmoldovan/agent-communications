@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { AuditRecord } from './audit.ts';
+import { type BackupMade, createBackup, restoreNotePending, runtimeReadsNote } from './backups.ts';
 import { SERVERS, type ServerId, serverFacts, serverLabel } from './channel-servers.ts';
 import type { Config, UpdateLevel } from './config.ts';
 import type { Core } from './core.ts';
@@ -164,6 +165,11 @@ export interface BackgroundDeps {
     | undefined;
   /** How a release's tarball is fetched, to read what it declares. Defaults to `fetch`. */
   tarballs?: TarballFetch | undefined;
+  /**
+   * The backup a run takes before it installs anything (design 2026-11-20-backups-before-updates §3), going to `to`:
+   * `createBackup` by default, into `<data>/backups`. A test hands in its own.
+   */
+  backup?: ((to: string) => Promise<BackupMade>) | undefined;
 }
 
 export interface BackgroundRequest {
@@ -791,6 +797,21 @@ async function apply(run: Run, partial: Settled, packages: BackgroundPackage[]):
     };
   };
 
+  // Everything Agent Comms keeps, backed up before anything is installed, as a person's update does: one that cannot be
+  // made stops the run with nothing installed, and says so — in the notice, the audit line, and beside the backups,
+  // where `update --status` and the doctor read it (`readBackupFailure`).
+  try {
+    await (deps.backup ?? ((to: string) => createBackup(core, { reason: 'background update', to }, { env })))(latest);
+  } catch (error) {
+    return {
+      ...partial,
+      outcome: 'failed',
+      reason: `a backup of Agent Comms' data could not be made first, so nothing was installed: ${toCommsError(error).message}`,
+      notice: BACKGROUND_WORDS.failed(latest, 'backup'),
+      noticeOutcome: 'failed',
+    };
+  }
+
   for (const item of packages) {
     // A half-made runtime of this release in the way is written over by the installer; never one a process uses.
     if (existsSync(item.runtime) && (await reusableRuntime(dataDir, item.package, latest)) === null) {
@@ -839,6 +860,20 @@ async function apply(run: Run, partial: Settled, packages: BackgroundPackage[]):
     item.checked = checked.ok;
     item.detail = checked.detail;
     if (!checked.ok) return failed(item, `its self-check failed: ${checked.detail}`, 'selfCheck');
+  }
+
+  // While a restore's note waits, only an event service that reads it goes in (§4): held otherwise, nothing switched.
+  const eventsItem = packages.find((item) => item.package === serverFacts('events').packageName);
+  if (
+    eventsItem !== undefined &&
+    (await restoreNotePending(core.paths.stateDir)) &&
+    !(await runtimeReadsNote(eventsItem.runtime))
+  ) {
+    return stop(
+      'held',
+      `a restore's note waits for the event service to start once, and ${eventsItem.package}@${latest} does not read it, so nothing is switched until it has`,
+      { current: partial.current, latest: partial.latest, packages },
+    );
   }
 
   // Every package verified and checked: now the pointers, all of them or none.

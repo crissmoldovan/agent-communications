@@ -140,6 +140,8 @@ export interface LaneWakeRow {
   readonly id: string;
   readonly ruleId: string;
   readonly channel: QueueChannel;
+  /** Its account, for the workspace the pointer names (WS35). */
+  readonly accountId: string;
 }
 
 /** Where a binding's wakes have reached: the last item named, by its append time and then its id. */
@@ -274,6 +276,10 @@ export interface QueueStoreOptions {
   readonly now?: (() => number) | undefined;
   /** The concrete D6 gate is mandatory before any WhatsApp item's content is read. */
   readonly whatsappVisibilityFence?: Pick<WhatsAppVisibilityFence, 'withCurrentDryRunVisibility'> | undefined;
+  /** Told when an item is marked done or dismissed, once that has committed: its message's hand-off ends (WS36). */
+  readonly onClosed?: ((itemId: string) => void) | undefined;
+  /** Told when an item is opened again, once that has committed: its message is handed to its lane's window again. */
+  readonly onReopened?: ((itemId: string) => void) | undefined;
 }
 
 export class QueueStore {
@@ -285,6 +291,8 @@ export class QueueStore {
   readonly #fence: (request: ActiveDisclosableRequest) => Promise<unknown>;
   readonly #now: () => number;
   readonly #whatsappVisibilityFence: Pick<WhatsAppVisibilityFence, 'withCurrentDryRunVisibility'> | undefined;
+  readonly #onClosed: ((itemId: string) => void) | undefined;
+  readonly #onReopened: ((itemId: string) => void) | undefined;
 
   constructor(options: QueueStoreOptions) {
     this.#store = options.store;
@@ -295,6 +303,8 @@ export class QueueStore {
     this.#fence = options.fence ?? assertDisclosable;
     this.#now = options.now ?? Date.now;
     this.#whatsappVisibilityFence = options.whatsappVisibilityFence;
+    this.#onClosed = options.onClosed;
+    this.#onReopened = options.onReopened;
   }
 
   /** `queue list`: items with their content, newest first (CLI only, Q1). */
@@ -424,10 +434,13 @@ export class QueueStore {
     const values = [this.#now(), lane, since, since, after?.appendedAt ?? 0, after?.appendedAt ?? 0, after?.id ?? ''];
     const row = this.#store.database
       .prepare(
-        `SELECT qi.id AS id, qi.rule_id AS rule_id, qi.channel AS channel, qi.appended_at AS appended_at
+        `SELECT qi.id AS id, qi.rule_id AS rule_id, qi.channel AS channel, qi.appended_at AS appended_at,
+                qi.account_id AS account_id
            FROM queue_items qi WHERE ${where} ORDER BY qi.appended_at, qi.id LIMIT 1`,
       )
-      .get(...values) as { id: string; rule_id: string; channel: QueueChannel; appended_at: number } | undefined;
+      .get(...values) as
+      | { id: string; rule_id: string; channel: QueueChannel; appended_at: number; account_id: string }
+      | undefined;
     const waiting = (
       this.#store.database.prepare(`SELECT COUNT(*) AS count FROM queue_items qi WHERE ${where}`).get(...values) as {
         count: number;
@@ -437,7 +450,13 @@ export class QueueStore {
       next:
         row === undefined
           ? undefined
-          : { id: row.id, ruleId: row.rule_id, channel: row.channel, appendedAt: row.appended_at },
+          : {
+              id: row.id,
+              ruleId: row.rule_id,
+              channel: row.channel,
+              appendedAt: row.appended_at,
+              accountId: row.account_id,
+            },
       waiting,
     };
   }
@@ -503,7 +522,8 @@ export class QueueStore {
     const itemId = requireQueueItemId(id);
     const now = this.#now();
     const visible = scopeClause(scope);
-    return this.#store.immediate(() => {
+    let moved = false;
+    const changed = this.#store.immediate(() => {
       const current = this.#store.database
         .prepare(
           `SELECT qi.state AS state, qi.state_at AS state_at FROM queue_items qi WHERE qi.id = ?${
@@ -517,8 +537,11 @@ export class QueueStore {
         .prepare('UPDATE queue_items SET state = ?, state_at = ? WHERE id = ?')
         .run(state, now, itemId);
       recordQueueHistory(this.#store.database, { itemId, at: now, kind: HISTORY_KIND[state], by });
+      moved = true;
       return { item: { id: itemId, state, stateAt: iso(now) } };
     });
+    if (moved) (state === 'open' ? this.#onReopened : this.#onClosed)?.(itemId);
+    return changed;
   }
 
   #rows(query: QueueQuery, scope?: QueueScope): readonly QueueRow[] {

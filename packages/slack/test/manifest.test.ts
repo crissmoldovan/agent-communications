@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FILE_DOWNLOAD, methodRule, scopesFor, writeMethods } from '../src/api/methods.ts';
+import { scopeMismatch } from '../src/auth/authorize.ts';
 import {
   BOT_SCOPES,
   botScopesForMode,
   buildAgentManifest,
   buildManifest,
+  EMAIL_SCOPE,
   NEVER_REQUESTED,
+  OPTIONAL_SCOPES,
   READ_SCOPES,
   renderAgentManifest,
   renderManifest,
@@ -88,6 +91,56 @@ test('neither manifest asks for the scopes the design refused', () => {
       `${mode} mode asked for an admin scope`,
     );
   }
+});
+
+test('both manifests ask for people’s emails, and nothing the design refused came with it', () => {
+  /*
+   * Discover people (design 2026-11-20 §4, the owner's yes): Slack and mail join by address only if a workspace gives
+   * its people's emails. `send` is read plus posting, so both carry it; a new app has it from the start. Slack says it
+   * "must be requested at the same time as users:read", so the two are asked for together.
+   */
+  assert.equal(EMAIL_SCOPE, 'users:read.email');
+  assert.deepEqual(OPTIONAL_SCOPES, [EMAIL_SCOPE]);
+  assert.ok(READ_SCOPES.includes(EMAIL_SCOPE), 'READ_SCOPES has no email scope');
+  for (const mode of ['read', 'send'] as const) {
+    const user = buildManifest(mode, 'http://localhost:3000/slack').oauth_config.scopes.user;
+    assert.ok(user.includes(EMAIL_SCOPE), `the ${mode} manifest does not ask for ${EMAIL_SCOPE}`);
+    assert.ok(user.includes('users:read'), `the ${mode} manifest asks for ${EMAIL_SCOPE} without users:read`);
+    assert.ok(scopesForMode(mode).includes(EMAIL_SCOPE), `${mode} mode does not ask for ${EMAIL_SCOPE}`);
+  }
+  // Exactly the list it was: the email scope is a read, and refuses nothing it refused before.
+  assert.deepEqual(NEVER_REQUESTED, ['incoming-webhook', 'im:write', 'team:read']);
+  // And it posts nothing: an optional scope is never one that `send` adds to `read`.
+  for (const scope of OPTIONAL_SCOPES) {
+    assert.equal(scopesFor(['write', 'prepare']).includes(scope), false, `${scope} is an outward scope`);
+  }
+});
+
+test('a grant without the email scope, or with it, is not drift; anything else still is', () => {
+  /*
+   * A workspace signed in before the manifest asked for emails, or through an app not yet saved with it, reads and
+   * posts as it always did. Counting it as drift would fail every such workspace's `scopes` check and refuse every
+   * sign-in through an app not yet updated — the optional scope is left out of both sides, and only it.
+   */
+  for (const mode of ['read', 'send'] as const) {
+    const without = scopesForMode(mode).filter((scope) => scope !== EMAIL_SCOPE);
+    assert.deepEqual(scopeMismatch(mode, without), { missing: [], extra: [] }, `${mode} without the email scope`);
+    assert.deepEqual(scopeMismatch(mode, scopesForMode(mode)), { missing: [], extra: [] }, `${mode} with it`);
+    assert.deepEqual(
+      scopeMismatch(mode, [...without, 'admin.users:read']).extra,
+      ['admin.users:read'],
+      'an unknown extra scope is still drift',
+    );
+    assert.deepEqual(
+      scopeMismatch(
+        mode,
+        without.filter((scope) => scope !== 'users:read'),
+      ).missing,
+      ['users:read'],
+      'a missing required scope is still drift',
+    );
+  }
+  assert.deepEqual(scopeMismatch('read', [...scopesForMode('read'), 'chat:write']).extra, ['chat:write']);
 });
 
 test('the manifest turns PKCE on, because without it none of the rest works', () => {

@@ -1,0 +1,207 @@
+{
+  "about": "Every place this repository can send a signal, with its reason (scripts/check-kills.mjs; the owner's rule, 2026-11-27). A site is a path and a piece of its line; `count` is how many lines it is on (1 when left out). Tests that send real signals as what they test run only on a throwaway VM (packages/core/src/kill.ts, throwawayVm). Never add a pid read from a file, from ps or from /proc as a signal's target in a test that runs elsewhere. The product sends none to the sign-in listeners or to the event service when the app stops it: they are asked to end, through a stop file or the control connection (the owner's decision, 2026-11-28).",
+  "sites": [
+    {
+      "path": "packages/core/src/kill.ts",
+      "code": "if (deps.kill !== undefined) deps.kill(target, signal);",
+      "reason": "The guard's injected send: a test's recorder, after every check."
+    },
+    {
+      "path": "packages/core/src/kill.ts",
+      "code": "else process.kill(target, signal);",
+      "reason": "The guard's one real send in TypeScript, after every check: never 0, 1, a negative written by a caller, this process or its group."
+    },
+    {
+      "path": "apps/desktop/src-tauri/src/kill_guard.rs",
+      "code": "Target::Process(pid) => libc::kill(pid, signal),",
+      "reason": "The desktop app's one real send to a process, after every check in signal_with."
+    },
+    {
+      "path": "apps/desktop/src-tauri/src/kill_guard.rs",
+      "code": "Target::Group(leader) => libc::killpg(leader, signal),",
+      "reason": "The desktop app's one real group send, by the leader's positive id, after every check in signal_with."
+    },
+    {
+      "path": "packages/core/test/kill.test.ts",
+      "code": "signalProcess(",
+      "count": 7,
+      "reason": "The guard's own unit tests: every call is given a recorder for the send, and made-up own pid and group."
+    },
+    {
+      "path": "packages/core/test/kill.test.ts",
+      "code": "signalGroupOf(",
+      "count": 6,
+      "reason": "The guard's own unit tests: every call is given a recorder for the send, and made-up own pid and group."
+    },
+    {
+      "path": "packages/core/test/kill.test.ts",
+      "code": "signalChildGroup(",
+      "count": 4,
+      "reason": "The guard's own unit tests: every call is given a recorder for the send, and made-up own pid and group."
+    },
+    {
+      "path": "packages/events-daemon/src/domain/claude-cli.ts",
+      "code": "signalChildGroup(child, signal);",
+      "reason": "Production: Describe it's own claude child, started detached in a group of its own, ended at its deadline or Stop, only while it has not exited."
+    },
+    {
+      "path": "packages/events-daemon/src/runtime/native-turn-supervisor.ts",
+      "code": "signalChildGroup(child, signal);",
+      "reason": "Production: the native turn's watchdog ends its own claude child's group at the deadline or when the service's pipe closes, only while it has not exited."
+    },
+    {
+      "path": "packages/events-daemon/src/runtime/subscription-judge.ts",
+      "code": "signalChildGroup(child, signal);",
+      "reason": "Production: a judgement's or Analyse's own claude or codex child, started detached in a group of its own, ended at its deadline, only while it has not exited."
+    },
+    {
+      "path": "packages/events-daemon/src/runtime/run-groups.ts",
+      "code": "signalGroupOf(pgid, 'SIGKILL');",
+      "reason": "Production, kept by the owner's decision (2026-11-28), guarded: the event service's start stops a group a killed run left; its id comes from a record's file name and is re-identified by ps (leader of its own group, same start, a name its command line holds) just before. Its tests send nothing off a throwaway VM."
+    },
+    {
+      "path": "packages/events-daemon/src/runtime/run-groups.ts",
+      "code": "const outcome = signalProcess(pid, sent);",
+      "reason": "Production, kept by the owner's decision (2026-11-28), guarded: a native turn's processes found by the marker in their environment (ps -wwE), each read again by its own pid just before, its start and the marker both checked. Its tests send nothing off a throwaway VM."
+    },
+    {
+      "path": "packages/slack/src/auth/exit.ts",
+      "code": "host.kill(host.pid, signal);",
+      "reason": "Production: re-raises the SIGTERM or SIGINT this process caught, to itself (host is process), once its listener is gone, so Node's default ends it."
+    },
+    {
+      "path": "packages/slack/test/cli.test.ts",
+      "code": "kill: process.kill.bind(process),",
+      "reason": "A child script's host for exit.ts: the re-raise to its own pid."
+    },
+    {
+      "path": "packages/events-daemon/test/support/mutation-runner-exit.ts",
+      "code": "process.kill(process.pid, signal);",
+      "reason": "A mutation runner re-raises the signal it caught to itself once its oracles are ended, so it dies of it."
+    },
+    {
+      "path": "packages/core/test/update-check-handoff.test.ts",
+      "code": "process.kill(process.pid, 'SIGKILL')",
+      "reason": "A stand-in check child that kills itself, its own pid, to be a check killed by a signal."
+    },
+    {
+      "path": "packages/events-daemon/test/ai-accounts-operations.test.ts",
+      "code": "claude: 'kill -9 $$', codex: 'kill -9 $$'",
+      "reason": "Stand-in programs whose shell kills itself ($$, its own pid) to be a program killed by a signal: no group, no pid from anywhere else."
+    },
+    {
+      "path": "packages/events-daemon/test/subscription-judge.test.ts",
+      "code": "body: 'kill -9 $$'",
+      "reason": "A stand-in program whose shell kills itself ($$, its own pid) to be a program killed by a signal: no group, no pid from anywhere else."
+    },
+    {
+      "path": "packages/events-daemon/test/workflow-describe.test.ts",
+      "code": "process.kill",
+      "count": 4,
+      "reason": "L6: records each group signal production's guarded kill sends, and passes it on unchanged: the targets are production's own child's group."
+    },
+    {
+      "path": "packages/core/test/gateway-cli.test.ts",
+      "code": "signalProcess(gateway, 'SIGKILL')",
+      "reason": "The test's own child, the gateway its MCP transport started, by the pid its spawn gave: one process, no group, nothing read from a file."
+    },
+    {
+      "path": "packages/events-daemon/test/support/strict-mutation-child.ts",
+      "code": "export const ORACLE_GROUP_KILL = 'kill -s KILL -- \"-$ORACLE_GROUP\"';",
+      "reason": "The strict runner's shell group kill of its own oracle's group: run only on a throwaway VM (endProcessGroup), and tested under real shells only there."
+    },
+    {
+      "path": "packages/events-daemon/test/support/strict-mutation-child.ts",
+      "code": "signalGroupOf(leader, 'SIGKILL');",
+      "reason": "The owner's one exception: off a throwaway VM, the strict runner ends its own oracle's group, by the pid its spawn gave, through the guarded kill."
+    },
+    {
+      "path": "packages/events-daemon/test/laya-boundary.test.ts",
+      "code": "process.kill(0, signal ?? 'SIGTERM')",
+      "reason": "A stand-in's kill that names PID 0 if the guard under test ever lets a failed spawn be signalled: the test runs on a throwaway VM only, in a detached child of its own group."
+    },
+    {
+      "path": "packages/events-daemon/test/laya-mutations.test.ts",
+      "code": "if (processAlive(pid)) signalProcess(pid, 'SIGKILL');",
+      "count": 2,
+      "reason": "Throwaway VM only (REAL_SIGNALS_SKIP): the pids its own oracle stand-in wrote, ended in a finally."
+    },
+    {
+      "path": "packages/events-daemon/test/laya-mutations.test.ts",
+      "code": "signalChildGroup(leader, 'SIGKILL');",
+      "reason": "Throwaway VM only (REAL_SIGNALS_SKIP): its own detached oracle's group, ended in a finally."
+    },
+    {
+      "path": "packages/events-daemon/test/native-turn-watchdog.test.ts",
+      "code": "for (const pid of started_) if (alive(pid)) signalProcess(pid, 'SIGKILL');",
+      "count": 2,
+      "reason": "Throwaway VM only (REAL_SIGNALS): the pids its own stand-in wrote, ended in a finally."
+    },
+    {
+      "path": "packages/events-daemon/test/run-groups.test.ts",
+      "code": "for (const pid of r.pids) signalProcess(pid, 'SIGKILL');",
+      "reason": "Throwaway VM only (REAL_SIGNALS) where any pid is held: the pids a test started or its own stand-ins wrote, ended in a finally."
+    },
+    {
+      "path": "packages/events-daemon/test/run-groups.test.ts",
+      "code": "signalGroupOf(child.pid, 'SIGKILL');",
+      "reason": "Throwaway VM only (REAL_SIGNALS): its own detached stand-in's group, ended as a run ends it."
+    },
+    {
+      "path": "packages/gmail/test/support/detached-listeners.ts",
+      "code": "for (const { pid } of left) signalProcess(pid, 'SIGKILL');",
+      "reason": "Throwaway VM only (throwawayVm): a listener still oauth-listen for its flow five seconds after its stop file; elsewhere listeners are only asked to stop."
+    },
+    {
+      "path": "packages/slack/test/support/listener.ts",
+      "code": "for (const pid of listeners.filter(running)) signalProcess(pid, 'SIGKILL');",
+      "reason": "Throwaway VM only (throwawayVm): a listener still there five seconds after its stop file; elsewhere listeners are only asked to stop."
+    },
+    {
+      "path": "scripts/run-laya-macos-boundary-gate.mjs",
+      "code": "signalProcess(crashed, 'SIGKILL');",
+      "reason": "The owner's Laya boundary run: its own worker, by the pid its spawn gave the harness, killed to prove the supervisor restarts it."
+    },
+    {
+      "path": "scripts/run-laya-macos-boundary-gate.mjs",
+      "code": "signalProcess(pid, 'SIGSTOP');",
+      "reason": "The owner's Laya boundary run: its own worker, by the pid its spawn gave the harness, stopped to prove the supervisor's deadline."
+    },
+    {
+      "path": "packages/gmail/test/fixtures/released-0.13.0/gmail/dist/signin-DlaRESVJ.mjs",
+      "code": "process.kill(flow.listenerPid, \"SIGTERM\");",
+      "reason": "The published 0.13.0 build, kept unedited as a fixture; released-0.13.0.test.ts runs no sign-in with it."
+    },
+    {
+      "path": "spikes/single-server/single-server.test.mjs",
+      "code": "process.kill(pids.gateway, 'SIGKILL');",
+      "reason": "A spike no suite or CI runs; its test skips off a throwaway VM, since the pid comes from a status file."
+    },
+    {
+      "path": "apps/desktop/src-tauri/src/ai_sign_in.rs",
+      "code": "signal_group_of(i64::from(*group), crate::kill_guard::Signal::Term)",
+      "reason": "Production: Stop or quitting ends the sign-in run's own group (started in a group of its own); 0, none yet, is refused."
+    },
+    {
+      "path": "apps/desktop/src-tauri/src/ai_sign_in.rs",
+      "code": "signal_group_of(leader, Signal::",
+      "count": 2,
+      "reason": "Production: the sign-in run's own child's group, SIGTERM then SIGKILL, before the child is reaped."
+    },
+    {
+      "path": "apps/desktop/src-tauri/src/runner.rs",
+      "code": "signal_group_of(i64::from(pid), crate::kill_guard::Signal::Term)",
+      "reason": "Production: Stop ends a streaming call's own group, its id held under the lock until the signal is sent."
+    },
+    {
+      "path": "apps/desktop/src-tauri/src/runner.rs",
+      "code": "signal_group_of(i64::from(child.id()), signal)",
+      "reason": "Production: a streaming call's own group, only while its leader is not reaped."
+    },
+    {
+      "path": "apps/desktop/src-tauri/src/installer.rs",
+      "code": "let _ = crate::kill_guard::signal_group_of(",
+      "reason": "Production: Stop ends the first-run install's own group; 0, none, is refused."
+    }
+  ]
+}

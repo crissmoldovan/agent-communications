@@ -10,12 +10,14 @@ import {
   withFileLock,
 } from '@agentcomms/core';
 import {
+  appOf,
   newWhatsAppAccount,
   PLATFORM,
   requireAccount,
   requireNamedConfig,
   storeIdentity,
   type WhatsAppAccount,
+  type WhatsAppApp,
 } from '../config.ts';
 import type { WhatsAppContext } from '../context.ts';
 import { checkStorePath, defaultStorePath, expandSource } from '../source/location.ts';
@@ -58,6 +60,8 @@ export interface AddedAccount {
   account: string;
   id: string;
   store: { path: string; default: boolean; id: string };
+  /** Which WhatsApp it reads (account names design §3); absent for a store anywhere else. */
+  app?: WhatsAppApp;
   /** The sync that fills the index: this installation's own, located, or why there is none here. */
   next: Handoff;
 }
@@ -112,10 +116,12 @@ export async function addAccount(
     refuseTaken(config);
     return { ...config, accounts: { ...config.accounts, [request.name]: account } };
   });
+  const app = appOf(account);
   return {
     account: request.name,
     id: account.id,
     store: { path, default: isDefault, id: account.workspace },
+    ...(app === undefined ? {} : { app }),
     next: context.handoffs.own(['sync', '--account', request.name]),
   };
 }

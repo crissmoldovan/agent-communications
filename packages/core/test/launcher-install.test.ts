@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { launcherPaths, readPointer, switchPointer } from '../src/launcher.ts';
@@ -173,6 +173,94 @@ test('an install whose entry does not start puts the launcher back on the runtim
   assert.equal(failed.verification, 'failed');
   assert.match(failed.verifyDetail ?? '', /pointed back at/);
   assert.equal((await readPointer(data, 'example'))?.current, working, 'every other client keeps starting 0.19.0');
+});
+
+/*
+ * A local build of the same release (2026-11-17): the launcher was pointed on purpose at `0.20.0+live-example`, a build
+ * of 0.20.0 with work the packaged copy lacks, and an install of 0.20.0 moved it back to the packaged copy. It stays.
+ */
+
+/** The launcher pointed at a local build, `<version>+<tag>-example`, after an install of `first` wrote it. */
+async function pointedAtLocalBuild(data: string, installing: InstallContext, first: string, build: string) {
+  makeRuntime(data, first);
+  await mcpInstall(installing, product(first), { client: 'cursor', noVerify: true });
+  const local = makeRuntime(data, build);
+  await switchPointer(data, 'example', local);
+  return local;
+}
+
+test('an install of the release a local build is of keeps the launcher on that build', async () => {
+  const data = tempDir();
+  const home = tempDir();
+  const installing = context(data, home);
+  const local = await pointedAtLocalBuild(data, installing, '0.20.0', '0.20.0+live');
+  const packaged = managedRuntimeDir(data, '@agentcomms/example', '0.20.0');
+  const result = await mcpInstall(installing, product('0.20.0'), { client: 'cursor', force: true });
+  assert.equal(result.applied, true);
+  assert.equal(result.verification, 'passed', result.verifyDetail);
+  assert.deepEqual(await readPointer(data, 'example'), { current: local, previous: packaged });
+  const ran = spawnSync(launcherPaths(data, 'example').launcher, ['--print-version'], { encoding: 'utf8' });
+  if (process.platform !== 'win32') assert.equal(ran.stdout, '0.20.0+live', ran.stderr);
+});
+
+test('a local build of another release is replaced by the install', async () => {
+  const data = tempDir();
+  const home = tempDir();
+  const installing = context(data, home);
+  const local = await pointedAtLocalBuild(data, installing, '0.19.0', '0.19.0+live');
+  makeRuntime(data, '0.20.0');
+  const result = await mcpInstall(installing, product('0.20.0'), { client: 'cursor', force: true });
+  assert.equal(result.verification, 'passed', result.verifyDetail);
+  assert.deepEqual(await readPointer(data, 'example'), {
+    current: managedRuntimeDir(data, '@agentcomms/example', '0.20.0'),
+    previous: local,
+  });
+});
+
+test('a local build of the release whose CLI is gone is replaced by the install', async () => {
+  const data = tempDir();
+  const home = tempDir();
+  const installing = context(data, home);
+  const local = await pointedAtLocalBuild(data, installing, '0.20.0', '0.20.0+live');
+  rmSync(join(local, 'node_modules', '@agentcomms', 'example', 'dist', 'cli.mjs'));
+  const result = await mcpInstall(installing, product('0.20.0'), { client: 'cursor', force: true });
+  assert.equal(result.verification, 'passed', result.verifyDetail);
+  assert.deepEqual(await readPointer(data, 'example'), {
+    current: managedRuntimeDir(data, '@agentcomms/example', '0.20.0'),
+    previous: local,
+  });
+});
+
+test("a prerelease that begins with the release's digits is no local build of it: the pointer moves to the release", async () => {
+  const data = tempDir();
+  const home = tempDir();
+  const installing = context(data, home);
+  const other = await pointedAtLocalBuild(data, installing, '0.20.0', '0.20.0-rc.1');
+  await mcpInstall(installing, product('0.20.0'), { client: 'cursor', force: true, noVerify: true });
+  assert.equal((await readPointer(data, 'example'))?.current, managedRuntimeDir(data, '@agentcomms/example', '0.20.0'));
+  assert.notEqual((await readPointer(data, 'example'))?.current, other);
+});
+
+test('a preview of the release a kept local build is of says nothing is missing, and changes nothing', async () => {
+  const data = tempDir();
+  const home = tempDir();
+  const installing = context(data, home);
+  // The packaged 0.20.0 is not here at all: the launcher starts the local build, so the preview can start it.
+  const local = await pointedAtLocalBuild(data, installing, '0.19.0', '0.20.0+live');
+  const before = await readPointer(data, 'example');
+  const config = readFileSync(join(home, '.cursor', 'mcp.json'), 'utf8');
+  const preview = await mcpInstall(installing, product('0.20.0'), { client: 'cursor', force: true, apply: false });
+  assert.equal(preview.verification, 'passed', preview.verifyDetail);
+  assert.deepEqual(await readPointer(data, 'example'), before);
+  assert.equal((await readPointer(data, 'example'))?.current, local);
+  assert.equal(readFileSync(join(home, '.cursor', 'mcp.json'), 'utf8'), config);
+  assert.equal(existsSync(managedRuntimeDir(data, '@agentcomms/example', '0.20.0')), false, 'nothing installed');
+
+  // The same preview with the launcher on 0.19.0 says the runtime is missing, as before.
+  await switchPointer(data, 'example', managedRuntimeDir(data, '@agentcomms/example', '0.19.0'));
+  const missing = await mcpInstall(installing, product('0.20.0'), { client: 'cursor', force: true, apply: false });
+  assert.equal(missing.verification, 'skipped');
+  assert.match(missing.verifyDetail ?? '', /does not start this release's managed runtime/);
 });
 
 test('a managed shim starts the stable launcher, and so follows its pointer', POSIX_SHIMS, async () => {

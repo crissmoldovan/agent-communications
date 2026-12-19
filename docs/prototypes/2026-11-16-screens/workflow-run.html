@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A run — board</title>
+<link rel="stylesheet" href="shared.css">
+<link rel="stylesheet" href="automations.css">
+</head>
+<body>
+<script src="shell.js"></script>
+<script src="automations.js"></script>
+<script>
+// One run of client-asks, in the editor's frame (L7): its steps, the canvas on the path it took, the step's details.
+const N = AU.CLIENT_ASKS.nodes;
+const RUNS = {
+  waiting: {
+    title: 'client-asks · run of 15 Nov, 22:17',
+    state: ['warn', 'Waiting for a free session'],
+    steps: [
+      ['when', 'ok', '22:17:00', 'Dana Whitfield in #client-acme'],
+      ['which', 'ok', '22:17:00', 'matched'],
+      ['judge', 'ok', '22:17:01', 'yes (86%)'],
+      ['route', 'ok', '22:17:01', 'acme-site, by its hints'],
+      ['issue', 'ok', '22:17:02', 'made ACME-123'],
+      ['find', 'ok', '22:17:02', 'busy'],
+      ['free', 'warn', 'since 22:18', 'waiting · 1 run ahead'],
+      ['give', '', '', 'not reached'],
+      ['turn', '', '', 'not reached'],
+      ['close', '', '', 'not reached'],
+    ],
+    path: ['when', 'which', 'judge', 'route', 'issue', 'find'],
+    end: 'free',
+    endClass: 'cur',
+    badge: 'now · 1 ahead',
+    edges: ['when>which', 'which>judge', 'judge>route', 'route>issue', 'issue>find', 'find>free'],
+    outs: { judge: 'yes', route: 'a project', issue: 'done', find: 'busy' },
+    sel: 'free',
+    actions: '<a class="btn sm au-plain" href="messages.html">The message</a><button class="btn sm au-danger">Cancel run…</button>',
+  },
+  failed: {
+    title: 'client-asks · run of 15 Nov, 21:38',
+    state: ['bad', 'Failed at Create a Linear issue'],
+    steps: [
+      ['when', 'ok', '21:38:10', 'Dana Whitfield in #client-acme'],
+      ['which', 'ok', '21:38:10', 'matched'],
+      ['judge', 'ok', '21:38:11', 'yes (91%)'],
+      ['route', 'ok', '21:38:11', 'acme-site, by its hints'],
+      ['issue', 'bad', '21:41:02', 'failed after 3 tries'],
+      ['tell', 'ok', '21:41:03', 'told you'],
+      ['find', '', '', 'not reached'],
+      ['give', '', '', 'not reached'],
+    ],
+    path: ['when', 'which', 'judge', 'route', 'tell'],
+    end: 'issue',
+    endClass: 'fail',
+    badge: 'failed',
+    edges: ['when>which', 'which>judge', 'judge>route', 'route>issue', 'issue>tell'],
+    outs: { judge: 'yes', route: 'a project', issue: 'failed' },
+    sel: 'issue',
+    actions: '<a class="btn sm au-plain" href="messages.html">The message</a><span class="au-rel"><button class="au-ib" title="More">⋯</button></span>',
+  },
+};
+
+// What the right pane says of each step in each run; a step not listed says when it ran and how it came out.
+const DETAIL = {
+  waiting: {
+    free: `<div class="au-sec"><h4>Waiting</h4><p>Since 22:18, until 00:18 at the latest</p></div>
+      <div class="au-sec"><h4>Ahead of it</h4><p>1 other run for acme-site</p></div>
+      <div class="au-sec"><h4>The session</h4><p>acme-site · Claude Code · busy</p><a class="au-link" href="agents.html">Open the session ›</a></div>
+      <div class="au-sec"><h4>If it times out</h4><p>Notify me</p></div>`,
+    issue: `<div class="au-sec"><h4>Done</h4><p>22:17:02, on the first try</p></div>
+      <div class="au-sec"><h4>The issue</h4><p>ACME-123 · “Dana Whitfield asks about acme-site”</p><a class="au-link" href="#">Open in Linear ↗</a></div>
+      <div class="au-sec"><h4>Its delivery</h4><a class="au-link" href="deliveries.html?state=delivered">Open in Deliveries ›</a></div>`,
+    judge: `<div class="au-sec"><h4>Answer</h4><p>Yes, 86% sure</p></div>
+      <div class="au-sec"><h4>Asked</h4><p>Jev, through OpenRouter, with the sender and the text</p></div>`,
+  },
+  failed: {
+    issue: `<div class="au-sec"><h4>Failed</h4><p>After 3 tries, at 21:41</p></div>
+      <div class="au-sec"><h4>Linear’s last answer</h4><p>Too many requests: Linear asked to wait before trying again.</p></div>
+      <div class="au-sec"><h4>Its delivery</h4><a class="au-link" href="deliveries.html?state=failed">Open in Deliveries ›</a></div>
+      <div class="au-sec"><h4>Then</h4><p>Notify me told you at 21:41</p></div>`,
+    tell: `<div class="au-sec"><h4>Done</h4><p>21:41:03</p></div><div class="au-sec"><h4>It said</h4><p>“A client ask needs you”</p></div>`,
+  },
+};
+
+let sel = null;
+function render(k) {
+  const r = RUNS[k];
+  if (sel === null || !r.steps.some(([s]) => s === sel)) sel = r.sel;
+  const step = r.steps.find(([s]) => s === sel);
+  const detail = (DETAIL[k] && DETAIL[k][sel]) || (step[1]
+    ? `<div class="au-sec"><h4>${step[1] === 'bad' ? 'Failed' : 'Done'}</h4><p>${step[2]}</p></div><div class="au-sec"><h4>Came out</h4><p>${step[3]}</p></div>`
+    : `<div class="au-sec"><h4>Not reached</h4><p class="q2">This run hasn’t come to it.</p></div>`);
+  AU.main().innerHTML = `<div class="au-ed">
+    <div class="au-tb"><a class="au-ib au-plain" href="workflows.html?state=runs" title="Back to client-asks">←</a><h1>${r.title}</h1>
+      <span class="q">${AU.dot(r.state[0], r.state[1])}<span>version 4</span></span><span class="sp"></span>
+      <span class="au-tg" role="group" aria-label="Direction"><button aria-pressed="true">↓ Top to bottom</button><button aria-pressed="false">→ Left to right</button></span>
+      ${r.actions}</div>
+    <div class="au-panes">
+      <aside class="au-left" aria-label="Its steps"><div class="au-tl">${r.steps.map(([s, tone, time, out]) => `<button class="au-ti ${tone ? '' : 'dim'}" data-step="${s}" ${s === sel ? 'aria-current="true"' : ''}>
+        <span class="au-d ${tone}"></span><span class="nm">${N[s].t}</span><span class="tm">${time}</span><span class="oc">${out}</span></button>`).join('')}</div></aside>
+      <div class="au-center">${AU.canvas('cv')}</div>
+      <aside class="au-right" aria-label="The step">
+        <div class="au-ph"><div class="au-ico">${N[sel].ic}</div><div><div class="tt">${N[sel].t}</div><div class="q2">${AU.SENTENCES[sel]}</div></div></div>
+        ${detail}
+      </aside></div></div>`;
+  const states = {};
+  r.path.forEach((s) => { states[s] = 'lit'; });
+  states[r.end] = r.endClass;
+  AU.flow('cv', AU.CLIENT_ASKS, { states, lit: r.edges, litOut: r.outs, dimRest: true, badges: { [r.end]: r.badge }, sel, show: [...r.path, r.end],
+    onNode: (n) => { if (r.steps.some(([s]) => s === n)) { sel = n; render(k); } } });
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-step]');
+  if (t) { sel = t.dataset.step; render(AU.state); }
+});
+AU.boot({
+  board: 'workflow-run',
+  title: 'A run of client-asks',
+  active: 'workflows',
+  folded: true,
+  note: '<b>A run</b> opens in the editor’s frame (L7): its steps on the left, the canvas at 100% on the path it took, the step’s details on the right. The path is said once; no step ids (W1).',
+  states: [['waiting', 'Waiting run'], ['failed', 'Failed run']],
+  render: (k) => { sel = null; render(k); },
+});
+</script>
+</body>
+</html>

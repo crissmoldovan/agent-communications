@@ -2,7 +2,7 @@
 name: resend-sending
 description: "Send email through Resend: prepare it, show the person the whole preview, and send it once they approve — then check what happened, and see or cancel what is scheduled. Symptoms: 'send this through Resend', 'email the customer from hello@', 'schedule it for Monday 9am', 'did that email go out', 'cancel the scheduled one'. Not for reading mail or delivery stats — resend-reading does that."
 license: MIT
-compatibility: "@agentcomms/resend@0.37.0"
+compatibility: "@agentcomms/resend@0.38.0"
 metadata:
   group: communications
   lifecycle: release
@@ -112,6 +112,9 @@ revoke <approvalId>`). The server cannot hear a "no": until it is revoked, an em
 sent for the rest of its ten minutes.
 
 ## 4. Send, once
+
+While you are working on an email of one workspace, a send from an account of another comes back at `confirm`, with the flag
+`other-workspace` and a first line saying so. Show that line: the person approves it, and you can't.
 
 `resend_send_execute` takes the approval id. The approval supplies the exact To, Cc and Bcc lists, subject and body;
 do not copy the prepare result's display-safe field echoes back into the call. Legacy callers may still supply

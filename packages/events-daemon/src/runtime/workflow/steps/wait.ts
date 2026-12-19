@@ -1,6 +1,6 @@
 import type { FlowStep, JsonValue } from '@agentcomms/events';
 import type { EventDatabase } from '../../../store/database.ts';
-import type { ReadyRelay } from '../../agent-sessions.ts';
+import type { ClaudeStreamSwitch, ReadyRelay } from '../../agent-sessions.ts';
 import type { ProjectionCipher } from '../../projections.ts';
 import { needsThePerson, type RelaySnapshotV1 } from '../../relay-client.ts';
 import type { StepContext, StepExecutor, StepResult, WakeReason } from '../contracts.ts';
@@ -14,6 +14,9 @@ import { addRunSummary } from '../runs.ts';
  * record and never in the step's output. A free session is `free` when the session the find step it names chose has no
  * live turn. A time is `elapsed`. Each is `timed-out` at its timeout. The relay's stream ends turn and session waits
  * (`RelayWaits`); a wait that finds the relay down keeps waiting, and the follower finds what it missed.
+ *
+ * While Claude Stream's switch is off (design 2026-11-19 §4) a wait on a turn's end or a free session needs what is not
+ * there: it stops at once, `CLAUDE_STREAM_OFF`, and never waits or asks the relay. A time wait goes on as before.
  */
 
 /** The most of a session's summary that is kept. */
@@ -26,6 +29,8 @@ export interface WaitDeps {
   readonly cipher: ProjectionCipher;
   /** The person's relay, ready; it throws when it cannot be used. */
   readonly relay: () => Promise<ReadyRelay>;
+  /** Claude Stream's switch: `on` when left out. */
+  readonly claudeStream?: (() => ClaudeStreamSwitch) | undefined;
 }
 
 function text(value: JsonValue | undefined): string | null {
@@ -120,6 +125,8 @@ async function waited(deps: WaitDeps, ctx: StepContext, wake: WakeReason | null)
       wakeAt: Math.min(started + Math.min(waitsFor.time.afterMs, step.timeoutMs), ctx.run.expiresAt),
     };
   }
+  // A turn's end and a free session are Claude Stream's to say: with it off, the step stops here, once.
+  if (deps.claudeStream?.() === 'off') return { kind: 'failed', code: 'CLAUDE_STREAM_OFF' };
   if (wake?.kind === 'time') {
     const kind = 'turnEnd' in waitsFor ? 'turn-end' : 'session-idle';
     return { kind: 'settled', outcome: 'timed-out', output: { for: kind, reported: null } };

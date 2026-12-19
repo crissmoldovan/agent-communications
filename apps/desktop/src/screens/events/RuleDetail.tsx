@@ -1,452 +1,322 @@
 /**
- * One rule's page (owner feedback 0.32.0, §3.4): its sentence; six panels — what it watches, which messages, the
- * judge, where they go, what's kept, and the limit — read from its document; its last 7 days in counts; its versions,
- * with their times and what changed; and, collapsed, the ids, each said in plain words.
+ * One workflow's page (screens rework design 2026-11-16, board `workflows.html`): its header — its name, Review and
+ * switch on… while it was never switched on, Edit… and ⋯ — with one quiet line under it (L3): where it stands as a dot and
+ * a word, what it watches, its version, and its workspace in All. Then three tabs, never more (L3):
  *
- * Turn off and Remove… are tightenings the app applies itself (DA10), Remove… once its dialog is answered. Switching
- * a rule on is the person's approval, never the app's: a rule not switched on points at Approvals. Edit… (0.33.0) opens
- * the rule editor on its next version, which the person approves in the app; trying a rule on a recent message comes in
- * a later release. From 0.36.0 its Runs follow its last 7 days: each run opens its page.
+ * - **Overview:** one quiet strip — who decides, its limit, its last 7 days with its problems as a link to them in
+ *   Deliveries — then the version that is on drawn at a readable zoom; pressing a box says its sentence.
+ * - **Runs:** calm rows (L4), each opening the run's page in the editor's frame; Show at the tab row's end.
+ * - **Versions:** each version, what changed in it and how it stands; one opens in the editor's frame (L7), to compare
+ *   with the version that is on and restore as a draft.
+ *
+ * What were its fourth and fifth parts went elsewhere: its deliveries are the strip's link to Deliveries, and the ids an
+ * audit needs are ⋯ → Technical details…, a sheet. Its ⋯ holds Duplicate…, Copy to another workspace…, Turn off… or Turn
+ * on…, Technical details… and Remove…, each asked first (`WorkflowMenu.tsx`). Switching a workflow on is the person's
+ * approval, never the app's: Review and switch on… and Turn on… open the review in the editor's frame.
  */
-import { AlertDialog, Button, Chip, Collapsible, Panel, Spinner } from '@cueplusplus/ui';
-import { ChevronRight } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
-import { useBridge } from '../../bridge-context.tsx';
+import { Button } from '@cueplusplus/ui';
+import { lazy, Suspense, useState } from 'react';
+import { DetailHeader, DetailTabs, type MarkTone, StatusMark } from '../../components/ListItems.tsx';
+import { LoadingRows } from '../../components/Loading.tsx';
+import type { PageHelpContent } from '../../components/PageHelp.tsx';
+import { RowMenu, SEPARATOR } from '../../components/RowMenu.tsx';
+import { useScreenPart } from '../../components/ScreenParts.tsx';
+import { ReadProblem } from '../../components/ScreenState.tsx';
 import { UntrustedText } from '../../components/UntrustedText.tsx';
-import { COPY, type Screen } from '../../copy.ts';
-import {
-  changedSections,
-  currentVersion,
-  dryRunOnly,
-  judgeLine,
-  judgeName,
-  limitLine,
-  type PanelLine,
-  type RuleVersionView,
-  type VersionState,
-  watches,
-  weekCounts,
-  whatsKept,
-  whereTheyGo,
-  whichMessages,
-} from '../../events-rules.ts';
-import { type Call, errorMessage } from '../../ipc.ts';
-import { Runs } from '../workflows/Runs.tsx';
+import { usePageAtTop, Workspace } from '../../components/Workspace.tsx';
+import type { Screen } from '../../copy.ts';
+import { accountIdsOf, currentVersion, dryRunOnly, type RuleStatus } from '../../events-rules.ts';
+import type { JsonObject } from '../../rule-editor/model.ts';
+import { tenantOfAccountIds } from '../../tenants.ts';
+import { useTenantView } from '../tenant/TenantProvider.tsx';
+import { PAGE_WORDS, savedWhen } from '../workflows/page/facts.ts';
+import { RunRows, RunsShow, type RunsShown, TechnicalSheet } from '../workflows/page/Parts.tsx';
+import { OverviewStrip } from '../workflows/page/Strip.tsx';
+import { useWorkflowRuns } from '../workflows/Runs.tsx';
+import { useWorkflowMenu, WORKFLOW_MENU_COPY } from '../workflows/WorkflowMenu.tsx';
 import type { EventsLists, EventsNav } from './lists.ts';
-import { BackTo, DRY_RUN, Problem, Sentence, Short, StatusChip, statusOf } from './parts.tsx';
+import { DRY_RUN, Problem, STATUS_WORDS, statusOf } from './parts.tsx';
+import { watchedWords } from './RulesTab.tsx';
+
+/**
+ * What reads a workflow's flow loads with the designer's code, only when it is shown: the Overview's canvas, the
+ * Versions tab (each version's changes by its steps' titles) and an older version's page.
+ */
+const OverviewCanvas = lazy(() =>
+  import('../workflows/page/Overview.tsx').then((module) => ({ default: module.OverviewCanvas })),
+);
+const VersionRows = lazy(() =>
+  import('../workflows/page/Versions.tsx').then((module) => ({ default: module.VersionRows })),
+);
+const OldVersion = lazy(() =>
+  import('../workflows/page/OldVersion.tsx').then((module) => ({ default: module.OldVersion })),
+);
+
+/** Where a workflow stands, as its header's dot (L3). */
+const STATE_TONE: Readonly<Record<RuleStatus, MarkTone>> = { on: 'ok', 'not-switched-on': 'warn', off: 'neutral' };
+
+/** A workflow's own parts: three tabs (L3). */
+type Tab = 'overview' | 'runs' | 'versions';
 
 /** The page's words, in sentence case. */
 export const RULE_COPY = {
   allRules: 'All workflows',
-  inPlainWords: 'In plain words',
-  panels: {
-    watches: 'What it watches',
-    which: 'Which messages',
-    judge: 'The judge',
-    where: 'Where they go',
-    kept: "What's kept",
-    limit: 'The limit',
-  },
-  week: 'The last 7 days',
-  seeDeliveries: 'See its deliveries',
   versions: 'Versions',
-  versionWords: { active: 'on', superseded: 'replaced', revoked: 'off', none: 'not switched on' },
   newVersion:
     'To change a workflow, ask an agent to write a new version. It waits for your approval, and this one keeps running until then.',
   editVersion: 'Edit… makes a new version. It waits for your approval, and this one keeps running until then.',
   edit: 'Edit…',
-  notSwitchedOn: 'Not switched on. If an agent asked for it, its approval is in Approvals.',
-  openApprovals: 'Open Approvals',
+  /** The primary action of a workflow never switched on: the review an edit's approval opens. */
+  switchOn: 'Review and switch on…',
   technical: 'Technical details',
-  turnOff: 'Turn off',
-  remove: 'Remove…',
-  removeTitle: (id: string) => `Remove ${id}?`,
-  removeBody:
-    'It stops at once, and anything it had waiting to be passed on is cancelled. Using it again needs your approval.',
-  removeAction: 'Remove',
-  unreadable: 'That answer could not be read.',
+  technicalItem: 'Technical details…',
+  // Its tabs (L3).
+  partsLabel: 'Parts of this workflow',
+  overview: 'Overview',
+  runs: 'Runs',
+  runFailed: 'A run failed',
+  inWorkspace: (where: string) => `In ${where}`,
+  versionOn: (version: number) => `version ${version}`,
+  // Its info sheet.
+  helpTitle: 'A workflow',
+  helpWhat: 'One workflow: what it does, how it ran, and each version you approved.',
+  helpParts: {
+    overview:
+      'Overview: who decides, its limit and its last 7 days, then the workflow drawn. Press a step for what it does.',
+    runs: 'Runs: the newest 20. A run starts when a message passes its trigger and its judge. Open one to see each step.',
+    versions:
+      'Versions: each version, newest first, and what changed in it. Open one to compare it with the version that is on, or restore it as a draft.',
+    tech: 'Technical details, in its ⋯ menu: the ids an audit needs, one version at a time.',
+  },
+  techTitle: 'The technical details',
+  techLines: [
+    'Workflow id: the workflow’s name, as agents and the event service use it.',
+    'State: where this version stands, in the event service’s own word.',
+    'Fingerprint: identifies this exact version (its digest).',
+    'Approval: the record of your yes to this exact version.',
+    'Activation: ties that yes to this version, from when the event service started using it.',
+  ],
+  dryRunTitle: 'Dry run',
+  dryRunWhat:
+    'A dry run does everything except deliver: it writes what it would have done to a log on this Mac, so you can check it first. Nothing leaves this Mac.',
+  changingTitle: 'Changing it',
 } as const;
 
-/** A version's state, as its chip says it beside its number. */
-function versionWord(state: VersionState): string {
-  return state === null ? RULE_COPY.versionWords.none : RULE_COPY.versionWords[state];
-}
-
-/** A panel of the page: its heading, and each of its lines with the quieter one beneath. */
-function Facet({ title, lines, names }: { title: string; lines: PanelLine[]; names: EventsLists['names'] }) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id}>
-      <Panel className="flex h-full flex-col gap-(--cue-space-1) p-(--cue-space-4)">
-        <h3 id={id} className="font-medium text-(length:--cue-text-label) text-fg-muted">
-          {title}
-        </h3>
-        {lines.map((line, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a panel's lines come in the document's order and never move.
-          <div key={index} className="flex flex-col gap-(--cue-space-1)">
-            <p className="text-fg">
-              <Sentence parts={line.main} names={names} />
-            </p>
-            {line.detail.length === 0 ? null : (
-              <p className="text-(length:--cue-text-label) text-fg-muted">
-                <Sentence parts={line.detail} names={names} />
-              </p>
-            )}
-          </div>
-        ))}
-      </Panel>
-    </section>
-  );
-}
-
-/** A titled section of the page, in a panel. */
-function Part({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
-  const id = useId();
-  return (
-    <section aria-labelledby={id}>
-      <Panel className="flex flex-col gap-(--cue-space-3) p-(--cue-space-4)">
-        <div className="flex items-center gap-(--cue-space-2)">
-          <h3 id={id} className="font-medium text-(length:--cue-text-label) text-fg-muted">
-            {title}
-          </h3>
-          {action === undefined ? null : <span className="ml-auto">{action}</span>}
-        </div>
-        {children}
-      </Panel>
-    </section>
-  );
-}
-
-/** One count of the last 7 days: the number, then what it counts. */
-function Count({ value, label }: { value: number; label: string }) {
-  return (
-    <div data-slot="rule-count" className="flex flex-col">
-      <span data-slot="rule-count-value" className="font-semibold text-(length:--cue-text-title) text-fg tabular-nums">
-        {value}
-      </span>
-      <span className="text-(length:--cue-text-label) text-fg-muted">{label}</span>
-    </div>
-  );
-}
-
-/** When a version ran, in a sentence: since when it is on, from when to when it ran, or that it never did. */
-function VersionTimes({ version }: { version: RuleVersionView }) {
-  const { state, activatedAt, supersededAt, revokedAt } = version;
-  if (state === null) return <>{RULE_COPY.notSwitchedOn}</>;
-  if (state === 'active') {
-    return activatedAt === null ? (
-      <>On.</>
-    ) : (
-      <>
-        On since <Short at={activatedAt} />.
-      </>
-    );
-  }
-  if (state === 'superseded') {
-    if (activatedAt === null || supersededAt === null) return <>Replaced by a newer version.</>;
-    return (
-      <>
-        On from <Short at={activatedAt} /> to <Short at={supersededAt} />, then replaced by a newer version.
-      </>
-    );
-  }
-  if (revokedAt === null) return <>Turned off.</>;
-  return activatedAt === null ? (
-    <>
-      Turned off on <Short at={revokedAt} />.
-    </>
-  ) : (
-    <>
-      On from <Short at={activatedAt} /> until it was turned off on <Short at={revokedAt} />.
-    </>
-  );
-}
-
-const VERSION_TONES = { active: 'ok', superseded: 'neutral', revoked: 'neutral' } as const;
-
-/** Each version, newest first, with its times and what changed from the one before it. */
-function Versions({
-  versions,
-  on,
-  editable,
-  onApprovals,
-}: {
-  versions: readonly RuleVersionView[];
-  /** Whether a version is on: only then does a new one wait while this one keeps running. */
-  on: boolean;
-  /** Whether the person edits rules here (0.33.0). */
-  editable: boolean;
-  onApprovals?: () => void;
-}) {
-  const newestFirst = [...versions].reverse();
-  return (
-    <Part title={RULE_COPY.versions}>
-      <ul className="flex flex-col gap-(--cue-space-3)">
-        {newestFirst.map((version) => {
-          const before = versions.filter((each) => each.version < version.version).at(-1);
-          const changed = before === undefined ? [] : changedSections(before.document, version.document);
-          return (
-            <li key={version.version} className="flex flex-wrap items-start gap-(--cue-space-3)">
-              <Chip tone={version.state === null ? 'warn' : VERSION_TONES[version.state]}>
-                {`Version ${version.version} · ${versionWord(version.state)}`}
-              </Chip>
-              <div className="flex min-w-0 flex-1 flex-col gap-(--cue-space-1)">
-                <p className="text-fg">
-                  <VersionTimes version={version} />
-                </p>
-                {before === undefined || changed.length === 0 ? null : (
-                  <p className="text-(length:--cue-text-label) text-fg-muted">
-                    {`Changed from version ${before.version}: ${changed.join(', ')}.`}
-                  </p>
-                )}
-                {version.state === null && onApprovals !== undefined ? (
-                  <div>
-                    <Button size="sm" variant="ghost" onClick={onApprovals}>
-                      {RULE_COPY.openApprovals}
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {on ? (
-        <p className="text-(length:--cue-text-label) text-fg-muted">
-          {editable ? RULE_COPY.editVersion : RULE_COPY.newVersion}
-        </p>
-      ) : null}
-    </Part>
-  );
-}
-
-/** One id of the technical details: what it is, the value as it is, and what it is for, in a few words. */
-function Technical({ name, value, means }: { name: string; value: string | null; means: string }) {
-  return (
-    <>
-      <dt className="text-(length:--cue-text-label) text-fg-muted">{name}</dt>
-      <dd className="flex min-w-0 flex-col">
-        <span className="break-all font-mono text-(length:--cue-text-label) text-fg">
-          <UntrustedText text={value ?? '-'} />
-        </span>
-        <span className="text-(length:--cue-text-label) text-fg-muted">{means}</span>
-      </dd>
-    </>
-  );
-}
-
-/** The ids of each version, collapsed: for audit, each explained in plain words. */
-function TechnicalDetails({ id, versions }: { id: string; versions: readonly RuleVersionView[] }) {
-  return (
-    <Panel>
-      <Collapsible.Root>
-        <Collapsible.Trigger>{RULE_COPY.technical}</Collapsible.Trigger>
-        <Collapsible.Panel>
-          <section aria-label={RULE_COPY.technical} className="flex flex-col gap-(--cue-space-4)">
-            {[...versions].reverse().map((version) => (
-              <div key={version.version} className="flex flex-col gap-(--cue-space-2)">
-                <h4 className="font-medium text-fg">{`Version ${version.version}`}</h4>
-                <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-(--cue-space-4) gap-y-(--cue-space-2)">
-                  <Technical
-                    name="Workflow id"
-                    value={id}
-                    means="the workflow's name, as agents and the event service use it"
-                  />
-                  <Technical
-                    name="State"
-                    value={version.state ?? 'none'}
-                    means="where this version stands, in the event service's own word"
-                  />
-                  <Technical
-                    name="Fingerprint"
-                    value={version.digest}
-                    means="identifies this exact version (its digest)"
-                  />
-                  <Technical
-                    name="Approval"
-                    value={version.approvalId}
-                    means="the record of your yes to this exact version"
-                  />
-                  <Technical
-                    name="Activation"
-                    value={version.activationId}
-                    means="ties that yes to this version, from when the event service started using it"
-                  />
-                </dl>
-              </div>
-            ))}
-          </section>
-        </Collapsible.Panel>
-      </Collapsible.Root>
-    </Panel>
-  );
-}
-
-/** The last 7 days, in counts: what matched, what the judge said, what was passed on, and what went wrong. */
-function Week({ versions, onDeliveries }: { versions: readonly RuleVersionView[]; onDeliveries: () => void }) {
-  const counts = weekCounts(versions);
-  if (counts === null) return null;
-  const current = currentVersion(versions);
-  const agentic = current?.document?.agentic;
-  const judge =
-    typeof agentic === 'object' && agentic !== null
-      ? judgeName((agentic as { judge?: { kind?: unknown } }).judge?.kind)
-      : null;
-  return (
-    <Part
-      title={RULE_COPY.week}
-      action={
-        <Button size="sm" variant="ghost" icon={ChevronRight} onClick={onDeliveries}>
-          {RULE_COPY.seeDeliveries}
-        </Button>
-      }
-    >
-      <div className="grid grid-cols-2 gap-(--cue-space-3) sm:grid-cols-5">
-        <Count value={counts.matched} label="matched" />
-        {judge === null ? null : <Count value={counts.judgedYes} label={`${judge} said yes`} />}
-        {judge === null ? null : <Count value={counts.judgedNo} label={`${judge} said no`} />}
-        {counts.held === 0 ? null : <Count value={counts.held} label="waited for you" />}
-        <Count value={counts.delivered} label="delivered" />
-        <Count value={counts.failed} label={counts.failed === 1 ? 'problem' : 'problems'} />
-      </div>
-    </Part>
-  );
-}
-
-/** Turn off and Remove…, while the rule is on; and what the last of them came to when it failed. */
-function Actions({
-  id,
-  onChanged,
-  onProblem,
-}: {
-  id: string;
-  onChanged: () => Promise<void>;
-  onProblem: (problem: string | null) => void;
-}) {
-  const bridge = useBridge();
-  const [busy, setBusy] = useState(false);
-  const apply = async (call: Call) => {
-    setBusy(true);
-    onProblem(null);
-    try {
-      const result = await bridge.cli(call);
-      if (result.status === 'ok') await onChanged();
-      else onProblem(result.status === 'failed' ? result.message : RULE_COPY.unreadable);
-    } catch (error) {
-      onProblem(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
+/**
+ * The page's help (its info sheet): what it is for, its parts, what a dry run is, and how it changes. Runs is a part only
+ * where the event service has workflows; a new version is the person's, or an agent's to write.
+ */
+export function workflowHelp({ editable, runs }: { editable: boolean; runs: boolean }): PageHelpContent {
+  return {
+    title: RULE_COPY.helpTitle,
+    what: [RULE_COPY.helpWhat],
+    parts: [
+      RULE_COPY.helpParts.overview,
+      ...(runs ? [RULE_COPY.helpParts.runs] : []),
+      RULE_COPY.helpParts.versions,
+      RULE_COPY.helpParts.tech,
+    ],
+    steps: [],
+    notes: [
+      { title: RULE_COPY.dryRunTitle, body: RULE_COPY.dryRunWhat },
+      { title: RULE_COPY.changingTitle, body: editable ? RULE_COPY.editVersion : RULE_COPY.newVersion },
+    ],
+    sections: [{ heading: RULE_COPY.techTitle, lines: RULE_COPY.techLines }],
   };
-  return (
-    <span className="ml-auto flex flex-wrap gap-(--cue-space-2)">
-      <Button
-        size="sm"
-        variant="ghost"
-        disabled={busy}
-        loading={busy}
-        onClick={() => void apply({ kind: 'eventsRuleDisable', ruleId: id })}
-      >
-        {RULE_COPY.turnOff}
-      </Button>
-      <AlertDialog.Root>
-        <AlertDialog.Trigger
-          render={
-            <Button size="sm" variant="danger-outline" disabled={busy}>
-              {RULE_COPY.remove}
-            </Button>
-          }
-        />
-        <AlertDialog.Content>
-          <AlertDialog.Title>{RULE_COPY.removeTitle(id)}</AlertDialog.Title>
-          <AlertDialog.Description>{RULE_COPY.removeBody}</AlertDialog.Description>
-          <AlertDialog.Footer>
-            <AlertDialog.Cancel>{COPY.cancel}</AlertDialog.Cancel>
-            <AlertDialog.Action tone="danger" onClick={() => void apply({ kind: 'eventsRuleRemove', ruleId: id })}>
-              {RULE_COPY.removeAction}
-            </AlertDialog.Action>
-          </AlertDialog.Footer>
-        </AlertDialog.Content>
-      </AlertDialog.Root>
-    </span>
-  );
+}
+
+/** The tab a link asked for: a part that went elsewhere opens the Overview. */
+function tabAsked(part: string | null): Tab {
+  return part === 'runs' || part === 'versions' ? part : 'overview';
 }
 
 export function RuleDetail({
   id,
   lists,
   nav,
-  onScreen,
   onEdit,
+  canDuplicate = false,
 }: {
   id: string;
   lists: EventsLists;
   nav: EventsNav;
   onScreen?: ((screen: Screen) => void) | undefined;
-  /** Edit…, where the event service has the rule editor (0.33.0); absent otherwise. */
-  onEdit?: (() => void) | undefined;
+  /** Edit…, where the event service has the rule editor (0.33.0); absent otherwise. A step asked opens selected. */
+  onEdit?: ((options?: { step?: string; restore?: number }) => void) | undefined;
+  /** Duplicate… in its menu, where the event service has the designer (0.36.0). */
+  canDuplicate?: boolean;
 }) {
-  const [problem, setProblem] = useState<string | null>(null);
+  usePageAtTop(`workflow:${id}`);
   const read = lists.versions.get(id) ?? { state: 'loading' as const };
   const row = lists.rules.state === 'ready' ? lists.rules.value.find((each) => each.id === id) : undefined;
   const versions = read.state === 'ready' ? read.value : null;
   const status = statusOf(row?.status ?? null, versions);
   const current = versions === null ? null : currentVersion(versions);
-  const document = current?.document ?? null;
-  const panels: [string, PanelLine[]][] = [
-    [RULE_COPY.panels.watches, [watches(document, (each) => each)]],
-    [RULE_COPY.panels.which, [whichMessages(document)]],
-    [RULE_COPY.panels.judge, [judgeLine(document)]],
-    [RULE_COPY.panels.where, whereTheyGo(document)],
-    [RULE_COPY.panels.kept, [whatsKept(document)]],
-    [RULE_COPY.panels.limit, [limitLine(document)]],
-  ];
+  const document = (current?.document ?? null) as JsonObject | null;
+  const { tenants, view } = useTenantView();
+  const tenant = tenantOfAccountIds(accountIdsOf(document), tenants);
+  // Which workspace it is in, on its quiet line, only in All among two or more: in one, the switcher says it (N14 4).
+  const where =
+    view.kind === 'all' && tenants.length > 1 ? (tenants.find((each) => each.word === tenant)?.label ?? null) : null;
+  const runsOn = lists.runs !== 'off';
+  const runs = useWorkflowRuns(runsOn ? id : null);
+  // The tab a link asked for, else the one the person left a workflow on (`useScreenPart`); a part that went elsewhere
+  // (Deliveries, Technical details) opens the Overview.
+  const tabIds = runsOn ? ['overview', 'runs', 'versions'] : ['overview', 'versions'];
+  const { part, pick } = useScreenPart({
+    key: 'workflow',
+    parts: tabIds,
+    fallback: 'overview',
+    screen: 'workflows',
+    match: (destination) => destination.rule === id,
+    initial: nav.partAsked === null ? undefined : tabAsked(nav.partAsked),
+  });
+  const tab = part as Tab;
+  const [shown, setShown] = useState<RunsShown>('all');
+  const [technical, setTechnical] = useState(false);
+  const [opened, setOpened] = useState<number | null>(null);
+  const menu = useWorkflowMenu({
+    ruleId: id,
+    status,
+    versions,
+    lists,
+    nav,
+    withEdit: false,
+    canDuplicate,
+    onRemoved: () => nav.openRule(null),
+  });
+  // Technical details… sits before Remove…, behind its line (board `workflows.html`).
+  const last = menu.items.lastIndexOf(SEPARATOR);
+  const technicalItem = { label: RULE_COPY.technicalItem, onSelect: () => setTechnical(true) };
+  const items =
+    versions === null
+      ? menu.items
+      : last < 0
+        ? [...menu.items, technicalItem]
+        : [...menu.items.slice(0, last), technicalItem, ...menu.items.slice(last)];
+  const counted = status !== 'not-switched-on';
+  const failed = runs.state === 'ready' && runs.runs.some((run) => run.state === 'failed');
+  // On, the version that runs; never switched on, its newest, and when it was saved where the event service kept that
+  // (board `workflows.html`: "version 1, saved Mon").
+  const latest =
+    versions === null || versions.length === 0
+      ? null
+      : versions.reduce((best, each) => (each.version > best.version ? each : best));
+  const versionLine =
+    current !== null && status !== 'not-switched-on'
+      ? RULE_COPY.versionOn(current.version)
+      : latest === null
+        ? null
+        : latest.savedAt === null
+          ? RULE_COPY.versionOn(latest.version)
+          : PAGE_WORDS.versionSaved(latest.version, savedWhen(latest.savedAt));
+  const dryRun = status === 'on' && document !== null && dryRunOnly(document);
+  const tabs = [
+    { id: 'overview', name: RULE_COPY.overview },
+    ...(runsOn ? [{ id: 'runs', name: RULE_COPY.runs, ...(failed ? { dot: 'warn' as const } : {}) }] : []),
+    { id: 'versions', name: RULE_COPY.versions },
+  ] as const;
   return (
-    <section aria-label={`Workflow ${id}`} className="flex flex-col gap-(--cue-space-4)">
-      <BackTo label={RULE_COPY.allRules} onBack={() => nav.openRule(null)} />
-      <div className="flex flex-wrap items-center gap-(--cue-space-3)">
-        <h2 className="font-semibold text-(length:--cue-text-title) text-fg">
-          <UntrustedText text={id} />
-        </h2>
-        {status === null ? null : <StatusChip status={status} />}
-        {document !== null && dryRunOnly(document) ? <Chip tone="accent">{DRY_RUN}</Chip> : null}
-        {status === 'on' ? <Actions id={id} onChanged={lists.reloadRules} onProblem={setProblem} /> : null}
-        {onEdit !== undefined && document !== null ? (
-          <Button size="sm" className={status === 'on' ? undefined : 'ml-auto'} onClick={onEdit}>
-            {RULE_COPY.edit}
-          </Button>
-        ) : null}
+    <section aria-label={`Workflow ${id}`} className="flex flex-col gap-(--cue-space-3)">
+      {/* The item's header beside its list (L3): its name, where it stands; Review and switch on…, Edit… and ⋯. */}
+      <div data-slot="workflow-header">
+        <DetailHeader
+          title={<UntrustedText text={id} />}
+          meta={
+            status === null ? null : (
+              <span data-slot="workflow-state" data-status={status}>
+                <StatusMark tone={dryRun ? 'accent' : STATE_TONE[status]}>
+                  {dryRun ? DRY_RUN : STATUS_WORDS[status]}
+                </StatusMark>
+              </span>
+            )
+          }
+          facts={[
+            document === null && latest?.document == null ? null : (
+              <UntrustedText
+                key="watches"
+                text={watchedWords((document ?? latest?.document ?? null) as JsonObject | null, lists)}
+              />
+            ),
+            versionLine,
+            where === null ? null : <UntrustedText key="where" text={RULE_COPY.inWorkspace(where)} />,
+          ]}
+          actions={
+            <>
+              {/* Not switched on, it is switched on from here (screen audit 2026-11-16: only Approvals could). */}
+              {menu.switchOn === null ? null : (
+                <Button size="sm" variant="primary" loading={menu.busy} onClick={menu.switchOn}>
+                  {RULE_COPY.switchOn}
+                </Button>
+              )}
+              {onEdit !== undefined && (document !== null || latest?.document != null) ? (
+                <Button size="sm" onClick={() => onEdit()}>
+                  {RULE_COPY.edit}
+                </Button>
+              ) : null}
+              <RowMenu always label={WORKFLOW_MENU_COPY.more(id)} items={items} />
+            </>
+          }
+        />
       </div>
-      {problem === null ? null : <Problem message={problem} />}
-      {read.state === 'loading' ? <Spinner label={COPY.loading} /> : null}
-      {read.state === 'error' ? <Problem message={read.message} /> : null}
+      {menu.dialogs}
+      {menu.problem === null ? null : <Problem message={menu.problem} />}
+      {read.state === 'loading' ? <LoadingRows rows={4} /> : null}
+      {read.state === 'error' ? <ReadProblem value={read} /> : null}
       {versions === null ? null : (
         <>
-          {current?.summary == null ? null : (
-            <section aria-label={RULE_COPY.inPlainWords}>
-              <Panel className="p-(--cue-space-4)">
-                <p className="text-(length:--cue-text-emphasis) text-fg">
-                  <Sentence parts={current.summary} names={lists.names} />
-                </p>
-              </Panel>
-            </section>
-          )}
-          <div className="grid grid-cols-1 gap-(--cue-space-3) md:grid-cols-2">
-            {panels.map(([title, lines]) => (
-              <Facet key={title} title={title} lines={lines} names={lists.names} />
-            ))}
-          </div>
-          {status === 'not-switched-on' ? null : (
-            <Week versions={versions} onDeliveries={() => nav.showDeliveriesOf(id)} />
-          )}
-          {lists.runs === 'off' ? null : <Runs ruleId={id} onOpen={(runId) => nav.openRun(runId)} />}
-          <Versions
-            versions={versions}
-            on={status === 'on'}
-            editable={onEdit !== undefined}
-            {...(onScreen === undefined ? {} : { onApprovals: () => onScreen('approvals') })}
+          <DetailTabs
+            label={RULE_COPY.partsLabel}
+            tabs={tabs as unknown as Parameters<typeof DetailTabs>[0]['tabs']}
+            current={tab}
+            onPick={pick}
+            end={tab === 'runs' ? <RunsShow runs={runs} shown={shown} onShown={setShown} /> : null}
           />
-          <TechnicalDetails id={id} versions={versions} />
+          {tab === 'overview' ? (
+            <section
+              aria-label={RULE_COPY.overview}
+              data-slot="workflow-overview"
+              className="flex flex-col gap-(--cue-space-3)"
+            >
+              <OverviewStrip
+                document={(document ?? latest?.document ?? null) as JsonObject | null}
+                versions={versions}
+                counted={counted}
+                onProblems={() => nav.showDeliveriesOf(id)}
+              />
+              {(document ?? latest?.document) == null ? null : (
+                <Suspense fallback={<LoadingRows rows={4} />}>
+                  <OverviewCanvas
+                    document={(document ?? latest?.document) as JsonObject}
+                    names={lists.names}
+                    onEditStep={onEdit === undefined ? undefined : (step) => onEdit({ step })}
+                  />
+                </Suspense>
+              )}
+            </section>
+          ) : null}
+          {tab === 'runs' ? <RunRows runs={runs} shown={shown} onOpen={(runId) => nav.openRun(runId)} /> : null}
+          {tab === 'versions' ? (
+            <Suspense fallback={<LoadingRows rows={3} />}>
+              <VersionRows versions={versions} onOpen={setOpened} />
+            </Suspense>
+          ) : null}
+          <TechnicalSheet open={technical} onOpenChange={setTechnical} ruleId={id} versions={versions} />
+          {opened === null ? null : (
+            // An older version opens in the editor's frame (L7), over the screen, the sidebar folded to icons.
+            <Workspace kind="fill" rail>
+              <Suspense fallback={<LoadingRows rows={4} />}>
+                <OldVersion
+                  ruleId={id}
+                  versions={versions}
+                  version={opened}
+                  names={lists.names}
+                  onBack={() => setOpened(null)}
+                  onRestore={onEdit === undefined ? undefined : (restore) => onEdit({ restore })}
+                />
+              </Suspense>
+            </Workspace>
+          )}
         </>
       )}
     </section>

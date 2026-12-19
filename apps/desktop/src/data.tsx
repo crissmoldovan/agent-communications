@@ -1,8 +1,9 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useBridge } from './bridge-context.tsx';
 import { type ApprovalView, type DoctorProduct, type DoctorView, doctorView, type UpdateStatus } from './cli-types.ts';
+import { COPY } from './copy.ts';
 import { supports } from './gates.ts';
-import { loadableOf } from './hooks/use-call.ts';
+import { failedLoadable, keptWhenSlow, loadableOf, readKept } from './hooks/use-call.ts';
 import { usePoll } from './hooks/use-poll.ts';
 import {
   type Bridge,
@@ -14,12 +15,21 @@ import {
   type Installation,
   type Product,
 } from './ipc.ts';
+import { keptContext } from './kept-context.ts';
 import type { JoinedMessage } from './messages/join.ts';
 import { readNotTaken } from './messages/takes.ts';
 import { type QueueCounts, readQueueCounts } from './queue.ts';
+import { EVENTS_VERSION_READ } from './screen-reads.ts';
+import { loadedEmptyWhenDown } from './service-down.ts';
 
-/** Something a screen waits for: loading, there, or what went wrong. */
-export type Loadable<T> = { state: 'loading' } | { state: 'ready'; value: T } | { state: 'error'; message: string };
+/**
+ * Something a screen waits for: loading, there, or what went wrong — with the CLI's stable code when a CLI answer said
+ * it, so a read the event service couldn't give because it isn't running can show its empty state (0.37 test round 3).
+ */
+export type Loadable<T> =
+  | { state: 'loading' }
+  | { state: 'ready'; value: T }
+  | { state: 'error'; message: string; code?: string | undefined };
 
 /** What the screens share, read once here rather than by each (DA14). */
 export interface AppData {
@@ -38,8 +48,8 @@ export interface AppData {
   /** Shows a state the supervisor answered a command with, over any read that started before it. */
   showEventService(state: EventServiceState): void;
   /**
-   * Why the last command the window sent the supervisor failed, or null: the Events screen's service section says it,
-   * since the first-start question it may come from has closed by then.
+   * Why the last command the window sent the supervisor failed, or null: Settings → Event service says it, since the
+   * first-start question it may come from has closed by then.
    */
   eventServiceProblem: string | null;
   showEventServiceProblem(problem: string | null): void;
@@ -101,14 +111,16 @@ export const POLL_MS = 15_000;
  */
 const STARTUP_DOCTORS: readonly DoctorProduct[] = ['core', 'slack', 'resend', 'whatsapp', 'events-daemon'];
 
-const AppDataContext = createContext<AppData | null>(null);
+const AppDataContext = keptContext<AppData | null>('AppData', null);
 
 /** Runs a read and turns what it came to into something to show. */
 async function read<T>(bridge: Bridge, call: Call): Promise<Loadable<T>> {
   try {
     return loadableOf<T>(await bridge.cli(call));
   } catch (error) {
-    return { state: 'error', message: errorMessage(error) };
+    // The app's own refusals carry their code too — `APP_TIMEOUT` for a launcher that did not answer in time, which a
+    // screen can say as slow rather than as broken (owner feedback 2026-10-30).
+    return failedLoadable<T>(error);
   }
 }
 
@@ -146,9 +158,9 @@ function useVisible(bridge: Bridge): boolean {
 
 /**
  * Reads what the screens share: the installation first, and nothing else unless `launch/core` is there. Then, every
- * 15 seconds while the window is visible, and at once on focus or `data-changed`: the approvals waiting, the update
- * status when the CLI has it, and the events service's status when it is here. The doctors run once at start. The
- * event service the app runs is read once, and its supervisor says when it changes.
+ * 15 seconds while the window is visible, each read on its own turn, and at once on focus or `data-changed`: the
+ * approvals waiting, the update status when the CLI has it, and the events service's status when it is here. The
+ * doctors run once at start. The event service the app runs is read once, and its supervisor says when it changes.
  */
 export function AppDataProvider({ children }: { children: ReactNode }) {
   const bridge = useBridge();
@@ -172,9 +184,21 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const updatesSupported = supports(installed?.version ?? null, 'updateStatus');
   const eventsPresent = installed?.present.includes('events-daemon') ?? false;
 
+  // Whether the doctors that run at start were asked (below). Until they are, the installation's answer marks them
+  // checking in the same render it lands in, so no frame says one of them has not run (owner feedback 2026-11-08).
+  const doctorsStarted = useRef(false);
+
   const loadInstallation = useCallback(async () => {
     try {
-      setInstallation({ state: 'ready', value: await bridge.installation() });
+      const value = await bridge.installation();
+      setInstallation({ state: 'ready', value });
+      if (value.installed && !doctorsStarted.current) {
+        const checking = STARTUP_DOCTORS.filter((product) => value.present.includes(product));
+        setDoctors((current) => ({
+          ...Object.fromEntries(checking.map((product) => [product, { state: 'loading' }])),
+          ...current,
+        }));
+      }
     } catch (error) {
       setInstallation({ state: 'error', message: errorMessage(error) });
     }
@@ -191,7 +215,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const loadApprovals = useCallback(async () => {
     const latest = approvalsRead();
     const value = await read<ApprovalView[]>(bridge, { kind: 'approvalsPending' });
-    if (latest()) setApprovals(value);
+    if (latest()) setApprovals((previous) => keptWhenSlow(previous, value));
   }, [bridge, approvalsRead]);
 
   const loadUpdateStatus = useCallback(async () => {
@@ -201,7 +225,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       return;
     }
     const value = await read<UpdateStatus>(bridge, { kind: 'updateStatus' });
-    if (latest()) setUpdateStatus(value);
+    if (latest()) setUpdateStatus((previous) => keptWhenSlow(previous, value));
   }, [bridge, updatesSupported, updateStatusRead]);
 
   const loadEvents = useCallback(async () => {
@@ -211,7 +235,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       return;
     }
     const value = await read<unknown>(bridge, { kind: 'eventsStatus' });
-    if (latest()) setEvents(value);
+    if (latest()) setEvents((previous) => keptWhenSlow(previous, value));
   }, [bridge, eventsPresent, eventsRead]);
 
   const loadEventsVersion = useCallback(async () => {
@@ -220,8 +244,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       setEventsVersion('absent');
       return;
     }
-    const value = await read<string>(bridge, { kind: 'version', product: 'events-daemon' });
-    if (latest()) setEventsVersion(value);
+    // Through the readings the screens keep, so a screen or the start-up offer asking at the same time joins it.
+    const value = await readKept<string>(bridge, EVENTS_VERSION_READ, { join: true });
+    if (latest()) setEventsVersion((previous) => keptWhenSlow(previous, value));
   }, [bridge, eventsPresent, eventsVersionRead]);
 
   // The queue's counts, once the events service's own version says it has the queue (0.30.0); nothing is asked before.
@@ -245,7 +270,13 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       setQueueCounts('unsupported');
       return;
     }
-    const result = await read<unknown>(bridge, { kind: 'queueCounts' });
+    // None waiting, under the screens' banner, when the event service isn't running (0.37 test round 3, spec §5.3).
+    const result = loadedEmptyWhenDown(await read<unknown>(bridge, { kind: 'queueCounts' }), {
+      open: 0,
+      done: 0,
+      dismissed: 0,
+      byRule: [],
+    });
     let counts: Loadable<QueueCounts>;
     if (result.state === 'ready') {
       const value = readQueueCounts(result.value);
@@ -256,7 +287,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     } else {
       counts = result;
     }
-    if (latest()) setQueueCounts(counts);
+    if (latest()) setQueueCounts((previous) => keptWhenSlow(previous, counts));
   }, [bridge, eventsPresent, queueCountsRead]);
 
   // Not taken (0.35.0): once core takes messages and the event service has Messages, at most once a minute with the
@@ -281,11 +312,21 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       if (!now && Date.now() - notTakenAt.current < NOT_TAKEN_EVERY_MS) return;
       notTakenAt.current = Date.now();
       const latest = notTakenRead();
+      // The first read says it is out: until it answers, nothing is said of the messages nobody took.
+      setNotTaken((previous) => (previous === 'off' ? { state: 'loading' } : previous));
       const value = await readNotTaken(bridge, presentKey === '' ? [] : (presentKey.split(',') as Product[]));
-      if (latest()) setNotTaken(value);
+      if (latest()) setNotTaken((previous) => keptWhenSlow(previous, value));
     },
     [bridge, takingOn, eventsPresent, presentKey, notTakenRead],
   );
+
+  // The events service's version is read once, but asked again while it could not be read: one that ran out of time on
+  // a busy Mac kept the Queue tile, and every gate on that version, wrong until the app started again (owner feedback
+  // 2026-11-02). The queue's counts follow it when it answers.
+  const loadEventsVersionAgain = useCallback(async () => {
+    const version = knownEventsVersion.current;
+    if (version !== 'absent' && version.state === 'error') await loadEventsVersion();
+  }, [loadEventsVersion]);
 
   const ready = installed !== null;
   const refresh = useCallback(
@@ -299,7 +340,14 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       if (what === 'queue') return loadQueueCounts();
       if (what === 'eventsVersion') return loadEventsVersion();
       if (what === 'notTaken') return loadNotTaken(true);
-      await Promise.all([loadApprovals(), loadUpdateStatus(), loadEvents(), loadQueueCounts(), loadNotTaken(false)]);
+      await Promise.all([
+        loadApprovals(),
+        loadUpdateStatus(),
+        loadEvents(),
+        loadQueueCounts(),
+        loadNotTaken(false),
+        loadEventsVersionAgain(),
+      ]);
     },
     [
       ready,
@@ -310,6 +358,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       loadQueueCounts,
       loadEventsVersion,
       loadNotTaken,
+      loadEventsVersionAgain,
     ],
   );
 
@@ -363,8 +412,50 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     };
   }, [bridge]);
 
-  // Every 15 seconds while the window is visible: local reads only.
-  usePoll(() => refresh(), { everyMs: POLL_MS, enabled: ready && visible });
+  // Every 15 seconds while the window is visible: local reads only, each on its own turn. A read still out when its
+  // next turn comes is not started again beside it, and the others go on: as one poll, every read waited for the
+  // slowest (2026-11-16, the owner's busy Mac: core's list of approvals took 3 to 30 seconds, the event service's status
+  // a tenth of a second, and 49 of the status's 51 late turns waited on that tick's approvals).
+  const polling = ready && visible;
+  const loadNotTakenOnTurn = useCallback(() => loadNotTaken(false), [loadNotTaken]);
+  usePoll(loadApprovals, { everyMs: POLL_MS, enabled: polling });
+  usePoll(loadUpdateStatus, { everyMs: POLL_MS, enabled: polling });
+  usePoll(loadEvents, { everyMs: POLL_MS, enabled: polling });
+  usePoll(loadQueueCounts, { everyMs: POLL_MS, enabled: polling });
+  usePoll(loadNotTakenOnTurn, { everyMs: POLL_MS, enabled: polling });
+  usePoll(loadEventsVersionAgain, { everyMs: POLL_MS, enabled: polling });
+
+  // The installation read again, as often, while core's version is not known: a read that failed or ran out of time on a
+  // busy Mac kept every gate on that version shut until the app started again (the owner, 2026-11-15). Each try waits its
+  // 15 seconds first, so a busy Mac is not asked again at once, and none starts while one is still out (that read took
+  // 53 seconds there).
+  const versionUnknown =
+    installation.state === 'error' ||
+    (installation.state === 'ready' && installation.value.installed && installation.value.version === null);
+  useEffect(() => {
+    if (!(versionUnknown && visible)) return;
+    let out = false;
+    const timer = setInterval(() => {
+      if (out) return;
+      out = true;
+      void loadInstallation().finally(() => {
+        out = false;
+      });
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [versionUnknown, visible, loadInstallation]);
+  // Known again: what it gates is read at once, not at the next tick.
+  const wasUnknown = useRef(false);
+  useEffect(() => {
+    if (versionUnknown) {
+      wasUnknown.current = true;
+      return;
+    }
+    if (wasUnknown.current && ready) {
+      wasUnknown.current = false;
+      void refresh();
+    }
+  }, [versionUnknown, ready, refresh]);
 
   // At once on focus, and when the tray or Rust says something changed.
   useEffect(() => {
@@ -379,7 +470,6 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   }, [bridge, ready, refresh]);
 
   // The doctors, once at start, for each product that is here. Core's never on a timer: each run writes to the keychain.
-  const doctorsStarted = useRef(false);
   useEffect(() => {
     if (installed === null || doctorsStarted.current) return;
     doctorsStarted.current = true;
@@ -421,8 +511,8 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   }, [bridge, showEventService]);
 
   // When the supervisor says the service started or stopped running, the reads that say whether it runs are read again
-  // at once: the events service's status (Overview, the Events screen) and its doctor (Overview, Doctor), rather than at
-  // the next poll, or never. Only its doctor: core's writes to the keychain, and Gmail's calls Google. A service that is
+  // at once: the events service's status (Overview, Settings → Event service) and its doctor (Overview, Doctor), rather
+  // than at the next poll, or never. Only its doctor: core's writes to the keychain, and Gmail's calls Google. A service that is
   // stopping still runs, so it is read again once it has stopped.
   const lastStatus = useRef<EventServiceStatus | null>(null);
   useEffect(() => {
@@ -489,4 +579,20 @@ export function useAppData(): AppData {
   const data = useContext(AppDataContext);
   if (data === null) throw new Error('useAppData needs an AppDataProvider above it');
   return data;
+}
+
+const VERSION_LOADING = { state: 'loading' } as const;
+
+/**
+ * The event service's own version, as the shared reads have it, for a screen that gates on it: read once at the start,
+ * and again while it could not be read, rather than by each screen as it opens (the owner, 2026-11-15: each such read
+ * took 4 to 16 seconds on a busy Mac). Not `enabled`, it reads as still loading, as a `useCall` given nothing did; with no
+ * event service here, it says so. `reload` reads it again.
+ */
+export function useEventsVersion(enabled = true): { result: Loadable<string>; reload: () => Promise<void> } {
+  const { eventsVersion, refresh } = useAppData();
+  const reload = useCallback(() => refresh('eventsVersion'), [refresh]);
+  if (!enabled) return { result: VERSION_LOADING, reload };
+  if (eventsVersion === 'absent') return { result: { state: 'error', message: COPY.eventsNotInstalled }, reload };
+  return { result: eventsVersion, reload };
 }

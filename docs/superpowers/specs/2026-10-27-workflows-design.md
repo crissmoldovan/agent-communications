@@ -478,8 +478,10 @@ S).**
 - **Its preview** says what it receives, in which namespaces, whether it gets what senders wrote, and where it goes:
   "events-dashboard receives acme.client-asks.*.* and *.*.*.failed in the namespace acme, live on this Mac at
   127.0.0.1:4801, from the page at http://localhost:3000. Nothing a sender wrote."
-- **Tokens and secrets are the person's, shown once:**
-  - the live token is `subscriber token create|rotate` (terminal-only, as today);
+- **Tokens and secrets are the person's, shown once** (at a terminal; in the app, copied once and never shown in the
+  window — events design D2's note of 2026-11-16):
+  - the live token is `subscriber token create|rotate` (terminal-only, as today; from 0.37.0, on a Mac, the attested
+    app's too, once macOS has confirmed the device's owner: events design D2's note of 2026-11-16, desktop design DA18);
   - a webhook's signing secret is the new `subscriber secret create|rotate`;
   - a secret URL is the new `subscriber url set`, as a webhook target's (`capabilities.json`, `events-daemon.target-secret.*`,
     `target url set`).
@@ -1146,7 +1148,7 @@ See W28. Its event is raised whether or not anyone subscribes. A chained workflo
 | Runs: list, show, cancel | yes | never (exception rows) |
 | Projects: add, scan, edit, remove | yes | never (exception rows) |
 | Subscriber: add, update (inert), enable (prepare) | yes | yes: prepares, never approves |
-| Subscriber: approve, token, secret, secret URL | yes | never (exception rows; the secrets are terminal-only) |
+| Subscriber: approve, token, secret, secret URL | yes | never (exception rows; the secrets are the person's, at a terminal or, on a Mac, in the attested app after macOS's device-owner prompt) |
 | Subscriber: remove, lower a limit, disable | yes, at once | as today (a tightening) |
 | The step event catalogue | yes | yes (content-free) |
 
@@ -1180,7 +1182,9 @@ See W28. Its event is raised whether or not anyone subscribes. A chained workflo
 ### 10.3 Folders and processes
 - **Sessions** work only in approved folders and run-made worktrees.
 - **Git:** see §6.6. It never uses `--force`, and never fetches or pushes.
-- **The event service runs no other new program.**
+- **The event service runs no other new program.** *(One exception, the owner's decision of 2026-11-18: a judge on the
+  person's own subscription runs the signed-in `claude` or `codex` headless for one judgement, with no tools, MCP servers
+  or hooks, in an empty folder of its own, as `events-daemon/src/domain/subscription-judge.ts` pins it.)*
 - **Describe it's local `claude`** runs in the CLI process the person started, never in the event service (§11.4).
 - **Network:** live events stay on the loopback listeners. Webhook subscribers reach only their approved address sets,
   as webhook targets do. There is no other new address.
@@ -1231,7 +1235,10 @@ Every row is in `capabilities.json` and run by `pnpm verify:parity --strict`. B3
 - **A workflow:** its designer (§11.3), its Runs, and its versions.
 - **Events → Subscribers:** each subscriber, its kind, what it receives, its state, its listener or address, and its
   backlog. **Add a subscriber…**, **Approve…**, **Remove**.
-  - Tokens and secrets are made at the terminal ("Open in Terminal"), as today's secrets are.
+  - Tokens and secrets are made at the terminal ("Open in Terminal"), as today's secrets are. From 0.37.0, on a Mac,
+    in the app, once macOS has confirmed the device's owner: a token or signing secret copied once to the pasteboard
+    by Rust, never shown in the window, a secret address typed into a password field (screens rework §8; events design D2's note of 2026-11-16; desktop
+    design DA18 part 2).
 - **Projects** in the sidebar: projects with their folders, the sessions working in them (busy or idle, from the
   relay), the profile with Edit, and Add a project….
 - **The run view:**
@@ -1518,7 +1525,8 @@ The loopback seal (`test/helpers/loopback-seal-preload.mjs`) holds. Event-servic
   CLI that refuses them makes Describe it say so and offer a key.
 - **React Flow is a large dependency for one screen.** It loads only with the designer's chunk.
 - **On Windows and Linux** every person's act is done at a terminal, as today. The event service doesn't run on Windows
-  in this release.
+  in this release. On a Mac, from 0.37.0, a subscriber's or target's token, signing secret and secret address are the
+  attested app's too, once macOS has confirmed the device's owner (events design D2's note of 2026-11-16).
 
 ## 15. Questions
 
@@ -1643,6 +1651,8 @@ reached), `skipped` (no longer reachable, §7.1), `retrying` (an attempt failed 
 | `step.judge` | all six | `yes`, `no`, `unsure` | `score` |
 | `step.route` | all six | `matched`, `none`, `unsure` | `project`, `projectName`, `reason`, `score` |
 | `step.find-session` | started, succeeded, failed, skipped, retrying | `found`, `busy`, `not-found`, `watched` | `session`, `provider` |
+| `step.team` (2026-11-22, Describe it with Linear §6.1) | all six | `matched` (any team), `none`, `unsure` | `teamKey`, `reason`, `score` |
+| `step.find-issue` (2026-11-22, Describe it with Linear §6.2) | started, succeeded, failed, skipped, retrying | `found`, `not-found` | `issue`, `teamKey` |
 | `step.start-session` | all six | `session-started`, `refused` | `session`, `provider`, `mode`, `refusal` |
 | `step.worktree` | all six | `made`, `refused` | `branch`, `refusal` (never the path) |
 | `step.deliver.session` | all six | `given`, `left-in-queue` | `delivery`, `session`, `turn`, `ahead` |

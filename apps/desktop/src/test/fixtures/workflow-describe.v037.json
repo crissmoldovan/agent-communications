@@ -1,0 +1,29 @@
+{
+  "v": 2,
+  "text": "workflow client-asks\n  when a message comes in on acme/gmail\n  route to acme-site\n",
+  "notes": [{ "step": "route", "words": "find their project" }],
+  "unnoted": ["issue"],
+  "say": "I drafted it: a message from a client is matched to its project, then an issue is made in Linear.",
+  "questions": [
+    {
+      "id": "team",
+      "step": "issue",
+      "question": "Which Linear team gets the issue?",
+      "why": "Your words name no team, and your workflows use two.",
+      "choices": [
+        { "label": "CUE", "detail": "The team your other workflows use" },
+        { "label": "ACME", "detail": "The client's own team" }
+      ],
+      "case": null
+    }
+  ],
+  "highlight": ["issue"],
+  "parse": { "ok": true, "errors": [] },
+  "check": { "ok": true, "problems": [] },
+  "model": { "provider": "claude-cli", "model": null },
+  "session": {
+    "id": "0b6c6f0e-6a3e-4c55-9d43-0f5b6f8a1c2d",
+    "folder": "/example/home/.config/agent-communications/state/describe"
+  },
+  "repairs": 0
+}

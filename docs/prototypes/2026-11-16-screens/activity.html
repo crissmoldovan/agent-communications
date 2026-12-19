@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Activity — board</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+html,body{height:100%}
+body{display:flex;flex-direction:column;overflow:hidden}
+.app{flex:1;min-height:0}
+.nav{overflow:auto}
+.main{min-height:0}
+.top .seg button{padding:4px 9px;font-size:12.5px}
+.filters{display:flex;gap:6px;align-items:center;flex-wrap:nowrap;position:relative}
+.ag-mb.set{border-color:var(--accent);color:var(--accent)}
+.tog{height:28px;border:1px solid var(--line);background:var(--s2);border-radius:8px;padding:0 10px;color:var(--text2);white-space:nowrap}
+.tog[aria-pressed="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+.skrow{padding:11px 18px;display:flex;flex-direction:column;gap:7px}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+// Activity (board): rows titled by the project, links to the session's project and connection, sender text marked
+// once (its outline; "From outside" on hover and in the info sheet). Prototype only; every name is made up.
+const ICON = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const MORE = ICON('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>');
+const REFRESH = ICON('<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>');
+const HISTORY = ICON('<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>');
+
+const STATES = [['list', 'List'], ['open', 'A session'], ['filtered', 'By account'], ['empty', 'Empty'], ['loading', 'Loading']];
+const params = new URLSearchParams(location.search);
+const STATE = params.get('s') || 'list';
+
+const GROUPS = [
+  ['Today', [
+    { id: 's1', title: 'acme-site · ac-acme-123', meta: 'Claude Code · Work', when: '3:12 AM' },
+    { id: 'svc', title: 'Event service', meta: 'On its own', when: '2:44 AM', mark: ['ag-bad', '1 failed'] },
+    { id: 's2', title: 'acme-site', meta: 'Claude Code · Work', when: '2:39 AM', mark: ['ag-bad', '1 failed'], tip: '1 failed, 1 refused' },
+    { id: 's3', title: 'billing-tool', meta: 'Codex · Reviews', when: '12:24 AM', mark: ['ag-warn', '2 refused'] },
+  ]],
+  ['Yesterday', [
+    { id: 's4', title: 'A command', meta: 'In your home folder', when: '11:01 AM' },
+    { id: 's5', title: 'notes', meta: 'Cursor', when: '1:24 AM', mark: ['ag-bad', '1 failed'] },
+  ]],
+  ['Earlier', [
+    { id: 's6', title: 'acme-site', meta: 'Claude Code · Work', when: '14 Nov' },
+  ]],
+];
+const ACCTS = [['Every account', ''], ['ana@acme.example', 'ana@acme.example'], ['Acme · Slack', 'Acme'], ['Ana’s phone · WhatsApp', 'Ana’s phone']];
+const O = (t) => `<span class="ag-out" title="From outside: written by the sender">${t}</span>`;
+const LINES = [
+  ['2:44 AM', [['G', 'ana@acme.example', '<span class="bad">Failed:</span> Gmail didn’t answer in 30 seconds', 'Searched mail for “from:david”', 'fail']]],
+  ['2:40 AM', [['W', 'Ana’s phone', 'Read 41 messages in 3 chats', '', 'ok']]],
+  ['2:39 AM', [['G', 'ana@acme.example', `Read ${O('Re: payment for March')} from ${O('Mallory')}`, '', 'ok']]],
+  ['2:37 AM', [['S', 'Acme', '<span class="warn">Refused:</span> posting waits for your yes', 'Post 1 message in #production', 'refused']]],
+  ['2:35 AM', [['S', 'Acme', 'Read 20 messages in #production', '', 'ok']]],
+  ['2:28 AM', [['G', 'ana@acme.example', `Sent to David Example: ${O('The figures you asked for')}`, '', 'ok']]],
+  ['2:24 AM', [['G', 'ana@acme.example', `Prepared mail to David Example: ${O('The figures you asked for')}`, 'Waited for your yes', 'ok']]],
+  ['2:17 AM', [['G', 'ana@acme.example', `Downloaded ${O('invoice-march.pdf')} (47 KB)`, '', 'ok']]],
+  ['2:16 AM', [['G', 'ana@acme.example', `Read ${O('Invoice March')} from ${O('David Example')}`, 'Searched mail for “invoice”: 12 results', 'ok']]],
+];
+
+const S = { open: ['list', 'loading'].includes(STATE) ? null : 's2', range: '7', account: STATE === 'filtered' ? 'ana@acme.example' : null, problems: false, menu: false, acctMenu: false };
+
+frame({
+  board: 'activity', title: 'Activity', active: 'activity',
+  extra: `<span class="seg" role="group" aria-label="State">${STATES.map(([k, n]) => `<button data-state="${k}" aria-pressed="${k === STATE}">${n}</button>`).join('')}</span>`,
+  note: '<b>Activity</b>: rows are named by the project (or the folder\'s last part), then the app and connection; counts and the folder are the session\'s (L4, W1). A session links to its project and connection. Sender text is marked once, by its outline (hover says From outside). One empty state with Show 30 days (L6).',
+});
+
+function head() {
+  return `<div class="t"><h1>Activity</h1><button class="info" title="What this page is for">i</button></div>
+    <div class="ag-ctl"><span class="ag-seg" role="group" aria-label="Time range">${[['1', 'Today'], ['7', '7 days'], ['30', '30 days']].map(([k, n]) => `<button data-range="${k}" aria-pressed="${S.range === k}">${n}</button>`).join('')}</span>
+    <button class="ag-ib" style="margin-left:auto" aria-label="Read again" title="Read again">${REFRESH}</button></div>`;
+}
+function list() {
+  const loading = STATE === 'loading';
+  const body = loading
+    ? Array.from({ length: 6 }, (_, i) => `<div class="skrow"><span class="ag-sk" style="width:${[70, 55, 62, 48, 66, 58][i]}%"></span><span class="ag-sk" style="width:${[52, 40, 46, 36, 50, 44][i]}%;height:8px"></span></div>`).join('')
+    : GROUPS.map(([g, rows]) => `<div class="ag-gh">${g}</div>${rows.map((r) => `<button class="row" data-open="${r.id}" ${r.id === S.open ? 'aria-current="true"' : ''}>
+      <span class="two" style="flex:1"><span class="a" style="display:flex;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis" title="${r.title}">${r.title}</span><span class="muted" style="margin-left:auto;font-weight:400;font-size:12px;white-space:nowrap">${r.when}</span></span>
+      <span class="b" style="display:flex;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis;min-width:0">${r.meta}</span>${r.mark ? `<span class="ag-word" style="margin-left:auto" title="${r.tip || r.mark[1]}"><span class="ag-st ${r.mark[0]}"></span>${r.mark[1]}</span>` : ''}</span></span></button>`).join('')}`).join('');
+  return `<section class="ag-lcol" aria-label="Sessions"><div class="ag-lh">${head()}</div><div class="ag-scroll" ${loading ? 'role="status" aria-label="Loading"' : ''}>${body}</div></section>`;
+}
+function detail() {
+  if (!S.open) return `<div class="ag-nothing">${STATE === 'loading' ? '' : 'Choose a session'}</div>`;
+  const shown = LINES.map(([m, ls]) => [m, ls.filter(([, acct, , , st]) => (!S.account || acct === S.account) && (!S.problems || st !== 'ok'))]).filter(([, ls]) => ls.length);
+  return `<div class="ag-detail">
+    <div class="ag-dh"><div class="r1"><h1>acme-site</h1><span class="acts"><button class="btn sm">Open project</button><button class="btn sm">Open connection</button><button class="ag-ib" data-menu="1" aria-label="More">${MORE}</button>
+      ${S.menu ? '<div class="ag-menu"><button>Copy session id</button><button>Open its folder</button></div>' : ''}</span></div>
+      <div class="ag-meta">Claude Code · Work · ~/work/acme-site · 2:16–2:44 AM · Read 7 · Wrote 3 · <span class="ag-word"><span class="st ag-bad"></span>1 failed, 1 refused</span></div></div>
+    <div class="filters"><button class="ag-mb ${S.account ? 'set' : ''}" data-acct="1"><span>${(ACCTS.find(([, v]) => v === (S.account || '')) || ACCTS[0])[0]}</span><span class="ch">▾</span></button>
+      ${S.acctMenu ? `<div class="ag-menu" style="left:0;right:auto;top:32px">${ACCTS.map(([label, v]) => `<button data-pickacct="${v}">${label}</button>`).join('')}</div>` : ''}
+      <button class="ag-mb"><span>Every kind</span><span class="ch">▾</span></button>
+      <button class="tog" data-problems="1" aria-pressed="${S.problems}">Problems only</button></div>
+    <div class="ag-tl">${shown.map(([m, ls]) => `<div class="min"><time>${m}</time><div class="ls">${ls.map(([ch, acct, tx, sub]) => `<div class="ag-ln"><span class="ch" title="${acct}">${ch}</span><span class="tx">${tx}${sub ? `<span class="sub">${sub}</span>` : ''}</span></div>`).join('')}</div></div>`).join('')}</div></div>`;
+}
+function emptyPage() {
+  return `<div class="ag-pane"><div class="ph" style="flex-direction:column;align-items:flex-start;gap:10px"><div style="display:flex;align-items:center;gap:8px"><h1>Activity</h1><button class="info" title="What this page is for">i</button></div>
+    <span class="ag-seg" role="group" aria-label="Time range">${[['1', 'Today'], ['7', '7 days'], ['30', '30 days']].map(([k, n]) => `<button aria-pressed="${k === '7'}">${n}</button>`).join('')}</span></div>
+    <div class="ag-empty"><span class="ic">${HISTORY}</span><h2>No agent activity in 7 days</h2><div class="acts"><button class="btn pri">Show 30 days</button></div></div></div>`;
+}
+function render() {
+  document.getElementById('main').innerHTML = STATE === 'empty' ? emptyPage() : list() + detail();
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button'); if (!t) return;
+  const d = t.dataset;
+  if (d.state) { location.search = `?s=${d.state}`; return; }
+  if (d.open) { S.open = d.open; S.menu = false; }
+  if (d.range) S.range = d.range;
+  if (d.menu) S.menu = !S.menu;
+  if (d.acct) S.acctMenu = !S.acctMenu;
+  if (d.pickacct !== undefined) { S.account = d.pickacct === '' ? null : d.pickacct; S.acctMenu = false; }
+  if (d.problems) S.problems = !S.problems;
+  render();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { S.menu = false; S.acctMenu = false; render(); } });
+render();
+</script>
+</body>
+</html>

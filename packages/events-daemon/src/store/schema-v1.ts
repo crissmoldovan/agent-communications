@@ -1,6 +1,9 @@
-import { JUDGE_KINDS } from '../domain/lifecycle.ts';
+import { JUDGE_KIND_LAYA, JUDGE_KIND_LOCAL_ENDPOINT, JUDGE_KIND_TYPESAFE } from '../domain/lifecycle.ts';
 
-const JUDGE_KIND_SQL_VALUES = JUDGE_KINDS.map((kind) => `'${kind.replaceAll("'", "''")}'`).join(', ');
+/** The kinds version 1 admits, frozen: a migration's statements never change once released (migration 38 widens them). */
+const JUDGE_KIND_SQL_VALUES = [JUDGE_KIND_TYPESAFE, JUDGE_KIND_LAYA, JUDGE_KIND_LOCAL_ENDPOINT]
+  .map((kind) => `'${kind.replaceAll("'", "''")}'`)
+  .join(', ');
 
 export const SCHEMA_V1_STATEMENTS: readonly string[] = [
   `CREATE TABLE meta (

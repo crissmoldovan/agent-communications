@@ -5,10 +5,12 @@ import { test } from 'node:test';
 import { type CommsError, EXIT_CODES } from '@agentcomms/core';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { type ExchangedToken, requireBotForSend } from '../src/auth/authorize.ts';
 import { run } from '../src/cli/program.ts';
 import { createSlackMcpServer } from '../src/mcp/server.ts';
 import { manifestFor } from '../src/operations/manifest.ts';
-import { slackCommand, slackInline, slackInlineToFill } from './support/handoffs.ts';
+import { sendManifestWords } from '../src/operations/workspaces.ts';
+import { slackCommand, slackHandoffs, slackInline, slackInlineToFill, TEST_PATHS } from './support/handoffs.ts';
 import { type Harness, newHarness } from './support/harness.ts';
 import { newOrganisationHarness } from './support/organisation.ts';
 
@@ -405,4 +407,213 @@ test('the agent app takes no port, no workspace and no client secret: each is re
     manifestFor(harness.context(), { mode: 'agent', port: 47911 }),
     (error: unknown) => (error as CommsError).code === 'USAGE',
   );
+});
+
+// ── A connected workspace that signs in with its app's client secret ────────────────────────────────────────────────
+
+/**
+ * A `send` workspace connected through an app that never turned PKCE on, as `workspace add --with-client-secret` leaves
+ * one: the app's client secret kept by its app id, and the bot user its posts go out as. Made-up ids; no secret stored.
+ */
+async function secretWorkspace(harness: Harness, alias: string, port: number): Promise<void> {
+  await harness.addWorkspace({ alias, mode: 'send', appId: 'A0SECRET1', redirectPort: port });
+  await harness.core.config.update((config) => {
+    const account = config.accounts[alias];
+    assert.ok(account);
+    return {
+      ...config,
+      accounts: {
+        ...config.accounts,
+        [alias]: { ...account, clientSecretRef: 'slack/client-secret/A0SECRET1', botUserId: 'U0BOT0001' },
+      },
+    };
+  });
+}
+
+const BOT_FOUR = ['chat:write', 'chat:write.customize', 'chat:write.public', 'reactions:write'];
+
+test('a client-secret workspace’s manifest keeps PKCE off and its bot scopes; a PKCE workspace’s is as it was', async () => {
+  /*
+   * Slack: turning PKCE on "is a one-way operation", and a PKCE app's `localhost` redirect may not ask for bot scopes. So
+   * the manifest the Slack emails sheet copies for a workspace that signs in with its client secret must keep PKCE off,
+   * or its next sign-in would come back without the bot token its posts as the app need.
+   */
+  const harness = await newHarness();
+  await secretWorkspace(harness, 'acme', 50321);
+  await harness.addWorkspace({ alias: 'zed', workspaceId: 'T0002', mode: 'send', redirectPort: 50322 });
+  const { call, close } = await connect(harness);
+  try {
+    for (const words of [
+      ['manifest', '--workspace', 'acme', '--mode', 'send'],
+      ['manifest', '--workspace', 'acme', '--mode', 'send', '--with-client-secret'],
+    ]) {
+      const typed = await cli(harness, ['--json', ...words]);
+      assert.equal(typed.code, EXIT_CODES.OK, typed.stdout);
+      const data = typed.json<Envelope<ManifestData & { manifestUrl: string | null }>>().data;
+      const oauth = data?.manifest.oauth_config as ManifestData['manifest']['oauth_config'] & {
+        scopes: { user: string[]; bot?: string[] };
+      };
+      assert.equal(oauth.pkce_enabled, false, words.join(' '));
+      assert.deepEqual(oauth.scopes.bot, BOT_FOUR, 'the send app lost its bot scopes');
+      assert.ok(oauth.scopes.user.includes('users:read.email'));
+      assert.deepEqual(oauth.redirect_urls, ['http://localhost:50321/slack/callback']);
+      assert.equal(data?.portFrom, 'recorded');
+      assert.equal(data?.manifestUrl, 'https://api.slack.com/apps/A0SECRET1/app-manifest');
+      assert.match(data?.notes.join(' ') ?? '', /PKCE off, as "acme"'s app does: it signs in with its client secret/);
+    }
+    // The text a person pastes says the same.
+    const printed = await cli(harness, ['manifest', '--workspace', 'acme', '--mode', 'send']);
+    assert.equal(printed.code, EXIT_CODES.OK, printed.stdout);
+    assert.match(printed.stdout, /"pkce_enabled": false/);
+    assert.doesNotMatch(printed.stdout, /"pkce_enabled": true/);
+
+    // The tool answers as the command does; asking it for PKCE on, for this workspace, is refused.
+    const tool = await call('slack_manifest', { workspace: 'acme', mode: 'send' });
+    assert.notEqual(tool.isError, true, JSON.stringify(tool.structuredContent));
+    assert.equal((tool.structuredContent as unknown as ManifestData).manifest.oauth_config.pkce_enabled, false);
+    const on = await call('slack_manifest', { workspace: 'acme', mode: 'send', pkce: true });
+    assert.equal(on.isError, true);
+    const refusal = (on.structuredContent as { error?: { code: string; message: string } }).error;
+    assert.equal(refusal?.code, 'USAGE');
+    assert.match(refusal?.message ?? '', /signs in with its app's client secret, so its app keeps PKCE off/);
+
+    // A PKCE workspace: as before, PKCE on unless the caller turns it off.
+    const pkce = await cli(harness, ['--json', 'manifest', '--workspace', 'zed', '--mode', 'send']);
+    assert.equal(pkce.json<Envelope<ManifestData>>().data?.manifest.oauth_config.pkce_enabled, true);
+    const off = await cli(harness, [
+      '--json',
+      'manifest',
+      '--workspace',
+      'zed',
+      '--mode',
+      'send',
+      '--with-client-secret',
+    ]);
+    assert.equal(off.json<Envelope<ManifestData>>().data?.manifest.oauth_config.pkce_enabled, false);
+    const zedOn = await call('slack_manifest', { workspace: 'zed', mode: 'send', pkce: true });
+    assert.equal((zedOn.structuredContent as unknown as ManifestData).manifest.oauth_config.pkce_enabled, true);
+  } finally {
+    await close();
+  }
+});
+
+test('the steps of a mode change name the workspace, so a client-secret workspace that follows them gets PKCE off', async () => {
+  /*
+   * Moving between read and send has the person paste a manifest on the workspace's app. Printed without the workspace,
+   * that was a new app's — PKCE on, which Slack never turns off again — and an app that signs in with its client secret
+   * would then never bring back its bot token. Named, it is that app's as it is: off for those, on for the others.
+   */
+  const harness = await newHarness();
+  await secretWorkspace(harness, 'acme', 50321); // send, client secret: narrowing to read
+  await harness.addWorkspace({
+    alias: 'zed',
+    workspaceId: 'T0002',
+    mode: 'read',
+    appId: 'A0SECRET2',
+    redirectPort: 50323,
+  });
+  await harness.core.config.update((config) => {
+    const zed = config.accounts.zed;
+    assert.ok(zed);
+    return {
+      ...config,
+      accounts: { ...config.accounts, zed: { ...zed, clientSecretRef: 'slack/client-secret/A0SECRET2' } },
+    };
+  });
+  await harness.addWorkspace({
+    alias: 'pk',
+    workspaceId: 'T0003',
+    mode: 'read',
+    appId: 'A0PKCE03',
+    redirectPort: 50324,
+  });
+  const paths = harness.core.paths;
+
+  /** The manifest command a step names, run as the person would: what it prints, PKCE and all. */
+  const followed = async (steps: readonly string[], words: string[]) => {
+    assert.ok(
+      steps.some((step) => step.includes(slackInline(paths, words, 'darwin'))),
+      `no step names ${words.join(' ')}:\n${steps.join('\n')}`,
+    );
+    const ran = await cli(harness, ['--json', ...words]);
+    assert.equal(ran.code, EXIT_CODES.OK, ran.stdout);
+    return ran.json<Envelope<ManifestData>>().data?.manifest.oauth_config;
+  };
+
+  // send → read, for a client-secret workspace: the procedure, and the read manifest it names keeps PKCE off.
+  const narrowing = await cli(harness, ['--json', 'workspace', 'mode', 'acme', 'read']);
+  assert.equal(narrowing.code, EXIT_CODES.OK, narrowing.stdout);
+  const narrowSteps = narrowing.json<Envelope<{ changed: boolean; steps: string[] }>>().data?.steps ?? [];
+  const read = await followed(narrowSteps, ['manifest', '--workspace', 'acme', '--mode', 'read', '--port', '50321']);
+  assert.equal(read?.pkce_enabled, false);
+
+  // read → send, for a client-secret workspace: the app step, whose manifest and named command both keep PKCE off.
+  const widening = await cli(harness, ['--json', 'workspace', 'mode', 'zed', 'send']);
+  assert.equal(widening.code, EXIT_CODES.OK, widening.stdout);
+  const appStep = widening.json<Envelope<{ appUpdateNeeded: boolean; steps: string[]; manifest: ManifestData }>>().data;
+  assert.equal(appStep?.appUpdateNeeded, true);
+  assert.equal(appStep?.manifest.manifest.oauth_config.pkce_enabled, false);
+  const send = await followed(appStep?.steps ?? [], [
+    'manifest',
+    '--workspace',
+    'zed',
+    '--mode',
+    'send',
+    '--port',
+    '50323',
+  ]);
+  assert.equal(send?.pkce_enabled, false);
+  // What a person reads at the terminal is that manifest too.
+  const printed = await cli(harness, ['workspace', 'mode', 'zed', 'send']);
+  assert.match(printed.stdout, /"pkce_enabled": false/);
+  assert.doesNotMatch(printed.stdout, /"pkce_enabled": true/);
+
+  // A PKCE workspace's steps name it the same way, and its manifest keeps PKCE on.
+  const pkce = await cli(harness, ['--json', 'workspace', 'mode', 'pk', 'send']);
+  const pkceStep = pkce.json<Envelope<{ steps: string[]; manifest: ManifestData }>>().data;
+  assert.equal(pkceStep?.manifest.manifest.oauth_config.pkce_enabled, true);
+  const pkceSend = await followed(pkceStep?.steps ?? [], [
+    'manifest',
+    '--workspace',
+    'pk',
+    '--mode',
+    'send',
+    '--port',
+    '50324',
+  ]);
+  assert.equal(pkceSend?.pkce_enabled, true);
+});
+
+test('a refusal of a client-secret sign-in’s bot token names that app’s PKCE-off manifest, never a new app’s', () => {
+  // A renewal names the workspace, whose manifest keeps its app's PKCE setting; a first sign-in with the client secret
+  // names its port and --with-client-secret; a PKCE sign-in's names neither.
+  const expect = { accountId: 'acc_0000000000000000', workspaceId: 'T0001', userId: 'U0001' };
+  const renewal = sendManifestWords({
+    alias: 'acme',
+    port: 50321,
+    expect,
+    clientSecretRef: 'slack/client-secret/A0SECRET1',
+  });
+  assert.deepEqual(renewal, ['manifest', '--workspace', 'acme', '--mode', 'send', '--port', '50321']);
+  const first = sendManifestWords({ alias: 'acme', port: 50321, clientSecretRef: 'slack/client-secret/pending/1.2' });
+  assert.deepEqual(first, ['manifest', '--mode', 'send', '--port', '50321', '--with-client-secret']);
+  assert.deepEqual(sendManifestWords({ alias: 'acme', port: 50321 }), [
+    'manifest',
+    '--mode',
+    'send',
+    '--port',
+    '50321',
+  ]);
+
+  const handoffs = slackHandoffs(TEST_PATHS, 'darwin');
+  const noBot = { scopes: [], userId: 'U0001', workspaceId: 'T0001' } as unknown as ExchangedToken;
+  for (const words of [renewal, first]) {
+    assert.throws(
+      () => requireBotForSend(noBot, 'send', handoffs, words),
+      (error: CommsError) => {
+        assert.ok(error.hint?.includes(slackInline(TEST_PATHS, words, 'darwin')), error.hint);
+        return true;
+      },
+    );
+  }
 });

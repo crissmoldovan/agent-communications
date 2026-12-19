@@ -4,7 +4,6 @@ import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { INSTALL_COMMAND } from '../install.ts';
 
 /*
  * The app's own guards. The repository's printed-command guard (`test/printed-command-construction.test.mjs`) reads
@@ -57,26 +56,25 @@ describe("the app's repository rules", () => {
     const runner = /\bnpx\b[^\n]*@agentcomms\//;
     const findings: string[] = [];
     for (const { path, text } of runtimeSources()) {
+      // No exemption: First run's install command is built word by word in Rust (`installer.rs`), and shown as Rust
+      // makes it, so no source spells one out.
       text.split('\n').forEach((line, index) => {
-        // The one exemption: the documented install command, which is pinned to the README below.
-        if (path === 'src/install.ts' && line.includes(JSON.stringify(INSTALL_COMMAND).slice(1, -1))) return;
         if (command.test(line) || runner.test(line)) findings.push(`${path}:${index + 1}: ${line.trim()}`);
       });
     }
     expect(findings).toEqual([]);
   });
 
-  it("the install command is the README's", () => {
-    // The README's own install line, wherever the sections above it leave it: the first that runs `mcp install`.
-    const line =
-      readFileSync(join(ROOT, 'README.md'), 'utf8')
-        .split('\n')
-        .find((text) => text.startsWith('npx -y @agentcomms/core mcp install ')) ?? '';
-    expect(line.split('#')[0]?.trim()).toBe(INSTALL_COMMAND);
-  });
-
   it('no source renders HTML or Markdown', () => {
-    const forbidden = [/dangerouslySetInnerHTML/, /\binnerHTML\b/, /\bouterHTML\b/, /@cueplusplus\/ui\/elements/];
+    // cue-ui's elements barrel draws Describe it's conversation (0.37 round 4): it is allowed, its Markdown and its
+    // generative UI, each an entry of its own, are not. `elements-barrel.test.tsx` holds that the barrel renders none.
+    const forbidden = [
+      /dangerouslySetInnerHTML/,
+      /\binnerHTML\b/,
+      /\bouterHTML\b/,
+      /@cueplusplus\/ui\/elements\/(?:markdown|generative|replay)/,
+      /\bMarkdown\b.*from '@cueplusplus\/ui/,
+    ];
     const findings = runtimeSources().flatMap(({ path, text }) =>
       forbidden.filter((pattern) => pattern.test(text)).map((pattern) => `${path}: ${pattern}`),
     );

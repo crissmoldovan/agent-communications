@@ -27,7 +27,7 @@ export async function withUpdateLock<T>(stateDir: string, fn: () => Promise<T>, 
 }
 
 /** What a person ran that the update lock refused: said in the refusal's "run the … again". */
-export type PersonLockHolder = 'update' | 'rollback' | 'prune';
+export type PersonLockHolder = 'update' | 'rollback' | 'prune' | 'install' | 'restore';
 
 /**
  * A person's update, rollback or prune, holding the update lock: refused, changing nothing, while a background run —

@@ -1,0 +1,101 @@
+/* The screen's own rail: a second column inside the page, under its title. It sits on the page's ground, not the
+   sidebar's, and marks the chosen section in the accent, so it never reads as a second main sidebar. */
+.sub{display:flex;gap:28px;align-items:flex-start}
+.railw{flex:0 0 212px;align-self:stretch;border-right:1px solid var(--s3);box-sizing:border-box}
+.rail{position:sticky;top:12px;display:flex;flex-direction:column;gap:10px;padding-right:12px}
+.rg{display:flex;flex-direction:column;gap:1px}
+.rcap{font-size:11px;font-weight:500;color:var(--text3);padding:4px 10px 3px}
+.ri{min-height:32px;width:100%;box-sizing:border-box;display:flex;align-items:center;gap:8px;padding:0 10px;border-radius:8px;border:0;background:transparent;color:var(--text2);cursor:pointer;text-align:left;font:inherit;text-decoration:none}
+.ri:hover{color:var(--text);background:var(--s2)}
+.ri.on,.ri.on:hover{background:var(--accentSoft);color:var(--accent);font-weight:500}
+.rh{margin-left:auto;font-size:11.5px;font-weight:500;color:var(--text3);white-space:nowrap}
+.ri.on .rh{color:inherit;opacity:.85}
+.rh.ok{color:var(--ok)}.rh.warn{color:var(--warn)}.rh.bad{color:var(--danger)}
+.rnum{margin-left:auto;min-width:18px;height:18px;padding:0 5px;box-sizing:border-box;border-radius:9px;background:var(--s2);color:var(--text2);font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center}
+.rnum.warn{background:var(--warnSoft);color:var(--warn)}
+.ri.on .rnum{background:var(--s1);color:var(--accent)}
+.rdot{width:7px;height:7px;border-radius:50%;flex:none;background:var(--text3)}
+.rdot.ok{background:var(--ok)}.rdot.warn{background:var(--warn)}.rdot.bad{background:var(--danger)}
+.rkids{display:flex;flex-direction:column;gap:1px;margin:2px 0 4px 16px;border-left:1px solid var(--s3);padding-left:6px}
+.rk{min-height:26px;font-size:12.5px;display:flex;align-items:center;padding:0 8px;border-radius:6px;color:var(--text3);text-decoration:none}
+.rk:hover{color:var(--text);background:var(--s2)}
+.rsep{height:1px;background:var(--s3);margin:2px 10px}
+.rfoot{font-size:11.5px;color:var(--text3);padding:6px 10px 0;line-height:1.4}
+.pane{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:16px}
+.pane.read{max-width:760px}
+.sh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-height:30px}
+.sh .h2{font-size:16px}
+.anch{scroll-margin-top:12px;display:flex;flex-direction:column;gap:8px}
+/* A narrow window: the rail folds into one button under the title, which lists the same sections. */
+.railbtnw{display:none;position:relative}
+.narrow .railw{display:none}
+.narrow .railbtnw{display:block}
+.app.narrow{max-width:960px}
+.railbtn{height:34px;padding:0 12px;border-radius:9px;border:0;background:var(--s2);font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:8px}
+.railbtn:hover{background:var(--s3)}
+.rmenu{position:absolute;left:0;top:40px;z-index:6;background:var(--s1);border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.16);padding:6px;display:flex;flex-direction:column;min-width:260px}
+/* A switch, for rows that turn one thing on or off. */
+.tg{width:34px;height:20px;border-radius:10px;border:0;background:var(--s3);position:relative;cursor:pointer;flex:none;padding:0}
+.tg span{position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left 140ms ease}
+.tg.on{background:var(--accent)}
+.tg.on span{left:16px}
+/* Filter rails on list screens: counts on the right, a channel line above its accounts. */
+.fsearch{height:34px;flex:1 1 260px;min-width:0;box-sizing:border-box;border-radius:9px;border:0;background:var(--s2);padding:0 12px}
+.thread{display:flex;flex-direction:column;gap:2px}
+.tmsg{display:flex;gap:10px;align-items:flex-start;padding:7px 10px 7px 52px;border-radius:10px;cursor:pointer}
+.tmsg:hover{background:var(--s2)}
+.tline{flex:1 1 auto;min-width:0;display:flex;flex-direction:column}
+.clamp{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--text2)}
+.cnts{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 6px;box-sizing:border-box;border-radius:10px;background:var(--s2);font-size:11.5px;font-weight:600;color:var(--text2)}
+.th{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:10px;border-radius:10px;cursor:pointer;border:0;background:transparent;text-align:left;font:inherit;color:inherit;width:100%;box-sizing:border-box}
+.th:hover{background:var(--s2)}
+.facets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:10px}
+.facet{background:var(--s1);border-radius:12px;padding:12px 14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:4px}
+.danger{background:var(--dangerSoft)}
+.sample{display:flex;flex-direction:column;gap:2px;background:var(--s2);border-radius:12px;padding:6px}
+.sw3{display:flex;gap:4px}
+.sw3 i{width:16px;height:16px;border-radius:5px;display:block}
+.pv-soft i:nth-child(1){background:#F7F7F8}.pv-soft i:nth-child(2){background:#4C52D3}.pv-soft i:nth-child(3){background:#E8E8EC}
+.pv-cue i:nth-child(1){background:#101317;border-radius:2px}.pv-cue i:nth-child(2){background:#F59E0B;border-radius:2px}.pv-cue i:nth-child(3){background:#2A2F37;border-radius:2px}
+.pv-terminal i:nth-child(1){background:#050805;border-radius:0}.pv-terminal i:nth-child(2){background:#4ADE80;border-radius:0}.pv-terminal i:nth-child(3){background:#1C261C;border-radius:0}
+/* What Appearance changes, applied to these boards so a choice can be seen at once (an approximation of the kit). */
+.app.lk-cue{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+.lk-cue .list,.lk-cue .card,.lk-cue .facet{border-radius:6px}
+.lk-cue .btn,.lk-cue .ri,.lk-cue .ni,.lk-cue .rw,.lk-cue .tab,.lk-cue .tabs{border-radius:4px}
+.lk-cue.t-dark{--bg:#0B0D10;--side:#0F1216;--s1:#14181D;--s2:#1B2027;--s3:#252B33;--accent:#F59E0B;--accentSoft:rgba(245,158,11,.14);--accentText:#0B0D10}
+.lk-cue.t-light{--accent:#B45309;--accentSoft:rgba(180,83,9,.10)}
+.app.lk-terminal{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+.lk-terminal .list,.lk-terminal .card,.lk-terminal .facet,.lk-terminal .btn,.lk-terminal .ri,.lk-terminal .ni,.lk-terminal .rw,.lk-terminal .tab,.lk-terminal .tabs,.lk-terminal .chip{border-radius:0}
+.lk-terminal.t-dark{--bg:#050805;--side:#080C08;--s1:#0C120C;--s2:#132013;--s3:#1C2C1C;--text:#C8F5D0;--text2:#8FD19B;--text3:#6AA676;--accent:#4ADE80;--accentSoft:rgba(74,222,128,.14);--accentText:#050805}
+.lk-terminal.t-light{--accent:#15803D;--accentSoft:rgba(21,128,61,.10)}
+.app.lk-soft.fc-apple{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+.app.dn-ultra-compact{font-size:11.5px}
+.app.dn-compact{font-size:12.5px}
+.app.dn-large{font-size:14px}
+.app.dn-ultra-large{font-size:15.5px}
+.dn-ultra-compact .rw{padding:3px 8px}.dn-compact .rw{padding:6px 10px}.dn-large .rw{padding:12px 12px}.dn-ultra-large .rw{padding:15px 14px}
+.dn-ultra-compact .btn{height:24px;padding:0 8px}.dn-compact .btn{height:27px}.dn-large .btn{height:34px}.dn-ultra-large .btn{height:38px;padding:0 15px}
+.dn-ultra-compact .ni,.dn-ultra-compact .ri{min-height:24px;height:auto}.dn-compact .ni,.dn-compact .ri{min-height:28px}.dn-large .ni,.dn-large .ri{min-height:36px;height:auto}.dn-ultra-large .ni,.dn-ultra-large .ri{min-height:40px;height:auto}
+.dn-ultra-compact .pane,.dn-ultra-compact .pg{gap:10px}.dn-ultra-large .pane,.dn-ultra-large .pg{gap:22px}
+@media (max-width:760px){.sub{flex-direction:column}.railw{display:none}.railbtnw{display:block}}
+.card .opts{grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))}
+/* Rows size by their own box, never the window (owner, 2026-11-11: a button must never drop to a line of its own).
+   The status and the buttons stay on the row's first line; when the box is narrow, the explaining sentence moves
+   under the name, and a wide control (a choice of several) sits under its label, lined up with it. */
+.list,.sample,.card,.avp{container-type:inline-size}
+.rw .who{flex:1 1 180px}
+.rw .act{min-width:0;flex:0 0 auto}
+@container (max-width: 760px){
+  .rw .st{flex:0 1 auto}
+  .rw .say{order:8;flex:1 1 100%}
+  .rw:has(> .tile) .say{padding-left:42px}
+}
+@container (max-width: 880px){
+  .rw .act:has(.tabs){order:9;flex:1 1 100%;justify-content:flex-start;margin-left:0}
+  .rw:has(> .tile) .act:has(.tabs){padding-left:42px}
+}
+/* The rail folds into the Section button when the page itself is narrow, whatever the window. */
+.main{container-type:inline-size;container-name:page}
+@container page (max-width: 820px){.railw{display:none}.railbtnw{display:block}.sub{display:block}}
+.rw .who{flex-basis:150px}
+.sh > .faint{flex:1 1 160px;min-width:0}

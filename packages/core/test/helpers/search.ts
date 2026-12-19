@@ -22,6 +22,16 @@ export const SLACK = { id: 'acc_AAAAAAAAAAAAAAAA', alias: 'acme/slack', workspac
 export const RESEND = { id: 'ibx_RRRRRRRRRRRRRRRR', alias: 'acme/resend' } as const;
 export const WHATSAPP = { id: 'acc_WWWWWWWWWWWWWWWW', alias: 'acme/whatsapp' } as const;
 
+/**
+ * The Linear connections the event service would list, for `search add`: two in `acme`, and one in another workspace.
+ * A stand-in, so no test asks a real launcher.
+ */
+export const LINEAR_CONNECTIONS = [
+  { id: 'lnc_AcmeLinear00000A', tenant: 'acme' },
+  { id: 'lnc_OtherLinear0000B', tenant: 'acme' },
+  { id: 'lnc_NorthLinear0000C', tenant: 'northwind' },
+] as const;
+
 const CREATED = '2026-09-01T00:00:00.000Z';
 
 /** A secret store in memory: what the master is kept in for a test, and nothing else. */
@@ -150,6 +160,8 @@ export function searchMachine(
     fileVault?: 'On' | 'Off';
     exchange?: SearchDeps['exchange'];
     now?: () => number;
+    /** What the event service would say of Linear connections: `LINEAR_CONNECTIONS` unless a test says otherwise. */
+    linear?: SearchDeps['linearConnections'];
   } = {},
 ): SearchMachine {
   const home = tempDir('comms-search-');
@@ -179,6 +191,7 @@ export function searchMachine(
   const deps: SearchDeps = {
     secrets: async () => secrets,
     system,
+    linearConnections: options.linear ?? (async () => LINEAR_CONNECTIONS),
     ...(options.exchange === undefined ? {} : { exchange: options.exchange }),
     ...(options.now === undefined ? {} : { now: options.now }),
   };

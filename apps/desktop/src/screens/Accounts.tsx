@@ -1,8 +1,17 @@
+/**
+ * A workspace's accounts (sub-navigation design N14, one home for each thing): mail, Slack, Resend and WhatsApp accounts
+ * belong to a workspace, so they are Workspace's Accounts part, and have no screen of their own. The list sits beside the
+ * account opened from it (`ListDetail`): a row is its name, who it is and how it is doing; its page, beside the list, is
+ * everything else — who it is signed in as, its facts, what agents may do there, signing in again, renaming and
+ * disconnecting it. In one workspace the list is grouped by channel; in All, by workspace, with any account in no
+ * workspace last; an older core with no workspaces lists every account by channel.
+ *
+ * Add an account… knows the workspace it is pressed in, and asks only what kind; only All asks which workspace too, and an
+ * older core asks for a name instead. Adding an account, and signing in again, happen only in Terminal: the app never
+ * handles a password or a token.
+ */
 import {
-  Avatar,
   Button,
-  Chip,
-  DescriptionList,
   Dialog,
   EmptyState,
   Field,
@@ -11,13 +20,11 @@ import {
   FieldLabel,
   InfoTip,
   Input,
-  Link,
-  Panel,
-  Row,
-  Tabs,
+  SegmentedControl,
+  Tooltip,
 } from '@cueplusplus/ui';
-import { ChevronRight, Plus } from 'lucide-react';
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { PenLine } from 'lucide-react';
+import { type ElementType, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useBridge } from '../bridge-context.tsx';
 import type {
   BehaviourReport,
@@ -27,20 +34,39 @@ import type {
   WhatsappStatusResult,
   WorkspaceView,
 } from '../cli-types.ts';
+import { Fact as FactLine, Facts } from '../components/Facts.tsx';
+import { JourneyTicked } from '../components/JourneyParts.tsx';
+import { ListDetail } from '../components/ListDetail.tsx';
+import { DetailLoading, ListItem, ListItems, NothingOpen, RowLines, StatusMark } from '../components/ListItems.tsx';
+import { LoadingRows } from '../components/Loading.tsx';
 import { NeedsNewerCli } from '../components/NeedsNewerCli.tsx';
-import { ScreenState } from '../components/ScreenState.tsx';
+import { type RowMenuItem, SEPARATOR } from '../components/RowMenu.tsx';
 import { TerminalResult } from '../components/TerminalResult.tsx';
 import { UntrustedText } from '../components/UntrustedText.tsx';
 import { COPY } from '../copy.ts';
-import { type Loadable, useAppData } from '../data.tsx';
+import { type Loadable, useAppData, useEventsVersion } from '../data.tsx';
 import { type Feature, GATES, supports } from '../gates.ts';
 import { accountNameSchema, isAccountName } from '../grammar.ts';
 import { useCall } from '../hooks/use-call.ts';
+import { useReadAt } from '../hooks/use-read-at.ts';
 import { useReloadOnReturn } from '../hooks/use-reload-on-return.ts';
 import { type AccountsProduct, errorMessage, type Product, type TerminalOutcome } from '../ipc.ts';
-import { takeDestination } from '../navigation.tsx';
+import { guardLeave } from '../leave-guard.ts';
+import { useShellNavigate } from '../navigation.tsx';
+import type { TenantViewV1 } from '../tenants.ts';
+import { DETAILS_COPY, useAccountDetails } from './accounts/AccountDetails.tsx';
 import { AccountPage } from './accounts/AccountPage.tsx';
-import { ScreenFrame } from './Screen.tsx';
+import { useAccountNames } from './accounts/account-names.tsx';
+import { useDisconnect } from './accounts/disconnect.tsx';
+import { keepAccountList, useMoveAccount } from './accounts/MoveAccountSheet.tsx';
+import { EMAILS_COPY, EmailsFact } from './accounts/SlackEmailsSheet.tsx';
+import { checkedWords, shownName, signedInLines, type AccountFacts as WhoItIs } from './accounts/shown-name.ts';
+import { SignInHereView, signingIn, useSignInHere } from './accounts/sign-in-here.tsx';
+import { SaidLine } from './agents-parts.tsx';
+import { LINEAR_COPY } from './tenant/LinearPage.tsx';
+import { TenantChoice } from './tenant/Switcher.tsx';
+import { useTenantView } from './tenant/TenantProvider.tsx';
+import { type RowTone, TenantTile } from './tenant/TenantRow.tsx';
 
 /** Each channel with accounts to add: what it calls one, and what its tab says. */
 const CHANNELS: Readonly<
@@ -74,226 +100,944 @@ const CHANNELS: Readonly<
 };
 
 /** A channel the screen has a tab for: the three with accounts to add, and WhatsApp, read from its status. */
-type Channel = AccountsProduct | 'whatsapp';
+export type Channel = AccountsProduct | 'whatsapp';
 
 /** The tabs, in the order the app lists its products (D7: one tab per channel). */
-const ORDER: readonly Channel[] = ['gmail', 'slack', 'resend', 'whatsapp'];
+export const ORDER: readonly Channel[] = ['gmail', 'slack', 'resend', 'whatsapp'];
 
 /** What each channel's tab and list are called, and what its list says when it is empty. */
-const TABS: Readonly<Record<Channel, { title: string; caption: string; empty: string }>> = {
+export const TABS: Readonly<Record<Channel, { title: string; caption: string; empty: string }>> = {
   gmail: CHANNELS.gmail,
   slack: CHANNELS.slack,
   resend: CHANNELS.resend,
   whatsapp: { title: 'WhatsApp', caption: 'WhatsApp accounts', empty: 'No WhatsApp account is set up.' },
 };
 
-/** The features this screen fills that a later CLI brings (DA12): both 0.22.0 today, so one line says so. */
+/**
+ * A channel's mark, as a rail's item draws it before an account's name: its initial in a small outlined square, as wide
+ * as the rail's icons' boxes, so every name in the rail starts at one edge.
+ */
+function markOf(letter: string): ElementType<{ className?: string }> {
+  return function ChannelMark() {
+    return (
+      <span
+        aria-hidden="true"
+        className="flex size-[1.125rem] shrink-0 items-center justify-center rounded-[0.3125rem] border border-border-strong font-semibold text-[0.625rem] leading-none"
+      >
+        {letter}
+      </span>
+    );
+  };
+}
+
+/** Each channel's mark, for a rail's account items. */
+export const CHANNEL_MARKS: Readonly<Record<Channel, ElementType<{ className?: string }>>> = {
+  gmail: markOf('G'),
+  slack: markOf('S'),
+  resend: markOf('R'),
+  whatsapp: markOf('W'),
+};
+
+/** Whether a workspace's account names a channel the app lists accounts of (`TenantAccountV1.platform`). */
+export function isChannel(platform: string): platform is Channel {
+  return (ORDER as readonly string[]).includes(platform);
+}
+
+/** The features an account's page fills that a later CLI brings (DA12): both 0.22.0 today, so one line says so. */
 const LATER: readonly Feature[] = ['behaviour', 'profiles'];
 
-/**
- * What the screen shares with each section: whether the later parts are there, and the two reads that fill them, which
- * an account page (0.34.0) reads again after a change.
- */
-interface Shared {
-  profiles: boolean;
-  behaviour: Loadable<BehaviourReport> | null;
-  label: Loadable<LabelReport>;
-  reloadBehaviour(): Promise<void>;
-  reloadLabel(): Promise<void>;
-}
+export const ACCOUNTS_COPY = {
+  list: 'Accounts',
+  choose: 'Choose an account',
+  none: 'No accounts here yet.',
+  inNoWorkspace: 'In no workspace',
+  ownProfile: 'Open your own writing profile',
+  ownProfileRow: 'Your writing profile',
+  everyAccount: 'Every account',
+  aboutProfiles: 'About writing profiles',
+  add: 'Add an account…',
+  addTitle: 'Add an account',
+  addTo: (label: string) => `Add an account to ${label}`,
+  which: 'Which workspace does it belong to?',
+  what: 'What is it?',
+  name: 'Name',
+  nameHelp: (product: string) => `organisation/${product}, with -qualifier for a second one: example/${product}-work.`,
+  connect: (what: string) => `Connect ${what}…`,
+  aiAccount: 'Adding an AI account? ›',
+  unsafeName: "This account's name cannot be passed on safely.",
+  signInAgain: 'Sign in again',
+  signedInAgain: 'Signed in again',
+  signedIn: 'Signed in',
+  openProfile: 'Open writing profile',
+  copyName: 'Copy name for agents',
+  checkedAt: (when: string) => `checked ${when.charAt(0).toLowerCase()}${when.slice(1)}`,
+  labelUnread: (message: string) => `The label could not be read: ${message}`,
+  behaviourUnread: (message: string) => `What agents may do could not be read: ${message}`,
+  label: 'Label',
+} as const;
 
 /** What a writing profile is, said once beside it rather than as a line of its own (D3). */
 export const PROFILE_HINT =
   "Your own profile applies to every message an agent writes for you; each account's adds to it.";
 
+/** An account asked for from elsewhere, by its name, and the part of its page asked for. */
+export interface AskedAccount {
+  readonly account: string;
+  readonly part: string | undefined;
+  /** One line its page says as it opens: what a move did, once it has moved it here (screens rework §4a). */
+  readonly said?: string | undefined;
+}
+
+/** The account whose page is open beside the list, at the part a link asked for: `seq` counts each asking. */
+export interface OpenedAccount {
+  readonly channel: Channel;
+  readonly account: string;
+  readonly part: string | undefined;
+  readonly seq: number;
+  /** What the link that opened it asked its page to say. */
+  readonly said?: string | undefined;
+}
+
+/** A row under its heading: its channel with it, as its page needs. */
+export interface PlacedRow {
+  readonly channel: Channel;
+  readonly row: AccountRow;
+}
+
+/** One heading of the list and its rows: a channel's, or a workspace's. */
+export interface AccountGroup {
+  readonly key: string;
+  readonly title: ReactNode;
+  /** Its name, for a screen reader. */
+  readonly label: string;
+  readonly mark?: ReactNode;
+  /** A channel's group: its heading says what kind each row is, so a row doesn't say it again (T4). */
+  readonly channel?: Channel | undefined;
+  readonly rows: readonly PlacedRow[];
+  /** What it says with no rows, once its list has answered; a group with none to say is left out while empty. */
+  readonly empty?: string | undefined;
+  /** Its list is still being read: placeholder rows stand where its rows will go. */
+  readonly loading?: boolean | undefined;
+  /** Its list could not be read. */
+  readonly problem?: string | undefined;
+}
+
+/** Every channel whose launcher is here, in the app's order. */
+export function channelsHere(present: readonly Product[]): Channel[] {
+  return ORDER.filter((channel) => present.includes(channel));
+}
+
+/** Every account of `channels`' lists that `keep` keeps, in the channels' order. */
+export function placedRows(
+  channels: readonly Channel[],
+  lists: Record<Channel, Loadable<AccountRow[]>>,
+  keep: (account: string) => boolean = () => true,
+): PlacedRow[] {
+  return channels.flatMap((channel) => {
+    const list = lists[channel];
+    return list.state === 'ready' ? list.value.filter((row) => keep(row.account)).map((row) => ({ channel, row })) : [];
+  });
+}
+
+/** Each channel's list that could not be read, in its own words. */
+export function listProblems(channels: readonly Channel[], lists: Record<Channel, Loadable<AccountRow[]>>): string[] {
+  return channels.flatMap((channel) => {
+    const list = lists[channel];
+    return list.state === 'error' ? [`${TABS[channel].title}: ${list.message}`] : [];
+  });
+}
+
+/** Rows grouped by their channel, each channel with rows here a heading. */
+export function byChannel(rows: readonly PlacedRow[]): AccountGroup[] {
+  return ORDER.flatMap((channel) => {
+    const here = rows.filter((placed) => placed.channel === channel);
+    return here.length === 0
+      ? []
+      : [{ key: channel, title: TABS[channel].title, label: TABS[channel].caption, channel, rows: here }];
+  });
+}
+
 /**
- * Every account on this machine, one tab per channel (DA5.2, D7): its mode and policies as its channel names them, the
- * label its agent messages carry, what agents may do there (0.22.0), and its writing profile (0.22.0), which opens in
- * the default editor after `profile init` makes it. Adding an account, and signing in again, happen only in Terminal:
- * the app never handles a password or a token. Every channel's list is read when the screen opens, so a tab whose list
- * holds an account that needs a look says how many before it is chosen.
+ * The account open beside the list, and the one a link asked for (`asked`, from `navigation.tsx`), which opens once a
+ * list has it and `here` says it is this list's. One another workspace holds is handed to `elsewhere`, once, which moves
+ * the switcher there, and waits; one no list has is let go once every list has answered. `done` says the asking is over.
  */
-export function Accounts() {
+export function useOpenedAccount({
+  channels,
+  lists,
+  here,
+  asked,
+  done,
+  elsewhere,
+}: {
+  channels: readonly Channel[];
+  lists: Record<Channel, Loadable<AccountRow[]>>;
+  here: (account: string) => boolean;
+  asked: AskedAccount | null;
+  done: () => void;
+  elsewhere?: ((account: string) => void) | undefined;
+}): {
+  opened: OpenedAccount | null;
+  open: (channel: Channel, account: string, part?: string) => void;
+  close: () => void;
+} {
+  const [opened, setOpened] = useState<OpenedAccount | null>(null);
+  const moved = useRef<AskedAccount | null>(null);
+  useEffect(() => {
+    if (asked === null) return;
+    const found = channels.find((channel) => {
+      const list = lists[channel];
+      return list.state === 'ready' && list.value.some((row) => row.account === asked.account);
+    });
+    if (found !== undefined) {
+      if (!here(asked.account)) {
+        if (moved.current !== asked) {
+          moved.current = asked;
+          elsewhere?.(asked.account);
+        }
+        return;
+      }
+      setOpened((before) => ({
+        channel: found,
+        account: asked.account,
+        part: asked.part,
+        seq: (before?.seq ?? 0) + 1,
+        ...(asked.said === undefined ? {} : { said: asked.said }),
+      }));
+      done();
+    } else if (channels.every((channel) => lists[channel].state !== 'loading')) {
+      done();
+    }
+  }, [asked, channels, lists, here, done, elsewhere]);
+  // Another account, or none, is a way out of the one open: a part of it holding changes not applied asks first.
+  const open = useCallback(
+    (channel: Channel, account: string, part?: string) =>
+      guardLeave(() => setOpened((before) => ({ channel, account, part, seq: (before?.seq ?? 0) + 1 }))),
+    [],
+  );
+  const close = useCallback(() => guardLeave(() => setOpened(null)), []);
+  // An account this list no longer shows (another workspace chosen, or one disconnected) is no longer open.
+  return { opened: opened !== null && here(opened.account) ? opened : null, open, close };
+}
+
+/**
+ * The Accounts part: the list in its own column, and the account opened from it beside it (`ListDetail`). While its row is
+ * read again, or could not be, the account's page stays as it was, so a preview waiting on it is never revoked by a read.
+ */
+export function AccountsPart({
+  groups,
+  problems,
+  loading,
+  lists,
+  opened,
+  onOpen,
+  onClose,
+  add,
+  opening = false,
+  flat = false,
+  profileRow = true,
+  title,
+  titleAdd,
+  rowAside,
+  detailInstead,
+}: {
+  groups: readonly AccountGroup[];
+  problems: readonly string[];
+  /** A list is still out: more rows may come. */
+  loading: boolean;
+  lists: Record<Channel, Loadable<AccountRow[]>>;
+  opened: OpenedAccount | null;
+  onOpen: (channel: Channel, account: string) => void;
+  onClose: () => void;
+  /** Add an account…, at the list's top beside the writing profile, so the screen's title row has room for its name. */
+  add?: ReactNode;
+  /** An account will open by itself once its list answers: the page beside the list says it is loading till then. */
+  opening?: boolean;
+  /**
+   * One workspace's list, as the board draws it (screens rework design §6): no headings, each row a tile and what kind
+   * it is under its name; the person's writing profile the list's first row.
+   */
+  flat?: boolean;
+  /** A flat list's first row, the person's writing profile: not where the accounts are no workspace's. */
+  profileRow?: boolean;
+  /** The list's own title at its top: Accounts. */
+  title?: ReactNode;
+  /** + Add, on the title's row. */
+  titleAdd?: ReactNode;
+  /** Beside a row, outside its button: what acts on that account from the list (Not in a workspace's Move to…). */
+  rowAside?: ((placed: PlacedRow) => ReactNode) | undefined;
+  /** Beside the list in the account's place, while it is there: a question that waits on the person (J2's card). */
+  detailInstead?: ReactNode;
+}) {
+  const last = useRef<AccountRow | null>(null);
+  const openedList = opened === null ? null : lists[opened.channel];
+  const row =
+    opened === null || openedList === null
+      ? undefined
+      : openedList.state === 'ready'
+        ? openedList.value.find((each) => each.account === opened.account)
+        : last.current?.account === opened.account
+          ? last.current
+          : undefined;
+  last.current = row ?? null;
+  const shown = groups.filter(
+    (group) => group.rows.length > 0 || group.empty !== undefined || group.loading || group.problem !== undefined,
+  );
+  const count = groups.reduce((sum, group) => sum + group.rows.length, 0);
+  // A list still out may add rows to any group that isn't a channel's own: each such group says so, and says it has none
+  // only once every list has answered. A channel's group knows its own list; with only those, more show at the end.
+  const stillOut = (group: AccountGroup) => group.loading === true || (loading && group.channel === undefined);
+  const outAtEnd = loading && shown.every((group) => group.channel !== undefined);
+  return (
+    <ListDetail
+      label={ACCOUNTS_COPY.list}
+      header={flat ? <ListNotices /> : <ListHeader add={add} />}
+      title={title}
+      titleActions={titleAdd}
+      busy={loading}
+      onBack={onClose}
+      placeholder={opening ? <DetailLoading /> : count === 0 ? undefined : <NothingOpen title={ACCOUNTS_COPY.choose} />}
+      // No account to list: one empty state in the page, no list column beside nothing (the owner, 2026-11-14).
+      empty={
+        count === 0 && !loading && problems.length === 0 && shown.length === 0 ? (
+          // The one way to start, with it (screens rework design L6).
+          <EmptyState title={ACCOUNTS_COPY.none} action={add} />
+        ) : undefined
+      }
+      detail={
+        detailInstead != null ? (
+          detailInstead
+        ) : opened === null || row === undefined ? null : (
+          <OpenedAccountPage key={row.account} channel={opened.channel} row={row} asked={opened} />
+        )
+      }
+    >
+      {problems.map((message) => (
+        <Problem key={message} message={message} />
+      ))}
+      <div className="flex flex-col gap-(--cue-space-4)">
+        {flat && profileRow ? <WritingProfileRow /> : null}
+        {shown.map((group) => (
+          <section key={group.key} aria-label={group.label} className="flex flex-col gap-(--cue-space-1)">
+            {flat ? null : (
+              <h3 className="flex min-w-0 items-center gap-(--cue-space-2) px-(--cue-space-2) font-semibold text-(length:--cue-text-label) text-fg-muted">
+                {group.mark}
+                <span className="min-w-0 truncate">{group.title}</span>
+              </h3>
+            )}
+            {group.problem === undefined ? null : <Problem message={group.problem} />}
+            {group.rows.length > 0 ? (
+              <ListItems label={group.label}>
+                {group.rows.map((placed) => (
+                  <AccountListRow
+                    key={placed.row.account}
+                    channel={placed.channel}
+                    row={placed.row}
+                    tiled={flat}
+                    kindShown={flat || group.channel === undefined}
+                    open={opened?.account === placed.row.account}
+                    onOpen={() => onOpen(placed.channel, placed.row.account)}
+                    aside={rowAside?.(placed)}
+                  />
+                ))}
+              </ListItems>
+            ) : null}
+            {stillOut(group) ? (
+              <LoadingRows rows={1} />
+            ) : group.rows.length > 0 || group.empty === undefined || group.problem !== undefined ? null : (
+              <p className="px-(--cue-space-2) text-(length:--cue-text-label) text-fg-subtle">{group.empty}</p>
+            )}
+          </section>
+        ))}
+        {outAtEnd ? <LoadingRows rows={count === 0 ? 2 : 1} /> : null}
+        {count === 0 && !loading && shown.length === 0 ? <EmptyState title={ACCOUNTS_COPY.none} /> : null}
+      </div>
+    </ListDetail>
+  );
+}
+
+/**
+ * At the list's top: Add an account…, where the screen puts it here, and the person's own writing profile, which every
+ * message an agent writes starts from.
+ */
+function ListHeader({ add }: { add?: ReactNode }) {
   const { installation } = useAppData();
-  const found = installation.state === 'ready' ? installation.value : null;
-  const version = found?.version ?? null;
-  const present = found?.present ?? [];
+  const version = installation.state === 'ready' ? installation.value.version : null;
+  const opening = useProfile();
+  // One update line for each later version an account's page waits for, not one per row.
+  const waiting = [...new Map(LATER.filter((f) => !supports(version, f)).map((f) => [GATES[f], f])).values()];
+  if (waiting.length > 0)
+    return (
+      <>
+        {add}
+        {waiting.map((feature) => (
+          <NeedsNewerCli key={feature} feature={feature} installed={version} />
+        ))}
+      </>
+    );
+  return (
+    <div className="flex flex-col gap-(--cue-space-1)">
+      <div className="flex flex-wrap items-center gap-x-(--cue-space-2) gap-y-(--cue-space-1)">
+        {add}
+        <span className="flex items-center gap-(--cue-space-1)">
+          <Button size="sm" variant="ghost" loading={opening.busy} onClick={() => void opening.open(undefined)}>
+            {ACCOUNTS_COPY.ownProfile}
+          </Button>
+          <InfoTip label={ACCOUNTS_COPY.aboutProfiles} text={PROFILE_HINT} />
+        </span>
+      </div>
+      {opening.said}
+    </div>
+  );
+}
+
+/** At a flat list's top: one update line for each later version an account's page waits for, and nothing else. */
+function ListNotices() {
+  const { installation } = useAppData();
+  const version = installation.state === 'ready' ? installation.value.version : null;
+  const waiting = [...new Map(LATER.filter((f) => !supports(version, f)).map((f) => [GATES[f], f])).values()];
+  if (waiting.length === 0) return null;
+  return (
+    <>
+      {waiting.map((feature) => (
+        <NeedsNewerCli key={feature} feature={feature} installed={version} />
+      ))}
+    </>
+  );
+}
+
+/**
+ * The person's own writing profile, the list's first row (board `workspace-settings.html`): every message an agent
+ * writes for them starts from it, in every account. It opens in the person's editor, as it always has.
+ */
+function WritingProfileRow() {
+  const { installation } = useAppData();
+  const version = installation.state === 'ready' ? installation.value.version : null;
+  const opening = useProfile();
+  if (!supports(version, 'profiles')) return null;
+  return (
+    <div className="flex flex-col gap-(--cue-space-1) border-border border-b pb-(--cue-space-2)">
+      <ListItems label={ACCOUNTS_COPY.ownProfileRow}>
+        <ListItem current={false} onOpen={() => void opening.open(undefined)} data-profile-row="">
+          <span className="flex min-w-0 items-center gap-(--cue-space-3)">
+            <TenantTile>
+              <PenLine aria-hidden="true" className="size-icon-sm" />
+            </TenantTile>
+            <span className="min-w-0 flex-1">
+              <RowLines title={ACCOUNTS_COPY.ownProfileRow} meta={ACCOUNTS_COPY.everyAccount} />
+            </span>
+          </span>
+        </ListItem>
+      </ListItems>
+      {opening.said}
+    </div>
+  );
+}
+
+/**
+ * One account in the list (`RowLines`): its name, and under it, quieter, what kind it is — unless its group is its
+ * channel's — or, once renamed, who it is; and how it is doing, as a dot and a word. Pressing it opens its page beside
+ * the list.
+ */
+function AccountListRow({
+  channel,
+  row,
+  kindShown,
+  tiled = false,
+  open,
+  onOpen,
+  aside,
+}: {
+  channel: Channel;
+  row: AccountRow;
+  kindShown: boolean;
+  /** A tile with its kind's initial before its name. */
+  tiled?: boolean;
+  open: boolean;
+  onOpen: () => void;
+  aside?: ReactNode;
+}) {
+  const names = useAccountNames();
+  const shown = shownName(row.who, names.entries);
+  const sub = shown.renamed || kindShown ? shown.sub : null;
+  const chip = statusOfRow(channel, row);
+  return (
+    <ListItem
+      current={open}
+      onOpen={onOpen}
+      item={{ 'data-account': row.account }}
+      {...(aside == null ? {} : { aside })}
+    >
+      {tiled ? (
+        <span className="flex min-w-0 items-center gap-(--cue-space-3)">
+          <TenantTile>{TABS[channel].title.charAt(0)}</TenantTile>
+          <span className="min-w-0 flex-1">
+            <AccountLines channel={channel} row={row} sub={sub ?? TABS[channel].title} chip={chip} name={shown.name} />
+          </span>
+        </span>
+      ) : (
+        <AccountLines channel={channel} row={row} sub={sub} chip={chip} name={shown.name} />
+      )}
+    </ListItem>
+  );
+}
+
+/** An account row's two lines: its name; what it is or who, and how it stands. */
+function AccountLines({
+  sub,
+  chip,
+  name,
+}: {
+  channel: Channel;
+  row: AccountRow;
+  sub: string | null;
+  chip: { words: string; tone: RowTone };
+  name: string;
+}) {
+  return (
+    <RowLines
+      title={
+        <span data-slot="account-name">
+          <UntrustedText text={name} />
+        </span>
+      }
+      meta={
+        sub === null ? undefined : (
+          <span data-slot="account-sub">
+            <UntrustedText text={sub} />
+          </span>
+        )
+      }
+      status={<StatusMark tone={chip.tone}>{chip.words}</StatusMark>}
+    />
+  );
+}
+
+/**
+ * One account's page (0.34.0; board `Account`), beside the list or opened from a workspace's rail: who it is at its head,
+ * with Sign in again; About, its facts and its own buttons — Rename… where names can be given, its writing profile, and
+ * Disconnect… last, where the workspaces have it — then the parts agents act by. The label and what agents may do are
+ * read for it as it opens. `asked` is a link's, which opens it at the part it names, each time its `seq` changes.
+ */
+export function OpenedAccountPage({
+  channel,
+  row,
+  asked,
+}: {
+  channel: Channel;
+  row: AccountRow;
+  asked: { readonly part: string | undefined; readonly seq: number; readonly said?: string | undefined } | null;
+}) {
+  const { installation } = useAppData();
+  const version = installation.state === 'ready' ? installation.value.version : null;
+  const inWorkspaces = supports(version, 'tenants');
+  const profiles = supports(version, 'profiles');
+  const behaviourOn = supports(version, 'behaviour');
   const label = useCall<LabelReport>({ kind: 'label' });
-  const behaviourSupported = supports(version, 'behaviour');
-  const behaviour = useCall<BehaviourReport>(behaviourSupported ? { kind: 'behaviour' } : null);
+  const behaviour = useCall<BehaviourReport>(behaviourOn ? { kind: 'behaviour' } : null);
   useReloadOnReturn(async () => {
     await Promise.all([label.reload(), behaviour.reload()]);
   });
-  const shared: Shared = {
-    profiles: supports(version, 'profiles'),
-    behaviour: behaviourSupported ? behaviour.result : null,
-    label: label.result,
-    reloadBehaviour: behaviour.reload,
-    reloadLabel: label.reload,
-  };
-  // An account another screen asked for, by its name (`navigation.tsx`, 0.34.0): read once, as the screen opens.
-  const [requested] = useState(() => {
-    const account = takeDestination('accounts')?.account ?? null;
-    return account !== null && isAccountName(account) ? account : null;
+  const again = signsInAgain(channel);
+  const actions = useAccountActions(channel, row.account);
+  const names = useAccountNames();
+  const details = useAccountDetails({
+    facts: row.who,
+    tile: TABS[channel].title.charAt(0),
+    agentName: row.account,
+    checkedAt: row.checkedAt ?? null,
   });
-  // Only a channel whose launcher is here is asked anything.
-  const lists: Record<Channel, Loadable<AccountRow[]>> = {
+  const disconnect = useDisconnect(channel, row.account);
+  const moving = useMoveAccount({
+    channel,
+    account: row.account,
+    who: details.shown.name,
+    organisation: row.organisation,
+  });
+  const checkedAt = row.checkedAt ?? null;
+  const unread = [
+    ...(label.result.state === 'error' ? [ACCOUNTS_COPY.labelUnread(label.result.message)] : []),
+    ...(behaviourOn && behaviour.result.state === 'error'
+      ? [ACCOUNTS_COPY.behaviourUnread(behaviour.result.message)]
+      : []),
+  ];
+  const bridge = useBridge();
+  const [copied, setCopied] = useState(false);
+  const signsInNow = again && row.warning;
+  // The primary first (L3): Sign in again where it needs it, else Rename where names can be given; the rest in ⋯.
+  const primary = signsInNow ? (
+    <Button size="sm" variant="primary" loading={actions.signing} onClick={() => void actions.signInAgain()}>
+      {ACCOUNTS_COPY.signInAgain}
+    </Button>
+  ) : names.canRename ? (
+    <Button size="sm" variant="secondary" onClick={() => details.open(true)}>
+      {DETAILS_COPY.rename}
+    </Button>
+  ) : null;
+  const menu: (RowMenuItem | typeof SEPARATOR)[] = [];
+  if (again && !signsInNow)
+    menu.push({
+      label: ACCOUNTS_COPY.signInAgain,
+      disabled: actions.signing,
+      onSelect: () => void actions.signInAgain(),
+    });
+  if (profiles)
+    menu.push({
+      label: ACCOUNTS_COPY.openProfile,
+      disabled: actions.opening,
+      onSelect: () => void actions.openProfile(),
+    });
+  menu.push({
+    label: copied ? COPY.copied : ACCOUNTS_COPY.copyName,
+    onSelect: () => {
+      void bridge
+        .copyText(row.account)
+        .then(() => setCopied(true))
+        .catch(() => undefined);
+    },
+  });
+  // Move to… above Disconnect…, as Projects has Move to another workspace… (board `move-account.html`).
+  if (inWorkspaces && moving.item !== null) menu.push(moving.item);
+  if (inWorkspaces && disconnect.item !== null) menu.push(SEPARATOR, { ...disconnect.item, danger: true });
+  return (
+    <AccountPage
+      channel={channel}
+      head={{
+        account: row.account,
+        name: details.shown.name,
+        meta: details.shown.sub ?? TABS[channel].title,
+        channelTitle: TABS[channel].title,
+        chip: statusOfRow(channel, row),
+        checked: checkedAt === null ? undefined : ACCOUNTS_COPY.checkedAt(checkedWords(checkedAt)),
+      }}
+      initial={asked?.part}
+      asked={asked === null ? undefined : { part: asked.part, seq: asked.seq }}
+      headActions={primary}
+      menu={menu}
+      about={
+        <div className="flex flex-col gap-(--cue-space-4)">
+          <Facts>
+            {signedInLines(row.who).map((line) => (
+              <FactLine key={line.term} name={line.term}>
+                <UntrustedText text={line.value} />
+              </FactLine>
+            ))}
+            <FactLine name={DETAILS_COPY.nameForAgents}>
+              <span className="font-mono">
+                <UntrustedText text={row.account} />
+              </span>
+            </FactLine>
+            {row.facts.map((fact) => (
+              <FactLine key={fact.term} name={fact.term}>
+                {fact.value}
+              </FactLine>
+            ))}
+            <FactLine name={ACCOUNTS_COPY.label}>
+              <LabelStyle label={label.result} account={row.account} />
+            </FactLine>
+          </Facts>
+          {details.sheet}
+          {moving.sheet}
+        </div>
+      }
+      said={
+        unread.length === 0 && actions.said === null && asked?.said === undefined ? null : (
+          <div className="flex flex-col gap-(--cue-space-1)">
+            {asked?.said === undefined ? null : (
+              <SaidLine said={{ ok: true, text: <UntrustedText text={asked.said} /> }} />
+            )}
+            {unread.map((message) => (
+              <Problem key={message} message={message} />
+            ))}
+            {actions.said}
+          </div>
+        )
+      }
+      disconnect={
+        inWorkspaces && disconnect.item !== null ? { open: disconnect.item.onSelect, dialog: disconnect.dialog } : null
+      }
+      behaviour={{ result: behaviourOn ? behaviour.result : { state: 'loading' }, reload: behaviour.reload }}
+      label={{ result: label.result, reload: label.reload }}
+    />
+  );
+}
+
+/** What can be added from here, in the board's order: Linear follows, on its own part, and WhatsApp only reads. */
+const ADDABLE: readonly AccountsProduct[] = ['gmail', 'slack', 'resend'];
+
+/**
+ * Add an account… (boards `Accounts`, `WorkspaceAddAccount`): in a workspace (`into`), only what it is, and its name follows
+ * the workspace; in All, which workspace too, unless there is only one; with an older core and no workspaces, what it is
+ * and a name. A question with one answer is not asked. The sign-in opens in Terminal, as every sign-in does. Linear opens
+ * the workspace's own Linear part (`onLinear`); from All, the Linear page of every workspace, where each says what it
+ * has and connects one there, so the workspace isn't asked here first.
+ */
+export function AddAccount({
+  present,
+  lists,
+  into,
+  onLinear,
+  open: shown,
+  onOpenChange,
+  compact = false,
+}: {
+  present: readonly Product[];
+  lists: Record<Channel, Loadable<AccountRow[]>>;
+  /** The workspace it is pressed in; null in All, or with no workspaces. */
+  into: TenantViewV1 | null;
+  /** Connecting Linear in `into`: its own part's dialog. */
+  onLinear?: (() => void) | undefined;
+  /**
+   * Opened from elsewhere (a workspace's rail item): the dialog alone, with no button of its own, open while this is
+   * true and closing through `onOpenChange`.
+   */
+  open?: boolean | undefined;
+  onOpenChange?: ((open: boolean) => void) | undefined;
+  /** Its button at a list's top, beside the screen's title: the small size. */
+  compact?: boolean;
+}) {
+  const bridge = useBridge();
+  const { tenants, supported, choose, openSection } = useTenantView();
+  const navigate = useShellNavigate();
+  const { result: eventsVersion } = useEventsVersion(supported && present.includes('events-daemon'));
+  const hasLinear =
+    supported &&
+    eventsVersion.state === 'ready' &&
+    supports(eventsVersion.value, 'tenants') &&
+    (onLinear !== undefined || navigate !== null);
+  const kinds = ADDABLE.filter((product) => present.includes(product));
+  const [opened, setOpened] = useState(false);
+  const open = shown ?? opened;
+  const setOpen = (next: boolean) => {
+    setOpened(next);
+    onOpenChange?.(next);
+  };
+  const [word, setWord] = useState<string | null>(null);
+  const [product, setProduct] = useState<AccountsProduct | 'linear' | null>(null);
+  const [typed, setTyped] = useState('');
+  const [issues, setIssues] = useState<{ message: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<TerminalOutcome | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  // Gmail and Slack sign in from the app on a Mac (DA17); the lists read it again as the window has the focus back.
+  const sign = useSignInHere();
+  const [signingAs, setSigningAs] = useState<{ account: string; channel: 'gmail' | 'slack' } | null>(null);
+  // With no workspaces (an older core), the person names it; with workspaces, it is named after the one it goes in.
+  const named = !supported;
+  if (!canAddAccount(present, supported, tenants.length)) return null;
+  const only = tenants.length === 1 ? (tenants[0]?.word ?? null) : null;
+  const intoWord = into?.word ?? word ?? only;
+  const intoLabel = into?.label ?? tenants.find((tenant) => tenant.word === intoWord)?.label ?? null;
+  const what = product ?? (kinds[0] as AccountsProduct);
+  const choices = [
+    ...kinds.map((kind) => ({ value: kind, label: TABS[kind].title as string })),
+    ...(hasLinear ? [{ value: 'linear', label: LINEAR_COPY.title as string }] : []),
+  ];
+  const taken = new Set(placedRows(ORDER, lists).map(({ row }) => row.account));
+  const name = named ? null : intoWord === null || what === 'linear' ? null : nameInWorkspace(intoWord, what, taken);
+  const reset = () => {
+    sign.stop();
+    setSigningAs(null);
+    setWord(null);
+    setProduct(null);
+    setTyped('');
+    setIssues([]);
+    setOutcome(null);
+    setProblem(null);
+  };
+  const close = () => {
+    setOpen(false);
+    reset();
+  };
+  const connect = async () => {
+    if (what === 'linear') {
+      // Linear's key and teams are its own part's: it opens there, in the workspace chosen.
+      close();
+      if (into !== null && onLinear !== undefined) {
+        onLinear();
+        return;
+      }
+      if (only !== null) choose({ kind: 'one', word: only });
+      openSection({ kind: 'linear' });
+      navigate?.({ screen: 'workspace' });
+      return;
+    }
+    setProblem(null);
+    const account = named ? typed : name;
+    if (account === null) return;
+    if (named) {
+      const found = nameIssues(what, account);
+      setIssues(found);
+      if (found.length > 0) return;
+    } else if (!isAccountName(account)) {
+      setProblem(ACCOUNTS_COPY.unsafeName);
+      return;
+    }
+    if (what === 'gmail' || what === 'slack') {
+      setSigningAs({ account, channel: what });
+      await sign.start({ channel: what, account, again: false });
+      return;
+    }
+    setBusy(true);
+    try {
+      setOutcome(await bridge.openInTerminal({ kind: 'signIn', product: what, account, again: false }));
+    } catch (error) {
+      setProblem(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) reset();
+      }}
+    >
+      {shown === undefined ? (
+        <Dialog.Trigger
+          render={
+            <Button variant="primary" {...(compact ? { size: 'sm' as const } : {})}>
+              {ACCOUNTS_COPY.add}
+            </Button>
+          }
+        />
+      ) : null}
+      <Dialog.Content width="md" showCloseButton={false}>
+        <Dialog.Title>
+          {intoLabel === null ? ACCOUNTS_COPY.addTitle : <UntrustedText text={ACCOUNTS_COPY.addTo(intoLabel)} />}
+        </Dialog.Title>
+        <form
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            void connect();
+          }}
+          className="flex flex-col gap-(--cue-space-4)"
+        >
+          {into !== null || named || only !== null || what === 'linear' ? null : (
+            <div className="flex flex-col gap-(--cue-space-2)">
+              <span id="add-into" className="font-medium text-fg">
+                {ACCOUNTS_COPY.which}
+              </span>
+              <SegmentedControl
+                indicator
+                aria-labelledby="add-into"
+                size="sm"
+                items={tenants.map((tenant) => ({ value: tenant.word, label: <TenantChoice tenant={tenant} /> }))}
+                value={intoWord ?? ''}
+                onValueChange={setWord}
+              />
+            </div>
+          )}
+          {choices.length < 2 ? null : (
+            <div className="flex flex-col gap-(--cue-space-2)">
+              <span id="add-what" className="font-medium text-fg">
+                {ACCOUNTS_COPY.what}
+              </span>
+              <SegmentedControl
+                indicator
+                aria-labelledby="add-what"
+                size="sm"
+                items={choices}
+                value={what}
+                onValueChange={(value) => {
+                  setProduct(value as AccountsProduct | 'linear');
+                  setIssues([]);
+                }}
+              />
+            </div>
+          )}
+          {named && what !== 'linear' ? (
+            <Field name="account" invalid={issues.length > 0}>
+              <FieldLabel>{ACCOUNTS_COPY.name}</FieldLabel>
+              <Input
+                value={typed}
+                placeholder={`example/${what}`}
+                onChange={(event) => {
+                  setTyped(event.target.value);
+                  setIssues([]);
+                }}
+              />
+              <FieldDescription>{ACCOUNTS_COPY.nameHelp(what)}</FieldDescription>
+              <FieldError issues={issues} />
+            </Field>
+          ) : null}
+          {name === null ? null : (
+            <p className="text-fg-muted">
+              It will be called <span className="font-mono">{name}</span>.
+            </p>
+          )}
+          {signingAs === null || sign.here.at === 'idle' ? null : sign.here.at === 'signed-in' ? (
+            <JourneyTicked>{ACCOUNTS_COPY.signedIn}</JourneyTicked>
+          ) : (
+            <SignInHereView sign={sign} account={signingAs.account} channel={signingAs.channel} />
+          )}
+          {outcome === null ? null : <TerminalResult outcome={outcome} />}
+          {problem === null ? null : <Problem message={problem} />}
+          <Dialog.Footer>
+            {navigate === null ? null : (
+              <Button
+                type="button"
+                variant="ghost"
+                className="mr-auto"
+                onClick={() => {
+                  close();
+                  navigate({ screen: 'ai-accounts' });
+                }}
+              >
+                {ACCOUNTS_COPY.aiAccount}
+              </Button>
+            )}
+            <Dialog.Close render={<Button variant="ghost">{COPY.cancel}</Button>} />
+            <Button
+              type="submit"
+              variant="primary"
+              loading={busy || signingIn(sign.here)}
+              disabled={(what !== 'linear' && !named && name === null) || sign.here.at === 'signed-in'}
+            >
+              {ACCOUNTS_COPY.connect(what === 'linear' ? LINEAR_COPY.title : TABS[what].title)}
+            </Button>
+          </Dialog.Footer>
+        </form>
+      </Dialog.Content>
+    </Dialog.Root>
+  );
+}
+
+/**
+ * Whether Add an account… has anything to offer: a channel whose launcher is here, and — where there are workspaces — a
+ * workspace to add it to.
+ */
+export function canAddAccount(present: readonly Product[], supported: boolean, workspaces: number): boolean {
+  return ADDABLE.some((product) => present.includes(product)) && (!supported || workspaces > 0);
+}
+
+/** Every channel's accounts, read from each launcher that is here: only a channel whose launcher is here is asked. */
+export function useChannelLists(present: readonly Product[]): Record<Channel, Loadable<AccountRow[]>> {
+  return {
     gmail: useGmail(present.includes('gmail')),
     slack: useSlack(present.includes('slack')),
     resend: useResend(present.includes('resend')),
     whatsapp: useWhatsapp(present.includes('whatsapp')),
   };
-  const channels = ORDER.filter((channel) => present.includes(channel));
-
-  // One update line for each later version the screen waits for, not one per row.
-  const waiting = [...new Map(LATER.filter((f) => !supports(version, f)).map((f) => [GATES[f], f])).values()];
-
-  return (
-    <ScreenFrame title="Accounts">
-      <section aria-label="Writing profiles and what agents may do">
-        {waiting.length > 0 ? (
-          waiting.map((feature) => <NeedsNewerCli key={feature} feature={feature} installed={version} />)
-        ) : (
-          <OwnProfile />
-        )}
-      </section>
-      {shared.label.state === 'error' ? (
-        <p role="alert" className="text-danger">
-          <UntrustedText text={`The label could not be read: ${shared.label.message}`} />
-        </p>
-      ) : null}
-      {shared.behaviour?.state === 'error' ? (
-        <p role="alert" className="text-danger">
-          <UntrustedText text={`What agents may do could not be read: ${shared.behaviour.message}`} />
-        </p>
-      ) : null}
-      {channels.length === 0 ? null : (
-        <ChannelTabs channels={channels} lists={lists} shared={shared} requested={requested} />
-      )}
-    </ScreenFrame>
-  );
 }
 
-/**
- * The channels' tab bar (D7), with the chosen channel's Add beside it, and its accounts below — or, once one is opened
- * from its row (0.34.0), that account's page. A tab whose list has an account that needs a look, or could not be read,
- * carries the count, so nothing waits unseen behind a tab. An account another screen asked for opens on its channel's
- * tab once that channel's list has it; one no list has leaves the lists as they are.
- */
-function ChannelTabs({
-  channels,
-  lists,
-  shared,
-  requested,
-}: {
-  channels: readonly Channel[];
-  lists: Record<Channel, Loadable<AccountRow[]>>;
-  shared: Shared;
-  requested: string | null;
-}) {
-  const [chosen, setChosen] = useState<Channel | null>(null);
-  const [opened, setOpened] = useState<Partial<Record<Channel, string>>>({});
-  const [looking, setLooking] = useState(requested);
-  const current = chosen !== null && channels.includes(chosen) ? chosen : (channels[0] as Channel);
-  const open = useCallback(
-    (channel: Channel, account: string | null) =>
-      setOpened((now) => {
-        const next = { ...now };
-        if (account === null) delete next[channel];
-        else next[channel] = account;
-        return next;
-      }),
-    [],
-  );
-  useEffect(() => {
-    if (looking === null) return;
-    const found = channels.find((channel) => {
-      const list = lists[channel];
-      return list.state === 'ready' && list.value.some((row) => row.account === looking);
-    });
-    if (found !== undefined) {
-      setChosen(found);
-      open(found, looking);
-      setLooking(null);
-    } else if (channels.every((channel) => lists[channel].state !== 'loading')) {
-      setLooking(null);
-    }
-  }, [looking, channels, lists, open]);
-  return (
-    <Tabs.Root swipe value={current} onValueChange={(value) => setChosen(value as Channel)}>
-      <div className="flex flex-wrap items-center justify-between gap-(--cue-space-3)">
-        <Tabs.List aria-label="Channels">
-          {channels.map((channel) => {
-            const count = needsALook(lists[channel]);
-            return (
-              <Tabs.Tab key={channel} value={channel} aria-label={tabName(TABS[channel].title, count)}>
-                {TABS[channel].title}
-                <NeedsALook count={count} />
-              </Tabs.Tab>
-            );
-          })}
-          <Tabs.Indicator />
-        </Tabs.List>
-        {current === 'whatsapp' ? null : <AddAccount key={current} product={current} />}
-      </div>
-      {/* Kept mounted, as Agent's and Events' are: a row's sign-in still opening, and what it or its profile came to,
-          stay through a change of tab, so a second sign-in cannot start while the first is still opening. */}
-      {channels.map((channel) => (
-        <Tabs.Panel key={channel} value={channel} keepMounted>
-          <ChannelPanel
-            channel={channel}
-            list={lists[channel]}
-            shared={shared}
-            opened={opened[channel] ?? null}
-            onOpen={(account) => open(channel, account)}
-          />
-        </Tabs.Panel>
-      ))}
-    </Tabs.Root>
-  );
+/** How an account is doing, in a chip's words, as the board draws it. */
+export function statusOfRow(channel: Channel, row: AccountRow): { words: string; tone: RowTone } {
+  if (row.warning) return { words: signsInAgain(channel) ? 'Sign in again' : 'Needs a look', tone: 'warn' };
+  if (row.readOnly === true) return { words: 'Reading only', tone: 'neutral' };
+  return { words: 'Working', tone: 'ok' };
 }
 
-/** How many of a channel's accounts need a look: each with a warning, or the one list that could not be read. */
-function needsALook(list: Loadable<AccountRow[]>): number {
-  if (list.state === 'error') return 1;
-  if (list.state === 'loading') return 0;
-  return list.value.filter((row) => row.warning).length;
-}
-
-/** A tab's name: its channel's, and how many there need a look, in words, when any do. */
-function tabName(title: string, count: number): string {
-  return count === 0 ? title : `${title}, ${count} ${count === 1 ? 'needs' : 'need'} a look`;
-}
-
-/** A tab's count of what needs a look there, as a number; the tab's name says it in words. */
-function NeedsALook({ count }: { count: number }) {
-  if (count === 0) return null;
-  return (
-    <span aria-hidden="true" data-slot="needs-a-look">
-      <Chip tone="warn">{count}</Chip>
-    </span>
-  );
-}
-
-/** The person's own profile, `user.md`, which every message an agent writes starts from. */
-function OwnProfile() {
-  const opening = useProfile();
-  return (
-    <Panel>
-      <Row>
-        <div className="flex min-w-0 flex-1 flex-col gap-(--cue-space-1)">
-          <span className="flex items-center gap-(--cue-space-2) font-medium text-fg">
-            Writing profiles
-            <InfoTip label="About writing profiles" text={PROFILE_HINT} />
-          </span>
-          {opening.said}
-        </div>
-        <Button size="sm" loading={opening.busy} onClick={() => void opening.open(undefined)}>
-          Open your own writing profile
-        </Button>
-      </Row>
-    </Panel>
-  );
+/** The name a new account of `product` takes in a workspace: its plain name, or the next number when that is taken. */
+export function nameInWorkspace(word: string, product: AccountsProduct, taken: ReadonlySet<string>): string {
+  const plain = `${word}/${product}`;
+  if (!taken.has(plain)) return plain;
+  let count = 2;
+  while (taken.has(`${plain}-${count}`)) count += 1;
+  return `${plain}-${count}`;
 }
 
 /** Opens a writing profile, and says which file: `Created <path>` when `profile init` made it. */
@@ -306,7 +1050,7 @@ function useProfile(): { busy: boolean; said: ReactNode; open(account: string | 
     said,
     async open(account) {
       if (account !== undefined && !isAccountName(account)) {
-        setSaid(<Problem message="This account's name cannot be passed on safely." />);
+        setSaid(<Problem message={ACCOUNTS_COPY.unsafeName} />);
         return;
       }
       setBusy(true);
@@ -337,18 +1081,6 @@ function Problem({ message }: { message: string }) {
   );
 }
 
-/** A read's loading and error states padded inside its panel; its value, a list or an empty state, edge to edge. */
-function PanelState<T>({ value, children }: { value: Loadable<T>; children: (value: T) => ReactNode }) {
-  if (value.state !== 'ready') {
-    return (
-      <div className="p-(--cue-space-4)">
-        <ScreenState value={value}>{() => null}</ScreenState>
-      </div>
-    );
-  }
-  return <>{children(value.value)}</>;
-}
-
 /** One fact about an account, under the name its channel gives it. */
 interface Fact {
   term: string;
@@ -356,7 +1088,7 @@ interface Fact {
 }
 
 /** One account's row: its name and what its channel says of it, then the facts every channel has. */
-interface AccountRow {
+export interface AccountRow {
   account: string;
   /** Its address, or its workspace's name, which the workspace wrote. */
   detail?: string | undefined;
@@ -366,10 +1098,16 @@ interface AccountRow {
   warning: boolean;
   /** This channel's own facts, in its order. */
   facts: Fact[];
-  /** What its channel says it would take, under the facts. */
-  notes?: string[];
   /** What it is connected to do, in a sentence: its page says it under its name (0.34.0). */
   summary?: string | undefined;
+  /** Agents can read here, and can't post or send. */
+  readOnly?: boolean | undefined;
+  /** Who it is, as its channel said (design 2026-11-10-account-names §3): what its shown name is made from. */
+  who: WhoItIs;
+  /** When its channel's list was last read: its details say when it was checked. */
+  checkedAt?: Date | null | undefined;
+  /** The organisation whose app it signs in through, where it does: such an account stays in its workspace. */
+  organisation?: string | undefined;
 }
 
 /** Whether a channel's accounts sign in again in Terminal: Gmail's and Slack's. */
@@ -378,205 +1116,28 @@ function signsInAgain(channel: Channel): boolean {
 }
 
 /**
- * A channel's tab: its list, or the page of the account opened from it (0.34.0). An account the list no longer has
- * shows the list again; while the list is read again, or could not be, the page stays as it was, so a preview waiting
- * on it is never revoked by a read.
+ * A fact whose explanation is its hover, reachable by keyboard, and heard with it by a screen reader (screen text design
+ * T1 and T2), as `TenantRow`'s chip has its own.
  */
-function ChannelPanel({
-  channel,
-  list,
-  shared,
-  opened,
-  onOpen,
-}: {
-  channel: Channel;
-  list: Loadable<AccountRow[]>;
-  shared: Shared;
-  opened: string | null;
-  onOpen: (account: string | null) => void;
-}) {
-  const last = useRef<AccountRow | null>(null);
-  const found =
-    opened === null
-      ? undefined
-      : list.state === 'ready'
-        ? list.value.find((each) => each.account === opened)
-        : last.current?.account === opened
-          ? last.current
-          : undefined;
-  last.current = found ?? null;
-  const row = found;
-  if (row === undefined) return <ChannelList channel={channel} list={list} shared={shared} onOpen={onOpen} />;
+function WithHover({ say, slot, children }: { say: string; slot: string; children: ReactNode }) {
   return (
-    <AccountPage
-      key={row.account}
-      channel={channel}
-      channelTitle={TABS[channel].title}
-      head={row}
-      about={<AboutAccount product={channel} row={row} again={signsInAgain(channel)} shared={shared} />}
-      behaviour={{ result: shared.behaviour ?? { state: 'loading' }, reload: shared.reloadBehaviour }}
-      label={{ result: shared.label, reload: shared.reloadLabel }}
-      onBack={() => onOpen(null)}
-    />
-  );
-}
-
-/** A channel's accounts in a soft panel: one row each, or what the list came to when it has none. */
-function ChannelList({
-  channel,
-  list,
-  shared,
-  onOpen,
-}: {
-  channel: Channel;
-  list: Loadable<AccountRow[]>;
-  shared: Shared;
-  onOpen: (account: string) => void;
-}) {
-  const { caption, empty } = TABS[channel];
-  const again = signsInAgain(channel);
-  return (
-    <Panel>
-      <PanelState value={list}>
-        {(rows) =>
-          rows.length === 0 ? (
-            <EmptyState title={empty} />
-          ) : (
-            <ul aria-label={caption} className="flex flex-col">
-              {rows.map((row) => (
-                <AccountItem
-                  key={row.account}
-                  product={channel}
-                  row={row}
-                  again={again}
-                  shared={shared}
-                  onOpen={() => onOpen(row.account)}
-                />
-              ))}
-            </ul>
-          )
-        }
-      </PanelState>
-    </Panel>
-  );
-}
-
-/** An account's facts: its channel's own, then its label and what agents may do there. */
-function factsOf(row: AccountRow, shared: Shared): Fact[] {
-  return [
-    ...row.facts,
-    { term: 'Label', value: <LabelStyle label={shared.label} account={row.account} /> },
-    ...(shared.behaviour === null
-      ? []
-      : [{ term: 'Agents may', value: <AgentsMay behaviour={shared.behaviour} account={row.account} /> }]),
-  ];
-}
-
-/** An account's facts side by side, then what its channel says it would take. */
-function AccountFacts({ row, shared }: { row: AccountRow; shared: Shared }) {
-  return (
-    <>
-      <DescriptionList.Root
-        layout="stacked"
-        className="grid auto-cols-fr grid-flow-col gap-x-(--cue-space-5) gap-y-(--cue-space-2)"
+    <Tooltip.Root>
+      <Tooltip.Trigger
+        render={<span />}
+        tabIndex={0}
+        data-slot={slot}
+        className="inline-flex rounded-control focus-visible:outline-solid focus-visible:outline-[length:var(--cue-style-focus-width,var(--cue-focus-ring))] focus-visible:outline-(--cue-focus) focus-visible:outline-offset-1"
       >
-        {factsOf(row, shared).map((fact) => (
-          <div key={fact.term} className="flex min-w-0 flex-col gap-(--cue-space-1)">
-            <DescriptionList.Term>{fact.term}</DescriptionList.Term>
-            <DescriptionList.Detail>{fact.value}</DescriptionList.Detail>
-          </div>
-        ))}
-      </DescriptionList.Root>
-      {row.notes === undefined || row.notes.length === 0 ? null : (
-        <div className="flex flex-col gap-(--cue-space-1) text-fg-muted">
-          {row.notes.map((note, index) => (
-            // A channel's message and its hint may say the same; their place is what tells them apart.
-            // biome-ignore lint/suspicious/noArrayIndexKey: the notes are never reordered.
-            <span key={index}>
-              <UntrustedText text={note} />
-            </span>
-          ))}
-        </div>
-      )}
-    </>
-  );
-}
-
-/** An account page's About (0.34.0): its facts, as its row has them, and its own buttons. */
-function AboutAccount({
-  product,
-  row,
-  again,
-  shared,
-}: {
-  product: Product;
-  row: AccountRow;
-  again: boolean;
-  shared: Shared;
-}) {
-  const actions = useAccountActions(product, row.account, again, shared.profiles);
-  return (
-    <Panel className="flex flex-col gap-(--cue-space-4) p-(--cue-space-5)">
-      <AccountFacts row={row} shared={shared} />
-      {actions.buttons}
-      {actions.said}
-    </Panel>
-  );
-}
-
-/**
- * One account: its initial, its name — which opens its page (0.34.0) — with what its channel says of it, its facts, and
- * its own buttons, with what each came to under the facts.
- */
-function AccountItem({
-  product,
-  row,
-  again,
-  shared,
-  onOpen,
-}: {
-  product: Product;
-  row: AccountRow;
-  again: boolean;
-  shared: Shared;
-  onOpen: () => void;
-}) {
-  const actions = useAccountActions(product, row.account, again, shared.profiles);
-  return (
-    <li>
-      <Row className="items-start">
-        <span aria-hidden="true" className="flex shrink-0">
-          <Avatar fallback={row.account.charAt(0)} />
+        {children}
+        <span className="sr-only">
+          {'. '}
+          <UntrustedText text={say} />
         </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-(--cue-space-2)">
-          <div className="flex min-h-control-md flex-wrap items-center gap-x-(--cue-space-3) gap-y-(--cue-space-1)">
-            <Link
-              variant="plain"
-              render={<button type="button" />}
-              onClick={onOpen}
-              aria-label={`Open ${row.account}`}
-              className="inline-flex items-center gap-(--cue-space-1) font-medium text-fg"
-            >
-              <span>{row.account}</span>
-              <ChevronRight aria-hidden="true" className="size-(--cue-icon-sm) text-fg-subtle" />
-            </Link>
-            {row.detail === undefined ? null : (
-              <span className="text-fg-muted">
-                <UntrustedText text={row.detail} />
-              </span>
-            )}
-            {row.flag === undefined ? null : (
-              <Chip tone="warn" variant="tag">
-                {row.flag}
-              </Chip>
-            )}
-            {actions.buttons === null ? null : <div className="ml-auto">{actions.buttons}</div>}
-          </div>
-          <AccountFacts row={row} shared={shared} />
-          {actions.said}
-        </div>
-      </Row>
-    </li>
+      </Tooltip.Trigger>
+      <Tooltip.Content className="max-w-(--cue-measure-narrow)">
+        <UntrustedText text={say} />
+      </Tooltip.Content>
+    </Tooltip.Root>
   );
 }
 
@@ -588,14 +1149,22 @@ function useAccounts<T>(
 ): Loadable<AccountRow[]> {
   const { result, reload } = useCall<T>(here ? { kind: 'accounts', product } : null);
   useReloadOnReturn(reload);
-  return rowsOrError(CHANNELS[product].title, result, rowsOf);
+  // Read again on a move, which renames an account (`readAccountsAgain`).
+  useEffect(() => keepAccountList(reload), [reload]);
+  const at = useReadAt(result);
+  return rowsOrError(CHANNELS[product].title, result, rowsOf, at);
 }
 
 /** A read's rows, or — for an answer in a shape this app cannot read — an error saying so, rather than a broken screen. */
-function rowsOrError<T>(title: string, result: Loadable<T>, rowsOf: (data: T) => AccountRow[]): Loadable<AccountRow[]> {
+function rowsOrError<T>(
+  title: string,
+  result: Loadable<T>,
+  rowsOf: (data: T) => AccountRow[],
+  checkedAt: Date | null,
+): Loadable<AccountRow[]> {
   if (result.state !== 'ready') return result;
   try {
-    return { state: 'ready', value: rowsOf(result.value) };
+    return { state: 'ready', value: rowsOf(result.value).map((row) => ({ ...row, checkedAt })) };
   } catch {
     return { state: 'error', message: `${title} answered in a shape this app cannot read.` };
   }
@@ -618,9 +1187,11 @@ function useGmail(here: boolean): Loadable<AccountRow[]> {
     inboxes.map((inbox) => ({
       account: inbox.alias,
       detail: inbox.email,
+      who: { kind: 'gmail', id: inbox.alias, email: inbox.email },
       flag: inbox.health === 'needs-attention' ? 'needs attention' : undefined,
       warning: inbox.health === 'needs-attention',
       summary: SENDING[inbox.sendPolicy],
+      ...(typeof inbox.organisation === 'string' ? { organisation: inbox.organisation } : {}),
       facts: [
         { term: 'Send policy', value: policy(inbox.sendPolicy, inbox.sendPolicyInherited) },
         { term: 'Change policy', value: policy(inbox.changePolicy, inbox.changePolicyInherited) },
@@ -634,9 +1205,23 @@ function useSlack(here: boolean): Loadable<AccountRow[]> {
     workspaces.map((workspace) => ({
       account: workspace.alias,
       detail: workspace.workspaceName,
+      who: {
+        kind: 'slack',
+        id: workspace.alias,
+        workspace: workspace.workspaceName ?? null,
+        you: typeof workspace.you === 'string' ? workspace.you : null,
+      },
       warning: false,
       summary: workspace.mode === 'send' ? 'Connected to read and post.' : 'Connected to read only.',
-      facts: [{ term: 'Mode', value: workspace.mode }],
+      readOnly: workspace.mode !== 'send',
+      ...(typeof workspace.organisation === 'string' ? { organisation: workspace.organisation } : {}),
+      // Emails (discover people design §4, board `#slack-account`): On, or Off with Sign in again…, from a Slack that says.
+      facts: [
+        { term: 'Mode', value: workspace.mode },
+        ...(typeof workspace.emails === 'boolean'
+          ? [{ term: EMAILS_COPY.emails, value: <EmailsFact workspace={workspace} /> }]
+          : []),
+      ],
     })),
   );
 }
@@ -645,8 +1230,17 @@ function useResend(here: boolean): Loadable<AccountRow[]> {
   return useAccounts<{ accounts: ResendAccountView[] }>('resend', here, ({ accounts }) =>
     accounts.map((account) => ({
       account: account.name,
+      who: {
+        kind: 'resend',
+        id: account.name,
+        domains: Array.isArray(account.domains)
+          ? account.domains.filter((domain): domain is string => typeof domain === 'string')
+          : null,
+        keyAccess: account.keyAccess === 'full' || account.keyAccess === 'sending' ? account.keyAccess : null,
+      },
       warning: false,
       summary: account.mode === 'read' ? 'Connected to read only.' : SENDING[account.sendPolicy],
+      readOnly: account.mode === 'read',
       facts: [
         { term: 'Mode', value: account.mode },
         { term: 'Send policy', value: policy(account.sendPolicy, account.sendPolicyFrom === 'default') },
@@ -668,21 +1262,58 @@ function accessNeedsALook(state: string): boolean {
 function useWhatsapp(here: boolean): Loadable<AccountRow[]> {
   const { result, reload } = useCall<WhatsappStatusResult>(here ? { kind: 'doctor', product: 'whatsapp' } : null);
   useReloadOnReturn(reload);
-  return rowsOrError('WhatsApp', result, (status) =>
-    status.accounts.map((each) => {
-      const warning = accessNeedsALook(each.access.state);
-      return {
-        account: each.account,
-        warning,
-        facts: [
-          {
-            term: 'Access',
-            value: <span className={warning ? 'text-warn' : undefined}>{each.access.state}</span>,
+  useEffect(() => keepAccountList(reload), [reload]);
+  const at = useReadAt(result);
+  return rowsOrError(
+    'WhatsApp',
+    result,
+    (status) =>
+      status.accounts.map((each) => {
+        const warning = accessNeedsALook(each.access.state);
+        return {
+          account: each.account,
+          who: {
+            kind: 'whatsapp',
+            id: each.account,
+            app: each.app === 'mac' || each.app === 'business' ? each.app : null,
           },
-        ],
-        notes: [each.access.message, each.access.hint].filter((note): note is string => note !== undefined),
-      };
-    }),
+          warning,
+          readOnly: true,
+          facts: [{ term: 'Access', value: <AccessState access={each.access} warning={warning} /> }],
+        };
+      }),
+    at,
+  );
+}
+
+/**
+ * WhatsApp's access state as it came, in the warning's ink when it needs a look. Where it needs a look, nothing is read
+ * until the person acts, so what its channel says it would take stays in view under it (screen text design T6: an error
+ * that stops the person, with what fixes it); otherwise what it says is the state's hover (T1, T2).
+ */
+function AccessState({
+  access,
+  warning,
+}: {
+  access: { state: string; message?: string | undefined; hint?: string | undefined };
+  warning: boolean;
+}) {
+  const state = <span className={warning ? 'text-warn' : undefined}>{access.state}</span>;
+  const says = [access.message, access.hint].filter((note): note is string => note !== undefined && note !== '');
+  if (says.length === 0) return state;
+  if (warning)
+    return (
+      <span className="flex flex-col gap-(--cue-space-1)">
+        {state}
+        <span data-slot="access-fix" className="text-fg-muted">
+          <UntrustedText text={says.join('\n')} />
+        </span>
+      </span>
+    );
+  return (
+    <WithHover say={says.join('\n')} slot="access-say">
+      {state}
+    </WithHover>
   );
 }
 
@@ -692,15 +1323,14 @@ function LabelStyle({ label, account }: { label: Loadable<LabelReport>; account:
   const view = label.value.accounts.find((each) => each.account === account);
   if (view === undefined) return <span className="text-fg-subtle">—</span>;
   if (view.style !== undefined) {
-    return (
-      <div className="flex flex-col gap-(--cue-space-1)">
-        <span className="text-fg">{view.style}</span>
-        {view.appRoute === false && view.note !== undefined ? (
-          <span className="text-fg-muted">
-            <UntrustedText text={view.note} />
-          </span>
-        ) : null}
-      </div>
+    const style = <span className="text-fg">{view.style}</span>;
+    // Where the app can't post, what that means is the style's hover (screen text design T1).
+    return view.appRoute === false && view.note !== undefined ? (
+      <WithHover say={view.note} slot="label-say">
+        {style}
+      </WithHover>
+    ) : (
+      style
     );
   }
   if (view.kinds.length === 0) return <span className="text-fg-muted">{view.note ?? '—'}</span>;
@@ -720,49 +1350,37 @@ function LabelStyle({ label, account }: { label: Loadable<LabelReport>; account:
   );
 }
 
-/** What an agent may start, as the behaviour report says it: everything, nothing, or the acts listed. */
-function actsText(allowed: readonly string[] | 'all'): string {
-  if (allowed === 'all') return 'all';
-  return allowed.length === 0 ? 'nothing' : allowed.join(', ');
-}
-
-/** What agents may do on an account (`behaviour`, 0.22.0): across it, then in each conversation a rule names. */
-function AgentsMay({ behaviour, account }: { behaviour: Loadable<BehaviourReport>; account: string }) {
-  if (behaviour.state !== 'ready') return <span className="text-fg-subtle">—</span>;
-  const view = behaviour.value.accounts.find((each) => each.account === account);
-  // Not an account that acts on other people: WhatsApp only drafts.
-  if (view === undefined) return <span className="text-fg-subtle">—</span>;
-  return (
-    <div className="flex flex-wrap gap-x-(--cue-space-3) gap-y-(--cue-space-1)">
-      <span className="text-fg">{actsText(view.allowed)}</span>
-      {view.conversations.map((each) => (
-        <span key={each.conversation} className="text-fg-muted">
-          <UntrustedText text={`${each.conversation}: ${actsText(each.allowed)}`} />
-        </span>
-      ))}
-    </div>
-  );
-}
-
 /**
- * A row's own buttons — its writing profile (0.22.0), and signing in again (Gmail and Slack), each in Terminal — and
- * what each came to, which the row shows under its facts.
+ * An account page's own buttons — its writing profile (0.22.0), and signing in again (Gmail and Slack), each in Terminal —
+ * and what each came to, which the page shows under its head.
  */
 function useAccountActions(
   product: Product,
   account: string,
-  again: boolean,
-  profiles: boolean,
-): { buttons: ReactNode; said: ReactNode } {
+): {
+  said: ReactNode;
+  openProfile(): Promise<void>;
+  signInAgain(): Promise<void>;
+  signing: boolean;
+  opening: boolean;
+} {
   const bridge = useBridge();
   const opening = useProfile();
   const [signing, setSigning] = useState(false);
   const [signedIn, setSignedIn] = useState<TerminalOutcome | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // Gmail and Slack sign in again from the app on a Mac (DA17), and at a terminal elsewhere; the list reads it again as
+  // the window has the focus back from the browser.
+  const sign = useSignInHere();
+  const channel = product === 'gmail' || product === 'slack' ? product : null;
   const signInAgain = async () => {
     setProblem(null);
     if (!isAccountName(account)) {
-      setProblem("This account's name cannot be passed on safely.");
+      setProblem(ACCOUNTS_COPY.unsafeName);
+      return;
+    }
+    if (channel !== null) {
+      await sign.start({ channel, account, again: true });
       return;
     }
     setSigning(true);
@@ -774,30 +1392,28 @@ function useAccountActions(
       setSigning(false);
     }
   };
-  const buttons =
-    !profiles && !again ? null : (
-      <div className="flex shrink-0 gap-(--cue-space-1)">
-        {profiles ? (
-          <Button size="sm" variant="ghost" loading={opening.busy} onClick={() => void opening.open(account)}>
-            Open writing profile
-          </Button>
-        ) : null}
-        {again ? (
-          <Button size="sm" variant="ghost" loading={signing} onClick={() => void signInAgain()}>
-            Sign in again
-          </Button>
-        ) : null}
-      </div>
+  const signView =
+    channel === null || sign.here.at === 'idle' ? null : sign.here.at === 'signed-in' ? (
+      <JourneyTicked>{ACCOUNTS_COPY.signedInAgain}</JourneyTicked>
+    ) : (
+      <SignInHereView sign={sign} account={account} channel={channel} />
     );
   const said =
-    opening.said === null && signedIn === null && problem === null ? null : (
+    opening.said === null && signedIn === null && problem === null && signView === null ? null : (
       <div className="flex flex-col gap-(--cue-space-1)">
         {opening.said}
+        {signView}
         {signedIn === null ? null : <TerminalResult outcome={signedIn} />}
         {problem === null ? null : <Problem message={problem} />}
       </div>
     );
-  return { buttons, said };
+  return {
+    said,
+    openProfile: () => opening.open(account),
+    signInAgain,
+    signing: signing || signingIn(sign.here),
+    opening: opening.busy,
+  };
 }
 
 /** Why a name cannot be used for an account of `product`: the grammar's refusal, or a name for another channel. */
@@ -810,89 +1426,4 @@ function nameIssues(product: AccountsProduct, name: string): { message: string }
     return [{ message: `${CHANNELS[product].whose} name ends in /${product}, such as example/${product}.` }];
   }
   return [];
-}
-
-/**
- * Adding an account (DA5): a name, checked here against the grammar Rust checks again, then the sign-in opened in
- * Terminal, where the person gives the password, the token or the key. Nothing secret passes through the app.
- */
-function AddAccount({ product }: { product: AccountsProduct }) {
-  const channel = CHANNELS[product];
-  const bridge = useBridge();
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState('');
-  const [issues, setIssues] = useState<{ message: string }[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<TerminalOutcome | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-
-  const reset = () => {
-    setName('');
-    setIssues([]);
-    setOutcome(null);
-    setProblem(null);
-  };
-
-  const run = async (event: FormEvent) => {
-    event.preventDefault();
-    setProblem(null);
-    const found = nameIssues(product, name);
-    setIssues(found);
-    if (found.length > 0) return;
-    setBusy(true);
-    try {
-      setOutcome(await bridge.openInTerminal({ kind: 'signIn', product, account: name, again: false }));
-    } catch (error) {
-      setProblem(errorMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog.Root
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) reset();
-      }}
-    >
-      <Dialog.Trigger
-        render={
-          <Button size="sm" icon={Plus}>
-            {channel.add}
-          </Button>
-        }
-      />
-      <Dialog.Content width="sm" showCloseButton={false}>
-        <Dialog.Title>{channel.add}</Dialog.Title>
-        <Dialog.Description>
-          The sign-in runs in Terminal, where you give the password, token or key: this app never sees it.
-        </Dialog.Description>
-        <form noValidate onSubmit={(event) => void run(event)} className="flex flex-col gap-(--cue-space-3)">
-          <Field name="account" invalid={issues.length > 0}>
-            <FieldLabel>Name</FieldLabel>
-            <Input
-              value={name}
-              placeholder={`example/${product}`}
-              onChange={(event) => {
-                setName(event.target.value);
-                setIssues([]);
-              }}
-            />
-            <FieldDescription>{`organisation/${product}, with -qualifier for a second one: example/${product}-work.`}</FieldDescription>
-            <FieldError issues={issues} />
-          </Field>
-          {outcome === null ? null : <TerminalResult outcome={outcome} />}
-          {problem === null ? null : <Problem message={problem} />}
-          <Dialog.Footer>
-            <Dialog.Close render={<Button variant="ghost">Close</Button>} />
-            <Button type="submit" variant="primary" loading={busy}>
-              {COPY.runInTerminal}
-            </Button>
-          </Dialog.Footer>
-        </form>
-      </Dialog.Content>
-    </Dialog.Root>
-  );
 }

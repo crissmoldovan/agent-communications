@@ -37,6 +37,12 @@ export interface GmailTransport {
   getMessage(messageId: string): Promise<RawMessage>;
   /** A whole thread in one call: cheaper than a get per message from three messages up. */
   getThread(threadId: string): Promise<RawThread>;
+  /**
+   * A thread's messages with only the headers named (`format=metadata`, `metadataHeaders`): no body, no part tree, no
+   * other header — and, by a partial response (`THREAD_HEADER_FIELDS`), no snippet and no labels. Discover people's read
+   * (design 2026-11-20 §3), which needs who wrote to whom and nothing they said.
+   */
+  getThreadHeaders(threadId: string, headers: readonly string[]): Promise<RawThread>;
   /** One page of ids matching a query. Ids only: metadata is fetched for the rows actually shown. */
   listMessages(options: ListOptions): Promise<ListPage>;
   listThreads(options: ListOptions): Promise<ListPage>;
@@ -296,6 +302,13 @@ function guardSendRequests(client: OAuth2Client, permit: { draftId: string | nul
   client.request = guarded as OAuth2Client['request'];
 }
 
+/**
+ * What a thread's headers read brings back (`getThreadHeaders`), as a partial response: the thread's id, and each
+ * message's ids, its time and the headers named — nothing else. `format=metadata` alone still sends each message's
+ * `snippet`, its first words, and its labels; Discover people's read needs neither, so neither crosses the wire.
+ */
+export const THREAD_HEADER_FIELDS = 'id,messages(id,threadId,internalDate,payload/headers)';
+
 export class GoogleGmailTransport implements GmailTransport {
   readonly alias: string;
   readonly inboxId: string;
@@ -465,6 +478,19 @@ export class GoogleGmailTransport implements GmailTransport {
   async getThread(threadId: string): Promise<RawThread> {
     const { data } = await this.call('read a thread', () =>
       this.gmail().users.threads.get({ userId: 'me', id: threadId, format: 'full' }),
+    );
+    return data;
+  }
+
+  async getThreadHeaders(threadId: string, headers: readonly string[]): Promise<RawThread> {
+    const { data } = await this.call('read a thread’s headers', () =>
+      this.gmail().users.threads.get({
+        userId: 'me',
+        id: threadId,
+        format: 'metadata',
+        metadataHeaders: [...headers],
+        fields: THREAD_HEADER_FIELDS,
+      }),
     );
     return data;
   }

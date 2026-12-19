@@ -4,7 +4,7 @@ import { mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import type { SecretStore } from '@agentcomms/core';
-import { TakeStore } from '@agentcomms/core';
+import { type TakeHolder, TakeStore } from '@agentcomms/core';
 import { gmailMessageReceivedV1 } from '@agentcomms/events';
 import { assertLoopbackSeal } from '../../../test/helpers/loopback-seal-preload.mjs';
 import { EventControlClient } from '../src/control/client.ts';
@@ -110,7 +110,7 @@ const workflow = (
 /** The person adds the targets and the workflow, approves it, and switches collection on. */
 async function enable(harness: LaneHarness, document: Record<string, unknown>): Promise<void> {
   for (const target of document.targets as Record<string, unknown>[])
-    await harness.control.request('target-add', { document: target });
+    await harness.control.request('target-add', { document: target, tenant: 'events' });
   await harness.control.request('rule-create', { document });
   await harness.approve(document.version as number);
   const enabled = (await harness.control.request('enable-all')) as { approvalId: string };
@@ -137,7 +137,7 @@ async function withFlow(work: (flowed: Flowed) => Promise<void>, more: Partial<E
   const options: Partial<EventOwnerOptions> = {
     now: time.now,
     // The defaults are looked for under this folder, never the person's own home.
-    agentSessions: { homeDirectory: join(root, 'no-home'), reconcileMs: 60_000 },
+    agentSessions: { homeDirectory: `${root}-no-home`, reconcileMs: 60_000 },
     takes: { notify: null },
     ...more,
   };
@@ -821,7 +821,7 @@ test('B4: a { step, field } context part outside a flow is refused at activation
       provider: 'claude',
       context: [{ step: 'find', field: 'provider' }],
     };
-    await harness.control.request('target-add', { document: target });
+    await harness.control.request('target-add', { document: target, tenant: 'events' });
     await assert.rejects(
       harness.control.request('rule-create', { document: { ...rule(1, [target]), retention: RETENTION } }),
       /the session target acme-session gives the step find's provider, and only a workflow's flow has steps/u,
@@ -867,5 +867,62 @@ test('B4: a flow delivery to a session offers the message to it, as a session ta
     assert.deepEqual(offered?.offer?.to, { sessionId: native, key: null, parent: null, folder, client: null });
     assert.deepEqual(offered?.offer?.by, { rule: RULE, delivery: give?.delivery_id });
     assert.doesNotMatch(JSON.stringify(offered), /Ignore all previous/u, 'nothing the sender wrote is in the record');
+  });
+});
+
+test('F1: a flow’s start-session step and its deliver step: the hand-off lands once the started session’s id is known', {
+  skip: WINDOWS_SKIP,
+}, async () => {
+  await withFlow(async ({ harness, relay, folder }) => {
+    await enable(
+      harness,
+      workflow([chosenSession()], {
+        start: 'begin',
+        steps: {
+          begin: {
+            kind: 'start-session',
+            in: { folder },
+            provider: 'claude',
+            mode: 'manual',
+            next: { started: 'give' },
+          },
+          give: {
+            kind: 'deliver',
+            target: { targetId: 'chosen-session', version: 1 },
+            to: { session: ['begin'] },
+            next: {},
+          },
+        },
+      }),
+    );
+    const messageId = harness.mailbox.send('To a session the flow starts');
+    await until(
+      harness,
+      () => relay.runs.length,
+      (runs) => runs === 1,
+      'the prompt',
+    );
+    const [session] = relay.sessions;
+    assert.equal(session?.nativeSessionId, undefined, 'the relay has no id for it yet');
+    const takes = new TakeStore(harness.stateDir, { running: () => true, probe: async () => null });
+    const native = randomUUID();
+    const mine: TakeHolder = {
+      key: 'abababababababab',
+      grouped: true,
+      process: 'f6f6f6f6f6f6',
+      sessionId: native,
+      parent: null,
+      folder,
+      client: null,
+    };
+    assert.deepEqual(await takes.workingOn(mine), []);
+    (session as { nativeSessionId?: string }).nativeSessionId = native;
+    const deadline = Date.now() + 15_000;
+    let found = await takes.workingOn(mine);
+    while (found.length === 0 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      found = await takes.workingOn(mine);
+    }
+    assert.deepEqual(found, [{ accountId: ACCOUNT, id: messageId, how: 'handed' }]);
   });
 });

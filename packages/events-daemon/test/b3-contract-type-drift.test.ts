@@ -67,6 +67,23 @@ function record(value: unknown, name: string): Readonly<Record<string, unknown>>
   return value as Readonly<Record<string, unknown>>;
 }
 
+/**
+ * The daemon capabilities that never reach the owner: `run` is the owner, `judge local-status` reads a local model
+ * server from the calling process, and `judge local-pull` asks it for a model from there too, and `judge routes` reads the table built into it, so both answer with the event
+ * service off. `workflow describe --forget` removes one conversation from Claude's history in the calling process, and
+ * writes nothing of Agent Comms' own. `ai enable` and `ai disable` write the configuration in the calling process, which
+ * the event service never does.
+ */
+const OUTSIDE_THE_OWNER: ReadonlySet<string> = new Set([
+  'run',
+  'judgeLocalStatus',
+  'judgeLocalPull',
+  'judgeRoutes',
+  'workflowDescribeForget',
+  'aiEnable',
+  'aiDisable',
+]);
+
 async function desktopCallableOperations(): Promise<readonly string[]> {
   const capabilities = JSON.parse(await readFile(join(ROOT, 'capabilities.json'), 'utf8')) as {
     readonly capabilities: readonly {
@@ -77,7 +94,9 @@ async function desktopCallableOperations(): Promise<readonly string[]> {
   return [
     ...new Set(
       capabilities.capabilities.flatMap((capability) =>
-        capability.package === 'events-daemon' && capability.operation !== undefined && capability.operation !== 'run'
+        capability.package === 'events-daemon' &&
+        capability.operation !== undefined &&
+        !OUTSIDE_THE_OWNER.has(capability.operation)
           ? [capability.operation]
           : [],
       ),
@@ -475,6 +494,72 @@ test('B3 v1: a person-only change is never approved by the app unattested — th
     assert.equal(validateVector(unattested), false, `${name}: the schema has no unattested approver`);
     assert.throws(() => assertB3ControlContractVectorV1(unattested), TypeError, `${name}: nor the runtime guard`);
   }
+});
+
+test('B3 v1: whose Linear key it is rides only the person’s results, as an email and a name; an AI account’s identity never rides the wire', async () => {
+  const schema = record(
+    JSON.parse(await readFile(join(CONTRACTS, 'b3-control-v1.schema.json'), 'utf8')) as unknown,
+    'B3 control schema',
+  );
+  const doctor = record(
+    JSON.parse(await readFile(join(CONTRACTS, 'doctor-v1.schema.json'), 'utf8')) as unknown,
+    'doctor schema',
+  );
+  const validateVector = vectorValidator(schema, doctor);
+  const seeded = JSON.parse(await readFile(join(FIXTURES, 'seeded-results.json'), 'utf8')) as readonly {
+    readonly name: string;
+    readonly request: Record<string, unknown>;
+    readonly result: Record<string, unknown>;
+  }[];
+  const named = (name: string) => {
+    const vector = seeded.find((entry) => entry.name === name);
+    assert.ok(vector, `the fixture set carries ${name}`);
+    assert.equal(validateVector(vector), true, `${name} validates as checked in`);
+    return vector;
+  };
+  const refused = (vector: unknown, why: string) => {
+    assert.equal(validateVector(vector), false, `${why}: the schema refuses it`);
+    assert.throws(() => assertB3ControlContractVectorV1(vector), TypeError, `${why}: and so does the runtime guard`);
+  };
+  // The person's list carries it beside the teams; anyone else's, with no teams, never does.
+  const person = named('linear-connections-list-person-result');
+  const [row] = person.result.connections as readonly Record<string, unknown>[];
+  const { teams: _teams, organizationId: _id, organizationUrlKey: _key, ...anyonesRow } = row ?? {};
+  refused(
+    { ...person, request: { operation: 'linear-connections-list', args: {} }, result: { connections: [anyonesRow] } },
+    'a viewer on anyone’s list',
+  );
+  for (const name of ['linear-connection-check-result', 'linear-connection-key-result']) {
+    const vector = named(name);
+    refused(
+      { ...vector, result: { ...vector.result, viewer: { email: 'not an email', name: 'Mira Lane' } } },
+      `${name}: an email that is none`,
+    );
+    refused(
+      { ...vector, result: { ...vector.result, viewer: { email: 'mira@northwind.example' } } },
+      `${name}: an email with no name`,
+    );
+    refused(
+      {
+        ...vector,
+        result: { ...vector.result, viewer: { email: 'mira@northwind.example', name: 'Mira Lane', id: 'x' } },
+      },
+      `${name}: anything more`,
+    );
+  }
+  // `ai list --check` adds a subscription's identity in the person's own CLI, after the event service answered: the wire,
+  // which an agent's `ai list` reads, has no place for it.
+  const listed = named('ai-accounts-list-result');
+  const [claude, ...rest] = listed.result.accounts as readonly Record<string, unknown>[];
+  refused(
+    {
+      ...listed,
+      result: {
+        accounts: [{ ...claude, hasCredential: true, identity: { email: 'mira@northwind.example' } }, ...rest],
+      },
+    },
+    'an AI account’s identity on the wire',
+  );
 });
 
 test('B3 v1 gives every desktop wire a closed result schema that rejects empty and unknown result objects', async () => {

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  PERSON_SOURCE_IDS,
+  type SearchPersonView,
   searchLabel,
   searchLink,
   searchPeople,
@@ -254,6 +256,72 @@ test('names never join: two senders with one name are two people; one address in
         assert.notEqual(handle.handle, `slack:${SLACK.workspace}/${SLACK.userId}`);
       }
     }
+  } finally {
+    await close();
+  }
+});
+
+test('a person says which accounts their messages are in, and only what Search keeps', async () => {
+  const { machine, close } = await seeded(false);
+  try {
+    const { people } = await searchPeople(machine.core, {}, { env: {}, deps: machine.deps });
+    const david = people.find((person) =>
+      person.handles.some((handle) => handle.handle === 'email:david.park@acme.example'),
+    );
+    assert.deepEqual(david?.accounts, [MAIL.id]);
+    const onSlack = people.filter((person) =>
+      person.handles.some((handle) => handle.handle?.startsWith(`slack:${SLACK.workspace}/`) === true),
+    );
+    assert.ok(onSlack.length > 0);
+    for (const person of onSlack) assert.deepEqual(person.accounts, [SLACK.id]);
+  } finally {
+    await close();
+  }
+});
+
+test('a person names their newest kept messages, newest first, in the time asked, at most fifty', async () => {
+  const { machine, close } = await seeded(false);
+  try {
+    const options = { env: {}, deps: machine.deps };
+    const byHandle = (people: readonly SearchPersonView[], handle: string) =>
+      people.find((person) => person.handles.some((each) => each.handle === handle));
+    const { people } = await searchPeople(machine.core, {}, options);
+    assert.deepEqual(byHandle(people, 'email:david.park@acme.example')?.sourceIds, [
+      '18c00000000000d2',
+      '18c00000000000d1',
+    ]);
+    assert.deepEqual(byHandle(people, 'slack:T0ACME/U0DAVID')?.sourceIds, [
+      'C0GENERAL/1700000002.000100',
+      'C0GENERAL/1700000001.000100',
+    ]);
+    // Mallory took David's name, and none of his messages.
+    assert.deepEqual(byHandle(people, 'email:mallory@elsewhere.example')?.sourceIds, ['18c00000000000e1']);
+    // Only what the time asked holds.
+    const recent = await searchPeople(machine.core, { since: String(NOW - 4.5 * HOUR) }, options);
+    assert.deepEqual(byHandle(recent.people, 'email:david.park@acme.example')?.sourceIds, ['18c00000000000d2']);
+    // One person's page names them too, as the list does.
+    const david = byHandle(people, 'email:david.park@acme.example');
+    assert.ok(david);
+    const one = await searchPerson(machine.core, david.id, {}, options);
+    assert.deepEqual(one.person.sourceIds, ['18c00000000000d2', '18c00000000000d1']);
+    // Someone who wrote often is named by their newest fifty.
+    const many = Array.from({ length: PERSON_SOURCE_IDS + 2 }, (_, index) =>
+      gmail(
+        `18c${(0x900 + index).toString(16).padStart(13, '0')}`,
+        ANA,
+        'Rând',
+        `mesajul ${index}`,
+        (index + 1) * 60_000,
+      ),
+    );
+    await captureForSearch(machine.core, MAIL, many, { secrets: machine.deps.secrets });
+    const after = await searchPeople(machine.core, {}, options);
+    const ana = byHandle(after.people, 'email:ana.ionescu@client.example')?.sourceIds ?? [];
+    assert.equal(ana.length, PERSON_SOURCE_IDS);
+    assert.deepEqual(ana.slice(0, 2), [
+      `18c${(0x900).toString(16).padStart(13, '0')}`,
+      `18c${(0x901).toString(16).padStart(13, '0')}`,
+    ]);
   } finally {
     await close();
   }

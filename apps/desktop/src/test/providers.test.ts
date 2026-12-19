@@ -11,7 +11,7 @@ describe('provider list, as the app reads it', () => {
           { id: 'linear', name: 'Linear', hasKey: true },
         ],
       }),
-    ).toEqual({ typesafe: false, openrouter: true });
+    ).toEqual({ typesafe: false, openrouter: true, vercel: false, openai: false });
   });
 
   it('still refuses a list that is not one: a missing AI provider, or an entry of the wrong shape', () => {

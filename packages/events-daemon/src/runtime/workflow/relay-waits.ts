@@ -92,6 +92,11 @@ export class RelayWaits {
     );
   }
 
+  /** Marks every live wait on `key` over and wakes its run: a relay's end, or a native turn's (design 2026-11-21). */
+  over(kind: 'turn-end' | 'session-idle', key: string): void {
+    this.#over(kind, key);
+  }
+
   #over(kind: 'turn-end' | 'session-idle', key: string): void {
     const runs = this.#store.immediate(() => {
       const waiting = this.#store.database

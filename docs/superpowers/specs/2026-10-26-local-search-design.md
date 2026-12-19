@@ -420,6 +420,10 @@ in the background, and the old vectors serve until the new set is complete. Word
 **People:**
 - `search people [--since] --json`: each person, with their handles, their latest name (enveloped), their count, and
   when they last wrote.
+  - 2026-11-12 (sub-navigation, board `People`): each person also carries `sourceIds`. These are the channel's own ids
+    of their newest kept messages within `--since`, at most 50, newest first. People's "Waiting for you" joins them
+    with the event service's messages and the activity record in one read for the whole list. A core from before gives
+    no `sourceIds`, and the app then does not offer that tab.
 - `search person <id> [--since] [--limit] --json`: their messages, newest first, one line each. State comes from the
   same join.
 

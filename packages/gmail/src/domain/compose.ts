@@ -188,8 +188,10 @@ export async function composeMessage(input: ComposeInput): Promise<ComposedMessa
   }
 
   const quote = input.quoted ? renderQuote(input.quoted) : null;
-  const written = quote ? `${input.text.replace(/\s+$/, '')}\n\n${quote.text}` : input.text;
-  const text = input.signature ? `${written.replace(/\s+$/, '')}\n\n${input.signature.text}` : written;
+  // `trimEnd` takes off what `/\s+$/` did, the same white space, in one pass: the pattern tried a run of spaces inside
+  // the text from each of its characters, and 40,000 of them took seconds.
+  const written = quote ? `${input.text.trimEnd()}\n\n${quote.text}` : input.text;
+  const text = input.signature ? `${written.trimEnd()}\n\n${input.signature.text}` : written;
   // Gmail wraps a signature in its own element so its editor recognises it; the wrapper is kept byte-for-byte.
   const body = quote ? `${textToHtml(input.text)}\n${quote.html}` : textToHtml(input.text);
   const html = input.signature ? `${body}\n${signatureBlock(input.signature)}` : body;

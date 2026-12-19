@@ -53,6 +53,17 @@ export const CONNECTION_KEY_ENV = 'AGENT_COMMS_CONNECTION_KEY';
 export const CONNECTION_ID_ENV = 'AGENTCOMMS_CONNECTION';
 /** What the gateway tells each part its own process is, so a part takes the gateway's parent as its window (D8). */
 export const GATEWAY_PID_ENV = 'AGENTCOMMS_GATEWAY_PID';
+/**
+ * What Describe it's gateway tells each of its parts (0.37.0 round 4, security review L5): that it serves a Describe it
+ * turn, which looks things up and writes nothing — so a part registers no agent window and writes nothing as it starts.
+ * Only that gateway sets it; every other gateway strips it from what its parts inherit.
+ */
+export const DESCRIBE_PART_ENV = 'AGENTCOMMS_DESCRIBE_PART';
+
+/** Whether this process is a part of Describe it's gateway (`DESCRIBE_PART_ENV`, L5): its value is exactly `1`. */
+export function isDescribePart(env: NodeJS.ProcessEnv): boolean {
+  return env[DESCRIBE_PART_ENV] === '1';
+}
 
 /**
  * The MCP connection this process is a part of, as its gateway set it (`AGENTCOMMS_CONNECTION`, D11): its id, never

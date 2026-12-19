@@ -198,6 +198,28 @@ test('gmail_inbox_rename renames as `inbox rename` does, and refuses what it ref
   }
 });
 
+test('a mailbox stays in its workspace, from chat as from the terminal, and is left as it was', async () => {
+  const harness = await newHarness({ accounts: [{ sub: 'sub-1', email: 'jo@example.test' }] });
+  await harness.addInbox({ alias: 'work', email: 'jo@example.test', sub: 'sub-1', refreshToken: 'rt_x' });
+  await migrateNamesForTest(harness, ['work=acme/gmail']);
+  const { call, close } = await connect({ core: harness.core, env: harness.env });
+  try {
+    const byTool = toolError(await call('gmail_inbox_rename', { from: 'acme/gmail', to: 'northwind/gmail' }));
+    const byCommand = (await cli(harness, ['inbox', 'rename', 'acme/gmail', 'northwind/gmail', '--json'])).envelope()
+      .error;
+    assert.ok(byCommand, 'the CLI accepted a rename into another workspace');
+    assert.equal(byTool.code, 'USAGE');
+    assert.equal(byCommand.code, 'USAGE');
+    assert.equal(byTool.message, byCommand.message);
+    assert.match(byTool.message, /stays in its workspace/);
+    assert.deepEqual(Object.keys((await harness.core.config.load()).inboxes), ['acme/gmail']);
+    // Within its word it is an ordinary rename.
+    assert.equal((await call('gmail_inbox_rename', { from: 'acme/gmail', to: 'acme/gmail-main' })).isError, undefined);
+  } finally {
+    await close();
+  }
+});
+
 test('a former name is never taken again, from chat as from the terminal', async () => {
   const harness = await newHarness({ accounts: [{ sub: 'sub-1', email: 'jo@example.test' }] });
   await harness.addInbox({ alias: 'work', email: 'jo@example.test', sub: 'sub-1', refreshToken: 'rt_x' });

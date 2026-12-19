@@ -21,7 +21,7 @@ interface Line {
   readonly reason?: string;
   readonly surface?: string;
   readonly origin?: string;
-  readonly ids?: { readonly approvedBy?: string };
+  readonly ids?: { readonly approvedBy?: string; readonly originCheck?: string };
 }
 
 test('a person-only change is audited as the app only from an attested app, as the CLI from a terminal, else neither', {
@@ -101,6 +101,18 @@ test('a person-only change is audited as the app only from an attested app, as t
       ['events.integrationSet', 'ok', null, 'desktop-app (test build)', 'app', 'app'],
       ['events.enableAllApprove', 'ok', null, 'desktop-app', 'app', 'app'],
     ]);
+    // The service has only the caller's word for where it was (keys review, finding 4), and the line says so.
+    const said = (await openCore({ pathOverrides: { stateDir, configDir } }).audit.tail({
+      limit: 100,
+    })) as unknown as Line[];
+    const claimed = said.filter(
+      (line) => ['events.enableAllApprove', 'events.integrationSet'].includes(line.operation) && line.ids?.approvedBy,
+    );
+    assert.ok(claimed.length > 0);
+    for (const line of claimed) assert.equal(line.ids?.originCheck, 'claimed', JSON.stringify(line));
+    const noOrigin = said.filter((line) => line.reason === 'PERSON_SETUP_ONLY');
+    assert.ok(noOrigin.length > 0);
+    for (const line of noOrigin) assert.equal(line.ids?.originCheck, undefined, 'it claimed nothing');
   });
 });
 

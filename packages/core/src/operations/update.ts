@@ -1,6 +1,7 @@
 import { resolve } from 'node:path';
 import { corruptStubOf, type StoredApproval, stateOf } from '../approval-stored.ts';
 import type { ApprovalState } from '../approvals.ts';
+import { type BackupMade, createBackup, refuseWhileRestoreNotePending } from '../backups.ts';
 import type { GatedChange } from '../change-flow.ts';
 import {
   CHANNELS,
@@ -75,6 +76,7 @@ import {
   withinDeadline,
 } from '../release-facts.ts';
 import type { TarballFetch } from '../release-tarball.ts';
+import type { BackupState } from '../search/folder.ts';
 import { refuseWhileUpdating, withPersonUpdateLock } from '../update-lock.ts';
 // Types only: sigstore-js stays out of everything core's index reaches. Core's CLI and server hand in the verifier.
 import type { VerifiedProvenance } from '../update-provenance.ts';
@@ -179,11 +181,21 @@ export interface UpdateDeps {
   now?: (() => Date) | undefined;
   /** The shell the commands it prints are quoted for: this machine's, unless a test asks for another by name. */
   platform?: NodeJS.Platform | undefined;
+  /**
+   * The backup taken before an update changes anything (design 2026-11-20-backups-before-updates §3), going to `to`:
+   * `createBackup` by default, into `<data>/backups`. A test hands in its own.
+   */
+  backup?: ((to: string | null) => Promise<BackupMade>) | undefined;
 }
 
 export interface UpdateRequest {
   /** Do not start each server registered again to check that it answers. */
   noVerify?: boolean | undefined;
+  /**
+   * Go on without the backup an update takes first. Only the person's own `update --no-backup` sets it: refused inside an
+   * MCP server's process and under an agent's marker, and no tool takes it.
+   */
+  noBackup?: boolean | undefined;
 }
 
 /** One client's registration of one declared server. */
@@ -334,6 +346,11 @@ export interface UpdateResult {
   next: string | null;
   /** Set when the record of an applied update could not be written, after one retry. */
   recordNote?: string | undefined;
+  /**
+   * The backup taken before anything changed: its name and folder; null when the person went on without one
+   * (`--no-backup`). Left out when there was nothing to change.
+   */
+  backup?: { readonly id: string; readonly path: string; readonly timeMachine?: BackupState } | null | undefined;
 }
 
 /**
@@ -1370,6 +1387,9 @@ async function planRegistrations(
  * `plan` reads everything again on both calls — the registry, the clients, the runtimes, the global packages — so the
  * steps claimed are the steps as they would be taken at that moment, and a claim for any other list is refused.
  */
+/** The event service's package: no runtime of it is installed over a restore's note it has not acted on (§4). */
+const EVENTS_PACKAGE = serverFacts('events').packageName;
+
 export function updateChange(
   core: Core,
   env: NodeJS.ProcessEnv,
@@ -1437,7 +1457,9 @@ export function updateChange(
       if (planned === null) throw new CommsError('UNEXPECTED', 'the update was applied before it was planned');
       const done = planned;
       return withPersonUpdateLock(core.paths.stateDir, async () => {
+        const backup = await backUpFirst(core, env, request, deps, done);
         const result = await applyUpdate(context, done, deps);
+        if (backup !== undefined) result.backup = backup;
         // What it moved to the latest release — and only what worked — is what lets a server or a command started
         // before this say "restart" rather than "update" from now on. The update is installed whatever happens here,
         // so a record the lock kept busy is tried once more, and one still busy is said rather than silently dropped.
@@ -1455,6 +1477,48 @@ export function updateChange(
       return nothingToApply(core, approvalId, planned);
     },
   };
+}
+
+/**
+ * The backup an update takes before it changes anything (design 2026-11-20-backups-before-updates §3): everything
+ * Agent Comms keeps, into `<data>/backups`, named for the release it goes to. One that cannot be made stops the update
+ * with nothing changed, unless the person said to go on without one. Nothing to change, nothing to back up.
+ */
+async function backUpFirst(
+  core: Core,
+  env: NodeJS.ProcessEnv,
+  request: UpdateRequest,
+  deps: UpdateDeps,
+  planned: Planned,
+): Promise<{ readonly id: string; readonly path: string; readonly timeMachine?: BackupState } | null | undefined> {
+  const changes =
+    planned.runtimes.length + planned.pointers.length + planned.registrations.length + planned.globals.length;
+  if (changes === 0) return undefined;
+  if (request.noBackup === true) return null;
+  const to = planned.latest[serverFacts('core').packageName] ?? highest(Object.values(planned.latest));
+  try {
+    const made = await (deps.backup ?? ((target) => createBackup(core, { reason: 'update', to: target }, { env })))(to);
+    return { id: made.id, path: made.path, timeMachine: made.timeMachine };
+  } catch (error) {
+    const cause = toCommsError(error);
+    throw new CommsError('CONFIG', `nothing was updated: a backup could not be made first (${cause.message})`, {
+      hint: handoffSentence(
+        planned.handoffs.core(['update', '--no-backup']),
+        (command) =>
+          `Fix what stopped it and update again. To go on without a backup, the person runs ${command} at their own terminal.`,
+        { instead: 'Fix what stopped it and update again.' },
+      ),
+      details: { reason: 'BACKUP_FAILED' },
+      cause: error,
+    });
+  }
+}
+
+/** The highest of some versions, or null when there are none. */
+function highest(versions: readonly string[]): string | null {
+  let top: string | null = null;
+  for (const version of versions) if (top === null || compareVersions(version, top) === 1) top = version;
+  return top;
 }
 
 /**
@@ -1601,6 +1665,14 @@ async function switchLauncher(
     };
   }
   try {
+    // While a restore's note waits, only an event service that reads it goes in (§4): a fixed release always can.
+    if (pointer.package === EVENTS_PACKAGE) {
+      await refuseWhileRestoreNotePending(
+        context.core.paths.stateDir,
+        'installing this event service',
+        pointer.runtime,
+      );
+    }
     if (pointer.rewrite !== null) {
       await writeLauncher(dataDir, pointer.name, pointer.rewrite, { platform: context.platform });
     }

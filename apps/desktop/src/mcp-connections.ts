@@ -355,6 +355,8 @@ export interface RunningGateway {
 
 export interface ShownConnection extends ConnectionView {
   running: RunningGateway[];
+  /** How many calls came through it today, as core's activity log recorded them; null where core did not say. */
+  callsToday: number | null;
 }
 
 const CONNECTION_ID = /^cn_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -451,7 +453,12 @@ export function readShownConnection(value: unknown): ShownConnection | null {
       },
     ];
   });
-  return { ...view, running };
+  const calls = value.callsToday;
+  return {
+    ...view,
+    running,
+    callsToday: typeof calls === 'number' && Number.isSafeInteger(calls) && calls >= 0 ? calls : null,
+  };
 }
 
 // ── A connection, in words ───────────────────────────────────────────────────────────────────────────────────
@@ -538,7 +545,10 @@ export function partLine(part: PartView): { name: string; detail: string } {
   };
 }
 
-/** How it stands, as its card and page say: a tone, a word, and a sentence. */
+/**
+ * How it stands, as its card and page say: a tone, one to three words, and what they mean, which is their hover (screen
+ * text design 2026-11-13, T2).
+ */
 export interface ConnectionStatus {
   tone: 'ok' | 'warn' | 'danger' | 'idle';
   word: string;
@@ -559,7 +569,7 @@ export function statusOf(
   if (!view.readable)
     return {
       tone: 'danger',
-      word: 'Could not be read',
+      word: 'Can’t be read',
       line: 'Agent Comms could not read this connection, so it serves nothing. Remove it, then add it again.',
     };
   if (view.key.revoked)
@@ -567,17 +577,17 @@ export function statusOf(
   if (view.entry?.present === false)
     return {
       tone: 'warn',
-      word: `Not in ${app}’s settings`,
+      word: 'Not in settings',
       line: `Agent Comms can’t find its entry in ${app}’s settings, so ${app} doesn’t start it. Remove this connection, then add it again.`,
     };
   if (view.entry?.keyMatches === false)
     return {
       tone: 'warn',
-      word: 'Its entry has an old key',
+      word: 'Old key',
       line: `${App} would start it with a key that no longer works. Replace the key to write the right one into its entry.`,
     };
   const refused = running?.find((gateway) => gateway.refused !== null);
-  if (refused !== undefined) return { tone: 'warn', word: 'Running, but serving nothing', line: refused.refused ?? '' };
+  if (refused !== undefined) return { tone: 'warn', word: 'Serving nothing', line: refused.refused ?? '' };
   if (running !== undefined && running.length > 0)
     return { tone: 'ok', word: 'Running now', line: `${App} has Agent Comms running through this connection now.` };
   if (view.lastUsed === null) {
@@ -590,13 +600,13 @@ export function statusOf(
     if (view.where?.scope === 'local' && view.where.folder !== null)
       return {
         tone: 'warn',
-        word: `Open the project in ${app} to finish`,
+        word: 'Not opened yet',
         line: `It reaches Claude Code in ${shownFolder(view.where.folder, home)}: open that folder in Claude Code, or restart Claude Code there.`,
       };
     return {
       tone: 'warn',
-      word: `Restart ${app} to finish`,
-      line: `A change reaches ${app} after you restart it. Until then, it has the parts it had before.`,
+      word: 'Needs a restart',
+      line: `Restart ${app} to finish: a change reaches it after a restart. Until then, it has the parts it had before.`,
     };
   }
   return {
@@ -604,6 +614,14 @@ export function statusOf(
     word: 'Connected',
     line: `${App} starts Agent Comms through this connection.`,
   };
+}
+
+/**
+ * Whether what runs for it now decides how it stands: nothing about its record, key or entry does first (the checks
+ * `statusOf` makes before it looks at `running`). Until `connection show` answers, a page says such a status is loading.
+ */
+export function statusAwaitsRunning(view: ConnectionView): boolean {
+  return view.readable && !view.key.revoked && view.entry?.present !== false && view.entry?.keyMatches !== false;
 }
 
 /** Two connections in one place: the same app and the same entry's place, so the app starts both. */

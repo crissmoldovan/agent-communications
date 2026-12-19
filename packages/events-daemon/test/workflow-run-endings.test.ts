@@ -24,6 +24,7 @@ import { ACCOUNT, DAY, type LaneHarness, RULE, readDatabase, rule, withLaneOwner
 import { freePort, issueCreated, type LiveEventsHarness, openSse, withLiveEvents } from './support/live-events.ts';
 import { startLoopbackReceiver } from './support/loopback-receiver.ts';
 import { WINDOWS_SKIP } from './support/short-temp.ts';
+import { STAND_IN_FOLDER } from './support/wall-fixture.ts';
 
 assertLoopbackSeal();
 
@@ -68,7 +69,7 @@ const flowRule = (flow: Record<string, unknown>): Record<string, unknown> => ({
 
 const findStep = (next: Record<string, string> = {}) => ({
   kind: 'find-session',
-  in: { folder: '/example/home/work/x' },
+  in: { folder: STAND_IN_FOLDER },
   provider: 'claude',
   next,
 });

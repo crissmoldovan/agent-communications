@@ -2,28 +2,54 @@ import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withActivity } from '../activity.ts';
 import { searchRetentionDays } from '../activity-settings.ts';
+import { withBackupsDeleted } from '../backups.ts';
 import type { GatedChange } from '../change-flow.ts';
 import type { ChangeSurface } from '../changes.ts';
-import { isDangerous } from '../chars.ts';
-import { agentMarker } from '../cli-runtime.ts';
+import { isDangerous, stripInvisible } from '../chars.ts';
 import { type Config, secretsStoreOf } from '../config.ts';
 import type { Core } from '../core.ts';
 import { CommsError } from '../errors.ts';
+import { askEventServiceLinear } from '../event-service-ask.ts';
+import { ensurePrivateDir } from '../fs.ts';
 import { remedy } from '../handoffs.ts';
-import { withFileLock } from '../lock.ts';
-import { MCP_SERVER_MARKER, mcpServerOf } from '../mcp-marker.ts';
+import { tryFileLock, withFileLock } from '../lock.ts';
+import { parseOrganisation } from '../name-grammar.ts';
 import { lookupName } from '../names.ts';
 import { homeDirectory, homeForDiscovery } from '../paths.ts';
+import { refusePersonOnly } from '../person-only.ts';
 import {
   CAPTURE_FAILURE_FILE,
+  MAX_NAME_CHARS,
   noteKeyId,
   ownHandles,
+  providerOf,
   SEARCH_HANDLE,
   type SearchChannel,
   type SearchDirection,
+  type SearchProvider,
 } from '../search/capture.ts';
 import { deleteSearchKey, ensureSearchKey, readSearchKey, searchSecretStore } from '../search/crypto.ts';
 import { searchEndpoint } from '../search/endpoint-rule.ts';
+import {
+  FILL_GIVE_UP_AFTER,
+  FILL_MAX_DAYS,
+  FILL_MAX_MESSAGES,
+  type FillOutcome,
+  type FillReader,
+  type FillState,
+  type FillWait,
+  type FolderIdentity,
+  fillHalted,
+  fillKey,
+  fillReads,
+  fillRunLock,
+  folderIdentity,
+  keptWhole,
+  launcherReader,
+  readFillState,
+  waitOf,
+  writeFillState,
+} from '../search/fill.ts';
 import {
   type BackupState,
   backupState,
@@ -49,14 +75,20 @@ import { excerpt, fuse, nearest, queryTerms } from '../search/rank.ts';
 import { readSearchSettings, type SearchModelSetting, type SearchSettings, storedSearch } from '../search/settings.ts';
 import { loadSearchSqlite, probeSearchSqlite } from '../search/sqlite.ts';
 import {
+  type AkaRecord,
+  type ApartRow,
   FLAG_MISMATCH,
   FLAG_UNRENDERABLE,
+  type IdentityInput,
+  MAX_AKA_NAMES,
   type MessageRow,
   openSearchStore,
   PERSON_ID,
   type RowFilter,
   type SearchStore,
 } from '../search/store.ts';
+import { canonicalAddress } from '../taint.ts';
+import { readTenants, tenantOfAccountId } from '../tenants.ts';
 import { wrapUntrusted } from '../untrusted.ts';
 import type { DoctorCheck } from './maintenance.ts';
 
@@ -84,23 +116,12 @@ import type { DoctorCheck } from './maintenance.ts';
  * what Search keeps that only they make.
  */
 export function refuseSearchToAgents(env: NodeJS.ProcessEnv, what: string): void {
-  if (mcpServerOf(env) !== undefined) {
-    throw new CommsError(
-      'APPROVAL_REQUIRED',
-      `only a person can ${what}, at a terminal or in the app — an MCP server's process cannot`,
-      {
-        hint: 'No tool reads what Search keeps. Agents search each account live, with gmail_search and slack_search.',
-        details: { reason: 'MCP_SERVER_PROCESS', marker: MCP_SERVER_MARKER },
-      },
-    );
-  }
-  const marker = agentMarker(env);
-  if (marker !== null) {
-    throw new CommsError('APPROVAL_REQUIRED', `only a person can ${what}, at a terminal or in the app, not an agent`, {
-      hint: 'Ask the person to do it in the Agent Comms app, or in their own terminal. Agents search each account live, with gmail_search and slack_search.',
-      details: { reason: 'AGENT_MARKER', marker },
-    });
-  }
+  refusePersonOnly(
+    env,
+    what,
+    'No tool reads what Search keeps. Agents search each account live, with gmail_search and slack_search.',
+    'Ask the person to do it in the Agent Comms app, or in their own terminal. Agents search each account live, with gmail_search and slack_search.',
+  );
 }
 
 /** What every operation here takes besides its request: the environment it is refused by, and stand-ins for tests. */
@@ -535,11 +556,13 @@ export interface SearchQueryResult {
 
 const PLAIN_ADDRESS = /^[a-z0-9._%+-]{1,64}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/i;
 const PLAIN_SLACK = /^slack:[A-Z0-9]{1,40}\/[A-Z0-9]{1,40}$/;
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const PLAIN_LINEAR = new RegExp(`^linear:${UUID}/${UUID}$`, 'u');
 
-/** A handle as an answer gives it: bare when it is a plain address or a Slack id, enveloped otherwise. */
+/** A handle as an answer gives it: bare when it is a plain address, a Slack id or a Linear id, enveloped otherwise. */
 function shownHandle(handle: string | null): string | null {
   if (handle === null) return null;
-  if (PLAIN_SLACK.test(handle)) return handle;
+  if (PLAIN_SLACK.test(handle) || PLAIN_LINEAR.test(handle)) return handle;
   if (handle.startsWith('email:') && PLAIN_ADDRESS.test(handle.slice('email:'.length))) return handle;
   return wrapUntrusted(handle, { field: 'handle' });
 }
@@ -819,24 +842,220 @@ export interface SearchPersonView {
   /** Messages kept from them in the time asked, and when the newest was sent. */
   readonly count: number;
   readonly lastAt: number | null;
+  /** The accounts those messages are in, by id. */
+  readonly accounts: readonly string[];
+  /**
+   * Where they were seen, by id: the accounts of their kept messages and every place an identity of theirs was seen —
+   * an account, or a Linear connection — so the app shows them under each workspace that saw them, kept message or not
+   * (discover people design §8, T4).
+   */
+  readonly places: readonly string[];
+  /**
+   * The names they are also known as, hidden ones left out: each provider's enveloped — someone else's words — and the
+   * person's own as they are (discover people design §7).
+   */
+  readonly aka: readonly string[];
+  /**
+   * The newest of those messages, by source id, newest first, at most `PERSON_SOURCE_IDS`: the app joins each with what
+   * became of it, to say whether one waits for the person, with no read of its own per person (sub-navigation design
+   * 2026-11-11, board `People`'s Waiting for you).
+   */
+  readonly sourceIds: readonly string[];
+}
+
+/** How many of a person's messages `sourceIds` names: as many as the app's page for one person reads. */
+export const PERSON_SOURCE_IDS = 50;
+
+/** A name someone is also known as (discover people design §7). */
+export interface SearchAkaName {
+  /** A provider's, inside the untrusted-content envelope — someone else's words; the person's own, plain. */
+  readonly name: string;
+  readonly from: SearchProvider | 'you';
+  /** A provider's name the person hid: kept out of `search people`'s `aka`, and out of what Same person? reads. */
+  readonly hidden: boolean;
+}
+
+/** Two handles the person keeps apart: Not them, or one separated from the other (discover people design §5, §8). */
+export interface SearchApartPair {
+  /** As `shownHandle` gives them; `a < b` by the stored form. */
+  readonly a: string | null;
+  readonly b: string | null;
+  /**
+   * The two handles as the store holds them — canonical, and each fitting `SEARCH_HANDLE` — so the person's own app can
+   * match a pair with an identity's `key` whatever `a` and `b` show. A key to match by, never words to show: a handle can
+   * hold characters someone else chose, which is why `a` and `b` come enveloped when it does (review of 2026-11-20).
+   */
+  readonly aKey: string;
+  readonly bKey: string;
+  readonly why: 'not-them' | 'separated';
+  readonly at: number;
+}
+
+/** One identity of a profile: a handle, its provider and workspace, the name it gave, and where it was seen. */
+export interface SearchIdentity {
+  /** As `shownHandle` gives it. */
+  readonly handle: string | null;
+  /** The handle as the store holds it: a key to match pairs kept apart by, never words to show (`SearchApartPair`). */
+  readonly key: string;
+  readonly provider: SearchProvider;
+  /** The Slack team's id or the Linear organisation's; null for mail. The app names it from its accounts. */
+  readonly workspace: string | null;
+  /** The latest name it gave, enveloped. */
+  readonly name: string | null;
+  /** Each account or Linear connection it was seen in: messages kept there, or what Discover counted. */
+  readonly seenIn: readonly { readonly place: string; readonly count: number; readonly lastAt: number | null }[];
+}
+
+/** One person as `search person` shows them: a profile — identities by provider, Also known as, and pairs kept apart. */
+export interface SearchProfileView extends Omit<SearchPersonView, 'aka'> {
+  readonly identities: readonly SearchIdentity[];
+  readonly aka: readonly SearchAkaName[];
+  readonly apart: readonly SearchApartPair[];
+}
+
+const PROVIDER_ORDER: readonly SearchProvider[] = ['mail', 'slack', 'linear'];
+
+/** A handle's provider's place in a profile: mail, then Slack, then Linear, then anything later. */
+function providerRank(handle: string): number {
+  const at = PROVIDER_ORDER.indexOf(providerOf(handle) ?? ('' as SearchProvider));
+  return at === -1 ? PROVIDER_ORDER.length : at;
+}
+
+/** The person's handles but an account's own, as a profile groups them: mail, Slack, Linear, each by handle. */
+function identityHandles(
+  store: SearchStore,
+  id: string,
+  own: ReadonlySet<string>,
+): { handle: string; name: string | undefined; lastSeenAt: number }[] {
+  return store
+    .handlesOf(id)
+    .filter((handle) => !own.has(handle.handle))
+    .sort((a, b) => providerRank(a.handle) - providerRank(b.handle) || (a.handle < b.handle ? -1 : 1));
+}
+
+/** A name as Also known as compares it: no invisible character, each run of spaces one, nothing at either end. */
+function akaKey(name: string): string {
+  return stripInvisible(name).text.replace(/\s+/gu, ' ').trim();
+}
+
+/** A provider-given name, as an answer gives it: someone else's words, enveloped. */
+function senderName(text: string | undefined): string | null {
+  return text === undefined ? null : wrapUntrusted(text, { field: 'from-name' });
+}
+
+/**
+ * Everything someone is also known as, before it is shown: each provider's name once — in the order of their identities
+ * — marked hidden when the person hid it, then the names the person added.
+ */
+function akaEntries(
+  handles: readonly { handle: string; name: string | undefined }[],
+  record: AkaRecord,
+): { name: string; from: SearchProvider | 'you'; hidden: boolean }[] {
+  const hidden = new Set(record.hidden.map(akaKey));
+  const seen = new Set<string>();
+  const entries: { name: string; from: SearchProvider | 'you'; hidden: boolean }[] = [];
+  for (const handle of handles) {
+    const from = providerOf(handle.handle);
+    if (handle.name === undefined || from === null) continue;
+    const key = akaKey(handle.name);
+    if (key === '' || seen.has(key)) continue;
+    seen.add(key);
+    entries.push({ name: handle.name, from, hidden: hidden.has(key) });
+  }
+  for (const name of record.added) entries.push({ name, from: 'you', hidden: false });
+  return entries;
+}
+
+/** An Also known as name as an answer gives it: a provider's enveloped, the person's own plain. */
+function shownAka(entry: { name: string; from: SearchProvider | 'you'; hidden: boolean }): SearchAkaName {
+  return {
+    name: entry.from === 'you' ? entry.name : (senderName(entry.name) ?? ''),
+    from: entry.from,
+    hidden: entry.hidden,
+  };
+}
+
+/** A pair kept apart, as an answer gives it. */
+function shownPair(row: ApartRow): SearchApartPair {
+  return { a: shownHandle(row.a), b: shownHandle(row.b), aKey: row.a, bKey: row.b, why: row.why, at: row.at };
 }
 
 function personView(
   store: SearchStore,
   entry: { id: string; linked: boolean; label: string | undefined; count: number; lastAt: number | null },
   own: ReadonlySet<string>,
+  filter: RowFilter,
 ): SearchPersonView {
   const handles = store.handlesOf(entry.id).filter((handle) => !own.has(handle.handle));
   const newest = [...handles].sort((a, b) => b.lastSeenAt - a.lastSeenAt).find((handle) => handle.name !== undefined);
-  const name = (text: string | undefined) => (text === undefined ? null : wrapUntrusted(text, { field: 'from-name' }));
   return {
     id: entry.id,
     linked: entry.linked,
     label: entry.label ?? null,
-    name: name(newest?.name),
-    handles: handles.map((handle) => ({ handle: shownHandle(handle.handle), name: name(handle.name) })),
+    name: senderName(newest?.name),
+    handles: handles.map((handle) => ({ handle: shownHandle(handle.handle), name: senderName(handle.name) })),
     count: entry.count,
     lastAt: entry.lastAt,
+    accounts: store.messageAccountsOfPerson(entry.id, filter),
+    places: store.accountsOfPerson(entry.id, filter),
+    aka: akaEntries(identityHandles(store, entry.id, own), store.aka(entry.id))
+      .filter((each) => !each.hidden)
+      .map((each) => shownAka(each).name),
+    sourceIds: store.sourceIdsOfPerson(entry.id, filter, PERSON_SOURCE_IDS),
+  };
+}
+
+/** Where one handle was seen: its kept messages' accounts and the places Discover counted, by place, the larger count. */
+function seenIn(store: SearchStore, handle: string, filter: RowFilter): SearchIdentity['seenIn'] {
+  const merged = new Map<string, { place: string; count: number; lastAt: number | null }>();
+  for (const each of [...store.messagePlacesOf(handle, filter), ...store.places(handle)]) {
+    const held = merged.get(each.place);
+    if (held === undefined) {
+      merged.set(each.place, { ...each });
+      continue;
+    }
+    held.count = Math.max(held.count, each.count);
+    held.lastAt =
+      held.lastAt === null ? each.lastAt : each.lastAt === null ? held.lastAt : Math.max(held.lastAt, each.lastAt);
+  }
+  return [...merged.values()].sort((a, b) => (a.place < b.place ? -1 : a.place > b.place ? 1 : 0));
+}
+
+/** The workspace a handle names: a Slack team's id or a Linear organisation's; none for an address. */
+function workspaceOfHandle(handle: string): string | null {
+  const provider = providerOf(handle);
+  if (provider !== 'slack' && provider !== 'linear') return null;
+  const rest = handle.slice(provider.length + 1);
+  return rest.slice(0, rest.indexOf('/'));
+}
+
+/** A person as a profile: what `search people` gives, with their identities, Also known as and pairs kept apart. */
+function profileView(
+  store: SearchStore,
+  view: SearchPersonView,
+  own: ReadonlySet<string>,
+  filter: RowFilter,
+): SearchProfileView {
+  const handles = identityHandles(store, view.id, own);
+  const identities = handles.flatMap((handle): SearchIdentity[] => {
+    const provider = providerOf(handle.handle);
+    if (provider === null) return [];
+    return [
+      {
+        handle: shownHandle(handle.handle),
+        key: handle.handle,
+        provider,
+        workspace: workspaceOfHandle(handle.handle),
+        name: senderName(handle.name),
+        seenIn: seenIn(store, handle.handle, filter),
+      },
+    ];
+  });
+  return {
+    ...view,
+    identities,
+    aka: akaEntries(handles, store.aka(view.id)).map(shownAka),
+    apart: store.apartPairs(handles.map((handle) => handle.handle)).map(shownPair),
   };
 }
 
@@ -863,7 +1082,7 @@ export async function searchPeople(
     const people = store
       .people(filter)
       .filter((entry) => entry.count > 0 || entry.linked || entry.label !== undefined)
-      .map((entry) => personView(store, entry, own))
+      .map((entry) => personView(store, entry, own, filter))
       .filter((view) => view.handles.length > 0);
     return { people };
   } finally {
@@ -884,14 +1103,17 @@ export interface SearchPersonMessage {
   readonly answeredBy: readonly { readonly sourceId: string; readonly at: number }[];
 }
 
-/** One person: their handles, and what they sent, newest first, one line each (§6). */
+/**
+ * One person: their profile — handles, identities by provider, Also known as, the pairs kept apart — and what they
+ * sent, newest first, one line each (§6; discover people design §7).
+ */
 export async function searchPerson(
   core: Core,
   id: string,
   request: { readonly since?: string | number | undefined; readonly limit?: number | undefined } = {},
   options: SearchOptions = {},
 ): Promise<{
-  readonly person: SearchPersonView;
+  readonly person: SearchProfileView;
   readonly messages: readonly SearchPersonMessage[];
   readonly more: boolean;
 }> {
@@ -941,12 +1163,14 @@ export async function searchPerson(
     });
     const entry = store.people({ ...filter, handles: undefined }).find((each) => each.id === person);
     const held = store.person(person);
+    const everyone = { ...filter, handles: undefined };
     const view = personView(
       store,
       entry ?? { id: person, linked: held?.linked ?? false, label: held?.label, count: messages.length, lastAt: null },
       own,
+      everyone,
     );
-    return { person: view, messages, more: rows.length > limit };
+    return { person: profileView(store, view, own, everyone), messages, more: rows.length > limit };
   } finally {
     store.close();
   }
@@ -1071,15 +1295,23 @@ async function withWritableIndex<T>(
   );
 }
 
+/** What `searchLink` takes besides the two people: whether to join them even where the person kept handles apart. */
+export interface SearchLinkOptions extends SearchOptions {
+  /** `search link --forget-apart`: join anyway, and forget the pairs kept apart between the two. */
+  readonly forgetApart?: boolean | undefined;
+}
+
 /**
  * The person's own act (S5): two people are one — every handle of `other` joins `into`. Names never join anything;
- * only this does, and `unlink` undoes it.
+ * only this does, and `unlink` undoes it. Where the person kept a handle of one apart from a handle of the other — Not
+ * them, or Separate — it asks first (discover people design §5.4): refused as `KEPT_APART`, with how many pairs, unless
+ * `forgetApart` says to join anyway and forget them.
  */
 export async function searchLink(
   core: Core,
   into: string,
   other: string,
-  options: SearchOptions = {},
+  options: SearchLinkOptions = {},
 ): Promise<{ readonly person: string; readonly joined: string; readonly handles: readonly (string | null)[] }> {
   refuseSearchToAgents(envOf(options), 'join two people in Search on this machine');
   const a = personIdOf(into);
@@ -1088,6 +1320,18 @@ export async function searchLink(
   return withWritableIndex(core, options, (store) => {
     if (store.person(a) === undefined) throw new CommsError('NOT_FOUND', `no person ${a} is kept`);
     if (store.person(b) === undefined) throw new CommsError('NOT_FOUND', `no person ${b} is kept`);
+    const apart = store.apartBetween(a, b).length;
+    // The count alone, never a handle: the person's app shows its own words for the pairs it holds.
+    if (apart > 0 && options.forgetApart !== true) {
+      throw new CommsError(
+        'KEPT_APART',
+        `you keep ${apart === 1 ? 'a pair' : `${apart} pairs`} of these two people's handles apart, so they were not joined`,
+        {
+          hint: 'Join them anyway with search link --forget-apart, which forgets those pairs.',
+          details: { reason: 'KEPT_APART', count: apart },
+        },
+      );
+    }
     store.link(a, b, nowOf(options));
     return { person: a, joined: b, handles: store.handlesOf(a).map((entry) => shownHandle(entry.handle)) };
   });
@@ -1102,7 +1346,7 @@ export async function searchUnlink(
   refuseSearchToAgents(envOf(options), 'separate people in Search on this machine');
   if (typeof handle !== 'string' || !SEARCH_HANDLE.test(handle)) {
     throw new CommsError('USAGE', `"${String(handle).slice(0, 60)}" is not a handle`, {
-      hint: 'A handle is email:<address> or slack:<team>/<user>, as search people lists them.',
+      hint: HANDLE_HINT,
     });
   }
   return withWritableIndex(core, options, (store) => {
@@ -1119,6 +1363,20 @@ export async function searchUnlink(
 /** The longest label, in characters. */
 export const MAX_LABEL_CHARS = 80;
 
+/** A name the person gives, as a label is checked: 1 to 80 characters once trimmed, no control or bidi character. */
+function labelText(value: unknown, what = 'a label'): string {
+  const text = typeof value === 'string' ? value.trim() : '';
+  const chars = [...text];
+  if (
+    chars.length === 0 ||
+    chars.length > MAX_LABEL_CHARS ||
+    chars.some((char) => isDangerous(char.codePointAt(0) ?? 0) || (char.codePointAt(0) ?? 0) < 0x20)
+  ) {
+    throw new CommsError('USAGE', `${what} is 1 to ${MAX_LABEL_CHARS} characters, with no control or bidi character`);
+  }
+  return text;
+}
+
 /** The person's own act: the name they know someone by — kept sealed, shown as theirs. */
 export async function searchLabel(
   core: Core,
@@ -1128,15 +1386,7 @@ export async function searchLabel(
 ): Promise<{ readonly person: string; readonly label: string }> {
   refuseSearchToAgents(envOf(options), 'name a person in Search on this machine');
   const person = personIdOf(id);
-  const text = typeof label === 'string' ? label.trim() : '';
-  const chars = [...text];
-  if (
-    chars.length === 0 ||
-    chars.length > MAX_LABEL_CHARS ||
-    chars.some((char) => isDangerous(char.codePointAt(0) ?? 0) || (char.codePointAt(0) ?? 0) < 0x20)
-  ) {
-    throw new CommsError('USAGE', `a label is 1 to ${MAX_LABEL_CHARS} characters, with no control or bidi character`);
-  }
+  const text = labelText(label);
   return withWritableIndex(core, options, (store) => {
     if (store.person(person) === undefined) throw new CommsError('NOT_FOUND', `no person ${person} is kept`);
     store.setLabel(person, text, nowOf(options));
@@ -1144,11 +1394,452 @@ export async function searchLabel(
   });
 }
 
+// ── Profiles (discover people design, 2026-11-20) ──────────────────────────────────────────────────────────────
+
+const HANDLE_HINT =
+  'A handle is email:<address>, slack:<team>/<user> or linear:<organization>/<user>, as search person lists them.';
+
+/** A handle the person names, or USAGE: an address made canonical, as the capture makes it, and checked again. */
+function handleArgument(value: unknown): string {
+  if (typeof value !== 'string' || !SEARCH_HANDLE.test(value)) {
+    throw new CommsError('USAGE', `"${String(value).slice(0, 60)}" is not a handle`, { hint: HANDLE_HINT });
+  }
+  if (!value.startsWith('email:')) return value;
+  const handle = `email:${canonicalAddress(value.slice('email:'.length))}`;
+  if (!SEARCH_HANDLE.test(handle)) {
+    throw new CommsError('USAGE', `"${value.slice(0, 60)}" is not a handle`, { hint: HANDLE_HINT });
+  }
+  return handle;
+}
+
+/** Where an identity was seen: an account's id (a mailbox or a Slack workspace), or a Linear connection's. */
+const PLACE = /^(?:(?:ibx|acc)_[A-Za-z0-9]{1,64}|lnc_[A-Za-z0-9_-]{16})$/;
+
+/** The most identities one `search add` keeps, and the largest count one names. */
+export const MAX_ADD_IDENTITIES = 20;
+export const MAX_IDENTITY_COUNT = 1_000_000;
+
+export interface SearchAddIdentity {
+  /** A handle, as `SEARCH_HANDLE` takes it. */
+  readonly handle: string;
+  /** The provider's name for it, as given: sealed as the handle's name. */
+  readonly name?: string | null;
+  /** An account's id (`ibx_…`, `acc_…`), or a Linear connection's (`lnc_…`). */
+  readonly place: string;
+  /** Messages, conversations or issues seen there: 0 to 1,000,000. */
+  readonly count: number;
+}
+
+export interface SearchAddRequest {
+  /**
+   * The workspace the person is viewing, by its word (`search add --workspace`): every identity's place is one of its
+   * own — its mailboxes, its Slack workspaces, its Linear connections — or nothing is kept.
+   */
+  readonly workspace: string;
+  /** An existing person's id; absent makes a new person. */
+  readonly to?: string;
+  /** Checked as `search label` checks one. */
+  readonly label?: string;
+  /** 1 to 20. */
+  readonly identities: readonly SearchAddIdentity[];
+}
+
+export interface SearchAddResult {
+  readonly person: string;
+  readonly created: boolean;
+  /** Handles new to the person, as `shownHandle` gives them. */
+  readonly added: readonly (string | null)[];
+  /** Handles the person had already: their places are updated. */
+  readonly already: readonly (string | null)[];
+}
+
+/** A request as an object, any field not one of `known` refused: a request is a closed shape. */
+function closedShape(value: unknown, known: readonly string[], what: string): Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw new CommsError('USAGE', `${what} is a JSON object`);
+  }
+  const extra = Object.keys(value).filter((key) => !known.includes(key));
+  if (extra.length > 0) {
+    throw new CommsError('USAGE', `${what} takes no "${extra[0]?.slice(0, 40)}"`, {
+      hint: `It takes ${known.join(', ')}.`,
+    });
+  }
+  return value as Record<string, unknown>;
+}
+
+/** A provider's name, cleaned as the capture cleans a sender's: no control character, spaces as one, 200 at most. */
+function providerName(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string') throw new CommsError('USAGE', "an identity's name is text, or null");
+  const clean = stripInvisible(value).text.replace(/\s+/gu, ' ').trim();
+  if (clean === '') return undefined;
+  return [...clean].slice(0, MAX_NAME_CHARS).join('');
+}
+
+/** A `search add` request, checked whole before anything is opened. */
+function addRequestOf(request: unknown): {
+  workspace: string;
+  to?: string;
+  label?: string;
+  identities: IdentityInput[];
+} {
+  const body = closedShape(request, ['workspace', 'to', 'label', 'identities'], 'a search add request');
+  const workspace = typeof body.workspace === 'string' ? parseOrganisation(body.workspace) : null;
+  if (workspace === null) {
+    throw new CommsError('USAGE', 'a search add request names the workspace it keeps the person in, by its word', {
+      hint: 'search add - --workspace <word>, as workspaces list shows the word.',
+    });
+  }
+  const to = body.to === undefined ? undefined : personIdOf(body.to);
+  const label = body.label === undefined ? undefined : labelText(body.label);
+  const list = body.identities;
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_ADD_IDENTITIES) {
+    throw new CommsError('USAGE', `a search add request names 1 to ${MAX_ADD_IDENTITIES} identities`);
+  }
+  const seen = new Set<string>();
+  const identities = list.map((raw): IdentityInput => {
+    const each = closedShape(raw, ['handle', 'name', 'place', 'count'], 'an identity');
+    const handle = handleArgument(each.handle);
+    if (typeof each.place !== 'string' || !PLACE.test(each.place)) {
+      throw new CommsError('USAGE', `"${String(each.place).slice(0, 60)}" is not a place an identity was seen`, {
+        hint: 'A place is an account id (ibx_…, acc_…) or a Linear connection id (lnc_…).',
+      });
+    }
+    if (
+      typeof each.count !== 'number' ||
+      !Number.isInteger(each.count) ||
+      each.count < 0 ||
+      each.count > MAX_IDENTITY_COUNT
+    ) {
+      throw new CommsError('USAGE', `an identity's count is a whole number from 0 to ${MAX_IDENTITY_COUNT}`);
+    }
+    const key = `${handle}\0${each.place}`;
+    if (seen.has(key)) throw new CommsError('USAGE', 'a search add request names one handle in one place once');
+    seen.add(key);
+    const name = providerName(each.name);
+    return { handle, place: each.place, count: each.count, ...(name === undefined ? {} : { name }) };
+  });
+  return { workspace, ...(to === undefined ? {} : { to }), ...(label === undefined ? {} : { label }), identities };
+}
+
+/**
+ * Refuses, as USAGE, a place that does not fit its identity's kind (the review of 2026-11-20): where each source saw it.
+ *
+ * - **A Slack user** is seen through a Slack account here: the place means "seen through this account", whatever team
+ *   the handle names. `slack conversation-people` gives each member their own team's id, which in Enterprise Grid, and
+ *   for some Slack Connect members, is not the account's (the re-review of 2026-11-20); never a mailbox or a Linear
+ *   connection.
+ * - **A Linear user** is seen in a Linear connection (`lnc_…`). Which organisation a connection is in, only the event
+ *   service knows, so here it is the kind alone.
+ * - **An address** is seen in a mailbox here — `gmail people`, past sessions — or where a Slack member or a Linear user
+ *   gave it as their email: a Slack account here, or a Linear connection. Discover joins those by address and adds the
+ *   address with the place it came from (design §5.1).
+ *
+ * An account id this configuration does not have fits nothing.
+ */
+function placeFits(config: Config, identity: IdentityInput): void {
+  const provider = providerOf(identity.handle);
+  const place = identity.place;
+  const mailbox = place.startsWith('ibx_') && Object.values(config.inboxes).some((inbox) => inbox.id === place);
+  const slack = place.startsWith('acc_')
+    ? Object.values(config.accounts).find((account) => account.id === place && account.platform === 'slack')
+    : undefined;
+  const linear = place.startsWith('lnc_');
+  const fits =
+    provider === 'mail'
+      ? mailbox || slack !== undefined || linear
+      : provider === 'slack'
+        ? slack !== undefined
+        : provider === 'linear'
+          ? linear
+          : false;
+  if (fits) return;
+  const words = { mail: 'An address', slack: 'A Slack user', linear: 'A Linear user' } as const;
+  const where = {
+    mail: 'a mailbox here, a Slack account here, or a Linear connection',
+    slack: 'a Slack account here',
+    linear: 'a Linear connection (lnc_…)',
+  } as const;
+  throw new CommsError(
+    'USAGE',
+    `${provider === null ? 'An identity' : words[provider]} is not seen in ${place}: it is seen in ${provider === null ? 'nothing here' : where[provider]}`,
+    { hint: 'A place is the account or the Linear connection that saw the identity, as Discover people reads them.' },
+  );
+}
+
+/** The reason a place outside the workspace in view is refused with: a closed word, beside USAGE. */
+export const PLACE_NOT_IN_WORKSPACE = 'PLACE_NOT_IN_WORKSPACE';
+
+/**
+ * Refuses, before anything is opened, an identity seen outside `workspace` (discover people design §3: only the
+ * workspace in view is read, and another workspace's accounts are never offered). A mailbox or a Slack account is the
+ * workspace's when it belongs there (`tenantOfAccountId`); a Linear connection when the event service says it is
+ * connected there — asked only when a place is one, and when it cannot say, nothing is kept. Refused as USAGE with
+ * `details.reason` `PLACE_NOT_IN_WORKSPACE`, the message naming no id; or as TRANSIENT, `EVENT_SERVICE_UNREADABLE`.
+ */
+async function placesInWorkspace(
+  core: Core,
+  config: Config,
+  workspace: string,
+  identities: readonly IdentityInput[],
+  options: SearchOptions,
+): Promise<void> {
+  const outside = (place: string): never => {
+    throw new CommsError(
+      'USAGE',
+      `One of these identities was seen outside the ${workspace} workspace, so nothing was kept`,
+      {
+        hint: 'Keep a person with what this workspace’s own mailboxes, Slack workspaces and Linear workspaces saw.',
+        details: { reason: PLACE_NOT_IN_WORKSPACE, workspace, place },
+      },
+    );
+  };
+  for (const { place } of identities) {
+    if (!place.startsWith('lnc_') && tenantOfAccountId(config, place) !== workspace) outside(place);
+  }
+  const linear = [...new Set(identities.flatMap(({ place }) => (place.startsWith('lnc_') ? [place] : [])))];
+  if (linear.length === 0) return;
+  const listed = await (options.deps?.linearConnections ?? (() => askEventServiceLinear(core)))();
+  if (listed === 'unreadable') {
+    throw new CommsError(
+      'TRANSIENT',
+      `the event service could not say which Linear workspaces are in ${workspace}, so nothing was kept`,
+      {
+        hint: 'Turn the event service on, then add them again.',
+        details: { reason: 'EVENT_SERVICE_UNREADABLE' },
+      },
+    );
+  }
+  // No event service on this Mac: no Linear connection here, in any workspace.
+  const ours = new Set(
+    listed === 'no-service' ? [] : listed.flatMap((each) => (each.tenant === workspace ? [each.id] : [])),
+  );
+  for (const place of linear) if (!ours.has(place)) outside(place);
+}
+
+/**
+ * The person's own act (discover people design §8): keeps a person with identities no message may name yet — a new
+ * person, linked, or more for one already kept — with where each was seen, each in the workspace the person is viewing.
+ * Refused whole, with nothing written, when a place is not that workspace's (`placesInWorkspace`), a handle is another
+ * person's (`search link` joins people) or two of them are kept apart. Never an agent's: it would let an agent decide
+ * who someone is (S5).
+ */
+export async function searchAdd(
+  core: Core,
+  request: SearchAddRequest,
+  options: SearchOptions = {},
+): Promise<SearchAddResult> {
+  refuseSearchToAgents(envOf(options), 'keep a person in Search on this machine');
+  const checked = addRequestOf(request);
+  const config = await core.config.load();
+  if (!readTenants(config).has(checked.workspace)) {
+    throw new CommsError('NOT_FOUND', `there is no workspace called ${checked.workspace}`, {
+      hint: 'Name one of your workspaces by its word, as workspaces list shows it.',
+    });
+  }
+  for (const identity of checked.identities) placeFits(config, identity);
+  await placesInWorkspace(core, config, checked.workspace, checked.identities, options);
+  const handles = [...new Set(checked.identities.map((identity) => identity.handle))];
+  return withWritableIndex(core, options, (store) => {
+    if (checked.to !== undefined && store.person(checked.to) === undefined) {
+      throw new CommsError('NOT_FOUND', `no person ${checked.to} is kept`);
+    }
+    const fresh: string[] = [];
+    for (const handle of handles) {
+      const held = store.personOf(handle);
+      if (held === undefined) fresh.push(handle);
+      else if (held.id !== checked.to) {
+        throw new CommsError('CONFLICT', "one of these handles is another person's", {
+          hint: 'search link <person> <person> joins two people; or leave this identity out.',
+          details: { reason: 'HANDLE_TAKEN', handle: shownHandle(handle), person: held.id },
+        });
+      }
+    }
+    // A pair the person keeps apart, between a handle new to them and any other they would then have.
+    const theirs = checked.to === undefined ? [] : store.handlesOf(checked.to).map((entry) => entry.handle);
+    const all = new Set([...handles, ...theirs]);
+    const pairs = store.apartPairs(fresh).filter((pair) => all.has(pair.a) && all.has(pair.b));
+    if (pairs.length > 0) {
+      throw new CommsError('CONFLICT', 'the person keeps some of these handles apart', {
+        hint: 'search apart --forget <handle> <handle> forgets a pair, if they are one person after all.',
+        details: { reason: 'KEPT_APART', pairs: pairs.map(shownPair) },
+      });
+    }
+    const kept = store.addIdentities(checked.to ?? null, checked.identities, checked.label, nowOf(options));
+    return {
+      person: kept.person,
+      created: kept.created,
+      added: kept.added.map(shownHandle),
+      already: kept.already.map(shownHandle),
+    };
+  });
+}
+
+export type SearchAkaRequest =
+  | { readonly person: string }
+  | { readonly person: string; readonly add: string }
+  | { readonly person: string; readonly remove: string }
+  | { readonly person: string; readonly hide: string }
+  | { readonly person: string; readonly show: string };
+
+export interface SearchAkaResult {
+  readonly person: string;
+  readonly aka: readonly SearchAkaName[];
+}
+
+/**
+ * The names someone is also known as (discover people design §7): each provider's, and the person's own. With one
+ * change, the person's own act: add a name of theirs or remove one, hide a provider's or show it again. Sealed in the
+ * person's own store, and never an agent's to give, as a label is not.
+ */
+export async function searchAka(
+  core: Core,
+  request: SearchAkaRequest,
+  options: SearchOptions = {},
+): Promise<SearchAkaResult> {
+  refuseSearchToAgents(envOf(options), 'change the names someone is known by in Search on this machine');
+  const body = closedShape(request, ['person', 'add', 'remove', 'hide', 'show'], 'a search aka request');
+  const person = personIdOf(body.person);
+  const changes = (['add', 'remove', 'hide', 'show'] as const).filter((key) => body[key] !== undefined);
+  if (changes.length > 1) throw new CommsError('USAGE', 'one change at a time: --add, --remove, --hide or --show');
+  const change = changes[0];
+  const name = change === undefined ? undefined : labelText(body[change], 'a name');
+  const run = (store: SearchStore, own: ReadonlySet<string>): SearchAkaResult => {
+    if (store.person(person) === undefined) throw new CommsError('NOT_FOUND', `no person ${person} is kept`);
+    const handles = identityHandles(store, person, own);
+    const record = store.aka(person);
+    if (change !== undefined && name !== undefined) {
+      const key = akaKey(name);
+      const providers = akaEntries(handles, { added: [], hidden: [] }).map((entry) => akaKey(entry.name));
+      const added = [...record.added];
+      const hidden = [...record.hidden];
+      const at = (list: readonly string[]) => list.findIndex((each) => akaKey(each) === key);
+      switch (change) {
+        case 'add':
+          if (at(added) === -1) {
+            if (added.length >= MAX_AKA_NAMES) {
+              throw new CommsError('USAGE', `someone is known by at most ${MAX_AKA_NAMES} names you added`);
+            }
+            added.push(name);
+          }
+          break;
+        case 'remove':
+          if (at(added) === -1) {
+            throw providers.includes(key)
+              ? new CommsError('USAGE', "that name is a provider's: hide it with --hide", {
+                  hint: 'Only a name you added is removed.',
+                })
+              : new CommsError('NOT_FOUND', 'you added no such name for them');
+          }
+          added.splice(at(added), 1);
+          break;
+        case 'hide':
+          if (!providers.includes(key)) {
+            throw at(added) !== -1
+              ? new CommsError('USAGE', 'that name is one you added: remove it with --remove', {
+                  hint: "Only a provider's name is hidden.",
+                })
+              : new CommsError('NOT_FOUND', 'no provider gives them that name');
+          }
+          if (at(hidden) === -1) {
+            if (hidden.length >= MAX_AKA_NAMES) {
+              throw new CommsError('USAGE', `at most ${MAX_AKA_NAMES} of someone's names are hidden`);
+            }
+            hidden.push(name);
+          }
+          break;
+        case 'show':
+          if (at(hidden) === -1) throw new CommsError('NOT_FOUND', 'no such name of theirs is hidden');
+          hidden.splice(at(hidden), 1);
+          break;
+      }
+      store.setAka(person, { added, hidden }, nowOf(options));
+    }
+    return { person, aka: akaEntries(handles, store.aka(person)).map(shownAka) };
+  };
+  if (change === undefined) {
+    const opened = await openForReading(core, options);
+    if (opened === null) throw new CommsError('NOT_FOUND', `no person ${person} is kept`);
+    try {
+      return run(opened.store, ownHandleSet(opened.config));
+    } finally {
+      opened.store.close();
+    }
+  }
+  return withWritableIndex(core, options, (store, opened) => run(store, ownHandleSet(opened.config)));
+}
+
+export type SearchApartRequest =
+  | { readonly a: string; readonly b: string; readonly why: 'not-them' | 'separated' }
+  | { readonly a: string; readonly b: string; readonly forget: true }
+  | { readonly list: true; readonly person?: string };
+
+export interface SearchApartResult {
+  readonly pairs: readonly SearchApartPair[];
+}
+
+/**
+ * Two handles kept apart (discover people design §5, §8): the person's answer to Same person?, remembered so nothing
+ * joins or proposes them again — or a pair forgotten, or the pairs listed, every one or a person's. Kept until Delete
+ * everything, whatever is pruned. Keeping and forgetting answer the pairs either handle is in now.
+ */
+export async function searchApart(
+  core: Core,
+  request: SearchApartRequest,
+  options: SearchOptions = {},
+): Promise<SearchApartResult> {
+  refuseSearchToAgents(envOf(options), 'keep people apart in Search on this machine');
+  const body = closedShape(request, ['a', 'b', 'why', 'forget', 'list', 'person'], 'a search apart request');
+  if (body.list === true) {
+    if (body.a !== undefined || body.b !== undefined || body.why !== undefined || body.forget !== undefined) {
+      throw new CommsError('USAGE', 'a list of the pairs kept apart takes no handles: --list [--person <id>]');
+    }
+    const person = body.person === undefined ? undefined : personIdOf(body.person);
+    const opened = await openForReading(core, options);
+    if (opened === null) {
+      if (person !== undefined) throw new CommsError('NOT_FOUND', `no person ${person} is kept`);
+      return { pairs: [] };
+    }
+    try {
+      const { store } = opened;
+      if (person === undefined) return { pairs: store.apartPairs().map(shownPair) };
+      if (store.person(person) === undefined) throw new CommsError('NOT_FOUND', `no person ${person} is kept`);
+      return { pairs: store.apartPairs(store.handlesOf(person).map((entry) => entry.handle)).map(shownPair) };
+    } finally {
+      opened.store.close();
+    }
+  }
+  if (body.list !== undefined) throw new CommsError('USAGE', 'list is true, or left out');
+  if (body.person !== undefined) throw new CommsError('USAGE', '--person goes with --list');
+  const a = handleArgument(body.a);
+  const b = handleArgument(body.b);
+  if (a === b) throw new CommsError('USAGE', 'a handle is never kept apart from itself');
+  const forget = body.forget === true;
+  if (body.forget !== undefined && !forget) throw new CommsError('USAGE', 'forget is true, or left out');
+  if (forget && body.why !== undefined) throw new CommsError('USAGE', 'a pair forgotten takes no reason');
+  const why = body.why === undefined ? 'not-them' : body.why;
+  if (why !== 'not-them' && why !== 'separated') {
+    throw new CommsError('USAGE', `--why is not-them or separated, not "${String(why).slice(0, 40)}"`);
+  }
+  return withWritableIndex(core, options, (store) => {
+    if (forget) {
+      if (!store.forgetApart(a, b)) throw new CommsError('NOT_FOUND', 'those two handles are not kept apart');
+    } else {
+      store.keepApart(a, b, why, nowOf(options));
+    }
+    return { pairs: store.apartPairs([a, b]).map(shownPair) };
+  });
+}
+
 // ── The settings ───────────────────────────────────────────────────────────────────────────────────────────────
 
 export type SearchSettingsRequest =
   | { readonly enabled: 'on' | 'off' }
-  | { readonly account: string; readonly include: boolean }
+  /**
+   * One account, or several kept together (0.37.0): `search accounts add <account>…`. Several are one change, bound by
+   * one approval to the set of them, whatever order they were named in.
+   */
+  | { readonly account: string | readonly string[]; readonly include: boolean }
   | { readonly model: { readonly address: string; readonly name?: string | undefined } | null };
 
 export interface SearchSettingsResult {
@@ -1193,6 +1884,27 @@ function searchableAccount(config: Config, alias: string): { id: string; alias: 
   });
 }
 
+/**
+ * The accounts a request names, each found as `searchableAccount` finds it — and refused, as it refuses, at the first
+ * that is not a connected Gmail mailbox or Slack workspace — and each once. Several go in the order of their ids, so the
+ * change, and the approval bound to it, is the same whatever order they were named in; one is as it always was.
+ */
+function requestedAccounts(config: Config, account: string | readonly string[]): { id: string; alias: string }[] {
+  const aliases: readonly unknown[] = typeof account === 'string' ? [account] : Array.isArray(account) ? account : [];
+  if (aliases.length === 0) {
+    throw new CommsError('USAGE', 'name an account to keep: a Gmail mailbox or a Slack workspace', {
+      hint: 'The search status command lists the accounts Search keeps; Search keeps Gmail mailboxes and Slack workspaces.',
+    });
+  }
+  const found = new Map<string, { id: string; alias: string }>();
+  for (const alias of aliases) {
+    if (typeof alias !== 'string') throw new CommsError('USAGE', 'an account is named by its name, as text');
+    const each = searchableAccount(config, alias);
+    if (!found.has(each.id)) found.set(each.id, each);
+  }
+  return [...found.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
 const SEARCH_SUMMARIES = {
   on: 'Keep the words of new messages agents read, and the replies sent, on this machine for as long as Activity keeps its days — the text encrypted, the words as keyed hashes — so you can search them',
   off: 'Stop keeping the words of new messages on this machine for Search',
@@ -1200,9 +1912,9 @@ const SEARCH_SUMMARIES = {
 
 /**
  * One change to what Search keeps, through the one flow every change goes through (S1, §8): `on`, an account added
- * and a model set are loosenings, shown first and approved — at a terminal, or in the attested app with
- * `--app-approval`; `off`, an account removed and no model are tightenings and apply at once. Removing an account
- * deletes its rows at once; no model drops every vector.
+ * — or several at once, under one approval for the set (0.37.0) — and a model set are loosenings, shown first and
+ * approved — at a terminal, or in the attested app with `--app-approval`; `off`, an account removed and no model are
+ * tightenings and apply at once. Removing an account deletes its rows at once; no model drops every vector.
  */
 export function searchSettingsChange(
   core: Core,
@@ -1237,16 +1949,20 @@ export function searchSettingsChange(
     const stored = { ...(storedSearch(config) ?? {}) } as Record<string, unknown>;
     if ('enabled' in request) stored.enabled = request.enabled;
     else if ('account' in request) {
-      const { id } = searchableAccount(config, request.account);
-      const accounts = readSearchSettings(config).accounts.filter((each) => each !== id);
-      stored.accounts = request.include ? [...accounts, id] : accounts;
+      const ids = requestedAccounts(config, request.account).map((each) => each.id);
+      const accounts = readSearchSettings(config).accounts.filter((each) => !ids.includes(each));
+      stored.accounts = request.include ? [...accounts, ...ids] : accounts;
     } else stored.model = model;
     return { ...config, search: stored };
   };
   const summary = (config: Config): string => {
     if ('enabled' in request) return SEARCH_SUMMARIES[request.enabled];
     if ('account' in request) {
-      const { alias } = searchableAccount(config, request.account);
+      const named = requestedAccounts(config, request.account).map((each) => each.alias);
+      const alias = named.join(', ');
+      if (!request.include && named.length > 1) {
+        return `Stop keeping the messages of ${alias} for Search, and delete what is kept of them now`;
+      }
       return request.include
         ? `Keep the words of new messages agents read in ${alias} on this machine, to search them`
         : `Stop keeping ${alias}'s messages for Search, and delete what is kept of them now`;
@@ -1291,7 +2007,13 @@ export function searchSettingsChange(
                 : 'search.model.set',
         outcome: 'ok',
         surface,
-        ...('account' in request ? { reason: searchableAccount(written, request.account).alias } : {}),
+        ...('account' in request
+          ? {
+              reason: requestedAccounts(written, request.account)
+                .map((each) => each.alias)
+                .join(', '),
+            }
+          : {}),
       });
       let deleted = 0;
       const paths = searchPaths(core.paths.stateDir);
@@ -1318,6 +2040,11 @@ export interface SearchDeleteResult {
   readonly files: number;
   /** Whether the key was deleted from the secret store: any copy of the folder left anywhere now opens for nobody. */
   readonly keyDeleted: boolean;
+  /**
+   * How many backups taken before updates were deleted with it, whole: each held a copy of the folder and, with the file
+   * secret store, of the key (design 2026-11-20-backups-before-updates §2).
+   */
+  readonly backupsDeleted: number;
 }
 
 async function filesIn(dir: string): Promise<string[]> {
@@ -1381,17 +2108,418 @@ export async function searchDeleteEverything(
       await rm(join(paths.dir, name), { recursive: true, force: true });
     }
   };
-  try {
-    await withFileLock(paths.indexLock, removeAll, { timeoutMs: 15_000, staleMs: 30_000 });
-  } catch (error) {
-    if (!(error instanceof CommsError && error.code === 'LOCK_TIMEOUT')) throw error;
-    // A run that does not stop in time is not waited for: what it would write goes with the folder and the key.
-    await removeAll();
-  }
-  await rm(paths.dir, { recursive: true, force: true });
-  const keyDeleted = await deleteSearchKey(await secretsOf(core, options));
+  const removeEverything = async () => {
+    try {
+      await withFileLock(paths.indexLock, removeAll, { timeoutMs: 15_000, staleMs: 30_000 });
+    } catch (error) {
+      if (!(error instanceof CommsError && error.code === 'LOCK_TIMEOUT')) throw error;
+      // A run that does not stop in time is not waited for: what it would write goes with the folder and the key.
+      await removeAll();
+    }
+    await rm(paths.dir, { recursive: true, force: true });
+  };
+  // A fill's run, asked to stop by the word above, ends the read in hand and lets go: then the folder goes, and nothing
+  // that read had is kept after it (the security review of 2026-11-11, M1). One that does not let go in time is not
+  // waited for: it notices the folder gone, and writes nothing.
+  // Every backup goes too, whole, under the backups' own lock, held from before the folder goes until after the key
+  // has: no backup can be taken between them, so none is left holding what this deletes (design
+  // 2026-11-20-backups-before-updates §2).
+  const { value: keyDeleted, deleted: backupsDeleted } = await withBackupsDeleted(core.paths.dataDir, async () => {
+    let removed = false;
+    try {
+      await withFileLock(
+        fillRunLock(core.paths.stateDir),
+        async () => {
+          await removeEverything();
+          removed = true;
+        },
+        { timeoutMs: 15_000, staleMs: 60_000 },
+      );
+    } catch (error) {
+      if (removed || !(error instanceof CommsError && error.code === 'LOCK_TIMEOUT')) throw error;
+      await removeEverything();
+    }
+    return deleteSearchKey(await secretsOf(core, options));
+  });
   await core.audit.append({ inboxId: '', operation: 'search.delete', outcome: 'ok', surface });
-  return { folder: paths.dir, files, keyDeleted };
+  return { folder: paths.dir, files, keyDeleted, backupsDeleted };
+}
+
+// ── Fill from the past 30 days ─────────────────────────────────────────────────────────────────────────────────
+
+/** How many reads one run of `search fill --confirm` makes: ten when left out, fifty at most. */
+export const DEFAULT_FILL_LIMIT = 10;
+export const MAX_FILL_LIMIT = 50;
+
+/**
+ * Why an account's messages wait for the next run: a sign-in, the channel asked to wait, out of reach, not installed,
+ * read but its capture could not keep it, or a read that failed — a crash, a refusal, words or a setup it could not run
+ * with.
+ */
+export type SearchFillWait = FillWait;
+
+export interface SearchFillRequest {
+  /** How far back: a span such as `30d`, an ISO time or milliseconds; the past 30 days when left out, and never more. */
+  readonly since?: string | number | undefined;
+  /** Read now. Without it, only what would be read is said, and nothing is read. */
+  readonly confirm?: boolean | undefined;
+  /** How many reads this run makes, 1 to 50: a run stops after them, and the next goes on where it stopped. */
+  readonly limit?: number | undefined;
+}
+
+/** An account Search keeps, and how many of its messages are still to read again. */
+export interface SearchFillAccount {
+  readonly id: string;
+  readonly alias: string;
+  readonly channel: SearchChannel;
+  readonly messages: number;
+}
+
+/** What one run did, by message. */
+export interface SearchFillRun {
+  /** Read again, and handed to Search's capture as an agent's read is. */
+  readonly read: number;
+  /** No longer there to read. */
+  readonly gone: number;
+  /** Given up: a read that crashed on it in `FILL_GIVE_UP_AFTER` runs. */
+  readonly failed: number;
+  /** The accounts whose reads stopped for this run, and why; their messages wait for the next. */
+  readonly waiting: readonly { readonly alias: string; readonly reason: SearchFillWait }[];
+}
+
+export interface SearchFillResult {
+  /** `off`: Search is off. `nothing`: agents read nothing to fill. `ready`: messages wait. `filled`: done, once. */
+  readonly state: 'off' | 'nothing' | 'ready' | 'filled';
+  /** From when, in milliseconds, and as days. */
+  readonly since: number;
+  readonly days: number;
+  /** When the fill finished, or null. */
+  readonly filledAt: string | null;
+  /** Each account with messages still to read again. */
+  readonly accounts: readonly SearchFillAccount[];
+  /** Messages still to read again, in all. */
+  readonly messages: number;
+  /** More were named than a fill reads (`FILL_MAX_MESSAGES`): only the newest are read. */
+  readonly capped: boolean;
+  /** What this run did; null when nothing was asked to run. */
+  readonly run: SearchFillRun | null;
+  /** What it could not read or had to stop for, in a sentence each: an unreadable fill.json, Delete everything. */
+  readonly problems: readonly string[];
+}
+
+export interface SearchFillOptions extends SearchOptions {
+  /**
+   * Refuses unless a person is at an interactive terminal or the Agent Comms app started this (`assertPersonOrigin`):
+   * the CLI passes it. A run without it is refused, so no caller can read without the person.
+   */
+  readonly attest?: ((what: string) => Promise<void>) | undefined;
+  /** Each read; the channel's own CLI through its launcher unless a test brings stand-ins. */
+  readonly read?: FillReader | undefined;
+}
+
+const DAY_MS = 86_400_000;
+const FILL_WHAT = 'fill Search on this machine from what agents read in the past 30 days';
+
+/** From when a fill reads: the past 30 days, or a later time the person gave. */
+function fillSince(value: string | number | undefined, now: number): number {
+  const earliest = now - FILL_MAX_DAYS * DAY_MS;
+  const since = searchTime(value, now, '--since') ?? earliest;
+  if (since < earliest - 60_000 || since >= now) {
+    throw new CommsError('USAGE', `a fill reads what agents read in the past ${FILL_MAX_DAYS} days at most`, {
+      hint: 'Leave --since out for the past 30 days, or give a shorter span such as 7d.',
+    });
+  }
+  return Math.max(since, earliest);
+}
+
+function fillAccounts(
+  reads: readonly { readonly accountId: string; readonly ids: readonly string[] }[],
+  kept: ReadonlyMap<string, { alias: string; channel: SearchChannel }>,
+): SearchFillAccount[] {
+  const counts = new Map<string, number>();
+  for (const read of reads) counts.set(read.accountId, (counts.get(read.accountId) ?? 0) + read.ids.length);
+  return [...counts].flatMap(([id, messages]) => {
+    const account = kept.get(id);
+    return account === undefined ? [] : [{ id, alias: account.alias, channel: account.channel, messages }];
+  });
+}
+
+/**
+ * Fill from the past 30 days (0.37.0, design 2026-11-11-sub-navigation T2; `search/fill.ts`): once, the messages agents
+ * already read whole in the past 30 days, from the accounts Search keeps, read again through each account's own read and
+ * kept as an agent's read is.
+ *
+ * Without `confirm` it says what it would read — per account, by count — and reads nothing: what the app's confirm and
+ * the command show first. With `confirm` it makes up to `limit` reads, newest first, and says what is left; the next
+ * run goes on where this one stopped, and the one that leaves nothing marks the fill done, after which it reads nothing
+ * again. The person's alone: refused inside an MCP server's process and under an agent's marker, and a run only where
+ * `attest` finds a person at a terminal or the Agent Comms app.
+ */
+export async function searchFill(
+  core: Core,
+  request: SearchFillRequest = {},
+  surface: ChangeSurface = 'cli',
+  options: SearchFillOptions = {},
+): Promise<SearchFillResult> {
+  refuseSearchToAgents(envOf(options), FILL_WHAT);
+  const now = nowOf(options);
+  const since = fillSince(request.since, now);
+  const limit = request.limit ?? DEFAULT_FILL_LIMIT;
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_FILL_LIMIT) {
+    throw new CommsError('USAGE', `--limit is a whole number of reads from 1 to ${MAX_FILL_LIMIT}`);
+  }
+  const confirm = request.confirm === true;
+  if (confirm) {
+    if (options.attest === undefined) {
+      throw new CommsError(
+        'APPROVAL_REQUIRED',
+        `only a person can ${FILL_WHAT}: in the Agent Comms app, or at a terminal`,
+      );
+    }
+    await options.attest(FILL_WHAT);
+  }
+  const config = await core.config.load();
+  const settings = readSearchSettings(config);
+  const paths = searchPaths(core.paths.stateDir);
+  const days = Math.max(1, Math.round((now - since) / DAY_MS));
+  if (settings.enabled !== 'on') {
+    if (confirm) {
+      throw new CommsError('USAGE', 'Search on this machine is off, so there is nothing to fill', {
+        hint: 'Switch it on, and choose the accounts it keeps, in Settings → Search on this Mac.',
+      });
+    }
+    const state = await readFillState(paths);
+    return {
+      state: 'off',
+      since,
+      days,
+      filledAt: state.filledAt,
+      accounts: [],
+      messages: 0,
+      capped: false,
+      problems: problemsOf(state),
+      run: null,
+    };
+  }
+  const context: FillContext = { core, paths, config, settings, since, days, now, surface, limit, options };
+  if (!confirm) return fillPreview(context);
+  // One run at a time (the security review of 2026-11-11, L3): the app and a terminal never read at once, and Delete
+  // everything waits for a run it asked to stop (M1).
+  await ensurePrivateDir(core.paths.stateDir);
+  const held = await tryFileLock(fillRunLock(core.paths.stateDir), () => fillRun(context), {
+    staleMs: 60_000,
+    renewMs: 15_000,
+  });
+  if (!held.acquired) {
+    throw new CommsError(
+      'TRANSIENT',
+      'a fill of Search is already running on this machine — in the app or at a terminal — so this one read nothing',
+      { hint: 'Let it finish, then go on: each fill starts where the last one stopped.' },
+    );
+  }
+  return held.value;
+}
+
+interface FillContext {
+  readonly core: Core;
+  readonly paths: SearchPaths;
+  readonly config: Config;
+  readonly settings: SearchSettings;
+  readonly since: number;
+  readonly days: number;
+  readonly now: number;
+  readonly surface: ChangeSurface;
+  readonly limit: number;
+  readonly options: SearchFillOptions;
+}
+
+const FILL_UNREADABLE =
+  'fill.json beside what Search keeps could not be read, so the fill counts nothing done: what it already read is read again';
+const FILL_HALTED =
+  'Delete everything began, or the folder Search keeps was taken away: the fill stopped, and nothing more was read or noted';
+
+function problemsOf(state: FillState): string[] {
+  return state.unreadable === true ? [FILL_UNREADABLE] : [];
+}
+
+/** Whether a fill reads the whole 30 days: only such a fill, once done, marks the fill finished (L7). */
+function wholeWindow(context: FillContext): boolean {
+  return context.since <= context.now - FILL_MAX_DAYS * DAY_MS;
+}
+
+/** What a fill would read, as reads, from where it stands. */
+async function fillPlan(context: FillContext, state: FillState) {
+  const kept = keptAccounts(context.config, context.settings);
+  const done = new Set(state.done);
+  const whole = await keptWhole(context.paths);
+  const lines = await context.core.activity.linesSince({ since: new Date(context.since).toISOString() });
+  const plan = fillReads(lines, kept, (key) => done.has(key) || whole.has(key), FILL_MAX_MESSAGES - done.size);
+  return { kept, plan };
+}
+
+function countOf(reads: readonly { readonly ids: readonly string[] }[]): number {
+  return reads.reduce((sum, read) => sum + read.ids.length, 0);
+}
+
+async function fillPreview(context: FillContext): Promise<SearchFillResult> {
+  const state = await readFillState(context.paths);
+  const base = {
+    since: context.since,
+    days: context.days,
+    filledAt: state.filledAt,
+    problems: problemsOf(state),
+    run: null,
+  };
+  // Once: a fill that finished reads nothing again.
+  if (state.filledAt !== null) return { ...base, state: 'filled', accounts: [], messages: 0, capped: false };
+  const { kept, plan } = await fillPlan(context, state);
+  return {
+    ...base,
+    state: plan.reads.length === 0 ? 'nothing' : 'ready',
+    accounts: fillAccounts(plan.reads, kept),
+    messages: countOf(plan.reads),
+    capped: plan.capped,
+  };
+}
+
+/** One run, under the run lock: up to `limit` reads, newest first, each noted as it ends. */
+async function fillRun(context: FillContext): Promise<SearchFillResult> {
+  const { core, paths, now, surface, limit, options } = context;
+  const state = await readFillState(paths);
+  const problems = problemsOf(state);
+  const base = { since: context.since, days: context.days, capped: false };
+  const none: SearchFillRun = { read: 0, gone: 0, failed: 0, waiting: [] };
+  if (state.filledAt !== null) {
+    return { ...base, state: 'filled', filledAt: state.filledAt, accounts: [], messages: 0, problems, run: null };
+  }
+  const { kept, plan } = await fillPlan(context, state);
+  const at = new Date(now).toISOString();
+  const finish = async (began: FolderIdentity, held: FillState): Promise<string | null> => {
+    if (!(await writeFillState(paths, began, { ...held, filledAt: at }))) return null;
+    await core.audit.append({ inboxId: '', operation: 'search.fill', outcome: 'ok', surface });
+    return at;
+  };
+  if (plan.reads.length === 0) {
+    // What a fill of the whole 30 days began, and nothing left: done. One never begun, or of fewer days, stays to offer.
+    const began = await folderIdentity(paths);
+    if (state.startedAt !== null && wholeWindow(context) && began !== null) {
+      const filledAt = await finish(began, state);
+      if (filledAt !== null) {
+        return { ...base, state: 'filled', filledAt, accounts: [], messages: 0, problems, run: none };
+      }
+    }
+    return { ...base, state: 'nothing', filledAt: null, accounts: [], messages: 0, problems, run: none };
+  }
+  await ensureSearchFolder(paths, searchSystem(options.deps ?? {}));
+  const began = await folderIdentity(paths);
+  let held: FillState = { startedAt: state.startedAt ?? at, filledAt: null, done: state.done, tries: state.tries };
+  const halted = (): SearchFillResult => ({
+    ...base,
+    state: 'ready',
+    filledAt: null,
+    accounts: fillAccounts(plan.reads, kept),
+    messages: countOf(plan.reads),
+    capped: plan.capped,
+    problems: [...problems, FILL_HALTED],
+    run: none,
+  });
+  if (began === null || !(await writeFillState(paths, began, held))) return halted();
+  const reader = options.read ?? launcherReader(core, envOf(options));
+  const waiting = new Map<string, { alias: string; reason: SearchFillWait }>();
+  const ran = { read: 0, gone: 0, failed: 0 };
+  const left: typeof plan.reads = [];
+  let made = 0;
+  let stopped = false;
+  for (const read of plan.reads) {
+    if (stopped || made >= limit || waiting.has(read.accountId)) {
+      left.push(read);
+      continue;
+    }
+    if (await fillHalted(paths, began)) {
+      stopped = true;
+      left.push(read);
+      continue;
+    }
+    made += 1;
+    // Delete everything's word, or the folder gone, ends the read in hand: asked to stop, then killed.
+    const stop = new AbortController();
+    const watch = setInterval(() => {
+      void fillHalted(paths, began).then((halt) => {
+        if (halt) stop.abort();
+      });
+    }, 250);
+    let outcome: FillOutcome;
+    try {
+      outcome = await reader(read, stop.signal);
+    } catch {
+      outcome = 'unavailable';
+    } finally {
+      clearInterval(watch);
+    }
+    // Nothing is noted once the run must stop: what it would note goes with the folder.
+    if (stop.signal.aborted || (await fillHalted(paths, began))) {
+      stopped = true;
+      left.push(read);
+      continue;
+    }
+    const keys = read.ids.map((id) => fillKey(read.accountId, id));
+    if (outcome === 'read' || outcome === 'gone') {
+      ran[outcome] += read.ids.length;
+      held = { ...held, done: [...held.done, ...keys] };
+    } else {
+      // The account waits for the next run. A crash may be the message: counted, and given up after a few runs.
+      waiting.set(read.accountId, { alias: read.alias, reason: waitOf(outcome) });
+      if (outcome === 'error') {
+        const tries: Record<string, number> = { ...held.tries };
+        for (const key of keys) tries[key] = (tries[key] ?? 0) + 1;
+        if (keys.some((key) => (tries[key] ?? 0) >= FILL_GIVE_UP_AFTER)) {
+          for (const key of keys) delete tries[key];
+          held = { ...held, done: [...held.done, ...keys], tries };
+          ran.failed += read.ids.length;
+        } else {
+          held = { ...held, tries };
+          left.push(read);
+        }
+      } else {
+        left.push(read);
+      }
+    }
+    if (!(await writeFillState(paths, began, held))) stopped = true;
+  }
+  const run: SearchFillRun = { ...ran, waiting: [...waiting.values()] };
+  if (made > 0) await core.audit.append({ inboxId: '', operation: 'search.fill', outcome: 'ok', surface });
+  if (stopped) {
+    return {
+      ...base,
+      state: 'ready',
+      filledAt: null,
+      accounts: fillAccounts(left, kept),
+      messages: countOf(left),
+      capped: plan.capped,
+      problems: [...problems, FILL_HALTED],
+      run,
+    };
+  }
+  if (left.length === 0) {
+    if (wholeWindow(context)) {
+      const filledAt = await finish(began, held);
+      if (filledAt !== null) {
+        return { ...base, state: 'filled', filledAt, accounts: [], messages: 0, capped: plan.capped, problems, run };
+      }
+    }
+    // A fill of fewer days: nothing left in them, and the 30-day fill not done.
+    return { ...base, state: 'nothing', filledAt: null, accounts: [], messages: 0, capped: plan.capped, problems, run };
+  }
+  return {
+    ...base,
+    state: 'ready',
+    filledAt: null,
+    accounts: fillAccounts(left, kept),
+    messages: countOf(left),
+    capped: plan.capped,
+    problems,
+    run,
+  };
 }
 
 // ── The doctor's check ─────────────────────────────────────────────────────────────────────────────────────────

@@ -73,6 +73,12 @@ const CORE = builtCli('core');
 const GMAIL = builtCli('gmail');
 const VERSION = JSON.parse(readFileSync(join(ROOT, 'packages', 'core', 'package.json'), 'utf8')).version;
 /**
+ * A release candidate (0.38.0-rc.1) is never verified as a release, by design (`update-release.ts` refuses a version
+ * that is not MAJOR.MINOR.PATCH), so a managed or npx registration of one is refused before any approval: those legs
+ * run at the plain release, and the local one runs always.
+ */
+const PRERELEASE = VERSION.includes('-');
+/**
  * Core's CLI carrying the test's verifier (re-review of 0.20.0, severity 4): core verifies the release whose runtime it
  * registers on, or that an npx entry's client fetches (design 2026-10-22 P5), and a built CLI would ask npm and
  * Sigstore, which no test may reach. Run with type stripping.
@@ -882,7 +888,10 @@ function fakeNpx(dir) {
 }
 
 for (const launcher of ['managed', 'npx', 'local']) {
-  test(`a ${launcher} registration and the approval it hands a person share one set of folders, whatever the client’s environment (3j, 8a)`, async (t) => {
+  const skip = PRERELEASE && launcher !== 'local' ? `${VERSION} is a prerelease, which is never verified` : false;
+  test(`a ${launcher} registration and the approval it hands a person share one set of folders, whatever the client’s environment (3j, 8a)`, {
+    skip,
+  }, async (t) => {
     /*
      * Custom folders, nowhere an environment would derive them from: the installer writes them into the entry, and
      * the client starts the server with an environment whose every suite variable names a decoy. The approval the

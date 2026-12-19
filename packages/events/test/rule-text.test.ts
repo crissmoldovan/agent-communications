@@ -351,6 +351,96 @@ test('then: a Linear issue says its team, labels and assignee on its line, and i
     assert.match(section(roundTrip(rule({ targets: [odd] })), 'then')[1] as string, /^ {2}raw \{/u);
 });
 
+const CONNECTION = { id: 'lnc_acmeACMEacmeACME', organization: '8f14e45f-ceea-4f0e-9d2b-3b1c0d9a7e21' };
+
+test('then: a Linear issue says the connection it goes through, in words, and comes back whole (WS26)', () => {
+  const issue = {
+    targetId: 'billing-issues',
+    version: 2,
+    kind: 'linear',
+    team: { id: TEAM_ID, key: 'CUE' },
+    connection: CONNECTION,
+    title: { text: 'Invoice from {{from.address}}' },
+    description: { text: '' },
+    labels: [{ id: BILLING_ID, name: 'Billing' }],
+    assignee: 'me',
+  };
+  const text = roundTrip(rule({ targets: [issue] }));
+  assert.deepEqual(section(text, 'then'), [
+    'then',
+    '  linear issue billing-issues, version 2, in team CUE, label Billing, assigned to me',
+    `    connection ${CONNECTION.id}, in Linear workspace ${CONNECTION.organization}`,
+    `    team id ${TEAM_ID}`,
+    `    label id ${BILLING_ID}`,
+    '    title "Invoice from {{from.address}}"',
+    '    description ""',
+  ]);
+  assert.deepEqual(ruleTextRawSites(text), [], 'a canonical Linear target needs no escape form');
+  // With none, nothing is said: a stored target that names no connection prints as it always did.
+  const { connection: _none, ...stored } = issue;
+  assert.equal(roundTrip(rule({ targets: [stored] })).includes('connection'), false);
+  // Names that need quoting come back too: the word `in` on its own, and a space.
+  roundTrip(rule({ targets: [{ ...issue, connection: { id: 'in', organization: 'a b' } }] }));
+});
+
+test('then: a connection the words cannot say leaves its target raw, with nothing dropped (WS26)', () => {
+  const issue = { targetId: 'issues', version: 1, kind: 'linear', team: { id: TEAM_ID, key: 'CUE' }, labels: [] };
+  for (const connection of [
+    { id: CONNECTION.id },
+    { organization: CONNECTION.organization },
+    { ...CONNECTION, name: 'acme' },
+    { ...CONNECTION, id: 7 },
+    { ...CONNECTION, organization: null },
+    CONNECTION.id,
+    null,
+    [],
+  ]) {
+    const text = roundTrip(rule({ targets: [{ ...issue, assignee: null, connection }] }));
+    assert.match(section(text, 'then')[1] as string, /^ {2}raw \{/u, JSON.stringify(connection));
+  }
+});
+
+test('then: a connection line names both ids, once, and only a Linear target has one (WS26)', () => {
+  const lines = (...below: readonly string[]) =>
+    [
+      'workflow invoices, version 1',
+      'when a new message arrives in cue/gmail, in the inbox',
+      'match subject exists',
+      'then',
+      '  linear issue billing-issues, version 1, in team CUE',
+      ...below,
+      'at most 60 an hour',
+    ].join('\n');
+  const parsed = parseRuleText(
+    lines(`    connection ${CONNECTION.id}, in Linear workspace ${CONNECTION.organization}`),
+  );
+  assert.ok(parsed.ok, JSON.stringify(parsed));
+  assert.deepStrictEqual((parsed.doc.targets as JsonObject[])[0]?.connection, CONNECTION);
+  assert.match(errorsOf(lines(`    connection ${CONNECTION.id}`)).at(0)?.message ?? '', /in Linear workspace <id>/u);
+  assert.match(
+    errorsOf(lines(`    connection ${CONNECTION.id}, in team x`)).at(0)?.message ?? '',
+    /in Linear workspace/u,
+  );
+  assert.match(errorsOf(lines('    connection')).at(0)?.message ?? '', /the connection id/u);
+  assert.match(
+    errorsOf(lines(`    connection ${CONNECTION.id}, in Linear workspace ${CONNECTION.organization} and more`)).at(0)
+      ?.message ?? '',
+    /connection/u,
+  );
+  const twice = `    connection ${CONNECTION.id}, in Linear workspace ${CONNECTION.organization}`;
+  assert.match(errorsOf(lines(twice, twice)).at(0)?.message ?? '', /says connection once/u);
+  const onQueue = [
+    'workflow invoices, version 1',
+    'when a new message arrives in cue/gmail, in the inbox',
+    'match subject exists',
+    'then',
+    '  queue billing, version 1',
+    twice,
+    'at most 60 an hour',
+  ].join('\n');
+  assert.equal(parseRuleText(onQueue).ok, false, 'a queue has no connection');
+});
+
 test("then: the prototype's short Linear line parses, leaving out the ids the app fills from Linear", () => {
   const parsed = parseRuleText(
     [
@@ -398,13 +488,22 @@ test('errors: a Linear issue’s ids pair with its names, a model-written title 
     { line: 5, column: 39, message: 'a Linear issue names its labels once' },
   ]);
   assert.deepEqual(errorsOf(lines('  linear issue i, version 1, assigned to someone')), [
-    { line: 5, column: 42, message: 'expected me, nobody or user <id> after "assigned to"; found "someone"' },
+    {
+      line: 5,
+      column: 42,
+      message: 'expected me, nobody, user <id> or "<name>", id <id> after "assigned to"; found "someone"',
+    },
   ]);
+  // A priority is one of Linear's five words (design 2026-11-22-describe-linear §8.1), never its number.
   assert.deepEqual(errorsOf(lines('  linear issue i, version 1', '    priority 1')), [
+    { line: 6, column: 14, message: 'a priority is none, urgent, high, medium or low; found "1"' },
+  ]);
+  assert.deepEqual(errorsOf(lines('  linear issue i, version 1', '    colour red')), [
     {
       line: 6,
       column: 5,
-      message: 'a Linear issue\'s lines are team id, label id, label ids, title and description; found "priority"',
+      message:
+        'a Linear issue\'s lines are connection, team id, label id, label ids, project, state id, state, priority, due, title and description; found "colour"',
     },
   ]);
 });

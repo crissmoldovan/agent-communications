@@ -678,7 +678,13 @@ for (const { mode, version } of ERAS) {
 }
 
 test('SPIKE-5: a router killed with SIGKILL leaves no part running: each part ends when its stdin closes', {
-  skip: process.platform === 'win32' ? 'POSIX signals; Windows needs the kill-by-handle test the design names' : false,
+  // It signals a pid read from a status file: on a throwaway VM only (owner's rule, 2026-11-27).
+  skip:
+    process.platform === 'win32'
+      ? 'POSIX signals; Windows needs the kill-by-handle test the design names'
+      : !(process.env.AGENTCOMMS_THROWAWAY_VM === '1' && existsSync('/etc/agentcomms-throwaway-vm'))
+        ? 'real signals: throwaway VM only'
+        : false,
 }, async (t) => {
   const status = join(home, 'status.json');
   const transport = new StdioClientTransport({

@@ -185,7 +185,7 @@ test('QUEUE-A: a real owner puts a matched mail in the queue; the CLI reads it, 
   };
   try {
     const control = new EventControlClient({ stateDir, clientName: 'events-queue-owner-e2e' });
-    await control.request('target-add', { document: rule.targets[0] });
+    await control.request('target-add', { document: rule.targets[0], tenant: 'events' });
     await control.request('rule-create', { document: rule });
     const planned = (await control.request('rule-enable', { ruleId: RULE, version: 1 })) as { approvalId: string };
     const challenge = (await control.request('approve-challenge', { approvalId: planned.approvalId })) as string;

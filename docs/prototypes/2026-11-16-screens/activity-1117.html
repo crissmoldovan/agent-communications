@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Activity (17 Nov) — board</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+html,body{height:100%}
+body{display:flex;flex-direction:column;overflow:hidden}
+.app{flex:1;min-height:0}
+.nav{overflow:auto}
+.main{min-height:0}
+.top .seg button{padding:4px 9px;font-size:12.5px}
+.filters{display:flex;gap:6px;align-items:center;flex-wrap:nowrap;position:relative}
+.ag-mb.set{border-color:var(--accent);color:var(--accent)}
+.tog{height:28px;border:1px solid var(--line);background:var(--s2);border-radius:8px;padding:0 10px;color:var(--text2);white-space:nowrap}
+.tog[aria-pressed="true"]{background:var(--accentSoft);border-color:var(--accent);color:var(--accent)}
+.gb{display:flex;align-items:center;gap:8px}
+.gb .lab{font-size:12px;color:var(--text3);white-space:nowrap}
+.anch{position:relative}
+.anch .ag-menu{top:32px;right:0;min-width:150px}
+/* A group in the list: a project (its mark) or a folder that is in no project (its ⋯). */
+.gh2{position:relative;display:flex;align-items:center;gap:6px;margin:10px 10px 2px 18px;min-height:22px;font-size:11.5px;font-weight:500;color:var(--text3)}
+.gh2 svg{width:13px;height:13px;flex:0 0 13px}
+.gh2 .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gh2 .gm{margin-left:auto;width:22px;height:22px;flex:0 0 22px;border:0;background:transparent;border-radius:6px;color:var(--text3);display:inline-flex;align-items:center;justify-content:center;padding:0}
+.gh2 .gm svg{width:14px;height:14px}
+.gh2 .gm:hover,.gh2 .gm[aria-expanded="true"]{background:var(--s3);color:var(--text)}
+.gh2 .ag-menu{top:26px;right:0;min-width:190px;font-size:13px;font-weight:400}
+/* The session's lines: newest first, time at the end; identical reads fold into one row. */
+.tl2{display:flex;flex-direction:column}
+.tl2 .ln{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}
+.tl2 .ln:first-child{border-top:0}
+.tl2 .ch{width:18px;height:18px;border-radius:5px;background:var(--s3);font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;color:var(--text2);margin-top:1px}
+.tl2 .tx{min-width:0;overflow-wrap:anywhere}
+.tl2 .tx .sub{display:block;color:var(--text3);font-size:12px}
+.tl2 .tm{color:var(--text3);font-size:12px;white-space:nowrap;padding-top:1px;font-variant-numeric:tabular-nums}
+.tl2 .bad{color:#E5484D;font-weight:500}
+.tl2 .warn{color:var(--warn);font-weight:500}
+.rep{border:0;background:var(--s2);border-radius:999px;padding:1px 9px;font-size:12px;color:var(--text2);display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.rep:hover{background:var(--s3);color:var(--text)}
+.rep .cv{color:var(--text3);font-size:10px}
+.reps{grid-column:2 / -1;display:flex;flex-direction:column;margin-top:4px;padding:2px 0 0;border-top:1px dashed var(--line)}
+.reps div{display:flex;gap:10px;color:var(--text3);font-size:12.5px;padding:2px 0}
+.reps div span:last-child{margin-left:auto;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<script src="shell.js"></script>
+<script>
+// Activity, as revised on 2026-11-17 (board): the list grouped by Project · Day · Tool; a session in a folder of a
+// known project sits under that project's name; a folder in no project is its own group, with "Make it a project…" in
+// its ⋯; the home folder reads Home. A session's lines name conversations, never ids, and identical reads fold into one
+// row. The 16 Nov board stays as activity.html. Prototype only; every name is made up.
+const ICON = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const MORE = ICON('<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>');
+const REFRESH = ICON('<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>');
+const PROJECT = ICON('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>');
+const FOLDER = ICON('<path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/><path d="M8 13h8"/>');
+const HOME = ICON('<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>');
+const SERVICE = ICON('<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>');
+
+const STATES = [['project', 'By project'], ['folder', 'Folder menu'], ['make', 'Make it a project'], ['day', 'By day'], ['tool', 'By tool'], ['reads', 'Reads opened'], ['home', 'Home']];
+const params = new URLSearchParams(location.search);
+const STATE = params.get('s') || 'project';
+
+// Sessions of the last 7 days. `place` is the project, or for a folder in no project the folder (Home for the home
+// folder); `where` is the session's folder as the detail shows it.
+const SESS = [
+  { id: 's1', place: 'acme-site', kind: 'project', tool: 'Claude Code', conn: 'Work', day: 'Today', when: '15:48', span: '15:16–15:48', where: 'apps/desktop/src-tauri', calls: 'Read 31 · Wrote 3', mark: ['ag-bad', '1 failed'], tip: '1 failed, 1 refused' },
+  { id: 's2', place: 'acme-site', kind: 'project', tool: 'Claude Code', conn: 'Work', day: 'Today', when: '14:02', span: '13:50–14:02', where: 'Worktree ac-acme-123', calls: 'Read 4 · Wrote 1' },
+  { id: 'svc', place: 'Event service', kind: 'service', tool: 'Event service', conn: '', day: 'Today', when: '13:44', span: '13:40–13:44', where: '', calls: 'Read 12', mark: ['ag-bad', '1 failed'] },
+  { id: 's3', place: 'billing-tool', kind: 'project', tool: 'Codex', conn: 'Reviews', day: 'Today', when: '12:24', span: '12:02–12:24', where: '', calls: 'Read 9 · Wrote 2', mark: ['ag-warn', '2 refused'] },
+  { id: 's5', place: 'inventory', kind: 'folder', tool: 'Codex', conn: 'Reviews', day: 'Yesterday', when: '16:20', span: '16:02–16:20', where: 'Home › code › inventory', calls: 'Read 6 · Wrote 1' },
+  { id: 's4', place: 'Home', kind: 'home', tool: 'Claude Code', conn: 'Personal', day: 'Yesterday', when: '11:01', span: '10:58–11:01', where: 'Home', calls: 'Read 2' },
+  { id: 's7', place: 'notes', kind: 'folder', tool: 'Claude Code', conn: 'Personal', day: 'Yesterday', when: '01:24', span: '01:10–01:24', where: 'Home › notes', calls: 'Read 5', mark: ['ag-bad', '1 failed'] },
+  { id: 's6', place: 'inventory', kind: 'folder', tool: 'Claude Code', conn: 'Work', day: 'Earlier', when: '15 Nov', span: '15 Nov 10:05', where: 'Home › code › inventory', calls: 'Read 3' },
+  { id: 's8', place: 'Quarterly client reporting for the north region pilot', kind: 'project', tool: 'Claude Stream', conn: '', day: 'Earlier', when: '15 Nov', span: '15 Nov 09:30', where: '', calls: 'Read 8 · Wrote 2' },
+  { id: 's9', place: 'acme-site', kind: 'project', tool: 'Claude Stream', conn: '', day: 'Earlier', when: '14 Nov', span: '14 Nov 17:12', where: '', calls: 'Read 2' },
+];
+const shortWhen = (s) => (s.day === 'Yesterday' ? 'Yesterday' : s.when);
+const toolConn = (s) => (s.conn ? `${s.tool} · ${s.conn}` : s.tool);
+
+const O = (t) => `<span class="ag-out" title="From outside: written by the sender">${t}</span>`;
+// The opened session's lines, newest first. A `rep` row is identical reads folded: how many, from when to when.
+const READS = ['15:44', '15:42', '15:40', '15:38', '15:36', '15:34', '15:32', '15:30', '15:28', '15:26', '15:25', '15:24'];
+const LINES = [
+  { t: '15:48', ch: 'S', acct: 'Acme', tx: 'Posted 1 message in #launch', sub: 'After your yes', st: 'ok' },
+  { t: '15:46', ch: 'S', acct: 'Acme', tx: '<span class="warn">Refused:</span> posting waits for your yes', sub: 'Post 1 message in #launch', st: 'refused' },
+  { rep: 'ada', ch: 'S', acct: 'Acme', tx: 'Read DM with Ada Park', n: 12, from: '15:24', to: '15:44', st: 'ok' },
+  { t: '15:22', ch: 'G', acct: 'ana@acme.example', tx: `Read ${O('Re: payment for March')} from ${O('Ada Park')}`, st: 'ok' },
+  { t: '15:21', ch: 'G', acct: 'ana@acme.example', tx: '<span class="bad">Failed:</span> Gmail didn’t answer in 30 seconds', sub: 'Searched mail for “from:ada”', st: 'fail' },
+  { rep: 'inv', ch: 'G', acct: 'ana@acme.example', tx: 'Searched mail for “invoice”', n: 3, from: '15:17', to: '15:19', st: 'ok' },
+  { t: '15:16', ch: 'S', acct: 'Acme', tx: 'Read 20 messages in #launch', st: 'ok' },
+];
+const OTHER_LINES = [
+  { t: '', ch: 'G', acct: 'ana@acme.example', tx: `Read ${O('Invoice March')} from ${O('David Example')}`, st: 'ok' },
+  { t: '', ch: 'S', acct: 'Acme', tx: 'Read 6 messages in Group DM with Ada Park and Noor Hale', st: 'ok' },
+];
+const ACCTS = [['Every account', ''], ['ana@acme.example', 'ana@acme.example'], ['Acme · Slack', 'Acme']];
+
+const S = {
+  group: { day: 'day', tool: 'tool' }[STATE] || 'project',
+  open: { home: 's4', folder: 's5' }[STATE] || 's1',
+  gmenu: STATE === 'folder' ? 'inventory' : null,
+  sheet: STATE === 'make',
+  reps: STATE === 'reads' ? new Set(['ada']) : new Set(),
+  made: false, account: null, problems: false, menu: false, acctMenu: false, range: false, toast: null,
+};
+
+frame({
+  board: 'activity · 17 Nov', title: 'Activity', active: 'activity',
+  extra: `<span class="seg" role="group" aria-label="State">${STATES.map(([k, n]) => `<button data-state="${k}" aria-pressed="${k === STATE}">${n}</button>`).join('')}</span>`,
+  note: '<b>Activity, 17 Nov</b>: grouped by project, day or tool; a folder in no project offers Make it a project…; Home, not ~; conversations by name; identical reads folded. Before: <a href="activity.html" style="color:var(--accent)">16 Nov</a>.',
+});
+
+// ── The list ───────────────────────────────────────────────────────────────────────────────────────────────────
+function head() {
+  const g = [['project', 'Project'], ['day', 'Day'], ['tool', 'Tool']];
+  return `<div class="t"><h1>Activity</h1><button class="info" title="What this page is for">i</button>
+      <span class="end"><span class="anch"><button class="ag-mb" data-range="1"><span>7 days</span><span class="ch">▾</span></button>
+        ${S.range ? '<div class="ag-menu"><button>Today</button><button>7 days</button><button>30 days</button></div>' : ''}</span>
+      <button class="ag-ib" aria-label="Read again" title="Read again">${REFRESH}</button></span></div>
+    <div class="gb"><span class="lab" id="gbl">Group by</span><span class="ag-seg" role="group" aria-labelledby="gbl">${g.map(([k, n]) => `<button data-group="${k}" aria-pressed="${S.group === k}">${n}</button>`).join('')}</span></div>`;
+}
+function kindOf(s) { return s.place === 'inventory' && S.made ? 'project' : s.kind; }
+function row(s, a, b) {
+  return `<button class="row" data-open="${s.id}" ${s.id === S.open ? 'aria-current="true"' : ''}>
+    <span class="two" style="flex:1"><span class="a" style="display:flex;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis" title="${a}">${a}</span><span class="muted" style="margin-left:auto;font-weight:400;font-size:12px;white-space:nowrap">${S.group === 'day' && s.day !== 'Earlier' ? s.when : shortWhen(s)}</span></span>
+    <span class="b" style="display:flex;gap:8px"><span style="overflow:hidden;text-overflow:ellipsis;min-width:0">${b}</span>${s.mark ? `<span class="ag-word" style="margin-left:auto" title="${s.tip || s.mark[1]}"><span class="ag-st ${s.mark[0]}"></span>${s.mark[1]}</span>` : ''}</span></span></button>`;
+}
+function groupHead(name, kind) {
+  const icon = { project: PROJECT, folder: FOLDER, home: HOME, service: SERVICE }[kind] || '';
+  const title = { project: `Project · Open ${name}`, folder: 'A folder in no project', home: 'Your home folder', service: 'The event service' }[kind] || name;
+  const menu = kind === 'folder'
+    ? `<button class="gm" data-gmenu="${name}" aria-label="More for ${name}" aria-expanded="${S.gmenu === name}">${MORE}</button>
+       ${S.gmenu === name ? '<div class="ag-menu"><button data-make="1">Make it a project…</button><button>Open its folder</button></div>' : ''}`
+    : '';
+  return `<div class="gh2" title="${title}">${icon}<span class="nm">${name}</span>${menu}</div>`;
+}
+function groups() {
+  if (S.group === 'day') {
+    return ['Today', 'Yesterday', 'Earlier'].map((d) => `<div class="ag-gh">${d}</div>${SESS.filter((s) => s.day === d).map((s) => row(s, s.place, s.kind === 'service' ? 'On its own' : toolConn(s))).join('')}`).join('');
+  }
+  if (S.group === 'tool') {
+    return ['Claude Code', 'Codex', 'Claude Stream', 'Event service'].map((t) => {
+      const rows = SESS.filter((s) => s.tool === t);
+      const b = (s) => (s.conn ? `${s.conn} · ${s.calls}` : s.calls);
+      return `<div class="ag-gh">${t}</div>${rows.map((s) => row(s, t === 'Event service' ? 'On its own' : s.place, b(s))).join('')}`;
+    }).join('');
+  }
+  // By project: projects first (newest first), then folders in no project, then Home, then the event service.
+  const order = [];
+  for (const s of SESS) if (!order.includes(s.place)) order.push(s.place);
+  const rank = (p) => ({ project: 0, folder: 1, home: 2, service: 3 })[kindOf(SESS.find((s) => s.place === p))];
+  order.sort((x, y) => rank(x) - rank(y));
+  return order.map((p) => {
+    const rows = SESS.filter((s) => s.place === p);
+    const kind = kindOf(rows[0]);
+    return groupHead(p, kind) + rows.map((s) => row(s, s.kind === 'service' ? 'On its own' : toolConn(s), s.calls)).join('');
+  }).join('');
+}
+function list() {
+  return `<section class="ag-lcol" aria-label="Sessions"><div class="ag-lh">${head()}</div><div class="ag-scroll">${groups()}</div></section>`;
+}
+
+// ── One session ────────────────────────────────────────────────────────────────────────────────────────────────
+function line(l) {
+  if (l.rep) {
+    const open = S.reps.has(l.rep);
+    const times = l.rep === 'ada' ? READS : ['15:19', '15:18', '15:17'];
+    return `<div class="ln"><span class="ch" title="${l.acct}">${l.ch}</span><span class="tx">${l.tx}</span>
+      <button class="rep" data-rep="${l.rep}" aria-expanded="${open}" title="${open ? 'Fold' : 'Show each'}">×${l.n} · ${l.from}–${l.to}<span class="cv">${open ? '▴' : '▾'}</span></button>
+      ${open ? `<div class="reps">${times.map((t) => `<div><span>${l.tx}</span><span>${t}</span></div>`).join('')}</div>` : ''}</div>`;
+  }
+  return `<div class="ln"><span class="ch" title="${l.acct}">${l.ch}</span><span class="tx">${l.tx}${l.sub ? `<span class="sub">${l.sub}</span>` : ''}</span><span class="tm">${l.t}</span></div>`;
+}
+function detail() {
+  const s = SESS.find((x) => x.id === S.open);
+  const kind = kindOf(s);
+  const acts = [
+    kind === 'project' ? '<button class="btn sm">Open project</button>' : '',
+    kind === 'folder' ? '<button class="btn sm" data-make="1">Make it a project…</button>' : '',
+    s.conn ? '<button class="btn sm">Open connection</button>' : '',
+  ].join('');
+  const meta = [s.kind === 'service' ? 'On its own' : toolConn(s), s.where, s.span, s.calls].filter(Boolean).join(' · ')
+    + (s.mark ? ` · <span class="ag-word"><span class="st ${s.mark[0]}"></span>${s.tip || s.mark[1]}</span>` : '');
+  const lines = s.id === 's1' ? LINES : OTHER_LINES.map((l, i) => ({ ...l, t: s.day === 'Earlier' ? '' : [s.when, s.span.split('–')[0]][i] || '' }));
+  const shown = lines.filter((l) => (!S.account || l.acct === S.account) && (!S.problems || l.st !== 'ok'));
+  return `<div class="ag-detail">
+    <div class="ag-dh"><div class="r1"><h1>${s.place}</h1><span class="acts">${acts}<button class="ag-ib" data-menu="1" aria-label="More">${MORE}</button>
+      ${S.menu ? '<div class="ag-menu"><button>Copy session id</button>' + (s.kind === 'service' ? '' : '<button>Open its folder</button>') + '</div>' : ''}</span></div>
+      <div class="ag-meta">${meta}</div></div>
+    <div class="filters"><button class="ag-mb ${S.account ? 'set' : ''}" data-acct="1"><span>${(ACCTS.find(([, v]) => v === (S.account || '')) || ACCTS[0])[0]}</span><span class="ch">▾</span></button>
+      ${S.acctMenu ? `<div class="ag-menu" style="left:0;right:auto;top:32px">${ACCTS.map(([label, v]) => `<button data-pickacct="${v}">${label}</button>`).join('')}</div>` : ''}
+      <button class="ag-mb"><span>Every kind</span><span class="ch">▾</span></button>
+      <button class="tog" data-problems="1" aria-pressed="${S.problems}">Problems only</button></div>
+    <div class="tl2">${shown.map(line).join('')}</div></div>`;
+}
+
+// ── Make it a project: Projects' Add, opened with the folder already chosen (J1: only the name is left) ─────────
+function sheet() {
+  return `<div class="scrim"><div class="jr" role="dialog" aria-modal="true" aria-labelledby="at">
+    <div class="jh"><h2 id="at">Add a project to Acme Studio</h2><button class="x" data-j="close" aria-label="Close">×</button></div>
+    <div class="prog" aria-hidden="true"><i class="on"></i><i class="on"></i></div><div class="stepn">Step 2 of 2</div>
+    <div class="done"><div><span class="ck">✓</span>Home › code › inventory · GitHub acme/inventory · main<button data-j="change">Change</button></div></div>
+    <div class="q"><h3>What should it be called?</h3><div class="field"><label for="pn">Name</label><input id="pn" value="inventory" autocomplete="off"></div></div>
+    <div class="jf"><button class="btn" data-j="close">Cancel</button><button class="btn pri" data-j="finish">Add the project</button></div></div></div>`;
+}
+
+function render() {
+  document.getElementById('main').innerHTML = list() + detail() + (S.sheet ? sheet() : '')
+    + (S.toast ? `<div class="ag-toast"><span class="ag-st ag-ok"></span>${S.toast}</div>` : '');
+  const cur = document.querySelector('.row[aria-current="true"]');
+  if (cur) cur.scrollIntoView({ block: 'nearest' });
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('button'); if (!t) { if (S.gmenu || S.menu || S.range || S.acctMenu) { S.gmenu = null; S.menu = false; S.range = false; S.acctMenu = false; render(); } return; }
+  const d = t.dataset;
+  if (d.state) { location.search = `?s=${d.state}`; return; }
+  if (d.gmenu) { S.gmenu = S.gmenu === d.gmenu ? null : d.gmenu; render(); return; }
+  if (d.make) { S.gmenu = null; S.sheet = true; render(); return; }
+  S.gmenu = null;
+  if (d.group) S.group = d.group;
+  if (d.open) { S.open = d.open; S.menu = false; }
+  if (d.rep) { if (S.reps.has(d.rep)) S.reps.delete(d.rep); else S.reps.add(d.rep); }
+  if (d.range) S.range = !S.range;
+  if (d.menu) S.menu = !S.menu;
+  if (d.acct) S.acctMenu = !S.acctMenu;
+  if (d.pickacct !== undefined) { S.account = d.pickacct === '' ? null : d.pickacct; S.acctMenu = false; }
+  if (d.problems) S.problems = !S.problems;
+  if (d.j === 'close') S.sheet = false;
+  if (d.j === 'finish') { S.sheet = false; S.made = true; S.open = 's5'; S.toast = 'Added inventory.'; setTimeout(() => { S.toast = null; render(); }, 3000); }
+  render();
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { S.sheet = false; S.gmenu = null; S.menu = false; S.acctMenu = false; S.range = false; render(); } });
+render();
+</script>
+</body>
+</html>

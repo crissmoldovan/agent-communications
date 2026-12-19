@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { createBackup, listBackups } from '../src/backups.ts';
 import { type GatedChange, gatedChange } from '../src/change-flow.ts';
 import { main } from '../src/cli.ts';
 import { type Core, openCore } from '../src/core.ts';
@@ -50,6 +51,7 @@ import {
   trustedRoot,
 } from './helpers/provenance-fixture.ts';
 import { releaseWorld, type World, type WorldRelease } from './helpers/release-world.ts';
+import { standInSystem } from './helpers/search.ts';
 import { integrityOfBytes, releaseTarball } from './helpers/tarball-fixture.ts';
 import { tempDir } from './helpers/temp.ts';
 
@@ -1068,6 +1070,65 @@ test('what a release declares is read from the bytes its provenance verified, ne
 });
 
 // ── A run that goes wrong part-way ─────────────────────────────────────────────────────────────────────────────
+
+test('a run backs up first, and a backup that cannot be made installs nothing and says so — never silently', async () => {
+  const { system } = standInSystem('darwin');
+  // Backed up before the first install, named for the release it goes to.
+  {
+    const m = await launched();
+    const w = world(m);
+    let backedUpByThen: boolean | null = null;
+    const install = w.deps.install as NonNullable<BackgroundDeps['install']>;
+    const result = await runBackgroundUpdate(
+      m.core,
+      m.env,
+      {},
+      {
+        ...w.deps,
+        backup: (to) => createBackup(m.core, { reason: 'background update', to }, { env: m.env, system }),
+        install: async (packageName, version) => {
+          backedUpByThen ??= (await listBackups(m.core)).backups.length === 1;
+          return install(packageName, version);
+        },
+      },
+    );
+    assert.equal(result.outcome, 'installed', result.reason);
+    const [backup] = (await listBackups(m.core)).backups;
+    assert.ok(backup?.id.endsWith(`-to-${LATEST}`), backup?.id);
+    assert.equal(backup?.manifest?.reason, 'background update');
+    assert.equal(backedUpByThen, true, 'the backup was whole before the first install');
+  }
+  // One that fails: nothing installed or switched, and the reason in the result, the audit line and the notice — and,
+  // beside the backups, for `update --status` and the doctor (`readBackupFailure`).
+  {
+    const m = await launched();
+    const w = world(m);
+    const result = await runBackgroundUpdate(
+      m.core,
+      m.env,
+      {},
+      {
+        ...w.deps,
+        backup: async () => {
+          throw new CommsError('CONFIG', 'the backup could not be made: the state part could not be copied (made up)');
+        },
+      },
+    );
+    assert.equal(result.outcome, 'failed');
+    assert.equal(
+      result.reason,
+      "a backup of Agent Comms' data could not be made first, so nothing was installed: the backup could not be made: the state part could not be copied (made up)",
+    );
+    await untouched(m, result, w.installer.calls);
+    const notice = (await readUpdateCheck(m.core.paths.stateDir)).backgroundNotice;
+    assert.equal(notice?.outcome, 'failed');
+    assert.equal(notice?.text, BACKGROUND_WORDS.failed(LATEST, 'backup'));
+    assert.match(String(notice?.text), /could not be backed up first, so nothing was installed\. Nothing was switched/);
+    const [line] = await audits(m);
+    assert.equal(line?.outcome, 'failed');
+    assert.match(String(line?.reason), /a backup of Agent Comms' data could not be made first/);
+  }
+});
 
 test('a partly failed release switches nothing: one package installed, the next not (Review focus 3)', async () => {
   const m = await launched();

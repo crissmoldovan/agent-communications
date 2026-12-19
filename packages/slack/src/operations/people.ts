@@ -1,3 +1,4 @@
+import { CommsError, canonicalAddress, SEARCH_HANDLE } from '@agentcomms/core';
 import { callSlack, type SlackCall } from '../api/call.ts';
 import type { ReferenceNames } from '../text/decode.ts';
 import { type SenderField, senderField } from '../text/field.ts';
@@ -93,6 +94,27 @@ export function personOf(raw: Raw): Person {
   };
 }
 
+/** A person with their address, as only Discover people's `conversation-people` reads them. */
+export interface PersonWithEmail extends Person {
+  /** Canonical, fitting Search's `email:` handle; null when Slack gave none, or none that fits, and for a stranger. */
+  readonly email: string | null;
+}
+
+/**
+ * {@link personOf}, and the address Slack gives a grant that holds `users:read.email` (discover people design 2026-11-20
+ * §4). Its own function, so `personOf` — and with it `people` and `slack_people`, which agents call — never carries an
+ * address. A stranger's (`is_stranger`, another organisation's) is always null: they never gave this workspace it.
+ */
+export function personWithEmailOf(raw: Raw): PersonWithEmail {
+  const person = personOf(raw);
+  const given = str(((raw.profile as Raw | undefined) ?? {}).email);
+  const address = given === undefined ? undefined : canonicalAddress(given);
+  return {
+    ...person,
+    email: address === undefined || person.isStranger || !SEARCH_HANDLE.test(`email:${address}`) ? null : address,
+  };
+}
+
 export function channelOf(raw: Raw): Channel {
   const topic = (raw.topic as Raw | undefined)?.value;
   const purpose = (raw.purpose as Raw | undefined)?.value;
@@ -168,6 +190,63 @@ export class NameBook {
         this.#missing.add(id);
       }
     }
+  }
+
+  /**
+   * The people named, one `users.info` call each, in the order asked: each one Slack knows, and nobody it does not.
+   *
+   * Unlike {@link learnPeople}, which reads names for a message and so swallows any failure, this is the whole answer
+   * to a caller that asked for these people (`people --ids`, `slack_people`'s `ids`): `user_not_found` leaves that one
+   * out, and any other refusal — a token Slack rejects, a rate limit — fails the read rather than passing for nobody.
+   * A reply for a different id than the one asked is left out too: the answer is about the people named, or no one.
+   */
+  async peopleByIds(call: SlackCall, ids: readonly string[]): Promise<Person[]> {
+    const people: Person[] = [];
+    for (const id of ids) {
+      let response: Raw;
+      try {
+        response = await callSlack(call, 'users.info', { user: id });
+      } catch (error) {
+        if (error instanceof CommsError && error.details?.slackError === 'user_not_found') {
+          this.#missing.add(id);
+          continue;
+        }
+        throw error;
+      }
+      const person = personOf((response.user as Raw | undefined) ?? {});
+      if (person.id !== id) continue;
+      this.add(person);
+      people.push(person);
+    }
+    return people;
+  }
+
+  /**
+   * The conversations named, one `conversations.info` call each, in the order asked: each one Slack knows and this
+   * account can see, and none it does not. As {@link peopleByIds} is for people, this is the whole answer to a caller
+   * that asked for these conversations (`channels --ids`, `slack_channels`'s `ids`): `channel_not_found` leaves that one
+   * out, and any other refusal — a token Slack rejects, a missing scope, a rate limit — fails the read rather than
+   * passing for none. A reply for a different id than the one asked is left out too.
+   */
+  async channelsByIds(call: SlackCall, ids: readonly string[]): Promise<Channel[]> {
+    const channels: Channel[] = [];
+    for (const id of ids) {
+      let response: Raw;
+      try {
+        response = await callSlack(call, 'conversations.info', { channel: id });
+      } catch (error) {
+        if (error instanceof CommsError && error.details?.slackError === 'channel_not_found') {
+          this.#missing.add(id);
+          continue;
+        }
+        throw error;
+      }
+      const channel = channelOf((response.channel as Raw | undefined) ?? {});
+      if (channel.id !== id) continue;
+      this.addChannel(channel);
+      channels.push(channel);
+    }
+    return channels;
   }
 
   async learnChannels(call: SlackCall, ids: Iterable<string>, max = 24): Promise<void> {

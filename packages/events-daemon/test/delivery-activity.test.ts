@@ -496,7 +496,7 @@ test('S1: a real owner records a Gmail delivery as one told line and never the m
   try {
     const control = new EventControlClient({ stateDir, clientName: 'events-daemon-told-e2e' });
     const target = { targetId: TARGET, version: 1, kind: 'dry-run', retentionMs: 86_400_000 };
-    await control.request('target-add', { document: target });
+    await control.request('target-add', { document: target, tenant: 'events' });
     const document = {
       ...rule,
       mapping: {

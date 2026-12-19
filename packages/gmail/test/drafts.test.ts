@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { mkdir, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
-import { test } from 'node:test';
+import { type TestContext, test } from 'node:test';
 import { CommsError } from '@agentcomms/core';
 import { buildAuthUrl, exchangeCode, newPkce } from '../src/auth/oauth.ts';
 import { SCOPES } from '../src/auth/scopes.ts';
@@ -237,6 +239,136 @@ test('a file is attached by path, and only from where attaching is allowed', asy
   );
 });
 
+/** A connected mailbox whose files may be attached from a home of its own. */
+async function attaching(): Promise<{ harness: Harness; context: GmailContext; home: string }> {
+  const { harness } = await connected();
+  const home = tempDir('agent-gmail-home-');
+  await harness.core.config.update((config) => ({ ...config, defaults: { ...config.defaults, attachRoots: [home] } }), {
+    consent: { kind: 'loosening-consent', paths: ['defaults.attachRoots'] },
+  });
+  return {
+    harness,
+    context: new GmailContext({ core: harness.core, env: { ...harness.env, HOME: home, USERPROFILE: home } }),
+    home,
+  };
+}
+
+/**
+ * Runs `swap` once, the moment `path` is opened or read by its name — after the folder check admitted it, before its
+ * bytes are taken. What a test does there is what something racing the read could do.
+ */
+function beforeOpening(t: TestContext, path: string, swap: () => void): void {
+  let done = false;
+  const once = (given: unknown): void => {
+    if (done || String(given) !== path) return;
+    done = true;
+    swap();
+  };
+  const open = fs.open;
+  const readFile = fs.readFile;
+  t.mock.method(fs, 'open', async (...args: Parameters<typeof open>) => {
+    once(args[0]);
+    return open(...args);
+  });
+  t.mock.method(fs, 'readFile', async (...args: Parameters<typeof readFile>) => {
+    once(args[0]);
+    return readFile(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+}
+
+/** Makes a link, or says it cannot here: Windows without the right to make one refuses. */
+function linked(make: () => void, undo: () => void): boolean {
+  try {
+    make();
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+    undo();
+    return false;
+  }
+}
+
+function draftsWritten(harness: Harness): number {
+  return harness.google.requests.filter((r) => r.method === 'POST' && r.path === '/gmail/v1/users/me/drafts').length;
+}
+
+test('a file swapped for a link to a key after the folder check is refused, and no draft is written', async (t) => {
+  /*
+   * The folder check judges the file's real path; the file was then looked at and read by that path again, so a
+   * link put in its place between the two was followed, and the key it led to went into the draft under the
+   * file's name (code scanning, js/file-system-race). Now it is opened without following a link, and must be the
+   * file that was judged.
+   */
+  const { harness, context, home } = await attaching();
+  const plan = join(home, 'plan.pdf');
+  writeFileSync(plan, '%PDF-1.4 fake');
+  mkdirSync(join(home, '.ssh'));
+  const key = join(home, '.ssh', 'id_rsa');
+  writeFileSync(key, 'PRIVATE KEY');
+  let made = true;
+  beforeOpening(t, realpathSync(plan), () => {
+    rmSync(plan);
+    made = linked(
+      () => symlinkSync(key, plan),
+      () => writeFileSync(plan, '%PDF-1.4 fake'),
+    );
+  });
+  const outcome = await createDraft(context, 'work', {
+    to: ['sam@partner.test'],
+    subject: 'Plan',
+    text: 'Attached.',
+    attach: [plan],
+  }).then(
+    () => 'written',
+    (error: unknown) => error,
+  );
+  if (!made) return t.skip('links cannot be made here');
+  assert.ok(outcome instanceof CommsError, `it was ${String(outcome)}`);
+  assert.equal(outcome.code, 'BAD_DATA');
+  assert.match(outcome.message, /plan\.pdf moved while it was being read/);
+  assert.equal(draftsWritten(harness), 0, 'nothing reached Gmail');
+});
+
+test('a folder above the file swapped for a link after the folder check is refused, and no draft is written', async (t) => {
+  // Not following a link guards only the file's own name: a folder above it swapped for a link to a folder holding
+  // a file of the same name leads somewhere else, and what is opened there is not the file that was judged.
+  const { harness, context, home } = await attaching();
+  const docs = join(home, 'docs');
+  mkdirSync(docs);
+  const plan = join(docs, 'plan.pdf');
+  writeFileSync(plan, '%PDF-1.4 fake');
+  const keys = join(home, '.ssh');
+  mkdirSync(keys);
+  writeFileSync(join(keys, 'plan.pdf'), 'PRIVATE KEY');
+  let made = true;
+  beforeOpening(t, realpathSync(plan), () => {
+    renameSync(docs, `${docs}.was`);
+    made = linked(
+      () => symlinkSync(keys, docs, process.platform === 'win32' ? 'junction' : 'dir'),
+      () => renameSync(`${docs}.was`, docs),
+    );
+  });
+  const outcome = await createDraft(context, 'work', {
+    to: ['sam@partner.test'],
+    subject: 'Plan',
+    text: 'Attached.',
+    attach: [plan],
+  }).then(
+    () => 'written',
+    (error: unknown) => error,
+  );
+  if (!made) return t.skip('links cannot be made here');
+  assert.ok(outcome instanceof CommsError, `it was ${String(outcome)}`);
+  assert.equal(outcome.code, 'BAD_DATA');
+  assert.match(outcome.message, /plan\.pdf moved while it was being read/);
+  assert.equal(draftsWritten(harness), 0, 'nothing reached Gmail');
+});
+
 test('drafts can be listed, read back and deleted', async () => {
   const { context } = await connected();
   const first = await createDraft(context, 'work', { to: ['sam@partner.test'], subject: 'One', text: 'First.' });
@@ -392,6 +524,23 @@ test('an update does not add a second signature to a body it kept', async () => 
   const again = await updateDraft(context, 'work', draft.draftId, { subject: 'Tuesday, finally' });
   assert.equal((again.preview.match(/Head of Things/g) ?? []).length, 1, 'and still one after a second edit');
   assert.match(again.preview, /Tuesday works\./, 'with the body intact');
+});
+
+test('a draft with a long run of spaces in its body is written and retitled in time, its signature kept once', async () => {
+  // Taking the signature off a kept body, and putting it back, both trimmed the body with `/\s+$/`: seconds for a run
+  // of 40,000 spaces inside it, several times over for one edit. `trimEnd` does the same in one pass.
+  const { context } = await connected();
+  const started = performance.now();
+  const draft = await createDraft(context, 'work', {
+    to: ['sam@partner.test'],
+    subject: 'Tuesday',
+    text: `Tuesday${' '.repeat(40_000)}works.`,
+  });
+  const retitled = await updateDraft(context, 'work', draft.draftId, { subject: 'Tuesday, then' });
+  const took = performance.now() - started;
+  assert.ok(took < 4_000, `took ${Math.round(took)} ms`);
+  assert.equal((retitled.preview.match(/Head of Things/g) ?? []).length, 1, 'still one signature');
+  assert.match(retitled.preview, / works\./, 'with the body intact');
 });
 
 test('a hostile display name cannot ride into the draft a person is about to approve', async () => {
