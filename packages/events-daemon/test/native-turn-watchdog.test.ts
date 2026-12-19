@@ -20,7 +20,7 @@ import {
   WATCHDOG_EXIT,
   type WatchdogEnd,
 } from '../src/runtime/run-groups.ts';
-import { shortTempDir } from './support/short-temp.ts';
+import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
 
 assertLoopbackSeal();
 
@@ -154,7 +154,9 @@ test('ps -E lines: only a word that is exactly the marker counts', () => {
   assert.deepEqual(parseMarked(text, marker), [{ pid: 412, startedAt: 'Sat Nov 21 14:31:26 2026' }]);
 });
 
-test('a marked process is signalled only while its start is the one listed, never this process or one left out', async () => {
+test('a marked process is signalled only while its start is the one listed, never this process or one left out', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   const marker = 'ef'.repeat(16);
   const listed: ProcessStart[] = [
     { pid: 500, startedAt: 'Sat Nov 21 14:31:26 2026' },

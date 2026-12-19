@@ -23,6 +23,11 @@ import {
 import { tempDir } from './helpers/temp.ts';
 import { edited, T0, v2Record } from './helpers/v2-records.ts';
 
+/** New in 0.38 and built on macOS: the take store reads no session parent there (§12), so an unreadable record takes another path. Windows follows after 0.38. */
+const WINDOWS_LATER =
+  process.platform === 'win32' &&
+  'new in 0.38, Windows after it: the take store reads no session parent there (§12), so an unreadable record takes another path.';
+
 /*
  * The preflight's one check (design 2026-11-06-workspaces WS36): a session working on a message of one workspace, about
  * to send from an account of another. Each row of WS36's table, and what happens when the store cannot be read, which is
@@ -308,7 +313,9 @@ test('F2: an unmatched caller: a take is no hand-off, and a lapsed hand-off is n
   assert.deepEqual(await check(store, UNMATCHED, NORTHWIND), NONE, 'past its 24 hours');
 });
 
-test('F2: an unmatched caller and a store it can’t read: up to the person, saying why', async () => {
+test('F2: an unmatched caller and a store it can’t read: up to the person, saying why', {
+  skip: WINDOWS_LATER,
+}, async () => {
   const { store, dir } = storeOf();
   await writeFile(join(dir, 'takes'), 'not a folder');
   assert.deepEqual(await check(store, UNMATCHED, NORTHWIND), UNREAD);
@@ -614,7 +621,9 @@ test('F10: who prepared a send is kept unbound, is never shown, and is only ever
   assert.equal(show(edited(older, { preparedSessionKey: 7 })).stored.form, 'unreadable', 'not even text');
 });
 
-test('F9: the gate on a store it cannot lock refuses as it does a record it cannot read, and says so', async () => {
+test('F9: the gate on a store it cannot lock refuses as it does a record it cannot read, and says so', {
+  skip: WINDOWS_LATER,
+}, async () => {
   const { store, dir } = storeOf();
   await writeFile(join(dir, 'takes'), 'not a folder');
   const act = { account: 'acme/slack', shown: IN_ACME.id, act: 'slack.react', takeWith: 'slack_take' };

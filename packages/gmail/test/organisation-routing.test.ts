@@ -26,7 +26,9 @@ import { assertNoBareCommand, gmailHandoffs } from './support/handoffs.ts';
 import { TEST_CLIENT_ID, TEST_CLIENT_SECRET, tempDir } from './support/harness.ts';
 
 /** The folders a refusal's commands are pinned to here: a home of the tests' own, never the real one. */
-const PATHS = resolvePaths({ env: { HOME: tempDir('agent-gmail-routing-home-') }, platform: process.platform });
+const HOME = tempDir('agent-gmail-routing-home-');
+// Windows reads a home from USERPROFILE: both, or the guard refuses the real one.
+const PATHS = resolvePaths({ env: { HOME, USERPROFILE: HOME }, platform: process.platform });
 /** Gmail's own commands, located from this checkout, as the CLI and the server hand them to the chooser. */
 const HANDOFFS = gmailHandoffs(PATHS);
 

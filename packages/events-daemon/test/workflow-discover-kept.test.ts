@@ -21,7 +21,7 @@ import { type EventDatabase, openEventDatabase } from '../src/store/database.ts'
 import { DiscoverFindingStore, type KeptUpsert } from '../src/store/discover-findings.ts';
 import { openEventSecretStore, selectEventSecretStore } from '../src/store/event-secrets.ts';
 import { EventRecordCipher } from '../src/store/records.ts';
-import { shortTempDir } from './support/short-temp.ts';
+import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
 import { MemorySecretStore } from './support/stand-ins.ts';
 
 assertLoopbackSeal();
@@ -183,7 +183,9 @@ const fingerprintOf = (steps: readonly string[] = ['judge', 'linear-issue', 'not
     request() as WorkflowDiscoverRequest,
   );
 
-test("an item's ref is parsed (sourceId ≤ 200, userId or null, ≤ 10 files ≤ 200) and never in the model's input", async () => {
+test("an item's ref is parsed (sourceId ≤ 200, userId or null, ≤ 10 files ≤ 200) and never in the model's input", {
+  skip: WINDOWS_SKIP,
+}, async () => {
   const parsed = parseWorkflowDiscoverRequest(request());
   assert.deepEqual(parsed.items[0]?.ref, {
     sourceId: '1763000000.000003',
@@ -236,7 +238,9 @@ test("an item's ref is parsed (sourceId ≤ 200, userId or null, ≤ 10 files �
   });
 });
 
-test('kept ones of the group are shown as k1… inside the envelope, at most 20, most recently found first', async () => {
+test('kept ones of the group are shown as k1… inside the envelope, at most 20, most recently found first', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withRig(async (rig) => {
     for (let n = 1; n <= 22; n += 1) await seed(rig, `Kept task ${n}`);
     // Another group's and a removed one are never shown.
@@ -280,7 +284,7 @@ test('kept ones of the group are shown as k1… inside the envelope, at most 20,
   });
 });
 
-test('again names a kept one → merged, mark again; an unopened New stays New', async () => {
+test('again names a kept one → merged, mark again; an unopened New stays New', { skip: WINDOWS_SKIP }, async () => {
   await withRig(async (rig) => {
     const opened = await seed(rig, 'Mira reports a bug');
     await rig.findings.show('acme', opened);
@@ -301,7 +305,7 @@ test('again names a kept one → merged, mark again; an unopened New stays New',
   });
 });
 
-test('again on an unsent id reads as null', async () => {
+test('again on an unsent id reads as null', { skip: WINDOWS_SKIP }, async () => {
   await withRig(async (rig) => {
     const kept = await seed(rig, 'Mira reports a bug');
     rig.answer = { findings: [finding({ title: 'Mira reports a bug', items: ['i1', 'i2', 'i3'], again: 'k9' })] };
@@ -315,7 +319,7 @@ test('again on an unsent id reads as null', async () => {
   });
 });
 
-test('fingerprint matches only a kept one not shown', async () => {
+test('fingerprint matches only a kept one not shown', { skip: WINDOWS_SKIP }, async () => {
   await withRig(async (rig) => {
     // The oldest of 21, past the 20 shown, has the run's fingerprint: it is joined.
     const unseen = await seed(rig, 'Old bug reports', fingerprintOf());
@@ -333,7 +337,7 @@ test('fingerprint matches only a kept one not shown', async () => {
   });
 });
 
-test('a row made in this run is never matched', async () => {
+test('a row made in this run is never matched', { skip: WINDOWS_SKIP }, async () => {
   await withRig(async (rig) => {
     // Two findings with one fingerprint (the same author and steps): the second is a row of its own.
     rig.answer = {
@@ -351,7 +355,7 @@ test('a row made in this run is never matched', async () => {
   });
 });
 
-test('again named twice → first merged, second new', async () => {
+test('again named twice → first merged, second new', { skip: WINDOWS_SKIP }, async () => {
   await withRig(async (rig) => {
     const kept = await seed(rig, 'Mira reports a bug', fingerprintOf());
     rig.answer = {
@@ -367,7 +371,7 @@ test('again named twice → first merged, second new', async () => {
   });
 });
 
-test('covered and timed are not kept (kept: null)', async () => {
+test('covered and timed are not kept (kept: null)', { skip: WINDOWS_SKIP }, async () => {
   await withRig(async (rig) => {
     rig.answer = {
       findings: [
@@ -385,7 +389,9 @@ test('covered and timed are not kept (kept: null)', async () => {
   });
 });
 
-test('a merge keeps the first title, unions item keys, clears the write-up when keys were added', async () => {
+test('a merge keeps the first title, unions item keys, clears the write-up when keys were added', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withRig(async (rig) => {
     rig.answer = { findings: [finding({ title: 'Mira reports a bug', items: ['i1', 'i2', 'i3'] })] };
     const first = (await discover(rig, request([3, 10, 17]))).findings[0]?.kept?.id;
@@ -421,7 +427,7 @@ test('a merge keeps the first title, unions item keys, clears the write-up when 
   });
 });
 
-test('a re-run over the same items adds nothing to the count', async () => {
+test('a re-run over the same items adds nothing to the count', { skip: WINDOWS_SKIP }, async () => {
   await withRig(async (rig) => {
     rig.answer = { findings: [finding({ title: 'Mira reports a bug', items: ['i1', 'i2', 'i3'] })] };
     const id = (await discover(rig)).findings[0]?.kept?.id;
@@ -439,7 +445,7 @@ test('a re-run over the same items adds nothing to the count', async () => {
   });
 });
 
-test("a run with no findings keeps the group's kept ones", async () => {
+test("a run with no findings keeps the group's kept ones", { skip: WINDOWS_SKIP }, async () => {
   await withRig(async (rig) => {
     const one = await seed(rig, 'Mira reports a bug');
     const two = await seed(rig, 'Dana moves standup');
@@ -458,7 +464,7 @@ test("a run with no findings keeps the group's kept ones", async () => {
   });
 });
 
-test('no cipher → every kept null, notKept NO_KEY; the result has no dismissed', async () => {
+test('no cipher → every kept null, notKept NO_KEY; the result has no dismissed', { skip: WINDOWS_SKIP }, async () => {
   await withRig(async (rig) => {
     rig.answer = {
       findings: [

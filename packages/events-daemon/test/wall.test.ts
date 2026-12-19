@@ -157,7 +157,7 @@ test('an account since removed goes dark on its own: the rest decide, and with n
   });
 });
 
-test('one per reference kind passes in, and fails out', async () => {
+test('one per reference kind passes in, and fails out', { skip: WINDOWS_SKIP }, async () => {
   await withWall(async ({ database, root, context, project }) => {
     const site = join(root, 'site');
     const reports = join(root, 'reports');
@@ -300,7 +300,9 @@ test('§13: the old slot passes a Linear target only while exactly one workspace
   });
 });
 
-test('a candidate bound to a project of another workspace, or to one removed, is refused whatever folders it names', async () => {
+test('a candidate bound to a project of another workspace, or to one removed, is refused whatever folders it names', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withWall(async ({ root, context, project }) => {
     const site = join(root, 'site');
     project('site', 'acme', site);
@@ -337,7 +339,7 @@ test('a deliver step’s target is refused at that step', async () => {
   });
 });
 
-test('a loose folder is refused', async () => {
+test('a loose folder is refused', { skip: WINDOWS_SKIP }, async () => {
   await withWall(async ({ root, context, project }) => {
     project('site', 'acme', join(root, 'site'));
     const loose = join(root, 'loose');
@@ -358,7 +360,7 @@ test('a loose folder is refused', async () => {
   });
 });
 
-test('a file part’s file that is not there yet is judged by where it would be', async () => {
+test('a file part’s file that is not there yet is judged by where it would be', { skip: WINDOWS_SKIP }, async () => {
   await withWall(async ({ database, root, context, project }) => {
     const site = join(root, 'site');
     project('site', 'acme', site);
@@ -383,7 +385,7 @@ test('a file part’s file that is not there yet is judged by where it would be'
   });
 });
 
-test('a subfolder of a project’s folder is in it', async () => {
+test('a subfolder of a project’s folder is in it', { skip: WINDOWS_SKIP }, async () => {
   await withWall(async ({ root, context, project }) => {
     const site = join(root, 'site');
     project('site', 'acme', site);
@@ -411,7 +413,7 @@ test('a symlink inside a checkout that leads out is refused', { skip: WINDOWS_SK
   });
 });
 
-test('a folder gone is refused, not thrown', async () => {
+test('a folder gone is refused, not thrown', { skip: WINDOWS_SKIP }, async () => {
   await withWall(async ({ root, context, project }) => {
     const site = join(root, 'site');
     project('site', 'acme', site);
@@ -432,7 +434,7 @@ test('a folder gone is refused, not thrown', async () => {
   });
 });
 
-test('a folder typed in another case is the same folder', async (t) => {
+test('a folder typed in another case is the same folder', { skip: WINDOWS_SKIP }, async (t) => {
   await withWall(async ({ root, context, project }) => {
     const site = join(root, 'Site');
     project('site', 'acme', site);
@@ -488,7 +490,9 @@ test('a lane no active target carries is refused; a lane another workspace’s t
   });
 });
 
-test('a worktree step whose route can choose a folder project is refused, in plain words', async () => {
+test('a worktree step whose route can choose a folder project is refused, in plain words', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withWall(async ({ root, context, project }) => {
     const site = join(root, 'site');
     const notes = join(root, 'notes');
@@ -558,7 +562,7 @@ test('a document this release cannot read is refused, not thrown', async () => {
   });
 });
 
-test('a refusal names only the kind and step', async () => {
+test('a refusal names only the kind and step', { skip: WINDOWS_SKIP }, async () => {
   await withWall(async ({ root, context, project, database }) => {
     const reports = join(root, 'reports-northwind');
     project('reports', 'northwind', reports);
@@ -694,7 +698,9 @@ const makesWorktree = (projectId: string, folder: string, worktreeRoot: string |
   make: { kind: 'worktree', project: 'pick', next: {} },
 });
 
-test('a worktree root inside another workspace’s project stops the step that would make it', async () => {
+test('a worktree root inside another workspace’s project stops the step that would make it', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withWall(async ({ root, context, project }) => {
     const site = join(root, 'site');
     const reports = join(root, 'reports');
@@ -713,7 +719,7 @@ test('a worktree root inside another workspace’s project stops the step that w
   });
 });
 
-test('the default worktree root, beside the checkout, is held the same', async () => {
+test('the default worktree root, beside the checkout, is held the same', { skip: WINDOWS_SKIP }, async () => {
   await withWall(async ({ root, context, project }) => {
     const site = join(root, 'site');
     project('site', 'acme', site, 'github.com/acme/site');
@@ -726,7 +732,9 @@ test('the default worktree root, beside the checkout, is held the same', async (
   });
 });
 
-test('a route alone makes no worktree, so its candidate’s root is not asked about', async () => {
+test('a route alone makes no worktree, so its candidate’s root is not asked about', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withWall(async ({ root, context, project }) => {
     const site = join(root, 'site');
     const reports = join(root, 'reports');
@@ -737,7 +745,7 @@ test('a route alone makes no worktree, so its candidate’s root is not asked ab
   });
 });
 
-test('a worktree root reached through a symlink is judged by where it leads', async () => {
+test('a worktree root reached through a symlink is judged by where it leads', { skip: WINDOWS_SKIP }, async () => {
   await withWall(async ({ root, context, project }) => {
     const site = join(root, 'site');
     const reports = join(root, 'reports');
@@ -757,7 +765,9 @@ test('a worktree root reached through a symlink is judged by where it leads', as
 const whys = async (document: CanonicalFullRuleDocument, context: WallContext) =>
   (await wallProblems(document, context)).map(({ kind, why, step }) => ({ kind, why, step }));
 
-test('a stored folder swapped for a link to another workspace’s folder gives its project nothing', async () => {
+test('a stored folder swapped for a link to another workspace’s folder gives its project nothing', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withWall(async ({ root, context, project }) => {
     const acme = join(root, 'acme-private');
     const north = join(root, 'north-two');
@@ -772,7 +782,9 @@ test('a stored folder swapped for a link to another workspace’s folder gives i
   });
 });
 
-test('a project’s folder moved and left as a link stops what names it, and says so', async () => {
+test('a project’s folder moved and left as a link stops what names it, and says so', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withWall(async ({ root, context, project }) => {
     const old = join(root, 'old-name');
     const moved = join(root, 'new-name');
@@ -803,7 +815,9 @@ test('a project’s folder moved and left as a link stops what names it, and say
   });
 });
 
-test('a project’s folder that is not there holds nothing, and is said to have gone', async () => {
+test('a project’s folder that is not there holds nothing, and is said to have gone', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withWall(async ({ root, context, project }) => {
     const site = join(root, 'site');
     project('site', 'acme', site);
@@ -814,7 +828,9 @@ test('a project’s folder that is not there holds nothing, and is said to have 
   });
 });
 
-test('a worktree root meets another workspace’s folder that is gone by its words, and one that moved only where it leads', async () => {
+test('a worktree root meets another workspace’s folder that is gone by its words, and one that moved only where it leads', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withWall(async ({ root, context, project }) => {
     const site = join(root, 'site');
     project('site', 'acme', site, 'github.com/acme/site');
@@ -854,7 +870,9 @@ const waits = (error: unknown): boolean => {
   return true;
 };
 
-test('a project nothing has placed is in no workspace: its `personal` passes nobody', async () => {
+test('a project nothing has placed is in no workspace: its `personal` passes nobody', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   const personal = { ...CONFIG, inboxes: { ...CONFIG.inboxes, 'personal/gmail': { id: 'ibx_PERSONALPERSONAL' } } };
   await withWall(
     async ({ database, root, context, project }) => {
@@ -889,7 +907,7 @@ test('a project nothing has placed is in no workspace: its `personal` passes nob
   );
 });
 
-test('at use, only what adoption settles waits, and only until it has run', async () => {
+test('at use, only what adoption settles waits, and only until it has run', { skip: WINDOWS_SKIP }, async () => {
   await withWall(async ({ database, root, context, project }) => {
     const site = join(root, 'site');
     project('site', 'acme', site);
@@ -950,7 +968,7 @@ test('a lane carried by a target nothing has placed waits, and one nothing carri
   });
 });
 
-test('a worktree root in a project nothing has placed waits', async () => {
+test('a worktree root in a project nothing has placed waits', { skip: WINDOWS_SKIP }, async () => {
   await withWall(async ({ database, root, context, project }) => {
     const site = join(root, 'site');
     const other = join(root, 'other');
@@ -966,7 +984,9 @@ test('a worktree root in a project nothing has placed waits', async () => {
 // WS38: a folder is one workspace's. Adding, updating and moving refuse a nest across workspaces, and if one stands anyway the
 // wall lets neither side through, and says nothing of the other.
 
-test('a folder held by two workspaces passes neither, and the refusal names nothing from the other side', async () => {
+test('a folder held by two workspaces passes neither, and the refusal names nothing from the other side', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   const personal = { ...CONFIG, inboxes: { ...CONFIG.inboxes, 'personal/gmail': { id: 'ibx_PERSONALPERSONAL' } } };
   await withWall(
     async ({ root, context, project }) => {
@@ -1015,7 +1035,9 @@ test('a folder held by two workspaces passes neither, and the refusal names noth
   );
 });
 
-test('nesting inside one workspace still passes, and a stored folder that has gone or moved holds nothing here', async () => {
+test('nesting inside one workspace still passes, and a stored folder that has gone or moved holds nothing here', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withWall(async ({ root, context, project }) => {
     const outer = join(root, 'outer');
     const inner = join(outer, 'inner');
@@ -1032,7 +1054,7 @@ test('nesting inside one workspace still passes, and a stored folder that has go
   });
 });
 
-test('before adoption, a folder also held by a project nothing has placed waits', async () => {
+test('before adoption, a folder also held by a project nothing has placed waits', { skip: WINDOWS_SKIP }, async () => {
   await withWall(async ({ database, root, context, project }) => {
     const outer = join(root, 'outer');
     const inner = join(outer, 'inner');

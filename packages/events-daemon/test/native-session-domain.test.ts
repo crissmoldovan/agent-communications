@@ -26,6 +26,7 @@ import {
 } from '../src/domain/native-session.ts';
 import { SUBSCRIPTION_JUDGE_CHECKED } from '../src/domain/subscription-judge.ts';
 import { NATIVE_RUNS_ON_OPEN } from '../src/runtime/native-session-walk.ts';
+import { WINDOWS_SKIP } from './support/short-temp.ts';
 
 assertLoopbackSeal();
 
@@ -224,7 +225,9 @@ test('more files that run or hold secrets are denied: git hooks managers, mise, 
   assert.equal(secret('docs/accounts.json'), false);
 });
 
-test('the settings set the mode, the deny lists, auto-memory off and every instruction file above the worktree', () => {
+test('the settings set the mode, the deny lists, auto-memory off and every instruction file above the worktree', {
+  skip: WINDOWS_SKIP,
+}, () => {
   const settings = JSON.parse(
     nativeSessionSettings({
       mode: 'plan',

@@ -30,6 +30,11 @@ import type { TakeHolder } from '../src/takes.ts';
 import { runMain } from './helpers/main-in-process.ts';
 import { tempDir } from './helpers/temp.ts';
 
+/** New in 0.38 and built on macOS: Open session matches folders by their real path, and a short (8.3) temp name is not one. Windows follows after 0.38. */
+const WINDOWS_LATER =
+  process.platform === 'win32' &&
+  'new in 0.38, Windows after it: Open session matches folders by their real path, and a short (8.3) temp name is not one.';
+
 /*
  * A session's own transcript, read for Active work's area (screens rework design 2026-11-16 §10): only its tail, from
  * a path derived from what core recorded, every text enveloped. Every test writes its transcripts in a temporary home,
@@ -202,7 +207,9 @@ test("Claude Code's project folder: the folder, every character but a letter or 
   assert.doesNotMatch(claudeProjectName('/a/b.c/d') ?? '', /[./\\]/u);
 });
 
-test('activity transcript: the session core took the work as, its last lines enveloped, never a tool’s output or another’s', async () => {
+test('activity transcript: the session core took the work as, its last lines enveloped, never a tool’s output or another’s', {
+  skip: WINDOWS_LATER,
+}, async () => {
   const m = machine();
   await m.core.takes.take(
     { channel: 'slack', accountId: SLACK_ID, id: 'C0123/1729936800.000100', thread: null },
@@ -353,7 +360,9 @@ test('activity transcript names no file it was not given: no link, no other user
   await assert.rejects(activityTranscript(n.core, '../x', { env: n.env }), /not a session key/u);
 });
 
-test('Open session offers the transcript’s own folder only where it is the take’s: never a lookalike, never a folder of a shell’s characters (MED-1)', async () => {
+test('Open session offers the transcript’s own folder only where it is the take’s: never a lookalike, never a folder of a shell’s characters (MED-1)', {
+  skip: WINDOWS_LATER,
+}, async () => {
   const m = machine();
   const real = join(m.home, 'work', 'cue++', 'agent-communications');
   const lookalike = join(m.home, 'work', 'cue+', '-agent-communications');

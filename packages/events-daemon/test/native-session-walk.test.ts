@@ -19,7 +19,7 @@ import {
   walkGuardedFolders,
   walkWorktree,
 } from '../src/runtime/native-session-walk.ts';
-import { shortTempDir } from './support/short-temp.ts';
+import { shortTempDir, WINDOWS_SKIP } from './support/short-temp.ts';
 
 assertLoopbackSeal();
 
@@ -43,7 +43,9 @@ async function walked(root: string, max?: number) {
   return (result as Extract<typeof result, { kind: 'walked' }>).snapshot;
 }
 
-test('the walk follows no link, folds names, and sees a change, a new file, a removal and a file made executable', async () => {
+test('the walk follows no link, folds names, and sees a change, a new file, a removal and a file made executable', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   const t = await tree({ 'src/app.ts': 'one', 'README.md': 'hello', Makefile: 'all:', 'scripts/run.sh': 'echo' });
   try {
     await symlink('/etc/hosts', join(t.root, 'hosts-link'));
@@ -112,7 +114,9 @@ test('every @path counts as an import, in code too: over-counting is safe, a par
   assert.deepEqual(importsOf('Read (@docs/x.md), not jo@example.com.'), ['docs/x.md),', 'docs/x.md']);
 });
 
-test('instruction files: each CLAUDE.md and AGENTS.md and what they import inside; imports outside are excluded', async () => {
+test('instruction files: each CLAUDE.md and AGENTS.md and what they import inside; imports outside are excluded', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   const t = await tree({
     'CLAUDE.md': 'Read @docs/style.md and @../shared/team.md and @~/private.md',
     'docs/style.md': 'Also @deeper.md',

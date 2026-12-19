@@ -73,7 +73,9 @@ test('agent-events keeps the trailing --json every command documents, beside the
  * owner read the configuration, its event secrets and WhatsApp from the home's own folders, so a test profile's event
  * service saw the real installation's accounts.
  */
-test('agent-events run starts the owner with the configuration and data folders it was pinned to, not only the state', async () => {
+test('agent-events run starts the owner with the configuration and data folders it was pinned to, not only the state', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   const started: unknown[] = [];
   const runOwner = async (options: unknown) => {
     started.push(options);

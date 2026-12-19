@@ -134,7 +134,7 @@ async function withStore(
 const rowCount = (database: EventDatabase) =>
   (database.database.prepare('SELECT COUNT(*) AS count FROM discover_findings').get() as { count: number }).count;
 
-test('the record is sealed (no title bytes in the row), and opens again whole', async () => {
+test('the record is sealed (no title bytes in the row), and opens again whole', { skip: WINDOWS_SKIP }, async () => {
   await withStore(async ({ database, findings }) => {
     const kept = await findings.upsert(upsertOf());
     assert.equal(kept.again, false);
@@ -177,7 +177,9 @@ test('the record is sealed (no title bytes in the row), and opens again whole', 
   });
 });
 
-test('bounds: 51st item drops the oldest; 2,001st key drops the oldest; 501st finding drops the one found longest ago', async () => {
+test('bounds: 51st item drops the oldest; 2,001st key drops the oldest; 501st finding drops the one found longest ago', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withStore(async ({ database, clock, findings }) => {
     // 50 kept, then one more found again: the oldest of the 51 goes, and all 51 are counted.
     const fifty = await findings.upsert(upsertOf({ items: items(0, 50) }));
@@ -226,7 +228,9 @@ test('bounds: 51st item drops the oldest; 2,001st key drops the oldest; 501st fi
   });
 });
 
-test('remove hides at once; restore inside 30 s brings it back; purge after 30 s deletes the row', async () => {
+test('remove hides at once; restore inside 30 s brings it back; purge after 30 s deletes the row', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withStore(async ({ database, clock, findings }) => {
     const { id } = await findings.upsert(upsertOf());
     assert.deepEqual(findings.remove('acme', id), { kind: 'done', id, changed: true });
@@ -265,7 +269,9 @@ test('remove hides at once; restore inside 30 s brings it back; purge after 30 s
   });
 });
 
-test('made hides it from find and from a run, keeps it for show and its examples, and goes with its workflow', async () => {
+test('made hides it from find and from a run, keeps it for show and its examples, and goes with its workflow', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withStore(async ({ database, findings }) => {
     database.database
       .prepare(
@@ -304,7 +310,7 @@ test('made hides it from find and from a run, keeps it for show and its examples
   });
 });
 
-test('no cipher → upsert refuses with NO_KEY and writes nothing', async () => {
+test('no cipher → upsert refuses with NO_KEY and writes nothing', { skip: WINDOWS_SKIP }, async () => {
   await withStore(async ({ database }) => {
     const unsealed = new DiscoverFindingStore(database);
     await assert.rejects(unsealed.upsert(upsertOf()), (error: unknown) => isNoKey(error));

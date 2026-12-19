@@ -16,7 +16,7 @@ import { DESKTOP_RELEASE_IDENTIFIER, type DesktopOrigin } from '../src/desktop-o
 import type { CommsError } from '../src/errors.ts';
 import { CORE_CALLER } from '../src/handoffs.ts';
 import { launcherName, launcherPaths } from '../src/launcher.ts';
-import { managedShimPath } from '../src/managed-shims.ts';
+import { managedShimPath, managedShimsSupported } from '../src/managed-shims.ts';
 import { createCoreMcpServer } from '../src/mcp/server.ts';
 import { findNpmCli, handedOutRuntimesPath, type McpProduct, managedRuntimeDir } from '../src/mcp-install.ts';
 import {
@@ -691,7 +691,10 @@ function coreFiles(m: ReturnType<typeof machine>) {
     launcher,
     pointer,
     runtime: managedRuntimeDir(m.core.paths.dataDir, CORE, VERSION),
-    shim: managedShimPath({ env: m.env, dataDir: m.core.paths.dataDir }, serverFacts('core').binary),
+    // Windows has no managed shim (managed-shims.ts): none is written there, so there is no path to look at.
+    shim: managedShimsSupported()
+      ? managedShimPath({ env: m.env, dataDir: m.core.paths.dataDir }, serverFacts('core').binary)
+      : undefined,
     ledger: handedOutRuntimesPath(m.core.paths.dataDir),
   };
 }
@@ -699,7 +702,8 @@ function coreFiles(m: ReturnType<typeof machine>) {
 /** Nothing of core's install is here: no runtime, launcher, pointer, shim or registration. */
 function noCoreInstall(m: ReturnType<typeof machine>, why: string) {
   const files = coreFiles(m);
-  for (const [what, path] of Object.entries(files)) assert.equal(existsSync(path), false, `${why}: ${what} at ${path}`);
+  for (const [what, path] of Object.entries(files))
+    if (path !== undefined) assert.equal(existsSync(path), false, `${why}: ${what} at ${path}`);
   assert.equal(existsSync(join(m.home, '.claude.json')), false, `${why}: Claude Code's config was written`);
   assert.equal(existsSync(m.cursorConfig), false, `${why}: cursor's config was written`);
 }
@@ -731,7 +735,7 @@ test('install puts core’s verified runtime and its launcher here, says each st
     assert.ok(existsSync(files.launcher), 'no launcher');
     assert.ok(existsSync(files.pointer), 'no pointer');
     // Registered nowhere: no client's config, no shim, no handed-out record, nothing prepared to approve.
-    assert.equal(existsSync(files.shim), false, 'a shim was written');
+    assert.equal(files.shim !== undefined && existsSync(files.shim), false, 'a shim was written');
     assert.equal(existsSync(files.ledger), false, 'a registration was recorded');
     assert.equal(existsSync(join(m.home, '.claude.json')), false, "Claude Code's config was written");
     assert.equal(existsSync(m.cursorConfig), false, "cursor's config was written");
@@ -983,7 +987,7 @@ test('channel install is a change: verified before its preview, it writes nothin
     assert.ok(existsSync(files.launcher), 'no launcher');
     assert.ok(existsSync(files.pointer), 'no pointer');
     // Registered nowhere: no client's config, no shim, no handed-out record.
-    assert.equal(existsSync(files.shim), false, 'a shim was written');
+    assert.equal(files.shim !== undefined && existsSync(files.shim), false, 'a shim was written');
     assert.equal(existsSync(files.ledger), false, 'a registration was recorded');
     assert.equal(existsSync(join(m.home, '.claude.json')), false, "Claude Code's config was written");
     assert.equal(existsSync(m.cursorConfig), false, "cursor's config was written");
@@ -1133,7 +1137,7 @@ test('channel install from the app: prepared, then applied with --app-approval o
     assert.equal(applied.json().data?.version, VERSION);
     const files = resendFiles(m);
     assert.ok(existsSync(files.launcher), 'no launcher');
-    assert.equal(existsSync(files.shim), false, 'a shim was written');
+    assert.equal(files.shim !== undefined && existsSync(files.shim), false, 'a shim was written');
     assert.equal(existsSync(join(m.home, '.claude.json')), false, "Claude Code's config was written");
     const audit = (await m.core.audit.tail({ limit: 50 })).filter((line) => line.operation === 'channel.install');
     assert.equal(audit.length, 1);

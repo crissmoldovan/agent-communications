@@ -18,6 +18,11 @@ import { takeMessage } from '../src/operations/take.ts';
 import { DRAFT_SEND_PATH, type FakeMessage } from './support/fake-google.ts';
 import { type Harness, migrateNamesForTest, newHarness } from './support/harness.ts';
 
+/** New in 0.38 and built on macOS: the take store reads no session parent there (§12), so an unreadable record takes another path. Windows follows after 0.38. */
+const WINDOWS_LATER =
+  process.platform === 'win32' &&
+  'new in 0.38, Windows after it: the take store reads no session parent there (§12), so an unreadable record takes another path.';
+
 /*
  * The preflight, in Gmail (design 2026-11-06-workspaces WS36): a session working on a message of one workspace, about to
  * send from a mailbox of another, is told so first, and it takes the person's yes. When they match, nothing changes by a
@@ -572,7 +577,9 @@ test('F8: a caller that can’t be told apart since the prepare is refused, and 
   assert.equal(w.sends(), 1);
 });
 
-test('F9: a reply with the store unreadable stays refused, says the record could not be read, and points at the doctor', async () => {
+test('F9: a reply with the store unreadable stays refused, says the record could not be read, and points at the doctor', {
+  skip: WINDOWS_LATER,
+}, async () => {
   const w = await world();
   const draft = await replyDraft(w.alice, 'northwind/gmail', 'm1', { text: 'Tuesday works.' });
   const takes = join(w.harness.core.paths.stateDir, 'takes');

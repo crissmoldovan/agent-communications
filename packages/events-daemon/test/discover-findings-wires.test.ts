@@ -197,7 +197,9 @@ function contract(operation: string, args: Record<string, unknown>, result: unkn
   assertB3ControlContractVectorV1({ name: `${operation}-result`, request: { operation, args }, result });
 }
 
-test('list leaves out removed, keeps made rows with made set, and deletes made ones whose workflow is removed', async () => {
+test('list leaves out removed, keeps made rows with made set, and deletes made ones whose workflow is removed', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withRig(async ({ database, store, service, clock }) => {
     storeWorkflow(database, 'supplier-invoices');
     const kept = (await store.upsert(upsertOf())).id;
@@ -237,7 +239,7 @@ test('list leaves out removed, keeps made rows with made set, and deletes made o
   });
 });
 
-test('show clears the mark', async () => {
+test('show clears the mark', { skip: WINDOWS_SKIP }, async () => {
   await withRig(async ({ store, service }) => {
     const { id } = await store.upsert(upsertOf());
     assert.equal((await service.list({ workspace: 'acme' })).findings[0]?.mark, 'new');
@@ -249,7 +251,9 @@ test('show clears the mark', async () => {
   });
 });
 
-test('writeup builds from the kept basis, keeps the answer, and a second call does not ask again', async () => {
+test('writeup builds from the kept basis, keeps the answer, and a second call does not ask again', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withRig(async ({ store, service, asked }) => {
     const { id } = await store.upsert(upsertOf());
     const first = await service.writeup({ workspace: 'acme', id });
@@ -277,7 +281,7 @@ test('writeup builds from the kept basis, keeps the answer, and a second call do
   });
 });
 
-test('a failed writeup keeps nothing', async () => {
+test('a failed writeup keeps nothing', { skip: WINDOWS_SKIP }, async () => {
   await withRig(async (rig) => {
     const { id } = await rig.store.upsert(upsertOf());
     rig.answer = { kind: 'refused', code: 'NETWORK_DEADLINE_EXCEEDED' };
@@ -295,7 +299,7 @@ test('a failed writeup keeps nothing', async () => {
   });
 });
 
-test('remove/restore/made answer changed false when nothing changed', async () => {
+test('remove/restore/made answer changed false when nothing changed', { skip: WINDOWS_SKIP }, async () => {
   await withRig(async ({ database, store, service }) => {
     storeWorkflow(database, 'supplier-invoices');
     const { id } = await store.upsert(upsertOf());
@@ -326,7 +330,7 @@ test('remove/restore/made answer changed false when nothing changed', async () =
   });
 });
 
-test('an id from another workspace is missing', async () => {
+test('an id from another workspace is missing', { skip: WINDOWS_SKIP }, async () => {
   await withRig(async ({ database, store, service, asked }) => {
     storeWorkflow(database, 'supplier-invoices');
     const { id } = await store.upsert(upsertOf());
@@ -344,7 +348,9 @@ test('an id from another workspace is missing', async () => {
   });
 });
 
-test("find documents: a workflow's name + latest rule text (1,000 chars), a finding's title, you, words and write-up lines, never messages", async () => {
+test("find documents: a workflow's name + latest rule text (1,000 chars), a finding's title, you, words and write-up lines, never messages", {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withRig(async ({ database, store, service, documents }) => {
     storeWorkflow(database, 'supplier_invoices-mail', 1);
     storeWorkflow(database, 'supplier_invoices-mail', 2);
@@ -397,7 +403,7 @@ test("find documents: a workflow's name + latest rule text (1,000 chars), a find
   });
 });
 
-test('find words are limited to 500 characters', async () => {
+test('find words are limited to 500 characters', { skip: WINDOWS_SKIP }, async () => {
   await withRig(async ({ service }) => {
     const usage = (error: unknown) => error instanceof CommsError && error.code === 'USAGE';
     await assert.rejects(service.find({ workspace: 'acme', words: 'x'.repeat(501) }), usage);

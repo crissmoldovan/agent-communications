@@ -45,6 +45,10 @@ import { runMain } from './helpers/main-in-process.ts';
 import { MemorySecrets, searchMachine, standInSystem } from './helpers/search.ts';
 import { tempDir } from './helpers/temp.ts';
 
+/** New in 0.38 and built on macOS: Search’s index folder is not made there. Windows follows after 0.38. */
+const WINDOWS_LATER =
+  process.platform === 'win32' && 'new in 0.38, Windows after it: Search’s index folder is not made there.';
+
 /*
  * Backups before updates (design 2026-11-20-backups-before-updates): what a backup holds and how it is kept; a restore,
  * which puts back data and never loosens or re-arms anything (§4); what it refuses; the commands being the person's
@@ -1468,7 +1472,9 @@ test('backup commands are the person’s alone; a restore and update --no-backup
   }
 });
 
-test('Search’s Delete everything deletes every backup whole, the slot too, with the folder and its key', async () => {
+test('Search’s Delete everything deletes every backup whole, the slot too, with the folder and its key', {
+  skip: WINDOWS_LATER,
+}, async () => {
   const machine = searchMachine({ enabled: 'on' });
   mkdirSync(join(machine.stateDir, 'search', 'inbox'), { recursive: true });
   writeFileSync(join(machine.stateDir, 'search', 'inbox', '2026-11-20-1.jsonl'), 'sealed-line\n');

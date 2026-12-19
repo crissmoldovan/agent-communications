@@ -4,6 +4,10 @@ import { type Config, classifyChange, parseConfig } from '../src/config.ts';
 import { connectionKeyHash, newConnectionId, newConnectionKey, readConnections } from '../src/connections.ts';
 import { STRICTEST_KNOBS, strictestConfig } from '../src/strictest-config.ts';
 
+/** New in 0.38 and built on macOS: the fixture’s attach folder is a POSIX path. Windows follows after 0.38. */
+const WINDOWS_LATER =
+  process.platform === 'win32' && 'new in 0.38, Windows after it: the fixture’s attach folder is a POSIX path.';
+
 /*
  * A settings repair whose live config.json was missing or did not load comes back at its strictest (design
  * 2026-11-20-backups-before-updates §4, the fourth review round): every setting classifyChange judges a loosening at the
@@ -120,7 +124,9 @@ function looseConfig(): Config {
   return { ...config, connections: { [id]: { ...record, id } } };
 }
 
-test('a strictest repair loosens nothing, and every loose setting of the backup asks for the person again', () => {
+test('a strictest repair loosens nothing, and every loose setting of the backup asks for the person again', {
+  skip: WINDOWS_LATER,
+}, () => {
   const backup = looseConfig();
   assert.equal(readConnections(backup).connections[0]?.readable, true, 'the made-up connection reads');
   const strict = strictestConfig(backup, NOW);

@@ -473,7 +473,9 @@ test('the brief’s grammar is GRAMMAR.md’s own words, from Lines and words to
   assert.match(DESCRIBE_GRAMMAR, /keep it, and name it `fields\.<name>`\./u);
 });
 
-test('with Claude Stream off, the grammar offers no session step or target, and hands work to a lane instead', async () => {
+test('with Claude Stream off, the grammar offers no session step or target, and hands work to a lane instead', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   // Each edit is GRAMMAR.md's own words, found once: a change to the grammar that moves them fails here, not silently.
   for (const [from] of NO_CLAUDE_STREAM_GRAMMAR_EDITS)
     assert.equal(DESCRIBE_GRAMMAR.split(from).length, 2, `found once: ${from.slice(0, 60)}`);

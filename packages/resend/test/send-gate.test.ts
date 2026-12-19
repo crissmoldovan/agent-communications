@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
@@ -399,8 +399,10 @@ test('a Reply-To at an address read in mail raises the send too: every answer wo
  */
 function beforeOpening(t: TestContext, path: string, swap: () => void): void {
   let done = false;
+  // The code opens the file by its real path, which on Windows can differ from the one made (a short `RUNNER~1`).
+  const names = new Set([path, realpathSync.native(path)]);
   const once = (given: unknown): void => {
-    if (done || String(given) !== path) return;
+    if (done || !names.has(String(given))) return;
     done = true;
     swap();
   };

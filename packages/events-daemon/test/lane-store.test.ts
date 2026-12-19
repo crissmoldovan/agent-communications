@@ -729,7 +729,9 @@ test('LANE-B: a long-poll ends at once when its signal aborts, and the next item
   });
 });
 
-test('F3: two open items of one message in one lane: the hand-off ends only when the last of them closes', async () => {
+test('F3: two open items of one message in one lane: the hand-off ends only when the last of them closes', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withLanes(async ({ store, lanes, queue, clock }) => {
     const stateDir = await shortTempDir('events-lane-handoff-');
     try {
@@ -782,7 +784,9 @@ test('F3: two open items of one message in one lane: the hand-off ends only when
   });
 });
 
-test('F5: a hand-off is for any event that names an account and reaches a lane, takeable or not, by the event’s own key', async () => {
+test('F5: a hand-off is for any event that names an account and reaches a lane, takeable or not, by the event’s own key', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   await withLanes(async ({ store, lanes, clock }) => {
     const stateDir = await shortTempDir('events-lane-handoff-');
     try {

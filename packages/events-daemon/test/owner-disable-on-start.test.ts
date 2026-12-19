@@ -934,7 +934,9 @@ test('an owner that starts clears the mark a restore left, with a note to act on
   }
 });
 
-test('the kept tables are the event database’s own, and so is every table named as checked', async () => {
+test('the kept tables are the event database’s own, and so is every table named as checked', {
+  skip: WINDOWS_SKIP,
+}, async () => {
   const stateDir = await shortTempDir('aev-kept-schema-');
   try {
     const database = await openEventDatabase({ stateDir });

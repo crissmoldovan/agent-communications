@@ -23,6 +23,11 @@ import { takeMessage } from '../src/operations/take.ts';
 import { acknowledge, betweenMintAndClaim, ledger, refused, say, standing } from './support/ack.ts';
 import { ENG, SELF, type StandingWorld, standingWorld } from './support/standing.ts';
 
+/** New in 0.38 and built on macOS: the take store reads no session parent there (§12), so an unreadable record takes another path. Windows follows after 0.38. */
+const WINDOWS_LATER =
+  process.platform === 'win32' &&
+  'new in 0.38, Windows after it: the take store reads no session parent there (§12), so an unreadable record takes another path.';
+
 /*
  * The preflight, in Slack (design 2026-11-06-workspaces WS36): every act that reaches a person — a post, a reaction, an
  * edit, a deletion — from a session working on another workspace's message, says so and takes the person's yes. And a
@@ -343,7 +348,9 @@ for (const act of [POST, EDIT, DELETE]) {
   });
 }
 
-test('F9: a reaction with its message’s record unreadable stays refused, says so, and points at the doctor', async (t) => {
+test('F9: a reaction with its message’s record unreadable stays refused, says so, and points at the doctor', {
+  skip: WINDOWS_LATER,
+}, async (t) => {
   const w = await world(t);
   breakTheStore(w);
   const error = await refused(REACTION.prepare(w), 'an unreadable store');

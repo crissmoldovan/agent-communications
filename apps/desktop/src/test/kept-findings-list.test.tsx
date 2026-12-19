@@ -5,7 +5,7 @@
  * kept can't be read. Every finding and answer is made up here; nothing reads a message and no model is asked.
  */
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Call, CliResult, FindNoteV1 } from '../ipc.ts';
 import { RULES_COPY } from '../screens/events/RulesTab.tsx';
 import { ADOPT_ANSWERED_KEY, EVENTS_ADOPT_ANSWERED_KEY } from '../screens/tenant/AdoptSheet.tsx';
@@ -210,12 +210,19 @@ function meaning(_call: Extract<Call, { kind: 'workflowFind' }>, note: FindNoteV
 
 beforeAll(polyfillCanvas);
 beforeEach(() => {
+  // Midday, so "2 hours ago" and "today" stay on today whenever the suite runs (a run just after midnight read
+  // "yesterday"). Only Date: the app's own timers and waitFor still run.
+  const noon = new Date();
+  noon.setHours(12, 0, 0, 0);
+  vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+  vi.setSystemTime(noon);
   localStorage.setItem(ADOPT_ANSWERED_KEY, 'yes');
   localStorage.setItem(EVENTS_ADOPT_ANSWERED_KEY, 'yes');
 });
 afterEach(() => {
   cleanup();
   localStorage.clear();
+  vi.useRealTimers();
 });
 
 describe('Found by Discover, in Workflows’ list', () => {
