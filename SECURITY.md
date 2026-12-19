@@ -53,7 +53,12 @@ This project reads and writes people's email and Slack workspaces. In scope, amo
   back waiting is held in the app's Rust memory for that one approval until it is answered, revoked or ten minutes pass,
   then overwritten, so Approve does not ask for it again; in scope: any way for anything else to have the channel read
   one that way, for a held key to answer any approval but its own or outlive those three, or for the secret to reach
-  argv, a log, a file, the window or a tool.
+  argv, a log, a file, the window or a tool. From 0.39.0 a second signed app counts as the app here: **Session Board's
+  release** (`com.crissmoldovan.session-board`, Apple's anchor and the same team), which takes on every duty above — it
+  starts the CLI as its own child, shows `approve --app-show`'s preview, keeps the code in its Rust memory, and has macOS
+  authenticate the owner before `--app-answer`. In scope too: any way for Session Board's Dev app, an ad-hoc or
+  differently signed build of it, or anything Session Board starts other than as its own child, to have an approval
+  accepted.
 - **The person's acts in the app on macOS** — from 0.37.0 the signed app also does, as the person's own act, what only
   a terminal did before: a subscriber's or a target's token or signing secret, copied once by Rust to the pasteboard
   (concealed, cleared after a minute) and never shown in the window, or a secret address typed only in the app; binding

@@ -10,6 +10,12 @@
  *
  * - **The release** satisfies the owner's requirement: identifier `com.cueplusplus.agentcomms`, Apple's anchor, and the
  *   owner's team (`75K3LTUM8A`, read from the installed app's public signature; not a secret).
+ * - **Session Board's release** (0.39.0) is a second app the person approves in: identifier
+ *   `com.crissmoldovan.session-board`, Apple's anchor and the same team. It speaks as the release does, and takes on the
+ *   release's duties (SECURITY.md): it starts the CLI as its own child, shows `approve --app-show`'s preview, keeps the
+ *   code in Rust, and has macOS authenticate the device's owner before `--app-answer`. Only that exact identifier, signed
+ *   by the team: Session Board's Dev app and any ad-hoc build of it are refused. Asked after Agent Comms' own app, so
+ *   that app's approvals cost no second check.
  * - **The local test build** (`scripts/local-test-release.sh`) is ad-hoc signed, with no team: its running code must say
  *   `com.cueplusplus.agentcomms.test`, and since any home-made ad-hoc app can say that, it speaks only for a test
  *   profile — a config folder that holds the script's marker, `.agentcomms-test-profile`, and is not the person's real,
@@ -63,6 +69,12 @@ export const DESKTOP_RELEASE_TEAM = '75K3LTUM8A';
 /** The code requirement the release app satisfies, as codesign's `--test-requirement` takes it (`=` is inline text). */
 export const DESKTOP_RELEASE_REQUIREMENT: string = `=identifier "${DESKTOP_RELEASE_IDENTIFIER}" and anchor apple generic and certificate leaf[subject.OU] = "${DESKTOP_RELEASE_TEAM}"`;
 
+/** Session Board's release app: a second app, signed by the same team, that the person approves in (0.39.0). */
+export const SESSION_BOARD_IDENTIFIER = 'com.crissmoldovan.session-board';
+
+/** The code requirement Session Board's release app satisfies: its identifier, Apple's anchor and the owner's team. */
+export const SESSION_BOARD_REQUIREMENT: string = `=identifier "${SESSION_BOARD_IDENTIFIER}" and anchor apple generic and certificate leaf[subject.OU] = "${DESKTOP_RELEASE_TEAM}"`;
+
 /**
  * The file `scripts/local-test-release.sh` writes into the test profile's config folder, and nowhere else: a test build's
  * approvals speak only for a folder that holds it.
@@ -93,7 +105,7 @@ function ranOutOfTime(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { killed?: unknown }).killed === true;
 }
 
-/** The process that started this one, as Agent Comms itself (macOS), or why not. */
+/** The process that started this one, as Agent Comms itself or Session Board's release (macOS), or why not. */
 export async function desktopAppOrigin(
   deps: {
     ppid?: number | undefined;
@@ -138,6 +150,10 @@ export async function desktopAppOrigin(
   const release = await satisfies(DESKTOP_RELEASE_REQUIREMENT);
   if (release === 'yes') return { ok: true, build: 'release', identifier: DESKTOP_RELEASE_IDENTIFIER };
   if (release === 'timed-out') return { ok: false, reason: 'check-timed-out' };
+  // Session Board's release: the same team, its own identifier, and the release's standing (0.39.0).
+  const sessionBoard = await satisfies(SESSION_BOARD_REQUIREMENT);
+  if (sessionBoard === 'yes') return { ok: true, build: 'release', identifier: SESSION_BOARD_IDENTIFIER };
+  if (sessionBoard === 'timed-out') return { ok: false, reason: 'check-timed-out' };
   const testBuild = await satisfies(DESKTOP_TEST_REQUIREMENT);
   if (testBuild === 'timed-out') return { ok: false, reason: 'check-timed-out' };
   if (testBuild === 'yes') {

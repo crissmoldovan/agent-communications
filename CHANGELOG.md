@@ -3,6 +3,22 @@
 All notable changes to this project are recorded here, newest first. Every package in this repository is released
 together under one version.
 
+## Unreleased
+
+**What.** Session Board's app can approve too. On macOS, an approval that only the person may give was accepted from a
+terminal or from the signed Agent Comms app; it is now also accepted from the signed Session Board app
+(`com.crissmoldovan.session-board`, the same Apple team). Session Board can then run Agent Comms with no Terminal: your yes
+is given in a Session Board window.
+
+**Why.** Session Board builds Agent Comms into its board (its accounts, rules and inbound messages) and opens no Terminal.
+It needs a place where only you can approve, and its own signed app is that place.
+
+**Impact.** Nothing changes for Agent Comms' own app or for a terminal. Session Board's app takes on the same duties as Agent
+Comms' app (SECURITY.md): it starts the CLI itself, shows the preview `approve --app-show` gives, keeps the approval's code
+out of its window, and has macOS confirm it is you before it answers. Only its signed release counts: Session Board's Dev
+app and any build not signed by the team are refused, as any other program is. A refusal that ends with neither app costs
+one more `codesign` check.
+
 ## 0.38.0
 
 **What.** Workspaces you can see. Each organisation is now a workspace: a switcher at the top of the sidebar shows one or
