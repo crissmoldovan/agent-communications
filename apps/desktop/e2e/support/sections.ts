@@ -22,7 +22,8 @@ export async function openSettings(page: Page, part?: RegExp): Promise<void> {
  * Accounts and the judges (its AI part) moved here from the sidebar (screens rework design 2026-11-16, §4).
  */
 export async function openWorkspaceSettings(page: Page, part?: RegExp): Promise<void> {
-  await page.getByRole('button', { name: 'Workspace settings', exact: true }).click();
+  // By its slot: its name follows the workspaces (`Workspace settings`, `<name> settings`, `Workspaces`, a count after).
+  await page.locator('[data-slot="workspace-cog"]').click();
   if (part === undefined) return;
   await page
     .getByRole('navigation', { name: /^(Parts of |Workspace settings)/ })
