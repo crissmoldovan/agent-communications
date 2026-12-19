@@ -4336,6 +4336,10 @@ mod tests {
         eventually("its command line is read", || {
             restore_alive(restore_pid, process_args)
         });
+        // The other's too: until its exec is done its command line may read as nothing, which counts as alive.
+        eventually("the other's command line is read", || {
+            process_args(other_pid).is_some_and(|args| args.iter().any(|word| word == "list"))
+        });
         assert!(!restore_alive(other_pid, process_args), "not the restore");
         let _ = restore.kill();
         let _ = restore.wait();

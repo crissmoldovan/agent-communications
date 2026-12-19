@@ -1087,9 +1087,13 @@ mod tests {
     /// Open its folder reveals only a folder a read gave: a session's (both reads), a project's (both reads), and
     /// nothing a read of anything else names, nor a path never read.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "a folder's path is a Unix one: projects, and the event service that runs them, are not on Windows in this release"
+    )]
     fn open_its_folder_reveals_only_a_folder_a_read_gave() {
         let dir = tempfile::tempdir().expect("a folder");
-        let root = dunce::canonicalize(dir.path()).expect("its real path");
+        let root = dir.path().canonicalize().expect("its real path");
         let folder = |name: &str| {
             let path = root.join(name);
             std::fs::create_dir_all(&path).expect("made");
@@ -1160,7 +1164,7 @@ mod tests {
     #[test]
     fn open_its_folder_refuses_a_relative_path_a_file_a_gone_folder_and_control_characters() {
         let dir = tempfile::tempdir().expect("a folder");
-        let root = dunce::canonicalize(dir.path()).expect("its real path");
+        let root = dir.path().canonicalize().expect("its real path");
         let file = root.join("notes.txt");
         std::fs::write(&file, "notes").expect("a file");
         let with_control = root.join("bad\u{7}name");
@@ -2217,15 +2221,19 @@ mod tests {
     /// grouping only; security review of c35075b8e): a link to the home, a case variant of it, or a folder that can't be
     /// resolved is refused too; a folder beside the home whose name only starts the same is not the home.
     #[test]
+    #[cfg_attr(
+        windows,
+        ignore = "a folder's path is a Unix one: projects, and the event service that runs them, are not on Windows in this release"
+    )]
     fn a_working_folders_link_never_names_the_home_folder_or_a_folder_holding_it_by_real_path() {
         let dir = tempfile::tempdir().expect("a folder");
-        let root = dunce::canonicalize(dir.path()).expect("its real path");
+        let root = dir.path().canonicalize().expect("its real path");
         let at = |name: &str| root.join(name).to_string_lossy().into_owned();
         let home = at("home");
         for each in ["home/work", "home-other/work"] {
             std::fs::create_dir_all(root.join(each)).expect("made");
         }
-        let real = |path: &str| dunce::canonicalize(path).ok();
+        let real = |path: &str| std::fs::canonicalize(path).ok();
         let (work, near, above, link, cased, gone) = (
             at("home/work"),
             at("home-other/work"),
