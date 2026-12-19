@@ -95,7 +95,7 @@ impl Run {
         let _ =
             crate::kill_guard::signal_group_of(i64::from(*group), crate::kill_guard::Signal::Term);
         #[cfg(not(unix))]
-        let _ = group;
+        drop(group);
     }
 }
 
