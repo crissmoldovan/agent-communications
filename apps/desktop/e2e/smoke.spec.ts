@@ -28,27 +28,26 @@ test('opens on Overview with its sections', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
   const sections = page.getByRole('navigation', { name: 'Sections' }).getByRole('button');
+  // The sidebar of the screens rework (design 2026-11-16, §4): the cog to the workspace's settings at its top (an icon,
+  // named for a screen reader; the switcher beside it draws nothing on a core with no workspaces), then the sections in
+  // their groups. Accounts, Judges, Your agents, Updates, Doctor and Appearance moved into the cog's settings and
+  // Settings; the Queue is Active work.
   await expect(sections).toHaveText([
-    'Workspace New',
-    'Accounts',
+    '',
     'Overview',
-    'Queue',
+    'Active work',
     'Approvals',
     'Messages New',
     'People New',
     'Workflows New',
-    'Judges',
     'Deliveries',
-    'Your agents',
     'Projects New',
     'Tools for agents New',
     'Activity',
     'AI accounts New',
-    'Updates',
-    'Doctor',
     'Settings',
-    'Appearance',
   ]);
+  await expect(sections.first()).toHaveAccessibleName('Workspace settings');
   // Only the allowed commands were invoked, and only reads: the events service's version among them, which says whether
   // it has the queue (0.30.0), and which build the app is (0.32.0); and, once core takes messages (0.35.0), the taking
   // settings, the takes, the messages and the accounts the Queue's Not taken is joined from, and Search's upkeep,

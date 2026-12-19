@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { installMockIpc } from './support/mock-ipc.ts';
-import { openSection } from './support/sections.ts';
+import { openSection, openWorkspaceSettings } from './support/sections.ts';
 
 /*
  * A workflow's runs, Projects and Subscribers, now on Deliveries (0.36.0, plan F1–F3, spec §11.2) against the built UI, with
@@ -271,21 +271,23 @@ test('a project is added as a journey: its folder chosen, read by git, and only 
 test('a subscriber’s pattern outside its namespaces is refused as it is typed', async ({ page }) => {
   await installMockIpc(page, scenario());
   await page.goto('/');
-  // Subscribers are Deliveries' second tab, Who gets events (sub-navigation design).
-  await openSection(page, /^Deliveries/);
-  await page.getByRole('tab', { name: 'Who gets events' }).click();
-  const tab = page.getByRole('region', { name: 'Subscribers' });
-  await expect(tab.getByRole('region', { name: 'Subscriber events-dashboard' })).toContainText(
+  // Subscribers are the workspace's Event subscribers, behind the cog (screens rework design 2026-11-16, §4; they were
+  // Deliveries' Who gets events).
+  await openWorkspaceSettings(page, /^Event subscribers/);
+  await page.getByRole('main').locator('[data-subscriber-row="events-dashboard"] button').first().click();
+  await expect(page.getByRole('region', { name: 'Subscriber events-dashboard' })).toContainText(
     'Listening at 127.0.0.1:4801',
   );
-  await tab.getByRole('button', { name: 'Add a subscriber…' }).click();
-  const form = page.getByRole('region', { name: 'Add a subscriber' });
-  // Exact: "Its name" is also the start of "Its namespaces".
-  await form.getByRole('textbox', { name: 'Its name', exact: true }).fill('ops-board');
+  await page.getByRole('button', { name: 'Add a subscriber…' }).click();
+  // Adding one is a journey (its add form became one): where it runs, then what it gets, checked as it is typed.
+  const form = page.getByRole('dialog');
+  await form.locator('[data-choice="sse"]').click();
+  await form.getByRole('button', { name: 'Next', exact: true }).click();
   await form.getByRole('textbox', { name: 'Its namespaces' }).fill('acme');
   await form.getByRole('textbox', { name: 'What it receives' }).fill('globex.*.*.failed');
   await expect(form).toContainText('Line 1: the namespace globex is not one this subscriber was given.');
-  await expect(form.getByRole('button', { name: 'Add it' })).toBeDisabled();
+  // Nothing goes on, so nothing is added.
+  await expect(form.getByRole('button', { name: 'Next', exact: true })).toBeDisabled();
   expect(await calls(page, 'eventsSubscriberAdd')).toHaveLength(0);
 });
 
