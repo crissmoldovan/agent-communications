@@ -502,7 +502,7 @@ export async function run(argv: readonly string[], deps: EventsCliDeps = {}): Pr
   program
     .command('stop')
     .description('ask the foreground owner to stop cleanly')
-    .option('--for <why>', 'restore: a stop for `agentcomms backup restore`, which keeps the app’s switch on')
+    .option('--for <why>', 'restore: a stop for a backup restore, which keeps the app’s switch on')
     .action(async (options: { for?: string }) => {
       ran = true;
       if (options.for !== undefined && options.for !== 'restore') {

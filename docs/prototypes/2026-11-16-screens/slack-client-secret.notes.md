@@ -31,7 +31,7 @@ wait), the browser wait (pretend you finished), Approve → Touch ID, Done, Esc.
 - Rust: `channel_secret_call` (`apps/desktop/src-tauri/src/commands.rs:723-765`) runs `provider_keys::channel_secret`
   (`provider_keys.rs:225-285`): on a Mac only (Windows and Linux are refused with "…is typed at your terminal", `:244-248`);
   an answer the app prepared asks macOS for the person first (`commands.rs:742-751`); a change that comes back waiting
-  keeps the secret in Rust for that approval, ten minutes at most (`HELD_KEY_LIFE`, `provider_keys.rs:125`).
+  keeps the secret in Rust while that approval waits, no longer than `HELD_KEY_LIFE` (`provider_keys.rs:125`).
 - Its kind: `ChannelSecretCall = ResendAccountAddCall | (SignInStartCall & { clientSecret: true })`, with `clientId` and
   `port` on `SignInStartCall` (`apps/desktop/src/ipc.ts:1427-1456`); bridge `channelSecretCall(call, secret)` (`ipc.ts:1838`,
   `:1999`).

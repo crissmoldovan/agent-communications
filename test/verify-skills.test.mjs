@@ -11,6 +11,12 @@ const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 async function fixture() {
   const root = await tempDir('verify-skills-');
   await cp(path.join(repository, 'scripts'), path.join(root, 'scripts'), { recursive: true });
+  // The verifier reads the secret shapes from core's source, the one list core's own checks use.
+  await mkdir(path.join(root, 'packages', 'core', 'src'), { recursive: true });
+  await cp(
+    path.join(repository, 'packages', 'core', 'src', 'secret-patterns.ts'),
+    path.join(root, 'packages', 'core', 'src', 'secret-patterns.ts'),
+  );
   // The scripts read which channels there are from their manifests (`scripts/channels.mjs`), so those come too, with
   // every package they name.
   for (const entry of await readdir(path.join(repository, 'packages'), { withFileTypes: true })) {

@@ -264,7 +264,7 @@ function renderRestore(result: RestoreResult): string {
   if (result.service === 'started') lines.push('The event service was stopped for it, and started again.');
   if (result.service === 'not-started') {
     lines.push(
-      `The event service was stopped for it, and did not start again here${result.serviceNote === undefined ? '' : ` (${result.serviceNote})`}: the app, when it is open, starts it at its next look, its switch on; or run agent-events run.`,
+      `The event service was stopped for it, and did not start again here${result.serviceNote === undefined ? '' : ` (${result.serviceNote})`}: the app, when it is open, starts it at its next look, its switch on; or start the event service at a terminal.`,
     );
   }
   return lines.join('\n');

@@ -77,7 +77,8 @@ test('doctor reports a stamp its name disagrees with', async () => {
   assert.equal(check.warn, true);
   assert.match(check.detail, /acme\/gmail/);
   assert.match(check.detail, /northwind/);
-  assert.match(String(check.fix), /disconnect/i);
+  // Since accounts can move (0.38), the fix is a move, not disconnecting and adding again.
+  assert.match(String(check.fix), /workspace move/i);
 });
 
 test('doctor says a stamp it cannot read, and which workspace that leaves', async () => {

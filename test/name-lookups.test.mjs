@@ -37,7 +37,9 @@ const NOT_YET_MOVED = {};
  *
  * A numeric index is left alone — `result.inboxes[0]` is an element of some list of names, not a lookup by one.
  */
-export const NAME_LOOKUP = /\.(?:inboxes|accounts)(?:\?\.)?\[(?!\s*\d)/g;
+//
+// `settings.accounts[id]` is the agent label's settings, keyed by an account's immutable id: never a name, so not this.
+export const NAME_LOOKUP = /(?<!settings)\.(?:inboxes|accounts)(?:\?\.)?\[(?!\s*\d)/g;
 
 function withoutComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/.*$/gm, '$1');

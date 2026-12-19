@@ -352,6 +352,8 @@ function ownFolders(
 }
 
 type Rule = 'shared' | 'temporary' | 'agentComms';
+/** The rule for a folder of Agent Comms' own: a key of `leftOut`, never a command. */
+const OWN_FOLDER_RULE: Rule = 'agentComms';
 
 /** What a row's title is read with: the answer's own home, real paths, platform and boundary. */
 interface TitleReading {
@@ -447,7 +449,7 @@ export async function activityFolders(
     const rule: Rule | null = sharedHere(folder, homes, platform)
       ? 'shared'
       : agentCommsFolder(folder, owns, real, platform, atHomeOf(folder, homes, platform))
-        ? 'agentComms'
+        ? OWN_FOLDER_RULE
         : temporaryFolder(folder, temporary)
           ? 'temporary'
           : null;

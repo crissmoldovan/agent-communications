@@ -12,7 +12,7 @@ import {
 } from '../event-service-ask.ts';
 import { type Handoff, isCommand } from '../handoffs.ts';
 import { organisationProblem, parseName, parseOrganisation } from '../name-grammar.ts';
-import { nameAvailable, renameEntry } from '../names.ts';
+import { lookupName, nameAvailable, renameEntry } from '../names.ts';
 import { holdersOf, organisationsOf } from '../organisations.ts';
 import { refusePersonOnly } from '../person-only.ts';
 import {
@@ -482,20 +482,20 @@ function rowOf(
   kind: 'inbox' | 'account';
   row: { id: string; tenant?: unknown; organisation?: unknown; client?: unknown };
 } | null {
-  const inbox = Object.hasOwn(config.inboxes ?? {}, name) ? config.inboxes?.[name] : undefined;
+  const inbox = lookupName(config, 'inbox', name);
   if (inbox !== undefined) return { kind: 'inbox', row: inbox };
-  const account = Object.hasOwn(config.accounts ?? {}, name) ? config.accounts?.[name] : undefined;
+  const account = lookupName(config, 'account', name);
   return account === undefined ? null : { kind: 'account', row: account };
 }
 
 /** `config` with the account called `name` stamped with `word`, and nothing else on its row or any other moved. */
 function withStamp(config: Config, kind: 'inbox' | 'account', name: string, word: string): Config {
   if (kind === 'inbox') {
-    const inboxes = config.inboxes ?? {};
-    return { ...config, inboxes: { ...inboxes, [name]: { ...inboxes[name], tenant: word } } } as Config;
+    const inbox = lookupName(config, 'inbox', name);
+    return { ...config, inboxes: { ...config.inboxes, [name]: { ...inbox, tenant: word } } } as Config;
   }
-  const accounts = config.accounts ?? {};
-  return { ...config, accounts: { ...accounts, [name]: { ...accounts[name], tenant: word } } } as Config;
+  const account = lookupName(config, 'account', name);
+  return { ...config, accounts: { ...config.accounts, [name]: { ...account, tenant: word } } } as Config;
 }
 
 /**

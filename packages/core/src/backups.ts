@@ -1909,7 +1909,7 @@ export async function refuseWhileRestoreNotePending(stateDir: string, what: stri
     'CONFIG',
     `nothing was changed: ${what} waits until the event service has started once after the restore and acted on it`,
     {
-      hint: 'Start the event service once — its switch in the Agent Comms app, or agent-events run — so it switches the restored database off and keeps your own settings in it; then run this again.',
+      hint: 'Start the event service once — its switch in the Agent Comms app — so it switches the restored database off and keeps your own settings in it; then run this again.',
       details: { reason: 'RESTORE_NOTE_PENDING' },
     },
   );
@@ -2141,8 +2141,8 @@ async function restoreLocked(
         `the last restore has not been taken up by the event service yet — it has not started since — so restoring ${id} now would leave its database neither the backup's nor what was there; nothing was restored`,
         {
           hint: exactNow
-            ? `Undo it with the command backup restore ${BEFORE_RESTORE}, which puts back exactly what was there before it; or start the event service once (its switch in the Agent Comms app, or agent-events run), then restore.`
-            : `Undo it with the command backup restore ${BEFORE_RESTORE}, which puts back what was there before as any restore does — switched off, each thing needing its approval again; or start the event service once (its switch in the Agent Comms app, or agent-events run), then restore.`,
+            ? `Undo it with the command backup restore ${BEFORE_RESTORE}, which puts back exactly what was there before it; or start the event service once (its switch in the Agent Comms app), then restore.`
+            : `Undo it with the command backup restore ${BEFORE_RESTORE}, which puts back what was there before as any restore does — switched off, each thing needing its approval again; or start the event service once (its switch in the Agent Comms app), then restore.`,
           details: { reason: 'RESTORE_NOTE_PENDING', exactUndo: exactNow },
         },
       );
@@ -2205,7 +2205,7 @@ async function restoreLocked(
         'NEEDS_NEWER_RELEASE',
         'the event service installed here is older than the one that switches a restored database off as it starts and keeps your own settings in it, so nothing was restored',
         {
-          hint: 'Update Agent Comms first (agentcomms update), then restore the backup.',
+          hint: 'Update Agent Comms first, then restore the backup.',
           details: { reason: 'EVENTS_RUNTIME_TOO_OLD' },
         },
       );
@@ -2215,7 +2215,7 @@ async function restoreLocked(
         'NEEDS_NEWER_RELEASE',
         'no event service is installed here to switch a restored database off as it starts, so nothing was restored',
         {
-          hint: 'Install or update Agent Comms first (agentcomms update, or install the event service), then restore the backup.',
+          hint: 'Install or update Agent Comms first, with its event service, then restore the backup.',
           details: { reason: 'EVENTS_RUNTIME_MISSING' },
         },
       );
@@ -2241,7 +2241,7 @@ async function restoreLocked(
           'NEEDS_NEWER_RELEASE',
           `config.json here was written by a newer release (version ${live.version}${live.naming === undefined ? '' : `, naming ${live.naming}`}) than this one reads, so nothing was restored`,
           {
-            hint: 'Update Agent Comms first (agentcomms update), then restore the backup.',
+            hint: 'Update Agent Comms first, then restore the backup.',
             details: { reason: 'CONFIG_NEWER', version: live.version },
           },
         );
@@ -2328,7 +2328,7 @@ async function restoreLocked(
             'CONFIG',
             `the restore stopped while putting back the ${part} part (${toCommsError(error).message})`,
             {
-              hint: `The event service is stopped: the Agent Comms app starts it again, collection off, once it sees the restore is over — or start it at a terminal with agent-events run. ${undo ? 'The before-restore copy is as it was: the command backup restore before-restore tries the undo again.' : 'What was there before is kept as before-restore: the command backup restore before-restore puts it back.'}`,
+              hint: `The event service is stopped: the Agent Comms app starts it again, collection off, once it sees the restore is over — or start the event service at a terminal. ${undo ? 'The before-restore copy is as it was: the command backup restore before-restore tries the undo again.' : 'What was there before is kept as before-restore: the command backup restore before-restore puts it back.'}`,
               details: { reason: 'RESTORE_FAILED', id, part, restored: [...restored] },
               cause: error,
             },
@@ -2657,7 +2657,7 @@ export function eventServiceControl(
         'TRANSIENT',
         `the event service did not answer within ${START_WAIT_MS / 1000} s of being started`,
         {
-          hint: 'Start it in the app (Events, the switch), or run agent-events run at a terminal.',
+          hint: 'Start it in the app (Events, the switch), or start the event service at a terminal.',
         },
       );
     },

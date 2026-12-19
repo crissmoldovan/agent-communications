@@ -40,6 +40,8 @@ Ask in one message, and wait:
    The first word is the account's workspace: it stays in it, `comms_tenants_list` shows them and
    `comms_tenant_show` one. `comms_tenant_add` makes an empty one; `comms_tenant_remove` takes one that
    nothing belongs to, unless the person has named it or given it a job, which is theirs to take.
+   `comms_tenant_move` moves an account to another workspace (or puts one that is in none into one); the
+   workflows that watched it stop until they are approved again there.
 3. **What each account may do.**
    - Gmail: `read` (Google itself refuses to send), `draft` (also writes drafts) or `organize` (also
      labels, archives, bins). `draft` and `organize` can both send once a person approves — only this
@@ -54,7 +56,8 @@ Ask in one message, and wait:
    there then holds for 24 hours. A send policy can also be `never`: nothing is sent or posted from
    here, and they do it in Gmail, Slack or Resend themselves.
 
-`comms_channels_available` says what is already installed, at which version, and registered where;
+`comms_channels_available` says what is already installed, at which version, and registered where, and
+`comms_channel_install` puts a channel that is not here yet on this machine, at this core's release;
 start from that rather than from nothing.
 
 ## 2. Register the servers

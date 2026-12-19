@@ -107,7 +107,7 @@ agent-events stop [options]
 
 | Option | What it does | Default |
 |---|---|---|
-| `--for <why>` | restore: a stop for `agentcomms backup restore`, which keeps the app’s switch on | — |
+| `--for <why>` | restore: a stop for a backup restore, which keeps the app’s switch on | — |
 
 ### `agent-events pause`
 

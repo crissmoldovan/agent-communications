@@ -2529,7 +2529,7 @@ async function startOwnerWithLock(
         if ('held' in off) {
           held = {
             reason: `a restored event database could not be switched off (${off.held})`,
-            fix: 'Undo the restore with the command agentcomms backup restore before-restore, or repair the event database, then start the event service again; until then nothing in it runs.',
+            fix: 'Undo the restore with the command backup restore before-restore, or repair the event database, then start the event service again; until then nothing in it runs.',
           };
         }
         if ('held' in off) {
@@ -3412,8 +3412,8 @@ async function handleControl(
             details: { reason: 'ORIGIN_UNATTESTED' },
             hint:
               args.action === 'summary'
-                ? 'agent-events session summary release, with the same run and step'
-                : 'agent-events integration set agent-sessions, with the same options',
+                ? 'Run the event service’s session summary release yourself, with the same run and step'
+                : 'Run the event service’s integration set for agent-sessions yourself, with the same options',
           },
         );
       return handleNativeSession(args, {
