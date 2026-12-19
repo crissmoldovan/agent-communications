@@ -1796,6 +1796,8 @@ mod tests {
 
     const YOU_ID: &str = "A1B2C3D4-0000-4000-8000-00000000AA01";
     const ROOT_ID: &str = "A1B2C3D4-0000-4000-8000-00000000AA00";
+    // Only the macOS cases (`shared`) name a third id.
+    #[cfg(target_os = "macos")]
     const OTHER_ID: &str = "A1B2C3D4-0000-4000-8000-00000000AA02";
     const ADMINS: &str = "tester-admins";
     const NOT_AN_ADMIN: (&str, i64, i64) = ("another-person", 503, 4_001);

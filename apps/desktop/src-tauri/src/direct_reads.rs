@@ -985,13 +985,13 @@ mod tests {
 
     #[test]
     fn only_the_release_the_rows_were_checked_against_is_read_directly() {
-        assert_eq!(TABLE.checked_against, "0.37");
-        for checked in ["0.37.0", "0.37.12", "0.37.0-feat-0.37", "0.37.1+build.5"] {
+        assert_eq!(TABLE.checked_against, "0.38");
+        for checked in ["0.38.0", "0.38.12", "0.38.0-feat-0.38", "0.38.1+build.5"] {
             assert!(in_checked_range(checked), "{checked}");
         }
         for unchecked in [
-            "0.38.0", "0.36.9", "1.37.0", "0.37", "0.37.x", "0.370.1", "0.3.7", "", "-0.37.0",
-            "0.37.0.1",
+            "0.39.0", "0.37.9", "1.38.0", "0.38", "0.38.x", "0.380.1", "0.3.8", "", "-0.38.0",
+            "0.38.0.1",
         ] {
             assert!(!in_checked_range(unchecked), "{unchecked}");
         }
@@ -1223,7 +1223,7 @@ mod tests {
 
         /// A state folder as an owner leaves it — `events/` and `socket/` 0700, the token 0600, the instance record — under
         /// `/tmp`, as the daemon's own tests do (a socket's path must be short), with a fake service on its socket, and a
-        /// data folder whose events-daemon launcher names 0.37.0.
+        /// data folder whose events-daemon launcher names 0.38.0.
         fn service(script: Option<Script>) -> Service {
             service_under(None, script)
         }
@@ -1252,7 +1252,7 @@ mod tests {
             fs::create_dir_all(data.join("launch")).expect("mkdir");
             fs::write(
                 data.join("launch").join("events-daemon.current"),
-                "current=0.37.0-events-daemon\n",
+                "current=0.38.0-events-daemon\n",
             )
             .expect("a launcher pointer");
             let listener = UnixListener::bind(&places.socket).expect("bind");
@@ -1417,9 +1417,9 @@ mod tests {
             assert!(hello_and_request(&service).request.is_some());
             let pointer = service.data.join("launch").join("events-daemon.current");
             for other in [
-                "current=0.38.0-events-daemon\n",
-                "current=0.36.4-events-daemon\n",
-                "current=0.37-events-daemon\n",
+                "current=0.39.0-events-daemon\n",
+                "current=0.37.4-events-daemon\n",
+                "current=0.38-events-daemon\n",
             ] {
                 fs::write(&pointer, other).expect("a launcher pointer");
                 assert_eq!(
