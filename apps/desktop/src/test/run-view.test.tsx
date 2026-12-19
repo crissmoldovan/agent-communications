@@ -150,6 +150,17 @@ async function openPart(page: HTMLElement, name: string): Promise<HTMLElement> {
 }
 
 /** Opens client-asks' page from Workflows' list, and the run from its Runs; gives the run's region. */
+/** The run's issue step, once its steps have loaded: on a slow runner they can come a moment after the run. */
+function issueStep(view: HTMLElement): Promise<HTMLElement> {
+  return waitFor(() => {
+    const step = within(view)
+      .getByRole('complementary', { name: 'Its steps' })
+      .querySelector<HTMLElement>('[data-run-step="issue"]');
+    if (step === null) throw new Error('no issue step yet');
+    return step;
+  });
+}
+
 async function openRun(): Promise<HTMLElement> {
   const card = await waitFor(() => {
     const found = document.querySelector<HTMLElement>('[data-rule="client-asks"]');
@@ -606,11 +617,7 @@ describe('a run’s links: the session it ran in, and the issue it made', () => 
     const fake = service();
     renderApp(fake.bridge, { screen: 'workflows' });
     const view = await openRun();
-    fireEvent.click(
-      within(view)
-        .getByRole('complementary', { name: 'Its steps' })
-        .querySelector('[data-run-step="issue"]') as HTMLElement,
-    );
+    fireEvent.click(await issueStep(view));
     const pane = within(view).getByRole('complementary', { name: 'The step' });
     fireEvent.click(await within(pane).findByRole('button', { name: 'Open in Linear ↗' }));
     expect(fake.bridge.calls.filter((call) => call.command === 'openLink').map((call) => call.args)).toEqual([
@@ -629,11 +636,7 @@ describe('a run’s links: the session it ran in, and the issue it made', () => 
     };
     renderApp(service(elsewhere).bridge, { screen: 'workflows' });
     const view = await openRun();
-    fireEvent.click(
-      within(view)
-        .getByRole('complementary', { name: 'Its steps' })
-        .querySelector('[data-run-step="issue"]') as HTMLElement,
-    );
+    fireEvent.click(await issueStep(view));
     const pane = within(view).getByRole('complementary', { name: 'The step' });
     await waitFor(() => expect(pane.textContent).toContain('ACME-123'));
     expect(within(pane).queryByRole('button', { name: 'Open in Linear ↗' })).toBeNull();

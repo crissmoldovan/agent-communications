@@ -42,6 +42,10 @@ export default defineConfig({
     // Vitest's 5 s is too short on CI's slower macOS Intel runner: a different screen test passed it on each of 0.29.0's
     // dry runs (Settings, Activity, Doctor). 15 s keeps a hang a failure without failing a slow machine.
     testTimeout: 15_000,
+    // On CI only, a failed test runs up to twice more: on loaded runners a different screen test lost a race with its
+    // own loading on each of 0.38.0's dry runs. A real failure still fails all three times, and the report names every
+    // test that needed a retry, so each stays visible to fix. Locally a test runs once.
+    retry: process.env.CI ? 2 : 0,
     // The elements barrel is run through Vite rather than Node, so its import of `heat-graph` meets the alias above;
     // the rest of cue-ui is loaded as Node loads it.
     server: { deps: { inline: [/@cueplusplus\/ui\/dist\/elements\//] } },

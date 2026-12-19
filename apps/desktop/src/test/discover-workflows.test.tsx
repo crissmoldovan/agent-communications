@@ -1179,7 +1179,16 @@ describe('Discover workflows, on Workflows', () => {
       const fold = within(first).getByRole('button', { name: WRITEUP_COPY.folded(7, 4) });
       expect(first.querySelector('[data-slot="writeup-rows"]')).toBeNull();
       fireEvent.click(fold);
-      const rows = [...first.querySelectorAll<HTMLElement>('[data-slot="writeup-row"]')];
+      // Read from the message as it is now: unfolding can redraw it, and on a slow runner the rows come a moment later.
+      const rows = await waitFor(() => {
+        const found = [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-slot="person-message"][data-writeup] [data-slot="writeup-row"]',
+          ),
+        ];
+        if (found.length === 0) throw new Error('no rows yet');
+        return found;
+      }, DESIGNER_SLOW);
       expect(rows.map((each) => shown(each.querySelector('dt')))).toEqual([
         'Starts it',
         'Who and where',
