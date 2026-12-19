@@ -42,6 +42,10 @@ tauri-plugin-dialog = "2"
 sha2 = "0.10.9"
 zeroize = "1.9.1"
 
+# A folder's real path as a person writes it: on Windows `std::fs::canonicalize` gives the `\\?\` form, which the
+# app's path checks refuse. Already in Cargo.lock, at this version.
+dunce = "1.0.5"
+
 # Task 6: the login item is SMAppService's on macOS (13 and later), as Supbuddy's is.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

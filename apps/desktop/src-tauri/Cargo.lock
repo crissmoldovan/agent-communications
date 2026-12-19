@@ -13,6 +13,7 @@ name = "agentcomms-desktop"
 version = "0.0.0"
 dependencies = [
  "block2",
+ "dunce",
  "libc",
  "objc2",
  "objc2-foundation",

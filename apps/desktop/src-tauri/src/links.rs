@@ -1089,7 +1089,7 @@ mod tests {
     #[test]
     fn open_its_folder_reveals_only_a_folder_a_read_gave() {
         let dir = tempfile::tempdir().expect("a folder");
-        let root = dir.path().canonicalize().expect("its real path");
+        let root = dunce::canonicalize(dir.path()).expect("its real path");
         let folder = |name: &str| {
             let path = root.join(name);
             std::fs::create_dir_all(&path).expect("made");
@@ -1160,10 +1160,12 @@ mod tests {
     #[test]
     fn open_its_folder_refuses_a_relative_path_a_file_a_gone_folder_and_control_characters() {
         let dir = tempfile::tempdir().expect("a folder");
-        let root = dir.path().canonicalize().expect("its real path");
+        let root = dunce::canonicalize(dir.path()).expect("its real path");
         let file = root.join("notes.txt");
         std::fs::write(&file, "notes").expect("a file");
         let with_control = root.join("bad\u{7}name");
+        // Windows allows no control character in a name; there the folder is simply not there, and refused all the same.
+        #[cfg(unix)]
         std::fs::create_dir_all(&with_control).expect("made");
         let gone = root.join("gone");
         let dotted = format!("{}/./x", root.display());
@@ -2217,13 +2219,13 @@ mod tests {
     #[test]
     fn a_working_folders_link_never_names_the_home_folder_or_a_folder_holding_it_by_real_path() {
         let dir = tempfile::tempdir().expect("a folder");
-        let root = dir.path().canonicalize().expect("its real path");
+        let root = dunce::canonicalize(dir.path()).expect("its real path");
         let at = |name: &str| root.join(name).to_string_lossy().into_owned();
         let home = at("home");
         for each in ["home/work", "home-other/work"] {
             std::fs::create_dir_all(root.join(each)).expect("made");
         }
-        let real = |path: &str| std::fs::canonicalize(path).ok();
+        let real = |path: &str| dunce::canonicalize(path).ok();
         let (work, near, above, link, cased, gone) = (
             at("home/work"),
             at("home-other/work"),

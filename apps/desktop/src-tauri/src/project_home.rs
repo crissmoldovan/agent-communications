@@ -30,7 +30,7 @@ pub fn make(home: &str, project_id: &str) -> Result<String, AppError> {
         return Err(AppError::io("this Mac's home folder isn't known"));
     }
     // The home folder itself is taken at its real path: the rule about links is for the folders made in it.
-    let mut folder = fs::canonicalize(home)
+    let mut folder = dunce::canonicalize(home)
         .map_err(|error| AppError::io(format!("the home folder couldn't be read: {error}")))?;
     for step in PARENT {
         folder.push(step);
@@ -39,7 +39,7 @@ pub fn make(home: &str, project_id: &str) -> Result<String, AppError> {
     folder.push(project_id);
     folder_at(&folder, true)?;
     // Each step was a plain folder when it was looked at; the whole path is still its own real path now.
-    let real = fs::canonicalize(&folder).map_err(|error| cant_make(&folder, &error))?;
+    let real = dunce::canonicalize(&folder).map_err(|error| cant_make(&folder, &error))?;
     if real != folder {
         return Err(is_a_link(&folder));
     }
@@ -125,7 +125,7 @@ mod tests {
     /// A temporary home, at its real path (macOS's temporary folder is reached through a link).
     fn temp_home() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("a temporary folder");
-        let real = fs::canonicalize(dir.path()).expect("its real path");
+        let real = dunce::canonicalize(dir.path()).expect("its real path");
         (dir, real)
     }
 
