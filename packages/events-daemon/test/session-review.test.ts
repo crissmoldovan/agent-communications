@@ -145,7 +145,8 @@ function sessionDeliveries(harness: LaneHarness): readonly DeliveryState[] {
   );
 }
 
-async function until(harness: LaneHarness, check: () => boolean, what: string, ms = 8_000): Promise<void> {
+// 30 s: a retry comes due after its backoff, and on a loaded runner that once took longer than 8 s (dry run 5).
+async function until(harness: LaneHarness, check: () => boolean, what: string, ms = 30_000): Promise<void> {
   const deadline = Date.now() + ms;
   while (!check()) {
     if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
