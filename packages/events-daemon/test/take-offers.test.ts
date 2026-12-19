@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { chmod, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import {
   clockTime,
   type Notifier,
@@ -601,8 +602,16 @@ test('F3: one message in two lanes: closing one lane’s item ends that lane’s
       const atDavid = holderOf(DAVID, 'a1a1a1a1a1a1');
       const atOther = holderOf(OTHER, 'e5e5e5e5e5e5');
       const working = [{ accountId: ACCOUNT, id: handed, how: 'handed' }];
-      assert.deepEqual(await takesOf(harness).workingOn(atDavid), working);
-      assert.deepEqual(await takesOf(harness).workingOn(atOther), working);
+      // Each lane's hand-off is its own write: the second can land a moment after both items show.
+      for (const [holder, whose] of [
+        [atDavid, 'David’s'],
+        [atOther, 'the other lane’s'],
+      ] as const)
+        await eventually(
+          () => takesOf(harness).workingOn(holder),
+          (on) => isDeepStrictEqual(on, working),
+          `${whose} session to be handed it`,
+        );
       await harness.control.request('queue-done', { itemId: itemsByLane(harness).get('lane-david') });
       await eventually(
         () => takesOf(harness).workingOn(atDavid),

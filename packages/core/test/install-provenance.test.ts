@@ -863,7 +863,10 @@ function resendFiles(m: ReturnType<typeof machine>) {
     launcher,
     pointer,
     runtime: managedRuntimeDir(m.core.paths.dataDir, RESEND, VERSION),
-    shim: managedShimPath({ env: m.env, dataDir: m.core.paths.dataDir }, serverFacts('resend').binary),
+    // As for core's: Windows has no managed shim, so there is no path to look at.
+    shim: managedShimsSupported()
+      ? managedShimPath({ env: m.env, dataDir: m.core.paths.dataDir }, serverFacts('resend').binary)
+      : undefined,
     ledger: handedOutRuntimesPath(m.core.paths.dataDir),
   };
 }
@@ -871,7 +874,7 @@ function resendFiles(m: ReturnType<typeof machine>) {
 /** Nothing of Resend's install is here, and no client's config was written. */
 function noResendInstall(m: ReturnType<typeof machine>, why: string) {
   for (const [what, path] of Object.entries(resendFiles(m))) {
-    assert.equal(existsSync(path), false, `${why}: ${what} at ${path}`);
+    if (path !== undefined) assert.equal(existsSync(path), false, `${why}: ${what} at ${path}`);
   }
   assert.equal(existsSync(join(m.home, '.claude.json')), false, `${why}: Claude Code's config was written`);
   assert.equal(existsSync(m.cursorConfig), false, `${why}: cursor's config was written`);

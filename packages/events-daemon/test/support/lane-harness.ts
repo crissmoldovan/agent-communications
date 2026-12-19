@@ -323,7 +323,8 @@ export async function withLaneOwner(
   } finally {
     for (const close of opened) await close();
     await owner.stop();
-    await rm(root, { recursive: true, force: true });
+    // A hand-off still landing as the service stops can refill a folder mid-removal (ENOTEMPTY): try again, briefly.
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 }
 
