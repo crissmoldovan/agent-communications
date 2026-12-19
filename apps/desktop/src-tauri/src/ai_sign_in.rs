@@ -31,7 +31,9 @@ use crate::paths::Platform;
 use crate::tenants::Subscription;
 use serde::Serialize;
 use std::collections::{HashMap, VecDeque};
-use std::ffi::{OsStr, OsString};
+#[cfg(unix)]
+use std::ffi::OsStr;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -92,6 +94,8 @@ impl Run {
         #[cfg(unix)]
         let _ =
             crate::kill_guard::signal_group_of(i64::from(*group), crate::kill_guard::Signal::Term);
+        #[cfg(not(unix))]
+        let _ = group;
     }
 }
 
@@ -291,6 +295,8 @@ fn wait_for(
 }
 
 /// The folders no program is taken from however it is named: the system's temporary ones, where anyone may put a file.
+// Only the macOS and Linux sign-in paths take a program from a folder.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) fn temporary_folders() -> Vec<PathBuf> {
     let mut folders: Vec<PathBuf> = [
         "/tmp",
@@ -957,6 +963,8 @@ pub enum NotTaken {
 /// Where a program is refused, and why.
 pub type Refused = (PathBuf, NotTaken);
 
+// Only the macOS and Linux sign-in paths take a program from a folder.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn refused(at: &Path, why: impl Into<String>) -> Refused {
     (at.to_path_buf(), NotTaken::Said(why.into()))
 }
@@ -1143,6 +1151,8 @@ impl<'a> ProgramRule<'a> {
 }
 
 /// The refusal for `account`'s program, refused at `at`: what is wrong in plain words, and what fixes it.
+// Only the macOS and Linux sign-in paths take a program from a folder.
+#[cfg_attr(not(unix), allow(dead_code))]
 fn refusal(account: Subscription, at: &Path, why: NotTaken) -> AppError {
     let name = account.name();
     let (why, fix) = match why {
