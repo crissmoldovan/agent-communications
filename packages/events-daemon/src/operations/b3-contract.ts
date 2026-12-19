@@ -2131,7 +2131,7 @@ function assertTryIssue(value: unknown): void {
   if (value.priority !== null) {
     assertClosedRecord(value.priority, ['value', 'rule'], "a try's issue priority");
     if (!isLinearPriority(value.priority.value)) throw new TypeError("a try's issue priority is 0 to 4");
-    if (value.priority.rule !== null) assertNonNegativeInteger(value.priority.rule, "a try's priority rule");
+    if (value.priority.rule !== null) assertNonNegativeInteger(value.priority.rule, "a try's priority condition");
   }
   if (!Array.isArray(value.labels)) throw new TypeError("a try's issue lists its labels' names");
   for (const label of value.labels) assertText(label, "a try's issue label");

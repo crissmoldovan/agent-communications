@@ -499,7 +499,7 @@ agent-events workflow finding made [options] <id>
 
 | Option | What it does | Default |
 |---|---|---|
-| `--rule <workflow-id>` | the workflow made from it (required) | — |
+| `--workflow <workflow-id>` | the workflow made from it (required) | — |
 | `--workspace <word>` | the workspace the finding was found in (required) | — |
 
 ### `agent-events workflow find`

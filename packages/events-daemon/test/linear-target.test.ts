@@ -617,7 +617,7 @@ test('§8.1: activation refuses a priority rule that reads a field the workflow 
     (error) =>
       error instanceof EventDomainError &&
       error.code === 'TEMPLATE_FIELD_NOT_MAPPED' &&
-      /priority rule 1 reads fields\.body, which the workflow does not keep; it keeps kind, sender, subject/u.test(
+      /priority condition 1 reads fields\.body, which the workflow does not keep; it keeps kind, sender, subject/u.test(
         error.message,
       ),
   );

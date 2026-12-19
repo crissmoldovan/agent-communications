@@ -430,7 +430,11 @@ test(
       const said = await runMain(['--json', 'update', '--status'], m.env, 'darwin', { backup: m.deps });
       assert.equal((said.json().data as { backups: { timeMachine: string } }).backups.timeMachine, 'not-excluded');
       const tm = (
-        await doctor(m.core, m.env, { keyring: null, search: { secrets: async () => new MemorySecrets() } })
+        await doctor(m.core, m.env, {
+          keyring: null,
+          platform: 'darwin',
+          search: { secrets: async () => new MemorySecrets() },
+        })
       ).checks.find((check) => check.name === 'backups in Time Machine');
       assert.equal(tm?.warn, true);
     } finally {

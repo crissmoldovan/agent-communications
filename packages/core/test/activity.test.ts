@@ -39,6 +39,17 @@ import {
 } from '../src/operations/activity.ts';
 import { tempDir } from './helpers/temp.ts';
 
+/**
+ * The fixtures were written on 25 October 2026, and the log keeps only its retention back from today: every date here
+ * is moved on by the whole days since then, so each keeps its place relative to today and to the others.
+ */
+const SHIFT_DAYS = Math.floor((Date.now() - Date.UTC(2026, 9, 25)) / 86_400_000);
+function shifted(text: string): string {
+  return text.replace(/^(\d{4})-(\d{2})-(\d{2})/u, (_, year: string, month: string, day: string) =>
+    new Date(Date.UTC(Number(year), Number(month) - 1, Number(day) + SHIFT_DAYS)).toISOString().slice(0, 10),
+  );
+}
+
 /*
  * Task 1 of 0.29.0 (design 2026-10-25-activity, §4 with S1–S5, and §8): core's activity log, its settings, its
  * operation and its surfaces. Every test runs against a temporary home, state and config directory, with synthetic
@@ -89,7 +100,7 @@ function session(over: Partial<ActivitySession> & { key: string }): ActivitySess
 
 function line(over: Partial<ActivityLineInput> = {}): ActivityLineInput {
   return {
-    at: '2026-10-25T10:00:00.000Z',
+    at: shifted('2026-10-25T10:00:00.000Z'),
     channel: 'gmail',
     account: ACME_MAIL,
     operation: 'gmail.search',
@@ -128,17 +139,17 @@ const ON = async () => readActivitySettings({});
 test('a line lands in a daily, owner-only file under <state>/activity, and reads back', async () => {
   const state = tempDir();
   const log = new ActivityLog(state, { settings: ON });
-  assert.equal(await log.append(line({ at: '2026-10-24T23:59:59.000Z' })), true);
-  assert.equal(await log.append(line({ at: '2026-10-25T00:00:01.000Z' })), true);
-  assert.deepEqual(filesOf(join(state, 'activity')), ['2026-10-24.jsonl', '2026-10-25.jsonl']);
+  assert.equal(await log.append(line({ at: shifted('2026-10-24T23:59:59.000Z') })), true);
+  assert.equal(await log.append(line({ at: shifted('2026-10-25T00:00:01.000Z') })), true);
+  assert.deepEqual(filesOf(join(state, 'activity')), [shifted('2026-10-24.jsonl'), shifted('2026-10-25.jsonl')]);
   if (process.platform !== 'win32') {
     assert.equal(statSync(join(state, 'activity')).mode & 0o777, 0o700);
-    assert.equal(statSync(join(state, 'activity', '2026-10-25.jsonl')).mode & 0o777, 0o600);
+    assert.equal(statSync(join(state, 'activity', shifted('2026-10-25.jsonl'))).mode & 0o777, 0o600);
   }
   const shown = await log.show('aaaaaaaaaaaaaaaa');
   assert.deepEqual(
     shown.lines.map((each) => each.at),
-    ['2026-10-25T00:00:01.000Z', '2026-10-24T23:59:59.000Z'],
+    [shifted('2026-10-25T00:00:01.000Z'), shifted('2026-10-24T23:59:59.000Z')],
     'newest first',
   );
 });
@@ -221,15 +232,25 @@ test('a call that throws is recorded as failed or refused, and the error reaches
 
 test('retention deletes whole days older than it, and keeps every other day whole', async () => {
   const state = tempDir();
-  const log = new ActivityLog(state, { settings: ON, now: () => new Date('2026-10-25T10:00:00.000Z') });
-  for (const day of ['2026-09-20', '2026-10-17', '2026-10-18', '2026-10-24', '2026-10-25']) {
+  const log = new ActivityLog(state, { settings: ON, now: () => new Date(shifted('2026-10-25T10:00:00.000Z')) });
+  for (const day of [
+    shifted('2026-09-20'),
+    shifted('2026-10-17'),
+    shifted('2026-10-18'),
+    shifted('2026-10-24'),
+    shifted('2026-10-25'),
+  ]) {
     await log.append(line({ at: `${day}T00:00:00.000Z` }));
     await log.append(line({ at: `${day}T23:59:59.000Z` }));
   }
   const result = await log.prune(7);
   // Seven days back from 10:00 on the 25th is 10:00 on the 18th: the 18th still holds lines younger than that.
-  assert.deepEqual(result.deleted, ['2026-09-20', '2026-10-17']);
-  assert.deepEqual(filesOf(join(state, 'activity')), ['2026-10-18.jsonl', '2026-10-24.jsonl', '2026-10-25.jsonl']);
+  assert.deepEqual(result.deleted, [shifted('2026-09-20'), shifted('2026-10-17')]);
+  assert.deepEqual(filesOf(join(state, 'activity')), [
+    shifted('2026-10-18.jsonl'),
+    shifted('2026-10-24.jsonl'),
+    shifted('2026-10-25.jsonl'),
+  ]);
   for (const file of filesOf(join(state, 'activity'))) {
     const kept = readFileSync(join(state, 'activity', file), 'utf8')
       .split('\n')
@@ -243,13 +264,16 @@ test('the first append of a day prunes by the retention in force', async () => {
   const state = tempDir();
   const old = join(state, 'activity');
   mkdirSync(old, { recursive: true, mode: 0o700 });
-  writeFileSync(join(old, '2026-01-01.jsonl'), `${JSON.stringify(line({ at: '2026-01-01T00:00:00.000Z' }))}\n`);
+  writeFileSync(
+    join(old, shifted('2026-01-01.jsonl')),
+    `${JSON.stringify(line({ at: shifted('2026-01-01T00:00:00.000Z') }))}\n`,
+  );
   const log = new ActivityLog(state, {
     settings: async () => readActivitySettings({ activity: { retentionDays: 30 } }),
-    now: () => new Date('2026-10-25T10:00:00.000Z'),
+    now: () => new Date(shifted('2026-10-25T10:00:00.000Z')),
   });
   await log.append(line());
-  assert.deepEqual(filesOf(old), ['2026-10-25.jsonl']);
+  assert.deepEqual(filesOf(old), [shifted('2026-10-25.jsonl')]);
 });
 
 test('recording off writes nothing', async () => {
@@ -369,18 +393,20 @@ test('sessions(): two processes with one parent are one session; an ungrouped on
   assert.equal(alone.grouped, false, 'a parent that cannot be read is not grouped');
   assert.notEqual(alone.key, gmail.key);
 
-  await log.append(line({ at: '2026-10-25T10:00:00.000Z', session: gmail }));
+  await log.append(line({ at: shifted('2026-10-25T10:00:00.000Z'), session: gmail }));
   await log.append(
     line({
-      at: '2026-10-25T10:01:00.000Z',
+      at: shifted('2026-10-25T10:01:00.000Z'),
       session: slack,
       channel: 'slack',
       account: ACME_SLACK,
       operation: 'slack.read',
     }),
   );
-  await log.append(line({ at: '2026-10-25T10:02:00.000Z', session: slack, kind: 'write', outcome: 'refused' }));
-  await log.append(line({ at: '2026-10-25T09:00:00.000Z', session: alone }));
+  await log.append(
+    line({ at: shifted('2026-10-25T10:02:00.000Z'), session: slack, kind: 'write', outcome: 'refused' }),
+  );
+  await log.append(line({ at: shifted('2026-10-25T09:00:00.000Z'), session: alone }));
 
   const sessions = await log.sessions();
   assert.equal(sessions.length, 2);
@@ -389,8 +415,8 @@ test('sessions(): two processes with one parent are one session; an ungrouped on
   assert.equal(first?.processes, 2);
   assert.deepEqual(first?.counts.kind, { read: 2, write: 1, told: 0, approval: 0 });
   assert.deepEqual(first?.counts.outcome, { ok: 2, refused: 1, failed: 0 });
-  assert.equal(first?.firstSeen, '2026-10-25T10:00:00.000Z');
-  assert.equal(first?.lastSeen, '2026-10-25T10:02:00.000Z');
+  assert.equal(first?.firstSeen, shifted('2026-10-25T10:00:00.000Z'));
+  assert.equal(first?.lastSeen, shifted('2026-10-25T10:02:00.000Z'));
   assert.deepEqual(first?.channels, ['gmail', 'slack']);
   assert.deepEqual(first?.client, { name: 'claude-code', version: '2.1.0' });
   assert.equal(second?.key, alone.key);
@@ -399,18 +425,20 @@ test('sessions(): two processes with one parent are one session; an ungrouped on
 
 test('D11: a session’s summary names the connection it was last used through — from today’s lines and a day’s index alike', async () => {
   const state = tempDir();
-  let now = new Date('2026-10-25T12:00:00.000Z');
+  let now = new Date(shifted('2026-10-25T12:00:00.000Z'));
   const log = new ActivityLog(state, { settings: ON, now: () => now });
   const id = newConnectionId();
   const window = session({ key: 'cccccccccccccccc', connection: { id, name: 'Work — Claude Code' } });
   const plain = session({ key: 'dddddddddddddddd' });
-  await log.append(line({ at: '2026-10-25T10:00:00.000Z', session: window }));
+  await log.append(line({ at: shifted('2026-10-25T10:00:00.000Z'), session: window }));
   // Renamed since: the summary says the name it had last.
-  await log.append(line({ at: '2026-10-25T11:00:00.000Z', session: { ...window, connection: { id, name: 'Acme' } } }));
+  await log.append(
+    line({ at: shifted('2026-10-25T11:00:00.000Z'), session: { ...window, connection: { id, name: 'Acme' } } }),
+  );
   // A line through no connection names none, and takes nothing away.
   const { connection: _none, ...without } = window;
-  await log.append(line({ at: '2026-10-25T11:30:00.000Z', session: without }));
-  await log.append(line({ at: '2026-10-25T09:00:00.000Z', session: plain }));
+  await log.append(line({ at: shifted('2026-10-25T11:30:00.000Z'), session: without }));
+  await log.append(line({ at: shifted('2026-10-25T09:00:00.000Z'), session: plain }));
   const named = async () =>
     new Map(
       (await log.sessions()).map((summary) => [
@@ -422,9 +450,9 @@ test('D11: a session’s summary names the connection it was last used through �
   assert.deepEqual(today.get(window.key), { id, name: 'Acme' });
   assert.equal(today.get(plain.key), null);
   // The next day the 25th is read from its index, which keeps the connection too.
-  now = new Date('2026-10-26T12:00:00.000Z');
+  now = new Date(shifted('2026-10-26T12:00:00.000Z'));
   assert.deepEqual(await named(), today);
-  const index = join(state, 'activity', '.index', '2026-10-25.json');
+  const index = join(state, 'activity', '.index', shifted('2026-10-25.json'));
   const held = JSON.parse(readFileSync(index, 'utf8')) as { version: number; mark: string; sessions: unknown[] };
   // An index written before summaries named a connection is made again from the day's lines, not read as none.
   writeFileSync(
@@ -555,7 +583,7 @@ test('ps is read as macOS and Linux print it', { skip: process.platform === 'win
 
 // The lines below are written at a fixed time (`line`'s `at`); mine looks back a day from `now`, so the reading is
 // pinned to that day, or the test would stop passing the day after it was written.
-const LINE_DAY = (): Date => new Date('2026-10-25T12:00:00.000Z');
+const LINE_DAY = (): Date => new Date(shifted('2026-10-25T12:00:00.000Z'));
 
 test('mine never returns another session’s line, whatever filters it is given', async () => {
   const m = machine();
@@ -577,7 +605,7 @@ test('mine never returns another session’s line, whatever filters it is given'
     { channel: 'slack' },
     { account: 'acme/slack' },
     { kind: 'read' },
-    { since: '2000-01-01T00:00:00.000Z' },
+    { since: shifted('2000-01-01T00:00:00.000Z') },
   ]) {
     const shown = await activityMine(
       m.core,
@@ -620,16 +648,16 @@ test('what a sender wrote is shown only inside the untrusted-content envelope', 
 test('show filters by kind, channel, account, outcome and time, and refuses what it does not know', async () => {
   const m = machine();
   const s = session({ key: '4444444444444444' });
-  await recordActivity(m.core, line({ session: s, at: '2026-10-25T09:00:00.000Z' }));
+  await recordActivity(m.core, line({ session: s, at: shifted('2026-10-25T09:00:00.000Z') }));
   await recordActivity(
     m.core,
-    line({ session: s, at: '2026-10-25T10:00:00.000Z', kind: 'write', operation: 'gmail.draft.create' }),
+    line({ session: s, at: shifted('2026-10-25T10:00:00.000Z'), kind: 'write', operation: 'gmail.draft.create' }),
   );
   await recordActivity(
     m.core,
     line({
       session: s,
-      at: '2026-10-25T11:00:00.000Z',
+      at: shifted('2026-10-25T11:00:00.000Z'),
       channel: 'slack',
       account: ACME_SLACK,
       operation: 'slack.post.prepare',
@@ -643,7 +671,10 @@ test('show filters by kind, channel, account, outcome and time, and refuses what
   assert.deepEqual(await ops({ account: 'acme/gmail' }), ['gmail.draft.create', 'gmail.search']);
   assert.deepEqual(await ops({ account: ACME_SLACK.id }), ['slack.post.prepare']);
   assert.deepEqual(await ops({ outcome: 'refused' }), ['slack.post.prepare']);
-  assert.deepEqual(await ops({ since: '2026-10-25T09:30:00.000Z' }), ['slack.post.prepare', 'gmail.draft.create']);
+  assert.deepEqual(await ops({ since: shifted('2026-10-25T09:30:00.000Z') }), [
+    'slack.post.prepare',
+    'gmail.draft.create',
+  ]);
   await assert.rejects(activityShow(m.core, s.key, { kind: 'body' }), /not a kind/);
   await assert.rejects(activityShow(m.core, s.key, { outcome: 'maybe' }), /not an outcome/);
   await assert.rejects(activityShow(m.core, 'not-a-key', {}), /not a session/);
@@ -652,7 +683,10 @@ test('show filters by kind, channel, account, outcome and time, and refuses what
     assert.equal(error.code, 'NOT_FOUND');
     return true;
   });
-  const listed = await activitySessions(m.core, { since: '7d', now: () => new Date('2026-10-26T00:00:00.000Z') });
+  const listed = await activitySessions(m.core, {
+    since: '7d',
+    now: () => new Date(shifted('2026-10-26T00:00:00.000Z')),
+  });
   assert.equal(listed.sessions.length, 1);
   assert.equal(listed.sessions[0]?.key, s.key);
   await assert.rejects(activitySessions(m.core, { since: 'last tuesday' }), /--since/);
@@ -872,7 +906,7 @@ test('activity sessions and show print one envelope each with --json, and words 
     m.core,
     line({
       session: s,
-      at: '2026-10-25T10:00:00.000Z',
+      at: shifted('2026-10-25T10:00:00.000Z'),
       query: 'invoice',
       items: [{ id: 'm1', subject: 'Invoice March', from: { name: 'David', address: 'david@example.com' } }],
       count: 1,
@@ -882,7 +916,7 @@ test('activity sessions and show print one envelope each with --json, and words 
     m.core,
     line({
       session: s,
-      at: '2026-10-25T10:05:00.000Z',
+      at: shifted('2026-10-25T10:05:00.000Z'),
       kind: 'write',
       operation: 'gmail.draft.create',
       outcome: 'refused',
@@ -916,7 +950,10 @@ test('activity sessions and show print one envelope each with --json, and words 
   assert.equal(words.status, 0, words.stderr);
   assert.match(
     words.stdout,
-    /^7777777777777777 {2}2026-10-25T10:05:00.000Z {2}~[/\\]work[/\\]acme {2}claude-code 2.1.0 \(as the client says\)$/m,
+    new RegExp(
+      `^7777777777777777 {2}${shifted('2026-10-25T10:05:00.000Z')} {2}~[/\\\\]work[/\\\\]acme {2}claude-code 2\\.1\\.0 \\(as the client says\\)$`,
+      'm',
+    ),
   );
   assert.match(words.stdout, /gmail\.search {2}acme\/gmail {2}ok {2}12 ms {2}1 item {2}query: invoice/);
   assert.match(
@@ -1133,7 +1170,7 @@ const CLAUDE = { ppid: 1, startedAt: 'Sun Oct 25 09:00:00 2026', name: 'claude' 
 
 test('a timeout working out the session is not kept: a call a minute later reads again, and groups', async () => {
   const cache = new SessionIdentityCache();
-  let clock = Date.parse('2026-10-25T10:00:00.000Z');
+  let clock = Date.parse(shifted('2026-10-25T10:00:00.000Z'));
   let asked = 0;
   let answers = false;
   const probe: ProcessProbe = () => {

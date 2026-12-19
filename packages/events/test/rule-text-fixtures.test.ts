@@ -173,7 +173,7 @@ const ESCAPED: Readonly<Record<string, readonly string[]>> = {
   ],
   // A canonical rule, odd in its order: the seeded try of Which team? lists acme-2's issue first, not in the order its
   // steps deliver to them, and only `raw /targets` keeps that order.
-  'packages/events-daemon/test/fixtures/b3-control-contract-v1/seeded-results.json#/75/request/args/document': [
+  'packages/events-daemon/test/fixtures/b3-control-contract-v1/seeded-results.json#/79/request/args/document': [
     'raw /targets =',
   ],
 };

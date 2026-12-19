@@ -1081,12 +1081,16 @@ export async function run(argv: readonly string[], deps: EventsCliDeps = {}): Pr
     .description(
       'say a workflow was made from a kept finding: it leaves the list and find, and stays for its examples (a person only)',
     )
-    .option('--rule <workflow-id>', 'the workflow made from it (required)')
+    .addOption(new Option('--workflow <workflow-id>', 'the workflow made from it (required)'))
+    .addOption(new Option('--rule <workflow-id>').hideHelp())
     .option('--workspace <word>', workspaceOption)
-    .action(async (id: string, options: { readonly workspace?: string; readonly rule?: string }) => {
+    .action(async (id: string, options: { readonly workspace?: string }, command: Command) => {
       ran = true;
+      // `--workflow` names it; the hidden `--rule` it replaced still does (W22). One missing is the request's own
+      // refusal below (64), before anyone is asked.
+      const ruleId = workflowOption(options, command, false);
       const origin = await asPersonForFindings('say a workflow was made from a finding');
-      const request = await parseKeptFindingMadeRequest({ workspace: options.workspace, id, ruleId: options.rule });
+      const request = await parseKeptFindingMadeRequest({ workspace: options.workspace, id, ruleId });
       print(await workflowFindingMade(request, { ...controlOptions(program), origin }));
     });
   rule

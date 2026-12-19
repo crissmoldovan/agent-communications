@@ -272,12 +272,12 @@ function canonicalPriorityWhen(value: unknown): CanonicalCondition {
     {},
   );
   if (!checked.ok)
-    return fail(`a Linear priority rule's condition: ${checked.problems[0]?.message ?? 'it is not a condition'}`);
+    return fail(`a Linear priority condition: ${checked.problems[0]?.message ?? 'it is not a condition'}`);
   const step = checked.flow.steps.when;
-  if (step?.kind !== 'condition') return fail("a Linear priority rule's condition is a condition");
+  if (step?.kind !== 'condition') return fail('a Linear priority condition is a single condition');
   for (const pointer of conditionPointers(step.when))
     if (!pointer.startsWith('/fields/'))
-      fail(`a Linear priority rule reads the workflow's fields only: ${pointer} is not under /fields/`);
+      fail(`a Linear priority condition reads the workflow's fields only: ${pointer} is not under /fields/`);
   return step.when;
 }
 
@@ -288,11 +288,11 @@ function canonicalPriority(value: unknown): NonNullable<LinearTargetDocument['pr
     return fail('a Linear priority is 0 (none), 1 (urgent), 2 (high), 3 (medium) or 4 (low)');
   const rules = value.rules ?? [];
   if (!Array.isArray(rules) || rules.length > LINEAR_PRIORITY_RULES_MAX)
-    return fail(`a Linear target has at most ${LINEAR_PRIORITY_RULES_MAX} priority rules`);
+    return fail(`a Linear target has at most ${LINEAR_PRIORITY_RULES_MAX} priority conditions`);
   return {
     rules: rules.map((rule) => {
-      if (!isRecord(rule)) return fail('a Linear priority rule is { when, value }');
-      exactKeys(rule, ['when', 'value'], 'a Linear priority rule');
+      if (!isRecord(rule)) return fail('a Linear priority condition is { when, value }');
+      exactKeys(rule, ['when', 'value'], 'a Linear priority condition');
       if (!isLinearPriority(rule.value))
         return fail('a Linear priority is 0 (none), 1 (urgent), 2 (high), 3 (medium) or 4 (low)');
       return { when: canonicalPriorityWhen(rule.when), value: rule.value };
@@ -478,7 +478,7 @@ export function assertLinearSlotsMapped(
       if (slotOrigin(fields, field) !== undefined) continue;
       const known = [...fields.keys()];
       fail(
-        `Linear target ${target.targetId}'s priority rule ${index + 1} reads fields.${field}, which the workflow does not keep; ${
+        `Linear target ${target.targetId}'s priority condition ${index + 1} reads fields.${field}, which the workflow does not keep; ${
           known.length === 0 ? 'the workflow keeps no field' : `it keeps ${known.join(', ')}`
         }`,
         'TEMPLATE_FIELD_NOT_MAPPED',

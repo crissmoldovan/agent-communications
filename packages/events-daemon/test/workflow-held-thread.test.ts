@@ -212,7 +212,13 @@ test("a held message let through into a workflow that finds by thread keeps its 
     const record = JSON.parse(
       (await cipher.decrypt(runRecordLocation(run.id), run.encrypted_record)).toString('utf8'),
     ) as RunRecord;
-    assert.deepEqual(record.message, { id: event.messageId, thread: event.threadId });
+    // A flow that finds a session keeps who sent it (native sessions design 2026-11-21 §5.2); no DMARC result, so unvouched.
+    assert.ok(event.from, 'the example names who sent it');
+    assert.deepEqual(record.message, {
+      id: event.messageId,
+      thread: event.threadId,
+      sender: { id: event.from.address.toLowerCase(), verified: false },
+    });
     assert.deepEqual(record.fields, { subject: 'a synthetic question' });
   } finally {
     store.close();
