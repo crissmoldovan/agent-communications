@@ -18,6 +18,7 @@ import {
 import { agentMarker, canPrompt, defaultStreams, paint, type Streams } from './cli-runtime.ts';
 import type { ChangePolicy } from './config.ts';
 import type { Core } from './core.ts';
+import type { AppApprover } from './desktop-origin.ts';
 import { CommsError } from './errors.ts';
 import { type CliHandoffs, type Handoff, handoffSentence, handoffSentenceToFill, requireHandoffs } from './handoffs.ts';
 import { APPROVAL_ID_PATTERN } from './ids.ts';
@@ -1388,6 +1389,7 @@ export async function answerDownloadInForm(
   platform: NodeJS.Platform = process.platform,
   // `app`: chosen in the desktop app, in a process it started (0.37.0, DA18; `app-approve.ts` checks that first).
   via: 'elicitation' | 'app' = 'elicitation',
+  approvedBy?: AppApprover | undefined,
 ): Promise<RecordedSaveAnswer> {
   const asked = await storedQuestion(core, choiceId, env, false);
   let answer: SaveAnswer;
@@ -1413,7 +1415,7 @@ export async function answerDownloadInForm(
     });
   }
   const recorded = recordedAnswer(answer, env);
-  await core.approvals.answerDownload(choiceId, via, recorded, platform);
+  await core.approvals.answerDownload(choiceId, via, recorded, platform, { approvedBy });
   return recorded;
 }
 

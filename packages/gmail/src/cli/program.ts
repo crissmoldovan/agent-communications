@@ -1620,6 +1620,8 @@ Exit codes: 0 ok · 1 unexpected · 10 send refused or approval required · 64 u
               platform,
               channel: 'gmail',
               ...(deps.appOrigin === undefined ? {} : { appOrigin: deps.appOrigin }),
+              // Session Board's app shows the person this approval and hands in their answer, so it is taken here too.
+              acceptSessionBoard: true,
               send: {
                 begin: (id) => beginApproval(context, id),
                 finish: (id, code, approvedBy) => finishApproval(context, id, code, 'app', approvedBy),

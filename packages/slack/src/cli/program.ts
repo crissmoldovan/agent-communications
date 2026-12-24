@@ -2200,9 +2200,11 @@ temporary (retry later) · 77 sign-in or permission needed · 78 configuration p
               platform,
               channel: 'slack',
               ...(deps.appOrigin === undefined ? {} : { appOrigin: deps.appOrigin }),
+              // Session Board's app shows the person this approval and hands in their answer, so it is taken here too.
+              acceptSessionBoard: true,
               send: {
                 begin: (id) => beginApproval(context, id, read),
-                finish: (id, code) => finishApproval(context, id, code, read, 'app'),
+                finish: (id, code, approvedBy) => finishApproval(context, id, code, read, 'app', approvedBy),
               },
             },
             streams.stdin ?? process.stdin,

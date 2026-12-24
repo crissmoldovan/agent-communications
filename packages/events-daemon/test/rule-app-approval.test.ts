@@ -91,7 +91,10 @@ test('rule approve refuses an agent, the MCP server and a pipe the app did not s
     for (const reason of ['not-started-by-app', 'unsigned-parent'] as const) {
       const ran = await cli(stateDir, args, { desktopOrigin: async () => ({ ok: false, reason }) });
       assert.equal(ran.code, APPROVAL_EXIT, `${reason}: ${ran.stderr}`);
-      assert.match(ran.stderr, /in the Agent Comms app, or at an interactive terminal/u);
+      assert.match(
+        ran.stderr,
+        /in the Agent Comms app or the Session Board app, or at an interactive terminal\nDo it in the Agent Comms app: /u,
+      );
     }
     // Words that are not an approval id or a digest never reach the owner.
     for (const [id, digest] of [

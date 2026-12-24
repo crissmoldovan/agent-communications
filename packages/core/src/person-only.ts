@@ -1,5 +1,5 @@
 import { agentMarker } from './cli-runtime.ts';
-import type { DesktopOrigin } from './desktop-origin.ts';
+import { type DesktopOrigin, sessionBoardMayNot } from './desktop-origin.ts';
 import { CommsError } from './errors.ts';
 import { MCP_SERVER_MARKER, mcpServerOf } from './mcp-marker.ts';
 
@@ -33,7 +33,8 @@ export function refusePersonOnly(env: NodeJS.ProcessEnv, what: string, hint: str
  * What the event service's `personSetupOrigin` asks, for an act of core's: first the markers, as above, then an interactive
  * terminal whose output a person reads, or the Agent Comms app by its running code. A marker's absence says nothing by
  * itself: it can be cleared, and an agent the list does not know sets none. Still a speed bump, as above: a shell can make
- * itself a terminal. `what` finishes "only a person can …".
+ * itself a terminal. `what` finishes "only a person can …". `origin` asks for Agent Comms' own app alone: these are acts,
+ * not answers to an approval, so Session Board's app is refused them (0.39.0).
  */
 export async function assertPersonOrigin(input: {
   readonly env: NodeJS.ProcessEnv;
@@ -72,7 +73,7 @@ export async function assertPersonOrigin(input: {
     );
   throw new CommsError(
     'APPROVAL_REQUIRED',
-    `only a person can ${what}: in the Agent Comms app, or at an interactive terminal`,
+    `only a person can ${what}: in the Agent Comms app, or at an interactive terminal${sessionBoardMayNot(origin)}`,
     {
       details: { reason: origin.reason },
       hint: 'Do it in the app, or run this at your own terminal.',
@@ -84,8 +85,8 @@ export async function assertPersonOrigin(input: {
  * Whether the Agent Comms app itself started this process, for a read only the person's own surface gets — what a send
  * the preflight raised says, in `approvals list` (WS36; the security review of feat/0.37-left2, finding 1).
  * No for an MCP server's process and under an agent's marker, before anything is checked; otherwise the app's running
- * code, as its own approvals are attested (`desktopAppOrigin`). Never a refusal: a no only leaves that text out. The
- * same speed bump as above, not a boundary against code running as the person.
+ * code, as its own approvals are attested (`desktopAppOrigin`); Session Board's app is not it (0.39.0). Never a refusal:
+ * a no only leaves that text out. The same speed bump as above, not a boundary against code running as the person.
  */
 export async function attestedApp(input: {
   readonly env: NodeJS.ProcessEnv;

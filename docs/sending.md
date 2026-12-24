@@ -197,7 +197,8 @@ agent-gmail approve <approvalId>          # approve at this terminal, under `con
 On a Mac the same approval can be given in the Agent Comms app: open it in Approvals, press Approve to read it again, and
 press Approve once more; macOS then asks for your Touch ID or your login password. The app approves only what it showed
 you, and only after macOS says it is you: it keeps the approval's code to itself and never shows it. Only the app itself
-can do this: an agent that runs `approve --app-show` or `--app-answer` is refused, as it is at a terminal.
+can do this: an agent that runs `approve --app-show` or `--app-answer` is refused, as it is at a terminal. From 0.39.0
+the signed Session Board app can too, in its own window; the audit log says which app it was.
 
 To approve, run the command the result gave you exactly as given: it names this installation's own Node and CLI
 file, with its folders pinned, so it works without anything on your PATH and approves the very approval the agent

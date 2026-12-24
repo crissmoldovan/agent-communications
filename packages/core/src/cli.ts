@@ -361,6 +361,9 @@ and for channel install once macOS has confirmed it is you — runs the same com
 counts only on macOS, from the app itself; anywhere else the command says to approve it at your terminal instead. It
 never goes with --approval, and a tightening takes neither: it applies at once.
 
+An approval an agent prepared can also be answered in the Agent Comms app or the Session Board app, on a Mac: each shows
+it and answers it with its code (approve --app-show, then --app-answer). That is all the Session Board app may do here.
+
 Search on this machine keeps the words of messages agents read, so you can find what each person asked. It is
 yours alone: every search command but status, off, accounts remove and model none — delete too, since it cannot be
 undone — is refused inside an MCP server's process and from an agent's shell, and no MCP tool reads what it keeps.

@@ -1302,6 +1302,7 @@ export async function finishApproval(
     answer,
     'send',
     context.platform,
+    { approvedBy },
   );
   await context.core.audit.append({
     inboxId: record.inboxId,

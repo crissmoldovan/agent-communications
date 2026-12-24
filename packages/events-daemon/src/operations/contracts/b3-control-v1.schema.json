@@ -6179,7 +6179,7 @@
             "ruleId": { "$ref": "#/$defs/id" },
             "version": { "$ref": "#/$defs/positive" },
             "approved": { "const": true },
-            "approvedBy": { "enum": ["desktop-app", "desktop-app (test build)"] },
+            "approvedBy": { "enum": ["desktop-app", "desktop-app (test build)", "session-board"] },
             "completion": {
               "type": "object",
               "additionalProperties": false,
@@ -6199,7 +6199,7 @@
           "properties": {
             "approvalId": { "type": "string", "pattern": "^ap_[0-9A-HJKMNP-TV-Z]{26}$" },
             "approved": { "const": true },
-            "approvedBy": { "enum": ["desktop-app", "desktop-app (test build)"] },
+            "approvedBy": { "enum": ["desktop-app", "desktop-app (test build)", "session-board"] },
             "ruleVersions": {
               "type": "array",
               "items": {

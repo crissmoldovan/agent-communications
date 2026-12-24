@@ -73,7 +73,7 @@ import {
   judgeRouteKeeps,
   judgeSubscriptionRouteFor,
 } from '../domain/judge-routes.ts';
-import { PERSON_CHANGE_APPROVERS, type SetupJudgeKind } from '../domain/judge-setup.ts';
+import { APPROVAL_ANSWER_APPS, PERSON_CHANGE_APPROVERS, type SetupJudgeKind } from '../domain/judge-setup.ts';
 import type { CanonicalJudgeDocument, JevProvider } from '../domain/judges.ts';
 import {
   isActivityKey,
@@ -3864,11 +3864,8 @@ function assertB3OrdinaryControlResultV1(operation: B3DesktopControlOperation, v
       assertText(value.ruleId, 'an approved workflow id');
       assertPositiveInteger(value.version, 'an approved workflow version');
       if (value.approved !== true) throw new TypeError('a workflow approval says it approved');
-      if (
-        typeof value.approvedBy !== 'string' ||
-        value.approvedBy === 'terminal' ||
-        !(PERSON_CHANGE_APPROVERS as readonly string[]).includes(value.approvedBy)
-      )
+      // Session Board's app may answer this one (0.39.0), beside Agent Comms' own.
+      if (!(APPROVAL_ANSWER_APPS as readonly unknown[]).includes(value.approvedBy))
         throw new TypeError('a workflow approval names the app it came from');
       assertClosedRecord(value.completion, ['intentId', 'status', 'usedAt'], "a workflow approval's completion");
       assertText(value.completion.intentId, 'a completed activation');
@@ -3905,11 +3902,8 @@ function assertB3OrdinaryControlResultV1(operation: B3DesktopControlOperation, v
     case 'enable-all-approve':
       assertText(value.approvalId, 'an approved approval id');
       if (value.approved !== true) throw new TypeError('switching on says it approved');
-      if (
-        typeof value.approvedBy !== 'string' ||
-        value.approvedBy === 'terminal' ||
-        !(PERSON_CHANGE_APPROVERS as readonly string[]).includes(value.approvedBy)
-      )
+      // Session Board's app may answer this one (0.39.0), beside Agent Comms' own.
+      if (!(APPROVAL_ANSWER_APPS as readonly unknown[]).includes(value.approvedBy))
         throw new TypeError('switching on names the app it came from');
       if (!Array.isArray(value.ruleVersions)) throw new TypeError('switching on lists the workflow versions it covers');
       for (const entry of value.ruleVersions) {

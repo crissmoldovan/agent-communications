@@ -6,6 +6,7 @@ import type { AuditRecord } from './audit.ts';
 import { defaultStreams, paint, refuseUnlessPerson, type Streams } from './cli-runtime.ts';
 import { effectiveAccountSendPolicy, standingEpochOf } from './config.ts';
 import type { Core } from './core.ts';
+import { type AppApprover, appInWords } from './desktop-origin.ts';
 import { CommsError, toCommsError } from './errors.ts';
 import { requireHandoffs } from './handoffs.ts';
 import { resolveName } from './names.ts';
@@ -81,6 +82,7 @@ async function auditStanding(
     approvalId?: string | undefined;
     ids?: AuditRecord['ids'] | undefined;
     reason?: string | undefined;
+    approvedBy?: AuditRecord['approvedBy'] | undefined;
   },
 ): Promise<void> {
   await core.audit.append({
@@ -92,6 +94,7 @@ async function auditStanding(
     ...(entry.approvalId === undefined ? {} : { approvalId: entry.approvalId }),
     ...(entry.ids === undefined ? {} : { ids: entry.ids }),
     ...(entry.reason === undefined ? {} : { reason: truncateDisplay(entry.reason, 300) }),
+    ...(entry.approvedBy === undefined ? {} : { approvedBy: entry.approvedBy }),
   });
 }
 
@@ -467,7 +470,7 @@ export async function finishStandingInApp(
   answer: string,
   options: {
     readonly platform?: NodeJS.Platform | undefined;
-    readonly approvedBy: 'desktop-app' | 'desktop-app (test build)';
+    readonly approvedBy: AppApprover;
   },
 ): Promise<ApprovalRecord> {
   const step = { operation: 'standing.approve' as const, surface: 'app' as const, approvalId };
@@ -482,12 +485,14 @@ export async function finishStandingInApp(
       answer,
       'standing',
       options.platform,
+      { approvedBy: options.approvedBy },
     );
     await auditStanding(core, {
       ...step,
       outcome: 'ok',
       inboxId: record.inboxId,
-      reason: `approved in the desktop app, with its code (${options.approvedBy})`,
+      reason: `approved in ${appInWords(options.approvedBy)}, with its code (${options.approvedBy})`,
+      approvedBy: options.approvedBy,
     });
     const replaces = approved.standing?.replaces;
     if (replaces !== undefined) {

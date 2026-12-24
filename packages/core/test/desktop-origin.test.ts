@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  appApproverOf,
+  appsThatMay,
   DESKTOP_RELEASE_IDENTIFIER,
   DESKTOP_RELEASE_REQUIREMENT,
   DESKTOP_TEST_IDENTIFIER,
@@ -13,7 +15,9 @@ import {
   type ExecFn,
   ORIGIN_CHECK_MS,
   SESSION_BOARD_IDENTIFIER,
+  SESSION_BOARD_REFUSED,
   SESSION_BOARD_REQUIREMENT,
+  sessionBoardMayNot,
   TEST_PROFILE_MARKER,
 } from '../src/desktop-origin.ts';
 import { tempDir } from './helpers/temp.ts';
@@ -87,6 +91,8 @@ test('the release app is attested by its running code: the pid verifies against 
   for (const [file] of ran) assert.match(file ?? '', /^\/(?:bin|usr\/bin)\//);
 });
 
+/** A caller that answers an approval the person was shown, and so takes Session Board's app too. */
+const TAKES_IT = { acceptSessionBoard: true } as const;
 const SESSION_BOARD_APP = '/Applications/Session Board.app/Contents/MacOS/session-board';
 
 /**
@@ -114,9 +120,23 @@ function signedAs(code: { identifier: string; team?: string }): { exec: ExecFn; 
   return { exec, asked };
 }
 
-test("Session Board's release app is attested as a second release: its own identifier, the owner's team (0.39.0)", async () => {
+test("Session Board's release app is refused by a caller that does not say it takes it, and named in the refusal", async () => {
+  for (const question of [{}, { acceptSessionBoard: undefined }, { acceptSessionBoard: false as unknown as true }]) {
+    const { exec, ran } = machine({ parent: SESSION_BOARD_APP, satisfies: ['session-board'] });
+    const origin = await desktopAppOrigin({ ...DARWIN, ...question, exec, configDir: REAL_CONFIG });
+    assert.deepEqual(origin, {
+      ok: false,
+      reason: 'session-board-only-answers-approvals',
+      parent: SESSION_BOARD_APP,
+    });
+    // Refused as what it is: the test build is not asked after it.
+    assert.equal(ran.filter(([file]) => file === '/usr/bin/codesign').length, 2);
+  }
+});
+
+test("Session Board's release app is attested for a caller that takes it: its own identifier, the owner's team (0.39.0)", async () => {
   const { exec, ran } = machine({ parent: SESSION_BOARD_APP, satisfies: ['session-board'] });
-  assert.deepEqual(await desktopAppOrigin({ ...DARWIN, exec, configDir: REAL_CONFIG, defaultConfigDir: REAL_CONFIG }), {
+  assert.deepEqual(await desktopAppOrigin({ ...DARWIN, ...TAKES_IT, exec, configDir: REAL_CONFIG }), {
     ok: true,
     build: 'release',
     identifier: SESSION_BOARD_IDENTIFIER,
@@ -130,10 +150,11 @@ test("Session Board's release app is attested as a second release: its own ident
   assert.deepEqual(requirements, [DESKTOP_RELEASE_REQUIREMENT, SESSION_BOARD_REQUIREMENT]);
   // Like the release, it needs no test-profile marker: it speaks for the person's real folders.
   const signed = signedAs({ identifier: SESSION_BOARD_IDENTIFIER, team: '75K3LTUM8A' });
-  assert.deepEqual(
-    await desktopAppOrigin({ ...DARWIN, exec: signed.exec, configDir: REAL_CONFIG, defaultConfigDir: REAL_CONFIG }),
-    { ok: true, build: 'release', identifier: SESSION_BOARD_IDENTIFIER },
-  );
+  assert.deepEqual(await desktopAppOrigin({ ...DARWIN, ...TAKES_IT, exec: signed.exec, configDir: REAL_CONFIG }), {
+    ok: true,
+    build: 'release',
+    identifier: SESSION_BOARD_IDENTIFIER,
+  });
 });
 
 test("Agent Comms' own app costs one check, as before: Session Board's is asked only after its no", async () => {
@@ -150,16 +171,40 @@ test("Session Board's Dev app, an ad-hoc build or another team's is refused: onl
     { identifier: SESSION_BOARD_IDENTIFIER, team: 'ZZZZZZZZZZ' },
   ]) {
     const { exec } = signedAs(code);
-    assert.deepEqual(
-      await desktopAppOrigin({ ...DARWIN, exec, configDir: REAL_CONFIG, defaultConfigDir: REAL_CONFIG }),
-      { ok: false, reason: 'not-agent-comms', parent: SESSION_BOARD_APP },
-      `signed as ${JSON.stringify(code)}`,
-    );
+    for (const question of [{}, TAKES_IT])
+      assert.deepEqual(
+        await desktopAppOrigin({ ...DARWIN, ...question, exec, configDir: REAL_CONFIG }),
+        { ok: false, reason: 'not-agent-comms', parent: SESSION_BOARD_APP },
+        `signed as ${JSON.stringify(code)}`,
+      );
   }
   // Nor does Session Board's name in a test profile make it the test build: that needs the test identifier.
   const adHoc = signedAs({ identifier: SESSION_BOARD_IDENTIFIER });
-  const origin = await desktopAppOrigin({ ...DARWIN, exec: adHoc.exec, configDir: testProfile(), ...REAL });
+  const origin = await desktopAppOrigin({
+    ...DARWIN,
+    ...TAKES_IT,
+    exec: adHoc.exec,
+    configDir: testProfile(),
+    ...REAL,
+  });
   assert.equal(origin.ok ? '' : origin.reason, 'not-agent-comms');
+});
+
+test('an accepted app has one name in the audit and on the record, and a refusal says which apps may', () => {
+  assert.equal(
+    appApproverOf({ ok: true, build: 'release', identifier: DESKTOP_RELEASE_IDENTIFIER }),
+    'desktop-app',
+    'as every release before this one wrote it',
+  );
+  assert.equal(
+    appApproverOf({ ok: true, build: 'test', identifier: DESKTOP_TEST_IDENTIFIER }),
+    'desktop-app (test build)',
+  );
+  assert.equal(appApproverOf({ ok: true, build: 'release', identifier: SESSION_BOARD_IDENTIFIER }), 'session-board');
+  assert.equal(appsThatMay({}), 'the Agent Comms app');
+  assert.equal(appsThatMay(TAKES_IT), 'the Agent Comms app or the Session Board app');
+  assert.match(sessionBoardMayNot({ ok: false, reason: SESSION_BOARD_REFUSED }), /may only answer approvals/u);
+  assert.equal(sessionBoardMayNot({ ok: false, reason: 'not-agent-comms' }), '');
 });
 
 test("a check of Session Board's app that ran out of time is check-timed-out, and the test build is not asked", async () => {

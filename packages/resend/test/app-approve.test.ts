@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
-import { asV2, DESKTOP_RELEASE_IDENTIFIER, type DesktopOrigin } from '@agentcomms/core';
+import { asV2, DESKTOP_RELEASE_IDENTIFIER, type DesktopOrigin, desktopAppOrigin } from '@agentcomms/core';
+import { startedBy } from '../../../test/helpers/desktop-origins.mjs';
 import { executeSend, prepareSend } from '../src/operations/send.ts';
 import { FULL, type Harness, newHarness } from './support/harness.ts';
 
@@ -48,53 +49,59 @@ function assertPreviewCarriesNoCode(
   }
 }
 
-test('an email under confirm is shown in the app with its code, approved there, and sent only by executeSend', async () => {
-  harness = await newHarness();
-  await harness.addAccount({ name: 'acme/resend', mode: 'send', sendPolicy: 'confirm' });
-  const context = harness.context('cli');
-  const prepared = await prepareSend(context, 'acme/resend', {
-    from: 'Acme <hello@acme.test>',
-    to: ['sam@northwind.example'],
-    subject: 'Your receipt',
-    text: 'Thanks for your order.',
+for (const [app, origin, approvedBy, inWords] of [
+  ['the Agent Comms app', ATTESTED, 'desktop-app', 'the desktop app'],
+  ['the Session Board app', startedBy('session-board', desktopAppOrigin), 'session-board', 'the Session Board app'],
+] as const) {
+  test(`an email under confirm is shown in the app with its code, approved there, and sent only by executeSend — ${app}`, async () => {
+    harness = await newHarness();
+    await harness.addAccount({ name: 'acme/resend', mode: 'send', sendPolicy: 'confirm' });
+    const context = harness.context('cli');
+    const prepared = await prepareSend(context, 'acme/resend', {
+      from: 'Acme <hello@acme.test>',
+      to: ['sam@northwind.example'],
+      subject: 'Your receipt',
+      text: 'Thanks for your order.',
+    });
+    const { approvalId } = prepared;
+
+    const unattested = await harness.cli(['--json', 'approve', approvalId, '--app-show'], { appOrigin: UNATTESTED });
+    assert.equal(unattested.json().error?.code, 'APPROVAL_REQUIRED', unattested.stdout);
+    assert.equal(unattested.json().error?.details?.reason, 'ORIGIN_UNATTESTED');
+
+    const shown = await harness.cli(['--json', 'approve', approvalId, '--app-show'], { appOrigin: origin });
+    assert.equal(shown.code, 0, shown.stdout + shown.stderr);
+    const data = shown.json().data as { kind: string; digest: string; preview: string; challenge: string };
+    assert.equal(data.kind, 'send');
+    assert.match(data.preview, /sam@northwind\.example/);
+    assert.match(data.challenge, /^[A-Z]{4}$/);
+    // A Resend email's preview never holds its code: shown again, the same text with a new code.
+    const again = (await harness.cli(['--json', 'approve', approvalId, '--app-show'], { appOrigin: origin })).json()
+      .data as { preview: string; challenge: string };
+    assertPreviewCarriesNoCode(data, again);
+    data.challenge = again.challenge;
+
+    const approved = await harness.cli(['--json', 'approve', approvalId, '--app-answer', data.digest], {
+      appOrigin: origin,
+      stdin: JSON.stringify({ code: data.challenge }),
+    });
+    assert.equal(approved.code, 0, approved.stdout + approved.stderr);
+    const record = asV2(await harness.core.approvals.get(approvalId));
+    assert.equal(record?.approvedVia, 'app');
+    assert.equal(record?.approvedBy, approvedBy);
+    assert.equal(harness.fake.sends().length, 0, 'approving sends nothing');
+    const lines = (await harness.audit()).filter(
+      (line) => line.operation === 'resend.send.approve' && line.approvalId === approvalId,
+    );
+    assert.deepEqual(
+      lines.map((line) => [line.surface, line.approvedBy, line.reason]),
+      [['app', approvedBy, `approved in ${inWords}`]],
+    );
+
+    await executeSend(context, 'acme/resend', { approvalId });
+    assert.equal(harness.fake.sends().length, 1);
   });
-  const { approvalId } = prepared;
-
-  const unattested = await harness.cli(['--json', 'approve', approvalId, '--app-show'], { appOrigin: UNATTESTED });
-  assert.equal(unattested.json().error?.code, 'APPROVAL_REQUIRED', unattested.stdout);
-  assert.equal(unattested.json().error?.details?.reason, 'ORIGIN_UNATTESTED');
-
-  const shown = await harness.cli(['--json', 'approve', approvalId, '--app-show'], { appOrigin: ATTESTED });
-  assert.equal(shown.code, 0, shown.stdout + shown.stderr);
-  const data = shown.json().data as { kind: string; digest: string; preview: string; challenge: string };
-  assert.equal(data.kind, 'send');
-  assert.match(data.preview, /sam@northwind\.example/);
-  assert.match(data.challenge, /^[A-Z]{4}$/);
-  // A Resend email's preview never holds its code: shown again, the same text with a new code.
-  const again = (await harness.cli(['--json', 'approve', approvalId, '--app-show'], { appOrigin: ATTESTED })).json()
-    .data as { preview: string; challenge: string };
-  assertPreviewCarriesNoCode(data, again);
-  data.challenge = again.challenge;
-
-  const approved = await harness.cli(['--json', 'approve', approvalId, '--app-answer', data.digest], {
-    appOrigin: ATTESTED,
-    stdin: JSON.stringify({ code: data.challenge }),
-  });
-  assert.equal(approved.code, 0, approved.stdout + approved.stderr);
-  const record = asV2(await harness.core.approvals.get(approvalId));
-  assert.equal(record?.approvedVia, 'app');
-  assert.equal(harness.fake.sends().length, 0, 'approving sends nothing');
-  const lines = (await harness.audit()).filter(
-    (line) => line.operation === 'resend.send.approve' && line.approvalId === approvalId,
-  );
-  assert.deepEqual(
-    lines.map((line) => [line.surface, line.approvedBy, line.reason]),
-    [['app', 'desktop-app', 'approved in the desktop app']],
-  );
-
-  await executeSend(context, 'acme/resend', { approvalId });
-  assert.equal(harness.fake.sends().length, 1);
-});
+}
 
 test('a key typed in the app comes on stdin, only from the app itself, and adds the account; never echoed', async () => {
   harness = await newHarness();

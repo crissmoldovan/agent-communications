@@ -9,6 +9,7 @@ import {
   agentLabelOf,
   allowedAct,
   allowedHereLine,
+  appInWords,
   approveAndWaitSentence,
   behaviourRefusalHint,
   type CliHandoffs,
@@ -1702,7 +1703,7 @@ export async function finishSendApproval(
     answer,
     'send',
     context.platform,
-    { usedSaid: ACCEPTED_BY_RESEND },
+    { usedSaid: ACCEPTED_BY_RESEND, approvedBy: inApp?.approvedBy },
   );
   await context.core.audit.append({
     inboxId: named.account.id,
@@ -1711,7 +1712,7 @@ export async function finishSendApproval(
     outcome: 'ok',
     surface: inApp === undefined ? context.surface : 'app',
     approvalId,
-    reason: inApp === undefined ? 'approved at a terminal' : 'approved in the desktop app',
+    reason: inApp === undefined ? 'approved at a terminal' : `approved in ${appInWords(inApp.approvedBy)}`,
     ...(inApp === undefined ? {} : { approvedBy: inApp.approvedBy }),
   });
   return approved;

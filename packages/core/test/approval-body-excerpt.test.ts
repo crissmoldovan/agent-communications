@@ -6,13 +6,14 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
+import { startedBy } from '../../../test/helpers/desktop-origins.mjs';
 import { bindingDigestOf } from '../src/approval-binding.ts';
 import { approvalOutcome, publicApproval, SENDER_CONTROLLED_FIELDS } from '../src/approval-outcome.ts';
 import { decodeStored } from '../src/approval-stored.ts';
 import { BODY_EXCERPT_MAX, bodyExcerptOf } from '../src/approval-validate.ts';
 import { ApprovalStore, type CreateApprovalInput } from '../src/approvals.ts';
 import { type Core, openCore } from '../src/core.ts';
-import type { DesktopOrigin } from '../src/desktop-origin.ts';
+import { type DesktopOrigin, desktopAppOrigin } from '../src/desktop-origin.ts';
 import { CORE_CALLER } from '../src/handoffs.ts';
 import { createCoreMcpServer } from '../src/mcp/server.ts';
 import { MCP_SERVER_MARKER } from '../src/mcp-marker.ts';
@@ -310,6 +311,7 @@ test('WS36: `approvals list` shows it to the app the running code attests, and t
       'a parent that is not Agent Comms: a terminal, an agent’s shell',
       async (): Promise<DesktopOrigin> => ({ ok: false, reason: 'not-agent-comms', parent: 'zsh' }),
     ],
+    ['Session Board’s app', startedBy('session-board', desktopAppOrigin)],
     ['a platform nothing attests', async (): Promise<DesktopOrigin> => ({ ok: false, reason: 'unattested-platform' })],
     ['a Mac too busy to check', async (): Promise<DesktopOrigin> => ({ ok: false, reason: 'check-timed-out' })],
   ] as const) {

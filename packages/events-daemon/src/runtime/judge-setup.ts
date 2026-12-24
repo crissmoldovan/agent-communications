@@ -10,6 +10,9 @@ import {
   judgeSubscriptionRouteFor,
 } from '../domain/judge-routes.ts';
 import {
+  type ApprovalAnswerApprover,
+  appOfApprover,
+  approvalAnswerApprover,
   changeAtTerminal,
   enableAllApprovalAtTerminal,
   isSetupJudgeKind,
@@ -85,8 +88,8 @@ export interface RuleApprovalResultV1 {
   readonly ruleId: string;
   readonly version: number;
   readonly approved: true;
-  /** Where the person was, as the CLI found them: the release app, the test build, or the app unattested. */
-  readonly approvedBy: Exclude<PersonSetupApprover, 'terminal'>;
+  /** Where the person was, as the CLI found them: the release app, the test build, or Session Board's app (0.39.0). */
+  readonly approvedBy: Exclude<ApprovalAnswerApprover, 'terminal'>;
   readonly completion: { readonly intentId: string; readonly status: 'completed'; readonly usedAt: string };
 }
 
@@ -97,8 +100,8 @@ export interface RuleApprovalResultV1 {
 export interface EnableAllApprovalResultV1 {
   readonly approvalId: string;
   readonly approved: true;
-  /** Where the person was, as the CLI found them: the release app or the test build. */
-  readonly approvedBy: Exclude<PersonSetupApprover, 'terminal'>;
+  /** Where the person was, as the CLI found them: the release app, the test build, or Session Board's app (0.39.0). */
+  readonly approvedBy: Exclude<ApprovalAnswerApprover, 'terminal'>;
   readonly ruleVersions: readonly { readonly ruleId: string; readonly ruleVersion: number }[];
   readonly completion: { readonly intentId: string; readonly status: 'completed'; readonly usedAt: string };
 }
@@ -334,7 +337,6 @@ export class JudgeSetupService {
     };
     // Where the person was, which `#audited` refuses the call without: the enablements are approved on that channel.
     const approver = personSetupApprover(origin) ?? 'terminal';
-    const via = approver === 'terminal' ? ('terminal' as const) : ('app' as const);
     return this.#audited('judgeSetup', origin, ids, async () => {
       // A plain name can still be a model the server runs elsewhere, so where the server answers it is asked, and that
       // is refused: every screen says nothing leaves this machine. What stays unknowable: a server that does not answer
@@ -367,13 +369,13 @@ export class JudgeSetupService {
               provider: keyed.provider,
             });
       // 3. The daemon-wide budget, when there is none for the judge's provider.
-      const budget = await this.#budget(judge.provider, via);
+      const budget = await this.#budget(judge.provider, approver);
       // 4. The kind, last: nothing is turned on until everything it needs is in place. A subscription's route needs an
       // enablement that names subscriptions; one approved before, naming only hosted hosts, does not cover it.
       const enabledNow =
         route?.family === 'subscription'
-          ? await this.#enableSubscriptionJudging(via)
-          : await this.#enableKind(kind, via);
+          ? await this.#enableSubscriptionJudging(approver)
+          : await this.#enableKind(kind, approver);
       return {
         kind,
         enabled: true,
@@ -398,14 +400,13 @@ export class JudgeSetupService {
     if (args.kind !== JUDGE_KIND_LAYA || Object.keys(args).some((key) => key !== 'kind'))
       throw new CommsError('USAGE', 'Laya’s setup takes no options');
     const approver = personSetupApprover(origin) ?? 'terminal';
-    const via = approver === 'terminal' ? ('terminal' as const) : ('app' as const);
     return this.#audited('judgeSetup', origin, { kind: JUDGE_KIND_LAYA }, async () => {
-      const enabledNow = await this.#enableLaya(via);
+      const enabledNow = await this.#enableLaya(approver);
       return { kind: JUDGE_KIND_LAYA, enabled: true, enabledNow, destination: LAYA_DESTINATION, approvedBy: approver };
     });
   }
 
-  async #enableLaya(via: 'terminal' | 'app'): Promise<boolean> {
+  async #enableLaya(approver: PersonSetupApprover): Promise<boolean> {
     const versions = new ImmutableVersions(this.#store.database);
     if (versions.activeVersion('judge-kind', JUDGE_KIND_LAYA) !== null) return false;
     const prepared = (await this.#b3.handle({ operation: 'enableJudgeKind', args: { kind: JUDGE_KIND_LAYA } })) as
@@ -418,7 +419,7 @@ export class JudgeSetupService {
         details: { reason: typeof code === 'string' ? code : 'LAYA_UNAVAILABLE' },
       });
     }
-    await this.#approve(prepared as PreparedActivation, via);
+    await this.#approve(prepared as PreparedActivation, approver);
     return true;
   }
 
@@ -440,8 +441,9 @@ export class JudgeSetupService {
     if (typeof digest !== 'string' || !DIGEST.test(digest))
       throw new CommsError('USAGE', 'the digest is the 64 hex digits its preview showed');
     const ids: Record<string, string> = { approvalId };
-    const approver = personSetupApprover(origin);
-    return this.#audited('ruleApprove', origin, ids, async () => {
+    // The person was shown this one, so Session Board's app may answer it (0.39.0), as the CLI found it.
+    const approver = approvalAnswerApprover(origin);
+    return this.#auditedAs(approver, 'ruleApprove', ids, async () => {
       if (approver === null || approver === 'terminal')
         throw new CommsError(
           'APPROVAL_REQUIRED',
@@ -474,7 +476,7 @@ export class JudgeSetupService {
       if (challenge === null)
         throw new CommsError('TRANSIENT', 'the approval was being opened elsewhere: try again in a moment');
       const completion = await withEventWriterLease(this.#quiescer, () =>
-        this.#activations.approve({ approvalId, answer: challenge, via: 'app' }),
+        this.#activations.approve({ approvalId, answer: challenge, via: 'app', approvedBy: appOfApprover(approver) }),
       );
       return {
         approvalId,
@@ -506,8 +508,9 @@ export class JudgeSetupService {
     if (typeof digest !== 'string' || !DIGEST.test(digest))
       throw new CommsError('USAGE', 'the digest is the 64 hex digits its preview showed');
     const ids: Record<string, string | string[]> = { approvalId };
-    const approver = personSetupApprover(origin);
-    return this.#audited('enableAllApprove', origin, ids, async () => {
+    // The person was shown this one, so Session Board's app may answer it (0.39.0), as the CLI found it.
+    const approver = approvalAnswerApprover(origin);
+    return this.#auditedAs(approver, 'enableAllApprove', ids, async () => {
       if (approver === null || approver === 'terminal')
         throw new CommsError(
           'APPROVAL_REQUIRED',
@@ -549,7 +552,7 @@ export class JudgeSetupService {
       if (challenge === null)
         throw new CommsError('TRANSIENT', 'the approval was being opened elsewhere: try again in a moment');
       const completion = await withEventWriterLease(this.#quiescer, () =>
-        this.#activations.approve({ approvalId, answer: challenge, via: 'app' }),
+        this.#activations.approve({ approvalId, answer: challenge, via: 'app', approvedBy: appOfApprover(approver) }),
       );
       return {
         approvalId,
@@ -617,7 +620,7 @@ export class JudgeSetupService {
       if (challenge === null)
         throw new CommsError('TRANSIENT', 'the approval was being opened elsewhere: try again in a moment');
       const completion = await withEventWriterLease(this.#quiescer, () =>
-        this.#activations.approve({ approvalId, answer: challenge, via: 'app' }),
+        this.#activations.approve({ approvalId, answer: challenge, via: 'app', approvedBy: appOfApprover(approver) }),
       );
       return {
         approvalId,
@@ -656,7 +659,7 @@ export class JudgeSetupService {
     return described(document, version, true);
   }
 
-  async #budget(judgeProvider: string, via: 'terminal' | 'app'): Promise<JudgeSetupResultV1['budget']> {
+  async #budget(judgeProvider: string, approver: PersonSetupApprover): Promise<JudgeSetupResultV1['budget']> {
     const versions = new ImmutableVersions(this.#store.database);
     const activePointer = versions.activeVersion('judge-budget', JUDGE_BUDGET_ID);
     const active = activePointer === null ? null : versions.loadJudgeBudget(activePointer.version);
@@ -670,7 +673,7 @@ export class JudgeSetupService {
     if (providerLimits === undefined) throw new CommsError('BAD_DATA', 'the judge budget has no ceiling for the judge');
     if (document !== null) {
       const prepared = (await this.#b3.handle({ operation: 'updateBudget', args: { document } })) as PreparedActivation;
-      await this.#approve(prepared, via);
+      await this.#approve(prepared, approver);
     }
     return {
       version: applied.version,
@@ -686,7 +689,7 @@ export class JudgeSetupService {
    * owner wire as any kind's enablement — which prepares the latest version — and approved on the person's channel, so
    * its preview says that judgements run on their own plan. An active one that covers them already is left as it is.
    */
-  async #enableSubscriptionJudging(via: 'terminal' | 'app'): Promise<boolean> {
+  async #enableSubscriptionJudging(approver: PersonSetupApprover): Promise<boolean> {
     const versions = new ImmutableVersions(this.#store.database);
     if (versions.subscriptionJudgingEnabled()) return false;
     this.#store.immediate(() => {
@@ -713,17 +716,17 @@ export class JudgeSetupService {
     })) as PreparedActivation;
     if (typeof prepared?.approvalId !== 'string')
       throw new CommsError('CONFIG', 'judging on your own subscription could not be prepared for its approval');
-    await this.#approve(prepared, via);
+    await this.#approve(prepared, approver);
     return true;
   }
 
-  async #enableKind(kind: SetupJudgeKind, via: 'terminal' | 'app'): Promise<boolean> {
+  async #enableKind(kind: SetupJudgeKind, approver: PersonSetupApprover): Promise<boolean> {
     const versions = new ImmutableVersions(this.#store.database);
     if (versions.activeVersion('judge-kind', kind) !== null) return false;
     const prepared = (await this.#b3.handle({ operation: 'enableJudgeKind', args: { kind } })) as PreparedActivation;
     if (typeof prepared?.approvalId !== 'string')
       throw new CommsError('CONFIG', 'the judge kind could not be prepared for its approval');
-    await this.#approve(prepared, via);
+    await this.#approve(prepared, approver);
     return true;
   }
 
@@ -732,14 +735,20 @@ export class JudgeSetupService {
    * answers it at once, so core records the disclosure approved via `app`; at a terminal, the terminal's own challenge,
    * recorded via `terminal`. Either way the activation completes as a typed approval does.
    */
-  async #approve(prepared: PreparedActivation, via: 'terminal' | 'app'): Promise<void> {
+  async #approve(prepared: PreparedActivation, approver: PersonSetupApprover): Promise<void> {
+    const via = approver === 'terminal' ? ('terminal' as const) : ('app' as const);
     const challenge =
       via === 'terminal'
         ? await this.#activations.issueChallenge(prepared.approvalId)
         : await this.#activations.issueApprovalViewChallenge(prepared.approvalId, this.#now() + 5 * 60_000);
     if (challenge === null) throw new CommsError('APPROVAL_VOID', 'the setup approval could not be issued');
     await withEventWriterLease(this.#quiescer, () =>
-      this.#activations.approve({ approvalId: prepared.approvalId, answer: challenge, via }),
+      this.#activations.approve({
+        approvalId: prepared.approvalId,
+        answer: challenge,
+        via,
+        approvedBy: appOfApprover(approver),
+      }),
     );
   }
 
@@ -776,11 +785,7 @@ export class JudgeSetupService {
     return this.#audited(operation, origin, ids, work, unfinished);
   }
 
-  /**
-   * The person's origins only, and an audit line of its outcome: ids, the outcome, and where the person was — the
-   * attested app, the app unattested (Windows, Linux), or a terminal — never a key. Its surface is `app` only for an
-   * attested app and `cli` for a terminal; any other caller's line names none (`personSetupSurface`).
-   */
+  /** The person's origins only, never Session Board's app: `personSetupApprover` names none for it. */
   async #audited<T>(
     operation: AuditedChange,
     origin: string | undefined,
@@ -788,7 +793,21 @@ export class JudgeSetupService {
     work: () => Promise<T>,
     unfinished?: (result: T) => string | null,
   ): Promise<T> {
-    const approver = personSetupApprover(origin);
+    return this.#auditedAs(personSetupApprover(origin), operation, ids, work, unfinished);
+  }
+
+  /**
+   * An approver this act takes, and an audit line of its outcome: ids, the outcome, and where the person was — the
+   * attested app, the app unattested (Windows, Linux), or a terminal — never a key. Its surface is `app` only for an
+   * attested app and `cli` for a terminal; any other caller's line names none (`personSetupSurface`).
+   */
+  async #auditedAs<T>(
+    approver: ApprovalAnswerApprover | null,
+    operation: AuditedChange,
+    ids: Record<string, string | string[]>,
+    work: () => Promise<T>,
+    unfinished?: (result: T) => string | null,
+  ): Promise<T> {
     const surface = personSetupSurface(approver, this.#testProfile);
     const record = async (outcome: 'ok' | 'refused' | 'failed', reason?: string) =>
       this.#audit?.append({
@@ -804,7 +823,7 @@ export class JudgeSetupService {
       });
     if (approver === null) {
       await record('refused', 'PERSON_SETUP_ONLY');
-      throw new CommsError('APPROVAL_REQUIRED', 'this is the person’s own setup, from the app or their terminal');
+      throw new CommsError('APPROVAL_REQUIRED', 'this is the person’s own, from the Agent Comms app or their terminal');
     }
     // Every one of these is a change the person makes — a standing disclosure approved, a judge set up, a key set or
     // removed — so an origin nothing attests (Windows, Linux) is sent to the terminal, should any client claim it; and

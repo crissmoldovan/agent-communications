@@ -24,7 +24,13 @@ import {
 } from './cli-runtime.ts';
 import { type Config, classifyChange, type LooseningConsent } from './config.ts';
 import type { Core } from './core.ts';
-import { type DesktopOrigin, desktopAppOrigin, type TouchedFolder } from './desktop-origin.ts';
+import {
+  appApproverOf,
+  type DesktopOrigin,
+  desktopAppOrigin,
+  sessionBoardMayNot,
+  type TouchedFolder,
+} from './desktop-origin.ts';
 import { CommsError } from './errors.ts';
 import { type CliHandoffs, type Handoff, handoffSentence, isCommand, requireHandoffs } from './handoffs.ts';
 import { homeDirectory } from './paths.ts';
@@ -416,7 +422,9 @@ const MCP_SERVER_MARKER = 'AGENTCOMMS_MCP_SERVER';
  * review, 2026-10-26).
  *
  * Who may: the person, in the Agent Comms app — on macOS a process the app itself started, as `desktopAppOrigin` checks
- * (a speed bump against agents, not a boundary against code running as the person). On Windows and Linux nothing
+ * (a speed bump against agents, not a boundary against code running as the person). Never the Session Board app (0.39.0):
+ * no preview is read back here, so nothing shows that the person saw what they approve; it answers with `approve
+ * --app-show` and `--app-answer` (`app-approve.ts`) instead. On Windows and Linux nothing
  * attests the app, so nothing is approved here: the person approves the change at their terminal (the second look at
  * 0.33.0; the app offers Approve in Terminal), and the refusal is audited as `desktop-app (unattested)`, so
  * `approvedVia: 'app'` means the attested app. Always refused to an agent's shell (its marker) and inside an MCP
@@ -491,7 +499,7 @@ async function appliedFromApp<T>(
     if (!origin.ok) {
       throw new CommsError(
         'APPROVAL_REQUIRED',
-        'only the Agent Comms app can approve a change in the app, and this was not started by it',
+        `only the Agent Comms app can approve a change it made itself, and this was not started by it${sessionBoardMayNot(origin)}`,
         {
           hint: 'Approve it in the Agent Comms app, or at your own terminal.',
           details: { reason: origin.reason, ...(origin.outside === undefined ? {} : { outside: origin.outside }) },
@@ -512,7 +520,7 @@ async function appliedFromApp<T>(
   await approveChangeInApp(core, approvalId, request, {
     surface: 'app',
     platform,
-    approvedBy: origin.build === 'test' ? 'desktop-app (test build)' : 'desktop-app',
+    approvedBy: appApproverOf(origin),
   });
   try {
     const { consent } = await claimChangeApproval(core, approvalId, request, { surface: 'app', platform });
@@ -563,6 +571,8 @@ export interface AppReach {
 export type AppOriginCheck = (check: {
   configDir: string;
   folders: readonly TouchedFolder[];
+  /** Session Board's app is taken too: only by a caller that answers an approval the person was shown (0.39.0). */
+  acceptSessionBoard?: true | undefined;
 }) => Promise<DesktopOrigin>;
 
 /**

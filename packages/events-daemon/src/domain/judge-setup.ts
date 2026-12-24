@@ -1,4 +1,4 @@
-import { CommsError } from '@agentcomms/core';
+import { type AppApprover, CommsError } from '@agentcomms/core';
 import { parseIpLiteral } from '../network/address-policy.ts';
 import { isCloudModelName } from './judge-routes.ts';
 import { type CanonicalJudgeBudgetDocument, JUDGE_BUDGET_ID } from './judges.ts';
@@ -45,6 +45,16 @@ export const PERSON_SETUP_ORIGINS: Readonly<{
   terminal: 'person-setup:terminal',
 } as const);
 
+/**
+ * Session Board's release, answering an approval it showed the person (0.39.0): `rule approve` and `collection approve`
+ * and nothing else. Not one of `PERSON_SETUP_ORIGINS`: `personSetupApprover` answers null for it, so everything that asks
+ * for the person's own origin — set-up, secrets, reads kept from agents — refuses it without having to know of it.
+ */
+export const SESSION_BOARD_APPROVAL_ORIGIN = 'person-approval:session-board';
+
+/** Where an approval the person was shown is answered from: their own origins, or Session Board's app. */
+export type ApprovalAnswerOrigin = PersonSetupOrigin | typeof SESSION_BOARD_APPROVAL_ORIGIN;
+
 /** Who the person's setup was approved by, as its audit line says: the attested app, the app unattested, or a terminal. */
 export type PersonSetupApprover = 'desktop-app' | 'desktop-app (test build)' | 'desktop-app (unattested)' | 'terminal';
 
@@ -57,6 +67,26 @@ export const PERSON_CHANGE_APPROVERS: readonly PersonSetupApprover[] = Object.fr
   'desktop-app (test build)',
   'terminal',
 ] as const);
+
+/** Who answered an approval the person was shown: the person's own approvers, or Session Board's app (0.39.0). */
+export type ApprovalAnswerApprover = PersonSetupApprover | 'session-board';
+
+/** The apps an approval's result may name: the attested app, its test build, or Session Board's app (0.39.0). */
+export const APPROVAL_ANSWER_APPS: readonly AppApprover[] = Object.freeze([
+  'desktop-app',
+  'desktop-app (test build)',
+  'session-board',
+] as const);
+
+/** The approver of an approval the person was shown: as `personSetupApprover`, and Session Board's app beside them. */
+export function approvalAnswerApprover(origin: string | undefined): ApprovalAnswerApprover | null {
+  return origin === SESSION_BOARD_APPROVAL_ORIGIN ? 'session-board' : personSetupApprover(origin);
+}
+
+/** The attested app an approver is, for the approval's record; undefined for a terminal, or an app nothing attests. */
+export function appOfApprover(approver: ApprovalAnswerApprover): AppApprover | undefined {
+  return approver === 'terminal' || approver === 'desktop-app (unattested)' ? undefined : approver;
+}
 
 /** The approver an origin names, or null for any other client. */
 export function personSetupApprover(origin: string | undefined): PersonSetupApprover | null {
@@ -76,17 +106,19 @@ export function personSetupApprover(origin: string | undefined): PersonSetupAppr
 
 /**
  * The surface a person-only change's audit line names (security review of 0.34.0, finding 2): `app` only for an attested
- * app — the release, or the test build in its own test profile — and `cli` for a terminal. Any other caller (a control
- * client of no known origin, the app unattested, a test build elsewhere) names none, and the line's reason says why.
+ * app — the release, Session Board's, or the test build in its own test profile — and `cli` for a terminal. Any other
+ * caller (a control client of no known origin, the app unattested, a test build elsewhere) names none, and the line's
+ * reason says why.
  */
 export function personSetupSurface(
-  approver: PersonSetupApprover | null,
+  approver: ApprovalAnswerApprover | null,
   testProfile: () => boolean,
 ): 'app' | 'cli' | undefined {
   switch (approver) {
     case 'terminal':
       return 'cli';
     case 'desktop-app':
+    case 'session-board':
       return 'app';
     case 'desktop-app (test build)':
       return testProfile() ? 'app' : undefined;

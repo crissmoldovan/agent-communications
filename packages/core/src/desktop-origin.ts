@@ -5,17 +5,22 @@
  * app with `mcp install`, and from 0.34.0 the agent label, what agents may do, and `update`) and judge setup and AI
  * provider keys (the event service) — by running a CLI with no terminal. On
  * macOS the CLI checks that the app started this process: codesign verifies the running parent, by its pid, against
- * Agent Comms' requirement. That is a speed bump against agents, not a boundary against code running as you: code
- * running as the person can approve in-process anyway.
+ * Agent Comms' requirement. That is a speed bump against agents, not a boundary against code running as you: a program can
+ * start the CLI and then become the signed app (`exec` keeps the pid), and code running as the person can write these
+ * files, or approve in-process, anyway.
  *
  * - **The release** satisfies the owner's requirement: identifier `com.cueplusplus.agentcomms`, Apple's anchor, and the
  *   owner's team (`75K3LTUM8A`, read from the installed app's public signature; not a secret).
- * - **Session Board's release** (0.39.0) is a second app the person approves in: identifier
- *   `com.crissmoldovan.session-board`, Apple's anchor and the same team. It speaks as the release does, and takes on the
- *   release's duties (SECURITY.md): it starts the CLI as its own child, shows `approve --app-show`'s preview, keeps the
- *   code in Rust, and has macOS authenticate the device's owner before `--app-answer`. Only that exact identifier, signed
- *   by the team: Session Board's Dev app and any ad-hoc build of it are refused. Asked after Agent Comms' own app, so
- *   that app's approvals cost no second check.
+ * - **Session Board's release** (0.39.0) is a second app, that answers approvals and does nothing else here: identifier
+ *   `com.crissmoldovan.session-board`, Apple's anchor and the same team. It is **refused unless the caller says it takes
+ *   it** (`acceptSessionBoard: true`), so a caller that says nothing is Agent Comms' own app's alone. The callers that say
+ *   it answer an approval the person was shown: `approve --app-show` and `--app-answer` in core, Gmail, Slack and Resend,
+ *   and the event service's `rule approve` and `collection approve`. `test/helpers/desktop-origin-callers.mjs` lists every
+ *   caller and its answer for each app, and a test fails for one that is not in it. In exchange it has the release's
+ *   duties (SECURITY.md): it starts the CLI as its own child, shows the approval's preview, keeps the code in Rust, and
+ *   has macOS authenticate the device's owner before it answers; nothing here can check that it does. Only that exact
+ *   identifier, signed by the team: Session Board's Dev app and any ad-hoc build of it are refused everywhere. Asked
+ *   after Agent Comms' own app, so that app's approvals cost no second check.
  * - **The local test build** (`scripts/local-test-release.sh`) is ad-hoc signed, with no team: its running code must say
  *   `com.cueplusplus.agentcomms.test`, and since any home-made ad-hoc app can say that, it speaks only for a test
  *   profile — a config folder that holds the script's marker, `.agentcomms-test-profile`, and is not the person's real,
@@ -34,6 +39,29 @@ import { execFile } from 'node:child_process';
 import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { APP_DIR_NAME, accountHome } from './paths.ts';
+
+/**
+ * What the check is asked: the folders the command is for, and whether it takes Session Board's app too. A caller that
+ * leaves `acceptSessionBoard` out takes Agent Comms' own app alone.
+ */
+export interface AppOriginQuestion {
+  /** The config folder the approval is for: a test build speaks only for a marked test profile's. */
+  readonly configDir?: string | undefined;
+  /**
+   * Every other folder the command will touch — its state, data and secrets folders, and for a command that writes
+   * the apps' configs or npm's global packages, those too. A test build speaks only when each is inside the marked
+   * test profile (the security review of 0.34.0, finding 1). Left out, only the config folder is checked.
+   */
+  readonly folders?: readonly TouchedFolder[] | undefined;
+  /**
+   * Session Board's release is taken as well as Agent Comms' own app: only for answering an approval the person was
+   * shown there, and never for a secret, a set-up act, a read kept from agents, or a change an app made itself.
+   */
+  readonly acceptSessionBoard?: true | undefined;
+}
+
+/** The app that approved, as an audit line and an approval's record name it. */
+export type AppApprover = 'desktop-app' | 'desktop-app (test build)' | 'session-board';
 
 export type DesktopOrigin =
   | { ok: true; build: 'release' | 'test'; identifier: string }
@@ -75,6 +103,32 @@ export const SESSION_BOARD_IDENTIFIER = 'com.crissmoldovan.session-board';
 /** The code requirement Session Board's release app satisfies: its identifier, Apple's anchor and the owner's team. */
 export const SESSION_BOARD_REQUIREMENT: string = `=identifier "${SESSION_BOARD_IDENTIFIER}" and anchor apple generic and certificate leaf[subject.OU] = "${DESKTOP_RELEASE_TEAM}"`;
 
+/** Why an origin that is Session Board's release was refused: this caller takes Agent Comms' own app alone. */
+export const SESSION_BOARD_REFUSED = 'session-board-only-answers-approvals';
+
+/** Which apps may, for a refusal: Agent Comms' own, and Session Board's where the caller takes it. */
+export function appsThatMay(question: Pick<AppOriginQuestion, 'acceptSessionBoard'>): string {
+  return question.acceptSessionBoard === true ? 'the Agent Comms app or the Session Board app' : 'the Agent Comms app';
+}
+
+/** What a refusal adds when it was Session Board's app that asked, for what it may not do. Empty for any other origin. */
+export function sessionBoardMayNot(origin: DesktopOrigin): string {
+  return !origin.ok && origin.reason === SESSION_BOARD_REFUSED
+    ? ' (the Session Board app started this, and it may only answer approvals)'
+    : '';
+}
+
+/** The app an accepted origin is, as audit lines and approvals' records name it. */
+export function appApproverOf(origin: Extract<DesktopOrigin, { ok: true }>): AppApprover {
+  if (origin.build === 'test') return 'desktop-app (test build)';
+  return origin.identifier === SESSION_BOARD_IDENTIFIER ? 'session-board' : 'desktop-app';
+}
+
+/** The app as an audit line's reason says it: Agent Comms' own is "the desktop app", as every release has written it. */
+export function appInWords(approver: AppApprover | undefined): string {
+  return approver === 'session-board' ? 'the Session Board app' : 'the desktop app';
+}
+
 /**
  * The file `scripts/local-test-release.sh` writes into the test profile's config folder, and nowhere else: a test build's
  * approvals speak only for a folder that holds it.
@@ -105,20 +159,15 @@ function ranOutOfTime(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { killed?: unknown }).killed === true;
 }
 
-/** The process that started this one, as Agent Comms itself or Session Board's release (macOS), or why not. */
+/**
+ * The process that started this one, as Agent Comms itself (macOS), or why not. Session Board's release is refused, as
+ * `SESSION_BOARD_REFUSED`, unless the question says `acceptSessionBoard: true`.
+ */
 export async function desktopAppOrigin(
-  deps: {
+  deps: AppOriginQuestion & {
     ppid?: number | undefined;
     platform?: NodeJS.Platform | undefined;
     exec?: ExecFn | undefined;
-    /** The config folder the approval is for: a test build speaks only for a marked test profile's. */
-    configDir?: string | undefined;
-    /**
-     * Every other folder the command will touch — its state, data and secrets folders, and for a command that writes
-     * the apps' configs or npm's global packages, those too. A test build speaks only when each is inside the marked
-     * test profile (the security review of 0.34.0, finding 1). Left out, only the config folder is checked.
-     */
-    folders?: readonly TouchedFolder[] | undefined;
     /** The person's real config folder; worked out from the account's own home when left out. */
     defaultConfigDir?: string | undefined;
     /** The account's own home (`os.userInfo().homedir`), which no variable moves; a test names one of its own. */
@@ -150,9 +199,14 @@ export async function desktopAppOrigin(
   const release = await satisfies(DESKTOP_RELEASE_REQUIREMENT);
   if (release === 'yes') return { ok: true, build: 'release', identifier: DESKTOP_RELEASE_IDENTIFIER };
   if (release === 'timed-out') return { ok: false, reason: 'check-timed-out' };
-  // Session Board's release: the same team, its own identifier, and the release's standing (0.39.0).
+  // Session Board's release: the same team, its own identifier (0.39.0). Asked whether or not this caller takes it, so that
+  // a refusal says which app it was.
   const sessionBoard = await satisfies(SESSION_BOARD_REQUIREMENT);
-  if (sessionBoard === 'yes') return { ok: true, build: 'release', identifier: SESSION_BOARD_IDENTIFIER };
+  if (sessionBoard === 'yes') {
+    return deps.acceptSessionBoard === true
+      ? { ok: true, build: 'release', identifier: SESSION_BOARD_IDENTIFIER }
+      : { ok: false, reason: SESSION_BOARD_REFUSED, ...(parent === undefined ? {} : { parent }) };
+  }
   if (sessionBoard === 'timed-out') return { ok: false, reason: 'check-timed-out' };
   const testBuild = await satisfies(DESKTOP_TEST_REQUIREMENT);
   if (testBuild === 'timed-out') return { ok: false, reason: 'check-timed-out' };
