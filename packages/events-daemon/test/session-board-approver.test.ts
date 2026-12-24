@@ -98,7 +98,7 @@ test('the event service takes Session Board’s app for none of the person’s o
     const asked: readonly (readonly [string, Record<string, unknown>])[] = [
       ['judge-setup', { kind: 'local-endpoint', url: 'http://127.0.0.1:9' }],
       ['laya-setup', { kind: 'laya' }],
-      ['provider-key-set', { provider: 'typesafe', secret: 'made-up-value' }],
+      ['provider-key-set', { provider: 'typesafe', secret: 'made-up' }],
       ['provider-key-remove', { provider: 'typesafe' }],
       ['integration-set', { integration: 'agent-sessions', relayPort: 45555 }],
       ['integration-folders-ticket', { integration: 'agent-sessions' }],
