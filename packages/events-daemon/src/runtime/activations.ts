@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import {
+  type AppApprover,
   type ApprovalStore,
   CommsError,
   type ConfigStore,
@@ -602,6 +603,8 @@ export class ActivationRuntime {
     readonly answer: string;
     /** The authenticated owner picks this recording channel from its control connection's client name. */
     readonly via?: 'terminal' | 'app' | undefined;
+    /** Which app, for the approval's record, when `via` is `app` (0.39.0). */
+    readonly approvedBy?: AppApprover | undefined;
   }): Promise<ActivationCompletion> {
     return this.#withApprovalOperation(input.approvalId, () => this.#approve(input));
   }
@@ -610,12 +613,16 @@ export class ActivationRuntime {
     readonly approvalId: string;
     readonly answer: string;
     readonly via?: 'terminal' | 'app' | undefined;
+    /** Which app, for the approval's record, when `via` is `app` (0.39.0). */
+    readonly approvedBy?: AppApprover | undefined;
   }): Promise<ActivationCompletion> {
     const via = input.via ?? 'terminal';
     this.#assertApprovalChannel(this.#assertApprovalViewChallengeCurrent(input.approvalId, input.answer), via);
     const intent = this.#intentForApproval(input.approvalId);
     const binding = this.#liveBinding(intent);
-    await this.#approvals.approveDisclosure(input.approvalId, binding, input.answer, via);
+    await this.#approvals.approveDisclosure(input.approvalId, binding, input.answer, via, {
+      approvedBy: input.approvedBy,
+    });
     // Approving persisted an await boundary: bind the exact current plan again before this process can spend it, so a
     // judge kind disabled meanwhile, like any other changed pointer, cannot spend this disclosure approval.
     const finalIntent = this.#intentForApproval(input.approvalId);

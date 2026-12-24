@@ -1,6 +1,9 @@
 import { createInterface } from 'node:readline/promises';
 import {
+  type AppOriginQuestion,
   agentMarker,
+  appApproverOf,
+  appsThatMay,
   CommsError,
   canPrompt,
   type DesktopOrigin,
@@ -9,6 +12,8 @@ import {
   isCommsError,
   isDangerous,
   resolvePaths,
+  SESSION_BOARD_REFUSED,
+  sessionBoardMayNot,
   withMarkerHint,
 } from '@agentcomms/core';
 import { Command, CommanderError, Option } from 'commander';
@@ -26,6 +31,7 @@ import {
 } from '../domain/describe-brief.ts';
 import { judgeRouteById, judgeSubscriptionRouteById } from '../domain/judge-routes.ts';
 import {
+  type ApprovalAnswerOrigin,
   changeAtTerminal,
   isSetupJudgeKind,
   localSetupEndpoint,
@@ -33,6 +39,7 @@ import {
   PERSON_SETUP_ORIGINS,
   type PersonSetupOrigin,
   ruleApprovalWords,
+  SESSION_BOARD_APPROVAL_ORIGIN,
   testBuildOutsideProfile,
 } from '../domain/judge-setup.ts';
 import { isJevProvider, JEV_PROVIDERS } from '../domain/judges.ts';
@@ -285,7 +292,7 @@ export interface EventsCliDeps {
   /** Tests supply an isolated marker environment; production uses the process environment. */
   readonly env?: NodeJS.ProcessEnv | undefined;
   /** Test-only: where this process came from (core's `desktopAppOrigin`), which production always asks. */
-  readonly desktopOrigin?: (() => Promise<DesktopOrigin>) | undefined;
+  readonly desktopOrigin?: ((question: AppOriginQuestion) => Promise<DesktopOrigin>) | undefined;
   /** Test-only: a shorter idle limit for the person's own `claude` than Describe it's 120 seconds, a shorter bound. */
   readonly claudeIdleMs?: number | undefined;
   readonly claudeBoundMs?: number | undefined;
@@ -1686,30 +1693,41 @@ export async function run(argv: readonly string[], deps: EventsCliDeps = {}): Pr
         },
       );
   };
-  const personSetupOrigin = async (
+  interface PersonOriginOptions {
+    readonly where?: string;
+    readonly action?:
+      | 'setup'
+      | 'relay'
+      | 'analyse'
+      | 'approve'
+      | 'projects'
+      | 'runs'
+      | 'describe'
+      | 'cases'
+      | 'people'
+      | 'discover';
+    // `prompt`: a terminal the person types into (a key is their hidden input); `output`: one whose output they read.
+    readonly terminal?: 'prompt' | 'output';
+    /**
+     * An unattested origin (Windows, Linux): a change is refused there and sent to the terminal, with the event
+     * service's words to type (`words`); only `rule analyse`, which changes nothing, takes it (second look of 0.33.0).
+     */
+    readonly unattested?: { readonly words: string } | 'accept';
+    /**
+     * Session Board's app is taken too (0.39.0): only for answering an approval the person was shown there — `rule
+     * approve` and `collection approve`. Left out, it is refused as any other program is.
+     */
+    readonly acceptSessionBoard?: true;
+  }
+  async function personSetupOrigin(
     what: string,
-    options: {
-      readonly where?: string;
-      readonly action?:
-        | 'setup'
-        | 'relay'
-        | 'analyse'
-        | 'approve'
-        | 'projects'
-        | 'runs'
-        | 'describe'
-        | 'cases'
-        | 'people'
-        | 'discover';
-      // `prompt`: a terminal the person types into (a key is their hidden input); `output`: one whose output they read.
-      readonly terminal?: 'prompt' | 'output';
-      /**
-       * An unattested origin (Windows, Linux): a change is refused there and sent to the terminal, with the event
-       * service's words to type (`words`); only `rule analyse`, which changes nothing, takes it (second look of 0.33.0).
-       */
-      readonly unattested?: { readonly words: string } | 'accept';
-    } = {},
-  ): Promise<PersonSetupOrigin> => {
+    options: PersonOriginOptions & { readonly acceptSessionBoard: true },
+  ): Promise<ApprovalAnswerOrigin>;
+  async function personSetupOrigin(
+    what: string,
+    options?: PersonOriginOptions & { readonly acceptSessionBoard?: never },
+  ): Promise<PersonSetupOrigin>;
+  async function personSetupOrigin(what: string, options: PersonOriginOptions = {}): Promise<ApprovalAnswerOrigin> {
     // Judging is set up in the workspace's settings, AI part (screens rework 2026-11-16: Judges left the sidebar).
     const where = options.where ?? 'Workspace settings, AI, Judging, and AI accounts';
     const action = options.action ?? 'setup';
@@ -1735,21 +1753,31 @@ export async function run(argv: readonly string[], deps: EventsCliDeps = {}): Pr
     // test profile's config folder, and only when every other folder the act touches is in that profile too — here
     // the state folder, whose event service the act goes to (security review of 0.34.0, finding 1). Core's
     // `desktopAppOrigin` takes them as `folders` (core 0.34.0); the same check runs here as well, so a core without it,
-    // and a test's injected origin, are held to it too. The event service checks its own state folder as well.
+    // and a test's injected origin, are held to it too, as they are to refusing Session Board's app. The event service
+    // checks its own state folder as well.
     const configDir = () => program.opts<EventsCliOptions>().configDir ?? resolvePaths({ env }).configDir;
     const stateDir = () => program.opts<EventsCliOptions>().stateDir ?? resolvePaths({ env }).stateDir;
-    const attest = () => {
-      // A variable, not a literal: a core from before `folders` takes the config folder alone.
-      const check = { configDir: configDir(), folders: [{ what: 'state folder', path: stateDir() }] };
-      return desktopAppOrigin(check);
+    const question: AppOriginQuestion = {
+      get configDir() {
+        return configDir();
+      },
+      get folders() {
+        return [{ what: 'state folder', path: stateDir() }];
+      },
+      ...(options.acceptSessionBoard === true ? { acceptSessionBoard: true } : {}),
     };
-    const found = await (deps.desktopOrigin ?? attest)();
-    const origin =
+    const found = await (deps.desktopOrigin ?? desktopAppOrigin)(question);
+    const origin: DesktopOrigin =
       found.ok && found.build === 'test' && !withinTestProfile(configDir(), stateDir())
-        ? ({ ok: false, reason: 'outside-test-profile', outside: 'state folder' } as const)
-        : found;
-    if (origin.ok)
-      return origin.build === 'test' ? PERSON_SETUP_ORIGINS.desktopAppTestBuild : PERSON_SETUP_ORIGINS.desktopApp;
+        ? { ok: false, reason: 'outside-test-profile', outside: 'state folder' }
+        : found.ok && appApproverOf(found) === 'session-board' && options.acceptSessionBoard !== true
+          ? { ok: false, reason: SESSION_BOARD_REFUSED }
+          : found;
+    if (origin.ok) {
+      const app = appApproverOf(origin);
+      if (app === 'session-board') return SESSION_BOARD_APPROVAL_ORIGIN;
+      return app === 'desktop-app' ? PERSON_SETUP_ORIGINS.desktopApp : PERSON_SETUP_ORIGINS.desktopAppTestBuild;
+    }
     if (origin.reason === 'outside-test-profile') {
       const outside = (origin as { readonly outside?: unknown }).outside;
       throw testBuildOutsideProfile(typeof outside === 'string' ? outside : 'a folder it touches');
@@ -1762,18 +1790,19 @@ export async function run(argv: readonly string[], deps: EventsCliDeps = {}): Pr
     if (origin.reason === 'check-timed-out')
       throw new CommsError(
         'TRANSIENT',
-        'this Mac was too busy to check in time that the Agent Comms app started this, so nothing was done',
+        `this Mac was too busy to check in time that ${appsThatMay(options)} started this, so nothing was done`,
         { details: { reason: origin.reason }, hint: 'Try again in a moment.' },
       );
     throw new CommsError(
       'APPROVAL_REQUIRED',
-      `only a person can ${what}: in the Agent Comms app, or at an interactive terminal`,
+      `only a person can ${what}: in ${appsThatMay(options)}, or at an interactive terminal${sessionBoardMayNot(origin)}`,
       {
         details: { reason: origin.reason },
-        hint: `Do it in the app: ${where}; or run this at your own terminal.`,
+        // The place named is Agent Comms' own, so where two apps may, it says whose.
+        hint: `Do it in ${options.acceptSessionBoard === true ? 'the Agent Comms app' : 'the app'}: ${where}; or run this at your own terminal.`,
       },
     );
-  };
+  }
   // A subscriber's or target's token, signing secret or secret address (D2's secret operations; screens rework §8), from
   // where the person is: an interactive terminal, exactly as before — the agent-marker and TTY checks, `--json` refused,
   // hidden input read there and a generated value shown there once — or, on macOS, the Agent Comms app core's
@@ -2389,7 +2418,9 @@ export async function run(argv: readonly string[], deps: EventsCliDeps = {}): Pr
   // setup is, from the same origins. At a terminal the person approves with `approve`, which asks for the challenge.
   rule
     .command('approve <approval-id>')
-    .description("approve a workflow's activation from the Agent Comms app, after its preview, as the person")
+    .description(
+      "approve a workflow's activation from the Agent Comms app, or the Session Board app, after its preview, as the person",
+    )
     .requiredOption('--digest <digest>', 'the fingerprint of the activation the preview showed')
     .action(async (approvalId: string, options: { readonly digest: string }) => {
       ran = true;
@@ -2398,6 +2429,8 @@ export async function run(argv: readonly string[], deps: EventsCliDeps = {}): Pr
       const origin = await personSetupOrigin('approve a workflow', {
         where: 'Workflows, Review and approve',
         action: 'approve',
+        // Session Board's app shows the person this approval's preview and hands in their answer.
+        acceptSessionBoard: true,
         unattested: { words: ruleApprovalWords(approvalId) },
       });
       print(await approveRuleFromApp(approvalId, options.digest, { ...controlOptions(program), origin }));
@@ -2414,7 +2447,7 @@ export async function run(argv: readonly string[], deps: EventsCliDeps = {}): Pr
   collection
     .command('approve <approval-id>')
     .description(
-      'approve switching the event service on — the approval enable-all prepared — from the Agent Comms app, after its preview, as the person',
+      'approve switching the event service on — the approval enable-all prepared — from the Agent Comms app, or the Session Board app, after its preview, as the person',
     )
     .requiredOption('--digest <digest>', 'the fingerprint of the activation the preview showed')
     .action(async (approvalId: string, options: { readonly digest: string }) => {
@@ -2424,6 +2457,8 @@ export async function run(argv: readonly string[], deps: EventsCliDeps = {}): Pr
       const origin = await personSetupOrigin('switch the event service on', {
         where: 'Settings, Watching your accounts, Switch on',
         action: 'approve',
+        // Session Board's app shows the person this approval's preview and hands in their answer.
+        acceptSessionBoard: true,
         unattested: { words: ruleApprovalWords(approvalId) },
       });
       print(await approveEnableAllFromApp(approvalId, options.digest, { ...controlOptions(program), origin }));

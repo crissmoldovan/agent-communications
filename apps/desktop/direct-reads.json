@@ -1,6 +1,6 @@
 {
   "$comment": "The reads the app asks the running event service for itself, over its control socket, rather than through the events CLI (design 2026-11-15-app-reads-from-service, R1). Rust (src-tauri/src/direct_reads.rs) sends only a call written exactly as a row's `call`, the row's `operation` with the row's `args`, and only to an installed events-daemon whose major and minor version is `checkedAgainst`; any other call, or any other version, runs the CLI as before. packages/events-daemon/test/app-direct-reads.test.ts checks that each row's `words`, as the events CLI runs them, send that one request and print its reply's data unchanged, that a real owner answers the row the same both ways and to every client name, and that the event service's own version is `checkedAgainst`'s: a release past it has its rows checked again before this changes. `exits` is core's ERROR_REGISTRY exit status for each code, so a failure the service gives keeps the exit the CLI would have ended with, and a code core does not know is BAD_DATA's, as the CLI's client makes it. `dangerous` is core's isDangerous as code-point ranges, from and to, inclusive: a failure's words are shown with each such character written <U+XXXX>, as the CLI writes them to stderr. The same test holds both to core.",
-  "checkedAgainst": "0.38",
+  "checkedAgainst": "0.39",
   "reads": [
     {
       "call": {

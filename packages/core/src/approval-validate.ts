@@ -319,6 +319,8 @@ function checkDisclosure(record: ApprovalRecord, raw: Record<string, unknown>): 
     return fail('evidence-invalid');
   }
   const via = raw.approvedVia;
+  // Which app, beside an approval given in one (0.39.0); a record from before it names none.
+  if (raw.approvedBy !== undefined && via !== 'app') return fail('evidence-contradictory');
   const digest = raw.approvedDigest;
   if (!approved) {
     if (via !== undefined || digest !== undefined) return fail('evidence-contradictory');
@@ -520,6 +522,9 @@ function checkEvidence(
   if (via === 'app' && kind !== 'change' && kind !== 'send' && kind !== 'download' && kind !== 'standing') {
     return fail('evidence-invalid');
   }
+  // Which app it was (0.39.0), beside `app` alone; a record from before it names none, and one that names an app this
+  // release does not know is still the person's approval in an app.
+  if (raw.approvedBy !== undefined && via !== 'app') return fail('evidence-contradictory');
   // `standing` evidence is a child's, and only a child's: the person approved it in advance, at a terminal.
   if ((via === 'standing') !== (isChild(raw) && via !== undefined)) return fail('evidence-invalid');
   // The change policy a standing approval was approved under is its evidence, and only an approved one's (S8).

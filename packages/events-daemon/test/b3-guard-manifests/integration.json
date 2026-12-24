@@ -19,8 +19,8 @@
       "productionEntry": "packages/events-daemon/src/runtime/activations.ts",
       "test": "packages/events-daemon/test/b3-e2e-surface.test.ts",
       "mutation": {
-        "from": "await this.#approvals.approveDisclosure(input.approvalId, binding, input.answer, via);",
-        "to": "await this.#approvals.approveDisclosure(input.approvalId, binding, input.answer, 'terminal');"
+        "from": "await this.#approvals.approveDisclosure(input.approvalId, binding, input.answer, via, {",
+        "to": "await this.#approvals.approveDisclosure(input.approvalId, binding, input.answer, 'terminal', {"
       },
       "mutationTest": "B3 app approval records app while ordinary CLI approval records terminal and an app terminal challenge is refused",
       "loadedMarker": "integration-app-approval-channel"

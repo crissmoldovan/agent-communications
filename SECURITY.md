@@ -29,9 +29,9 @@ This project reads and writes people's email and Slack workspaces. In scope, amo
 - **Loosening without a change approval** — any way to loosen a safety setting (a send or change policy, a
   workspace's mode, a mailbox's access, where credentials are kept, a trusted client), register a server, or remove
   an account without an approval bound to that exact change, or to claim one under the `confirm` change policy that
-  no person approved — at a terminal, or on macOS in the signed Agent Comms app. Core's `install` asks nobody: it puts
-  the tools on a machine that has none — core's runtime, verified as below, and its launcher — registers no server,
-  and changes nothing that exists; also in scope, any way to make it register a server, write over a launcher or its
+  no person approved — at a terminal, or on macOS in the signed Agent Comms or Session Board app. Core's `install` asks
+  nobody: it puts the tools on a machine that has none — core's runtime, verified as below, and its launcher — registers
+  no server, and changes nothing that exists; also in scope, any way to make it register a server, write over a launcher or its
   pointer, or change an install already there.
 - **Approving in the app on macOS** — the signed app approves, as the person's own act, the changes it prepared
   itself: an account's send and change policy, a Slack or Resend account's mode, a mailbox's or a workspace's wider
@@ -54,6 +54,25 @@ This project reads and writes people's email and Slack workspaces. In scope, amo
   then overwritten, so Approve does not ask for it again; in scope: any way for anything else to have the channel read
   one that way, for a held key to answer any approval but its own or outlive those three, or for the secret to reach
   argv, a log, a file, the window or a tool.
+- **Approving in the Session Board app on macOS** — from 0.39.0 a second signed app, Session Board's release
+  (`com.crissmoldovan.session-board`, Apple's anchor and the same team), may answer an approval the person was shown there, and do
+  nothing else here. It may read back and answer, with its code, a send (Gmail, Slack, Resend), a change and a standing
+  approval (`approve --app-show`, `--app-answer`), and approve a workflow and the event service's switching on, for the
+  digest it showed (`workflow approve`, `collection approve`). It may read back a download's question, and not answer it.
+  It may not: approve a change of its own (`--app-approval`); make, read or hand in a secret, token or key; do any of the
+  person's acts below; restore a backup, or update without one; or see what is kept from agents (a session's transcript,
+  what a send that crosses workspaces says, test cases, findings, runs). The check refuses it unless a command says it
+  takes it, one table lists every command that asks (`test/helpers/desktop-origin-callers.mjs`), and a test fails for one
+  that is not in it. The approval's record and the audit log name the app that approved, `approvedBy: session-board`. In scope:
+  any way for Session Board's app to do one of the things it may not; or for its Dev app, an ad-hoc or differently
+  signed build of it, or anything it starts other than as its own child, to have an approval accepted.
+- **What the check of the app does not stop** — for either app. It asks whether the process that started the command is,
+  at that moment, running code the team signed: a speed bump against agents, not a boundary against code running as the
+  person. A program running as the person, and made for it, can pass for the signed app, or leave the command out
+  (below). Nor does the command see what the app did: that it showed the preview, kept the code from its
+  window and had macOS authenticate the owner is the app's own duty, which nothing here checks, and any release of
+  either app the team ever signed passes. What the check does stop is an agent's ordinary shell, an MCP server's process
+  and any other app running the command. A way past it that needs none of the above is in scope.
 - **The person's acts in the app on macOS** — from 0.37.0 the signed app also does, as the person's own act, what only
   a terminal did before: a subscriber's or a target's token or signing secret, copied once by Rust to the pasteboard
   (concealed, cleared after a minute) and never shown in the window, or a secret address typed only in the app; binding
@@ -119,8 +138,8 @@ This project reads and writes people's email and Slack workspaces. In scope, amo
 ## Standing approvals
 
 A standing approval is the one way a Slack message goes without the person's yes to its exact content: their yes in
-advance, approved only with its code — typed at a terminal or, on a Mac, given by the signed Agent Comms app once macOS
-has authenticated the device's owner — to a few
+advance, approved only with its code — typed at a terminal or, on a Mac, given by the signed Agent Comms or Session Board
+app, which has macOS authenticate the device's owner first — to a few
 acknowledgements — standard emoji reactions, or short
 fixed replies they wrote — on a message that has just arrived from another person, within places, counts and days
 they set ([design](docs/superpowers/specs/2026-10-19-standing-approvals-design.md), §4). In short:

@@ -1492,10 +1492,22 @@ export async function main(
         // stdin, each only in a process the app started. Core's own: a change, a standing approval, a download's question.
         if (values['app-show'] === true || values['app-answer'] !== undefined) {
           const { approveInAppCommand, renderInApp } = await import('./app-approve.ts');
-          const inApp = { env, platform, channel: 'core', ...(deps.appOrigin ? { appOrigin: deps.appOrigin } : {}) };
+          const inApp = {
+            env,
+            platform,
+            channel: 'core',
+            ...(deps.appOrigin ? { appOrigin: deps.appOrigin } : {}),
+          };
           const step = { show: values['app-show'] === true, answer: values['app-answer'] };
           writeResult(
-            await approveInAppCommand(core, sub, step, inApp, streams.stdin ?? process.stdin),
+            // Session Board's app shows the person this approval and hands in their answer, so it is taken here too.
+            await approveInAppCommand(
+              core,
+              sub,
+              step,
+              { ...inApp, acceptSessionBoard: true },
+              streams.stdin ?? process.stdin,
+            ),
             output,
             renderInApp,
           );

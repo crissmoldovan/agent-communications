@@ -106,8 +106,14 @@ Windows and Linux check nothing, so there the change is approved at your termina
 `ORIGIN_UNATTESTED`) and a hint naming the command to run there, the refusal is audited as `desktop-app
 (unattested)`, the approval still waits, and the app offers Approve in Terminal instead. `approvedVia: app` therefore
 means the attested app. `--app-approval` is always refused to an agent's shell and inside an MCP server's process,
-takes no `--approval`, and no MCP tool has it. Standing approvals are never approved in the app: they are approved at
-a terminal, with their code.
+takes no `--approval`, and no MCP tool has it. A standing approval is never one of these: it is
+approved with its code, at a terminal or in the app as below.
+
+From 0.39.0 the signed Session Board app is asked after as well, and refused by every caller but those that answer an approval
+the person was shown there: `approve --app-show` and `--app-answer`, here and in the Gmail, Slack and Resend CLIs, and the
+event service's `workflow approve` and `collection approve`. A caller takes it only by saying `acceptSessionBoard: true`
+to `desktopAppOrigin`. It reads a download's question back and does not answer it, hands in no secret and has no
+`--app-approval`. What it approved says `approvedBy: session-board`, on the approval's record and in the audit log.
 
 `label style <workspace> app|labelled` chooses how an agent's messages look in one Slack workspace. `app`, the default,
 posts as the app with Slack's APP tag where it can, and as you, labelled, elsewhere. `labelled` posts every one as you,

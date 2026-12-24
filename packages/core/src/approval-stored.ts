@@ -110,6 +110,7 @@ function commonShape(raw: Record<string, unknown>): UnreadableReason | null {
   for (const field of [
     'inboxSub',
     'approvedVia',
+    'approvedBy',
     'approvedDigest',
     'challengeHash',
     'sentMessageId',
@@ -199,6 +200,7 @@ function disclosureShape(raw: Record<string, unknown>): UnreadableReason | null 
   for (const field of [
     'approvedDigest',
     'approvedVia',
+    'approvedBy',
     'approvedAt',
     'usableUntil',
     'challengeHash',

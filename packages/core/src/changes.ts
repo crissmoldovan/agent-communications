@@ -22,6 +22,7 @@ import {
   type SettingValue,
 } from './config.ts';
 import type { Core } from './core.ts';
+import { type AppApprover, appInWords } from './desktop-origin.ts';
 import { CommsError, toCommsError } from './errors.ts';
 import { requireHandoffs } from './handoffs.ts';
 import { lookupName, resolveName } from './names.ts';
@@ -281,7 +282,7 @@ export async function claimChangeApproval(
       // Where the person approved it: in the desktop app (0.32.0), at a terminal, or, under `chat`, in the chat.
       reason:
         record.approvedVia === 'app'
-          ? 'approved in the desktop app'
+          ? `approved in ${appInWords(record.approvedBy)}`
           : decided === 'confirm'
             ? 'approved at a terminal'
             : 'approved in chat',
@@ -370,7 +371,7 @@ export async function finishChangeApproval(
   answer: string,
   options: ChangeOptions & {
     readonly via?: 'terminal' | 'app' | undefined;
-    readonly approvedBy?: 'desktop-app' | 'desktop-app (test build)' | undefined;
+    readonly approvedBy?: AppApprover | undefined;
   },
 ): Promise<ApprovalRecord> {
   let record: (ApprovalRecord & { change: ChangeBinding }) | undefined;
@@ -385,6 +386,7 @@ export async function finishChangeApproval(
       answer,
       'change',
       options.platform,
+      { approvedBy: options.approvedBy },
     );
     await auditChange(core, {
       operation: 'change.approve',
@@ -394,7 +396,7 @@ export async function finishChangeApproval(
       target: record.change.target,
       policy: changePolicyOf(record),
       paths: record.change.loosened.map((loosening) => loosening.path),
-      reason: via === 'app' ? 'approved in the desktop app, with its code' : 'approved at a terminal',
+      reason: via === 'app' ? `approved in ${appInWords(options.approvedBy)}, with its code` : 'approved at a terminal',
       ...(via === 'app' && options.approvedBy !== undefined ? { approvedBy: options.approvedBy } : {}),
     });
     return approved;
@@ -416,7 +418,8 @@ export async function finishChangeApproval(
  * is its code issued and answered, with this request's digest as the live binding, so the store voids it rather than
  * approve anything that moved under its lock. An approval prepared for another change is voided, as a claim for
  * another change voids it (`claimForChange`; the security review of 0.34.0, finding 4): nothing is approved, and it is
- * never left waiting for the change it was shown for after it was handed to another. Only an attested app gets here.
+ * never left waiting for the change it was shown for after it was handed to another. Only an attested app gets here, and
+ * only Agent Comms' own (`appliedFromApp`).
  *
  * The release's security review (2026-10-26): answering first and planning after left an approval approved whenever
  * the plan then refused, for any other change to claim.
@@ -426,7 +429,7 @@ export async function approveChangeInApp(
   approvalId: string,
   request: ChangeSpec,
   // The attested app only: an origin nothing attests is sent to the terminal before an approval is answered.
-  options: ChangeOptions & { approvedBy: 'desktop-app' | 'desktop-app (test build)' },
+  options: ChangeOptions & { approvedBy: AppApprover },
 ): Promise<ApprovalRecord> {
   let record: (ApprovalRecord & { change: ChangeBinding }) | undefined;
   // Set once the code is being issued and answered: from then on, anything that throws revokes the approval.
@@ -462,6 +465,7 @@ export async function approveChangeInApp(
       challenge,
       'change',
       options.platform,
+      { approvedBy: options.approvedBy },
     );
     await auditChange(core, {
       operation: 'change.approve',
@@ -471,7 +475,7 @@ export async function approveChangeInApp(
       target: record.change.target,
       policy: changePolicyOf(record),
       paths: record.change.loosened.map((loosening) => loosening.path),
-      reason: 'approved in the desktop app',
+      reason: `approved in ${appInWords(options.approvedBy)}`,
       approvedBy: options.approvedBy,
     });
     return approved;

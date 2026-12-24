@@ -541,7 +541,7 @@ agent-events workflow describe [options]
 
 ### `agent-events workflow approve`
 
-approve a workflow's activation from the Agent Comms app, after its preview, as the person
+approve a workflow's activation from the Agent Comms app, or the Session Board app, after its preview, as the person
 
 ```
 agent-events workflow approve [options] <approval-id>
@@ -1348,7 +1348,7 @@ agent-events collection [options] [command]
 
 ### `agent-events collection approve`
 
-approve switching the event service on — the approval enable-all prepared — from the Agent Comms app, after its preview, as the person
+approve switching the event service on — the approval enable-all prepared — from the Agent Comms app, or the Session Board app, after its preview, as the person
 
 ```
 agent-events collection approve [options] <approval-id>

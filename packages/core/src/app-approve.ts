@@ -4,7 +4,15 @@ import { type AppOriginCheck, touchedFolders } from './change-flow.ts';
 import { beginChangeApproval, finishChangeApproval, revokeChange } from './changes.ts';
 import { agentMarker } from './cli-runtime.ts';
 import type { Core } from './core.ts';
-import { type DesktopOrigin, desktopAppOrigin } from './desktop-origin.ts';
+import {
+  type AppApprover,
+  appApproverOf,
+  appsThatMay,
+  type DesktopOrigin,
+  desktopAppOrigin,
+  SESSION_BOARD_REFUSED,
+  sessionBoardMayNot,
+} from './desktop-origin.ts';
 import { CommsError, toCommsError } from './errors.ts';
 import { handoffSentence } from './handoff-text.ts';
 import { requireHandoffs } from './handoffs.ts';
@@ -31,15 +39,16 @@ import { newBoundary, wrapUntrusted } from './untrusted.ts';
  *    made again here — the draft read again, the rules as they are now, three wrong codes void it.
  *
  * Who may: the person, in the Agent Comms app — on macOS a process the app itself started, its running code checked by
- * codesign (`desktopAppOrigin`). Refused, and audited, under an agent's marker and inside an MCP server's process before
- * anything is read, and where nothing attests the app (Windows and Linux), where the person approves at their terminal
- * as before. A speed bump against agents, as the terminal's own check is, not a boundary against code running as the
- * person. No MCP tool reaches either step. Approving sends nothing: the agent that prepared it sends it, as after a
+ * codesign (`desktopAppOrigin`) — or, from 0.39.0, in the Session Board app, for a caller that says it takes it
+ * (`acceptSessionBoard`): a send, a change and a standing approval, each shown there and answered with its code. A
+ * download's question, which has no code, is shown to it and answered only by Agent Comms' own app; a secret
+ * (`secretFromApp`) is never taken from it. The audit and the approval's record say which app it was (`approvedBy`).
+ * Refused, and audited, under an agent's marker and inside an MCP server's process before anything is read, and where
+ * nothing attests the app (Windows and Linux), where the person approves at their terminal as before. A speed bump
+ * against agents, as the terminal's own check is, not a boundary against code running as the person. No MCP tool reaches
+ * either step. Approving sends nothing: the agent that prepared it sends it, as after a
  * terminal's approval.
  */
-
-/** Who approved in the app, as the audit line says it. */
-export type AppApprover = 'desktop-app' | 'desktop-app (test build)';
 
 /** The person's answer, as the app hands it on stdin: a code, or where a download's files go. */
 export type AppAnswer =
@@ -69,6 +78,11 @@ export interface AppApproveOptions {
   readonly platform?: NodeJS.Platform | undefined;
   /** Where the command came from (`desktopAppOrigin`); injected by tests only, which cannot be the signed app. */
   readonly appOrigin?: AppOriginCheck | undefined;
+  /**
+   * Session Board's app is taken too, for an approval it shows the person (0.39.0). Each CLI's `approve` says it; left
+   * out, only Agent Comms' own app is, so a caller that has not thought of it is closed to Session Board.
+   */
+  readonly acceptSessionBoard?: true | undefined;
   /** The CLI's own channel, as its audit lines name it: `core`, `gmail`, `slack`, `resend`. */
   readonly channel: string;
   /** A send's approval, as this channel makes it; left out by core, whose CLI approves no send. */
@@ -123,20 +137,22 @@ type InAppKind = AppApprovalShown['kind'];
 
 /**
  * Checks, before anything of the approval is read, that the person's app started this: no agent's marker, no MCP
- * server's process, and on macOS Agent Comms' own running code. A refusal is audited, as a change's is, and thrown.
+ * server's process, and on macOS Agent Comms' own running code, or Session Board's where the caller takes it. A refusal
+ * is audited, as a change's is, and thrown.
  */
 async function attestedApp(
   core: Core,
   approvalId: string,
   options: AppApproveOptions & { readonly operation?: string | undefined; readonly hint?: string | undefined },
 ): Promise<AppApprover> {
+  const apps = appsThatMay(options);
   let refusedAs: 'desktop-app (unattested)' | undefined;
   let origin: DesktopOrigin = { ok: false, reason: 'not-checked' };
   try {
     const marker = agentMarker(options.env);
     if (marker !== null) {
       throw new CommsError('APPROVAL_REQUIRED', 'only a person can approve in the app, not an agent', {
-        hint: 'Ask the person to approve it in the Agent Comms app, or at their own terminal.',
+        hint: `Ask the person to approve it in ${apps}, or at their own terminal.`,
         details: { reason: 'AGENT_MARKER', marker },
       });
     }
@@ -150,6 +166,7 @@ async function attestedApp(
     origin = await (options.appOrigin ?? desktopAppOrigin)({
       configDir: core.paths.configDir,
       folders: touchedFolders(core, options.env, undefined),
+      ...(options.acceptSessionBoard === true ? { acceptSessionBoard: true } : {}),
     });
     if (!origin.ok && origin.reason === 'unattested-platform') {
       refusedAs = 'desktop-app (unattested)';
@@ -165,16 +182,21 @@ async function attestedApp(
     if (!origin.ok && origin.reason === 'check-timed-out') {
       throw new CommsError(
         'TRANSIENT',
-        'this Mac was too busy to check in time that the Agent Comms app started this, so nothing was approved',
+        `this Mac was too busy to check in time that ${apps} started this, so nothing was approved`,
         { hint: 'Try again in a moment.', details: { reason: origin.reason } },
       );
     }
     if (!origin.ok) {
       throw new CommsError(
         'APPROVAL_REQUIRED',
-        'only the Agent Comms app can approve in the app, and this was not started by it',
+        options.operation === undefined
+          ? `only ${apps} can approve in the app, and this was not started by ${options.acceptSessionBoard === true ? 'either' : 'it'}${sessionBoardMayNot(origin)}`
+          : `only ${apps} can hand this in, and this was not started by it${sessionBoardMayNot(origin)}`,
         {
-          hint: 'Approve it in the Agent Comms app, or at your own terminal.',
+          hint:
+            options.operation === undefined
+              ? `Approve it in ${apps}, or at your own terminal.`
+              : `Do it in ${apps}, or at your own terminal.`,
           details: { reason: origin.reason, ...(origin.outside === undefined ? {} : { outside: origin.outside }) },
         },
       );
@@ -188,8 +210,8 @@ async function attestedApp(
     });
     throw error;
   }
-  if (!origin.ok) throw new CommsError('APPROVAL_REQUIRED', 'only the Agent Comms app can approve in the app');
-  return origin.build === 'test' ? 'desktop-app (test build)' : 'desktop-app';
+  if (!origin.ok) throw new CommsError('APPROVAL_REQUIRED', `only ${apps} can approve in the app`);
+  return appApproverOf(origin);
 }
 
 /** Where nothing attests the app: the same `approve`, at the person's own terminal, where they type its code. */
@@ -372,6 +394,17 @@ export async function answerInApp(
   const approvedBy = await attestedApp(core, approvalId, options);
   const kind = await inAppKind(core, approvalId, options);
   try {
+    // A download's question has no code: the folder is the answer, and only Agent Comms' own window asks for one.
+    if (kind === 'download' && approvedBy === 'session-board') {
+      throw new CommsError(
+        'APPROVAL_REQUIRED',
+        `only ${appsThatMay({})} can answer where a download's files go, and this was started by the Session Board app`,
+        {
+          hint: `Answer it in ${appsThatMay({})}, or at your own terminal.`,
+          details: { reason: SESSION_BOARD_REFUSED },
+        },
+      );
+    }
     const answer = typeof given === 'function' ? await given() : given;
     if ((await recordDigest(core, approvalId)) !== digest) {
       const why = 'the approval answered in the app is not the one it showed';
@@ -384,7 +417,7 @@ export async function answerInApp(
     }
     if (kind === 'download') {
       if (!('choice' in answer)) throw new CommsError('USAGE', 'a download is answered with where its files go');
-      await answerDownloadInForm(core, approvalId, answer, options.env, options.platform, 'app');
+      await answerDownloadInForm(core, approvalId, answer, options.env, options.platform, 'app', approvedBy);
     } else if (!('code' in answer)) {
       throw new CommsError('USAGE', 'it is approved with its code');
     } else if (kind === 'standing') {
@@ -485,9 +518,9 @@ export function renderInApp(result: AppApprovalShown | AppApprovalAnswered): str
 
 /** The two options `approve` takes in every CLI that approves, as commander declares them. */
 export const APP_SHOW_HELP =
-  'in the Agent Comms app on a Mac: read the approval back and show it with its code (only from the app itself)';
+  'in the Agent Comms app, or the Session Board app, on a Mac: read the approval back and show it with its code (only from the app itself)';
 export const APP_ANSWER_HELP =
-  "in the Agent Comms app on a Mac: the person's answer, on stdin, to the approval shown with this digest (only from the app itself)";
+  "in the Agent Comms app, or the Session Board app, on a Mac: the person's answer, on stdin, to the approval shown with this digest (only from the app itself)";
 
 /** The longest secret read from stdin: a Slack app's client secret or a Resend key is far shorter. */
 const SECRET_LIMIT = 4096;
@@ -497,15 +530,16 @@ const SECRET_LIMIT = 4096;
  * secret, or a Resend key, handed on stdin by the app (`provider_key_set`'s pattern) — never argv, a variable or a file.
  * Read only in a process the app itself started, checked as an approval in the app is (`desktopAppOrigin`): refused, and
  * audited as `operation` with no word of the secret, under an agent's marker, inside an MCP server's process, where
- * nothing attests the app (`hint` says what to do there instead) and for any other parent; nothing is read then. One
- * line, trimmed; never echoed back.
+ * nothing attests the app (`hint` says what to do there instead) and for any other parent, Session Board's app
+ * included; nothing is read then. One line, trimmed; never echoed back.
  */
 export async function secretFromApp(
   core: Core,
-  options: AppApproveOptions & { readonly operation: string; readonly hint: string },
+  options: Omit<AppApproveOptions, 'acceptSessionBoard'> & { readonly operation: string; readonly hint: string },
   stdin: NodeJS.ReadableStream,
 ): Promise<string> {
-  const approvedBy = await attestedApp(core, '', options);
+  // Agent Comms' own app alone, whatever the caller handed in: Session Board's hands in no secret.
+  const approvedBy = await attestedApp(core, '', { ...options, acceptSessionBoard: undefined });
   let text = '';
   for await (const chunk of stdin) {
     text += String(chunk);

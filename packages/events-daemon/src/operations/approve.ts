@@ -1,6 +1,6 @@
 import { CommsError } from '@agentcomms/core';
 import { EventControlClient } from '../control/client.ts';
-import type { PersonSetupOrigin } from '../domain/judge-setup.ts';
+import type { ApprovalAnswerOrigin } from '../domain/judge-setup.ts';
 import type { PendingRuleJudgeTestSelector } from '../runtime/b3-pending-rule-judge-test.ts';
 import type { EnableAllApprovalResultV1, RuleApprovalResultV1 } from '../runtime/judge-setup.ts';
 import type { B3PendingTargetSelectorV1 } from './b3-contract.ts';
@@ -71,12 +71,13 @@ export type { EnableAllApprovalResultV1, RuleApprovalResultV1 } from '../runtime
  * nothing else — for exactly the digest the person saw, on the app channel, as judge setup approves its enablements.
  * The CLI refuses an agent's shell, the event service's MCP server and, on macOS, a process the app did not start
  * before this is called, and a word that is not an approval id or a digest is refused here; the owner refuses every
- * origin but the app's. At a terminal the person approves with `approve`, which asks for the challenge.
+ * origin but the app's, or Session Board's (0.39.0). At a terminal the person approves with `approve`, which asks for the
+ * challenge.
  */
 export async function approveRuleFromApp(
   approvalId: string,
   digest: string,
-  options: { readonly stateDir?: string | undefined; readonly origin: PersonSetupOrigin },
+  options: { readonly stateDir?: string | undefined; readonly origin: ApprovalAnswerOrigin },
 ): Promise<RuleApprovalResultV1> {
   if (!APPROVAL_ID.test(approvalId)) throw new CommsError('USAGE', 'that is not an approval id');
   if (!DIGEST.test(digest)) throw new CommsError('USAGE', 'the digest is the 64 hex digits its preview showed');
@@ -92,12 +93,12 @@ export async function approveRuleFromApp(
  * prepared — and nothing else — for exactly the digest the person saw, on the app channel, as a rule's is approved. The
  * CLI refuses an agent's shell, the event service's MCP server and, on macOS, a process the app did not start before this
  * is called, and a word that is not an approval id or a digest is refused here; the owner refuses every origin but the
- * app's. At a terminal the person approves with `approve`, which asks for the challenge.
+ * app's, or Session Board's (0.39.0). At a terminal the person approves with `approve`, which asks for the challenge.
  */
 export async function approveEnableAllFromApp(
   approvalId: string,
   digest: string,
-  options: { readonly stateDir?: string | undefined; readonly origin: PersonSetupOrigin },
+  options: { readonly stateDir?: string | undefined; readonly origin: ApprovalAnswerOrigin },
 ): Promise<EnableAllApprovalResultV1> {
   if (!APPROVAL_ID.test(approvalId)) throw new CommsError('USAGE', 'that is not an approval id');
   if (!DIGEST.test(digest)) throw new CommsError('USAGE', 'the digest is the 64 hex digits its preview showed');

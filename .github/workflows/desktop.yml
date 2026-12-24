@@ -180,11 +180,11 @@ jobs:
       # E2's paired Rust mutants (E2 Task 11): each is one exact edit to a copy of the app's crate, and its one named unit
       # test, run alone, must build, run and fail. The runner first proves it refuses a copy that does not build, an
       # oracle that does not pass unmutated and a surviving mutant. `pnpm verify` builds no Rust, so they run here.
+      # The strict runner ends its oracles through core's guarded kill, which it imports from core's build.
+      - name: Core's build, for the Laya Rust mutants
+        run: pnpm --filter @agentcomms/core build
       - name: Laya Rust mutants
-        # The strict runner ends its oracles through core's guarded kill, which it imports from core's build.
-        run: |
-          pnpm --filter @agentcomms/core build
-          node --experimental-strip-types --disable-warning=ExperimentalWarning packages/events-daemon/test/support/run-laya-mutants.ts --leg cargo
+        run: node --experimental-strip-types --disable-warning=ExperimentalWarning packages/events-daemon/test/support/run-laya-mutants.ts --leg cargo
       # THIRD_PARTY_LICENSES must name what this commit's build is made of: every package the web bundle includes and
       # every crate cargo resolves for the four targets. It fails, naming each one, when the file is out of step.
       - name: Licence notices

@@ -162,6 +162,13 @@ policies, label style and what agents may do there; the approvals waiting for yo
 rules and the standing approvals; updates; the local events service; and every doctor check, with its fix to copy.
 The tray shows how many approvals wait, and closing the window hides it there.
 
+**Session Board can answer approvals too (0.39.0).** On macOS, an approval you were shown can be answered at a terminal, in this
+app, or in the signed Session Board app, which runs Agent Comms inside its board without a Terminal: a send, a change, a
+standing approval, a workflow, and switching the event service on. That is all it may do here. Secrets and keys, setting
+things up, where a download goes, restoring a backup and what is kept from agents stay with this app and your terminal, and the
+audit log says which app approved. Its Dev app is not trusted. As with this app, the check is a speed bump against
+agents, not a boundary against code running as you ([SECURITY.md](SECURITY.md)).
+
 **AI accounts and Linear go by workspace.** AI accounts live on this Mac, your subscriptions, keys and Ollama, and a workspace
 can use only the ones you enable there, on the AI accounts page. Each workspace has its own Linear connections, none, one or
 several, each with its own key, on its Linear page.

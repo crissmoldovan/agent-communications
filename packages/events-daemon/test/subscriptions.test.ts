@@ -264,7 +264,7 @@ test('D1: approve at the terminal with the challenge, or in the app with the dig
     // An origin other than the app's is refused by the owner itself.
     await assert.rejects(
       harness.control.request('subscriber-approve', { approvalId: second.approvalId, digest: second.binding.digest }),
-      /only the person|person’s own setup|APPROVAL_REQUIRED|from the app or their terminal/u,
+      /the person’s own, from the Agent Comms app or their terminal/u,
     );
   });
 });

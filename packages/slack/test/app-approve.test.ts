@@ -6,8 +6,10 @@ import {
   asV2,
   DESKTOP_RELEASE_IDENTIFIER,
   type DesktopOrigin,
+  desktopAppOrigin,
   EXIT_CODES,
 } from '@agentcomms/core';
+import { startedBy } from '../../../test/helpers/desktop-origins.mjs';
 import { openFlowStore } from '../src/auth/flow.ts';
 import { run } from '../src/cli/program.ts';
 import { slackHandoffs } from './support/handoffs.ts';
@@ -106,57 +108,69 @@ function assertPreviewCarriesNoCode(
   }
 }
 
-test('a reaction under confirm is shown in the app with its code, approved there, and made only by the reaction', async () => {
-  const harness = await newHarness();
-  await harness.addWorkspace({ alias: 'acme', mode: 'send', sendPolicy: 'confirm' });
-  const slack = scripted({ 'reactions.add': { ok: true } });
-  const held = await cli(harness, ['--json', ...REACT], { read: slack.read });
-  assert.equal(held.code, EXIT_CODES.APPROVAL, held.stdout);
-  const approvalId = String(held.envelope.error?.details?.approvalId);
+for (const [app, origin, approvedBy, inWords] of [
+  ['the Agent Comms app', ATTESTED, 'desktop-app', 'the desktop app'],
+  ['the Session Board app', startedBy('session-board', desktopAppOrigin), 'session-board', 'the Session Board app'],
+] as const) {
+  test(`a reaction under confirm is shown in the app with its code, approved there, and made only by the reaction — ${app}`, async () => {
+    const harness = await newHarness();
+    await harness.addWorkspace({ alias: 'acme', mode: 'send', sendPolicy: 'confirm' });
+    const slack = scripted({ 'reactions.add': { ok: true } });
+    const held = await cli(harness, ['--json', ...REACT], { read: slack.read });
+    assert.equal(held.code, EXIT_CODES.APPROVAL, held.stdout);
+    const approvalId = String(held.envelope.error?.details?.approvalId);
 
-  const refused = await cli(harness, ['--json', 'approve', approvalId, '--app-show'], {
-    read: slack.read,
-    appOrigin: NOT_THE_APP,
-  });
-  assert.equal(refused.envelope.error?.code, 'APPROVAL_REQUIRED', refused.stdout);
-  const agent = await cli(harness, ['--json', 'approve', approvalId, '--app-show'], {
-    read: slack.read,
-    appOrigin: ATTESTED,
-    env: { CLAUDECODE: '1' },
-  });
-  assert.equal(agent.envelope.error?.details?.reason, 'AGENT_MARKER', agent.stdout);
+    const refused = await cli(harness, ['--json', 'approve', approvalId, '--app-show'], {
+      read: slack.read,
+      appOrigin: NOT_THE_APP,
+    });
+    assert.equal(refused.envelope.error?.code, 'APPROVAL_REQUIRED', refused.stdout);
+    const agent = await cli(harness, ['--json', 'approve', approvalId, '--app-show'], {
+      read: slack.read,
+      appOrigin: origin,
+      env: { CLAUDECODE: '1' },
+    });
+    assert.equal(agent.envelope.error?.details?.reason, 'AGENT_MARKER', agent.stdout);
 
-  const shown = await cli(harness, ['--json', 'approve', approvalId, '--app-show'], {
-    read: slack.read,
-    appOrigin: ATTESTED,
-  });
-  assert.equal(shown.code, EXIT_CODES.OK, shown.stdout);
-  const data = shown.envelope.data as { kind: string; digest: string; preview: string; challenge: string };
-  assert.equal(data.kind, 'send');
-  assert.match(data.preview, /Add :tada: to the message at 1\.1 in C1/);
-  assert.match(data.challenge, /^[A-Z]{4}$/);
-  // A Slack act's preview never holds its code: shown again, the same text with a new code.
-  const again = (
-    await cli(harness, ['--json', 'approve', approvalId, '--app-show'], { read: slack.read, appOrigin: ATTESTED })
-  ).envelope.data as { preview: string; challenge: string };
-  assertPreviewCarriesNoCode(data, again);
-  data.challenge = again.challenge;
+    const shown = await cli(harness, ['--json', 'approve', approvalId, '--app-show'], {
+      read: slack.read,
+      appOrigin: origin,
+    });
+    assert.equal(shown.code, EXIT_CODES.OK, shown.stdout);
+    const data = shown.envelope.data as { kind: string; digest: string; preview: string; challenge: string };
+    assert.equal(data.kind, 'send');
+    assert.match(data.preview, /Add :tada: to the message at 1\.1 in C1/);
+    assert.match(data.challenge, /^[A-Z]{4}$/);
+    // A Slack act's preview never holds its code: shown again, the same text with a new code.
+    const again = (
+      await cli(harness, ['--json', 'approve', approvalId, '--app-show'], { read: slack.read, appOrigin: origin })
+    ).envelope.data as { preview: string; challenge: string };
+    assertPreviewCarriesNoCode(data, again);
+    data.challenge = again.challenge;
 
-  const approved = await cli(harness, ['--json', 'approve', approvalId, '--app-answer', data.digest], {
-    read: slack.read,
-    appOrigin: ATTESTED,
-    stdin: JSON.stringify({ code: data.challenge }),
-  });
-  assert.equal(approved.code, EXIT_CODES.OK, approved.stdout);
-  const record = asV2(await harness.core.approvals.get(approvalId));
-  assert.equal(record?.state, 'approved');
-  assert.equal(record?.approvedVia, 'app');
-  assert.equal(slack.count('reactions.add'), 0, 'approving does not react');
+    const approved = await cli(harness, ['--json', 'approve', approvalId, '--app-answer', data.digest], {
+      read: slack.read,
+      appOrigin: origin,
+      stdin: JSON.stringify({ code: data.challenge }),
+    });
+    assert.equal(approved.code, EXIT_CODES.OK, approved.stdout);
+    const record = asV2(await harness.core.approvals.get(approvalId));
+    assert.equal(record?.state, 'approved');
+    assert.equal(record?.approvedVia, 'app');
+    assert.equal(record?.approvedBy, approvedBy);
+    assert.deepEqual(
+      (await harness.core.audit.tail({ limit: 100 }))
+        .filter((line) => line.operation === 'slack.approve')
+        .map((line) => [line.outcome, line.surface, line.approvalId, line.approvedBy, line.reason]),
+      [['ok', 'app', approvalId, approvedBy, `approved in ${inWords}`]],
+    );
+    assert.equal(slack.count('reactions.add'), 0, 'approving does not react');
 
-  const made = await cli(harness, ['--json', ...REACT, '--approval', approvalId], { read: slack.read });
-  assert.equal(made.code, EXIT_CODES.OK, made.stdout);
-  assert.equal(slack.count('reactions.add'), 1);
-});
+    const made = await cli(harness, ['--json', ...REACT, '--approval', approvalId], { read: slack.read });
+    assert.equal(made.code, EXIT_CODES.OK, made.stdout);
+    assert.equal(slack.count('reactions.add'), 1);
+  });
+}
 
 // ── An own app's client secret, typed in the app (item 4) ───────────────────────────────────────────────────────────
 
