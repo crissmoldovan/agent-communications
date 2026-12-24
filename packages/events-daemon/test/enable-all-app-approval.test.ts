@@ -147,7 +147,10 @@ test('collection approve refuses an agent, the MCP server, a pipe the app did no
   for (const reason of ['not-started-by-app', 'unsigned-parent'] as const) {
     const ran = await cli(stateDir, args, { desktopOrigin: async () => ({ ok: false, reason }) });
     assert.equal(ran.code, APPROVAL_EXIT, `${reason}: ${ran.stderr}`);
-    assert.match(ran.stderr, /in the Agent Comms app, or at an interactive terminal/u);
+    assert.match(
+      ran.stderr,
+      /in the Agent Comms app or the Session Board app, or at an interactive terminal\nDo it in the Agent Comms app: /u,
+    );
   }
   // Windows and Linux attest nothing: the person is sent to their terminal, with the words to type there.
   const unattested = await cli(stateDir, ['--json', ...args], { desktopOrigin: UNATTESTED });

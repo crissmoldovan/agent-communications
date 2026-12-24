@@ -357,10 +357,14 @@ const PREVIEW_FIXTURES = 'packages/events-daemon/test/fixtures/b3-approval-previ
  * `linear-connection-approve` takes an app connection's id and an approval's id and answers the connection
  * (`linearConnection`). The schema gains the two arguments and the branch, result and mapping;
  * `desktop-operation-requests.json` an add with an approval and an approve, and `seeded-results.json` an approve's result.
+ *
+ * 0.39.0 (the signed Session Board app may answer an approval the person was shown there) is another, also only additive:
+ * `approvedBy` in the results of `rule-approve` and `enable-all-approve` may also be `session-board`. Every other result
+ * keeps its closed list, `subscriber-approve`'s included, and no request changes.
  */
 const B3_V1_INVENTORY = Object.freeze({
   'packages/events-daemon/src/operations/contracts/b3-control-v1.schema.json':
-    '8437d12c431305ea523041de5d262ec4474f462cfb3398db4cbb242fa5f4b91e',
+    '9cd40d5e7f8818e21e302c53f57d32957c9c465eedcf450e556e17ccd8277f5f',
   'packages/events-daemon/src/operations/contracts/doctor-v1.schema.json':
     'f1c9127451c729427b301c503214e59a7b698d07d5d130f350b23f0fcf827d6a',
   'packages/events-daemon/test/fixtures/b3-control-contract-v1/approval-view-ready.json':

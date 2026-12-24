@@ -5,19 +5,30 @@ together under one version.
 
 ## 0.39.0
 
-**What.** Session Board's app can approve too. On macOS, an approval that only the person may give was accepted from a
-terminal or from the signed Agent Comms app; it is now also accepted from the signed Session Board app
+**What.** Session Board's app can answer your approvals. On macOS, an approval only you may give was accepted from a terminal or
+from the signed Agent Comms app; it is now also accepted from the signed Session Board app
 (`com.crissmoldovan.session-board`, the same Apple team). Session Board can then run Agent Comms with no Terminal: your yes
 is given in a Session Board window.
 
 **Why.** Session Board builds Agent Comms into its board (its accounts, rules and inbound messages) and opens no Terminal.
 It needs a place where only you can approve, and its own signed app is that place.
 
-**Impact.** Nothing changes for Agent Comms' own app or for a terminal. Session Board's app takes on the same duties as Agent
-Comms' app (SECURITY.md): it starts the CLI itself, shows the preview `approve --app-show` gives, keeps the approval's code
-out of its window, and has macOS confirm it is you before it answers. Only its signed release counts: Session Board's Dev
-app and any build not signed by the team are refused, as any other program is. A refusal that ends with neither app costs
-one more `codesign` check.
+**Impact.** Nothing changes for Agent Comms' own app or for a terminal.
+- **What Session Board's app may do:** show you an approval and answer it with its code — a send (Gmail, Slack, Resend), a
+  change, a standing approval — and approve a workflow, or the event service's switching on, for the preview it showed.
+- **What it may not:** anything else that asks for the Agent Comms app. No secret, token or key; no `--app-approval`; no
+  setting up of judges, AI accounts, Linear, projects, lanes or agent sessions; no backup restored; nothing that is kept from
+  agents; and it can show where a download may go, but only Agent Comms' app or a terminal answers it. A command added later
+  refuses it until it says otherwise, and a test holds the whole list.
+- **The record says which app:** an approval given in an app has `approvedBy` — `desktop-app`, `desktop-app (test build)`
+  or `session-board` — beside `approvedVia: app`, and so does its line in the audit log. Slack now writes that line too
+  (`slack.approve`). Approvals from before read as they did, and 0.38.0 reads the new ones.
+- **Refusals say which apps may,** and when it was Session Board's app that asked, that it may only answer approvals.
+- **What this check is not:** a boundary against programs running as you. One made for it can get past the
+  check of either app. It stops an agent's ordinary shell, and that is all it is for; and it cannot see whether the app showed you the preview or asked macOS for you (SECURITY.md). That was so before,
+  with one app; now it is so with two.
+- Only Session Board's signed release counts: its Dev app and any build not signed by the team are refused, as any other
+  program is. A refusal that ends with neither app costs one more `codesign` check.
 
 ## 0.38.0
 

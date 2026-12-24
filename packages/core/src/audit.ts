@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { RetainedApproval } from './approval-maintenance.ts';
 import type { SendPolicy } from './config.ts';
 import { connectionOfThisProcess } from './connections.ts';
+import type { AppApprover } from './desktop-origin.ts';
 import { appendPrivateLine } from './fs.ts';
 
 /**
@@ -41,10 +42,11 @@ export interface AuditRecord {
    * Who approved a change, when it was the person in the desktop app (0.32.0): the approval answered through the app
    * channel, as judge setup's disclosures are (`approvedVia: 'app'` on the record). `desktop-app` when the release app
    * started the command (`desktopAppOrigin`, macOS); `desktop-app (test build)` for the local test build, which speaks
-   * only for a test profile. `desktop-app (unattested)`, on Windows and Linux, where nothing is checked, names only a
+   * only for a test profile; `session-board` when Session Board's release did, from 0.39.0 (no earlier release took it).
+   * `desktop-app (unattested)`, on Windows and Linux, where nothing is checked, names only a
    * refusal: there the change is approved at the person's terminal (the second look at 0.33.0).
    */
-  approvedBy?: 'desktop-app' | 'desktop-app (test build)' | 'desktop-app (unattested)';
+  approvedBy?: AppApprover | 'desktop-app (unattested)';
   /**
    * The policy that decided how this was approved. Written by change approvals, where it is the whole question
    * afterwards: a loosening a person typed a code for and one an agent claimed after a yes in chat look the same in

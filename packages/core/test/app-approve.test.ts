@@ -3,13 +3,19 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { test } from 'node:test';
+import { startedBy } from '../../../test/helpers/desktop-origins.mjs';
 import { appAnswerOf, showInApp } from '../src/app-approve.ts';
 import { asV2 } from '../src/approval-stored.ts';
-import { type GatedChange, gatedChange } from '../src/change-flow.ts';
+import { type AppOriginCheck, type GatedChange, gatedChange } from '../src/change-flow.ts';
 import type { AccountConfig } from '../src/config.ts';
 import { standingEpochOf } from '../src/config.ts';
 import { type Core, openCore } from '../src/core.ts';
-import { DESKTOP_RELEASE_IDENTIFIER, type DesktopOrigin } from '../src/desktop-origin.ts';
+import {
+  DESKTOP_RELEASE_IDENTIFIER,
+  type DesktopOrigin,
+  desktopAppOrigin,
+  SESSION_BOARD_REFUSED,
+} from '../src/desktop-origin.ts';
 import { CommsError } from '../src/errors.ts';
 import { CORE_CALLER } from '../src/handoffs.ts';
 import { ensureSendEpochConfig, sendEpochOf } from '../src/send-epoch.ts';
@@ -33,6 +39,13 @@ const ATTESTED = async (): Promise<DesktopOrigin> => ({
 });
 const UNATTESTED = async (): Promise<DesktopOrigin> => ({ ok: false, reason: 'unattested-platform' });
 const NOT_THE_APP = async (): Promise<DesktopOrigin> => ({ ok: false, reason: 'not-agent-comms', parent: 'sh' });
+/** Session Board's own app (0.39.0), by the real check: taken only by a caller that says so. */
+const SESSION_BOARD = startedBy('session-board', desktopAppOrigin);
+/** Both apps a person may approve in, and what the record and the audit call each. */
+const APPS = [
+  ['the Agent Comms app', ATTESTED, 'desktop-app', 'the desktop app'],
+  ['the Session Board app', SESSION_BOARD, 'session-board', 'the Session Board app'],
+] as const;
 const BUSY = async (): Promise<DesktopOrigin> => ({ ok: false, reason: 'check-timed-out' });
 
 const OWNER = 'ibx_AAAAAAAAAAAAAAAA';
@@ -43,6 +56,8 @@ interface World {
   readonly home: string;
   readonly downloads: string;
   readonly work: string;
+  /** What started the command, where a test does not say it each time: Agent Comms' app, unless named. */
+  readonly origin?: AppOriginCheck;
 }
 
 function world(): World {
@@ -84,11 +99,11 @@ function stdin(text: string): PassThrough {
 async function approve(
   w: World,
   args: string[],
-  options: { origin?: () => Promise<DesktopOrigin>; env?: NodeJS.ProcessEnv; input?: string } = {},
+  options: { origin?: AppOriginCheck; env?: NodeJS.ProcessEnv; input?: string } = {},
 ) {
   const out = new PassThrough();
   return runMain(['approve', ...args, '--json'], { ...w.env, ...options.env }, 'darwin', {
-    appOrigin: options.origin ?? ATTESTED,
+    appOrigin: options.origin ?? w.origin ?? ATTESTED,
     ...(options.input === undefined
       ? {}
       : { streams: { stdout: process.stdout, stderr: out, stdin: stdin(options.input) } }),
@@ -172,6 +187,39 @@ test("a download's question is shown in the app from its record, and answered th
       ['ok', 'app', 'desktop-app', 'approved in the app'],
     ],
   );
+});
+
+test("a download's question is shown to Session Board's app, and only Agent Comms' own answers where the files go", async () => {
+  const w = world();
+  const id = await question(w);
+  const shown = await approve(w, [id, '--app-show'], { origin: SESSION_BOARD });
+  assert.equal(shown.code, 0, shown.stdout);
+  const { digest } = shown.json().data as { digest: string };
+  // A digest that is not the record's would void it from the app that may answer; from this one nothing changes.
+  for (const answered of [digest, 'f'.repeat(64)]) {
+    const refused = await approve(w, [id, '--app-answer', answered], {
+      origin: SESSION_BOARD,
+      input: '{"choice":"downloads"}',
+    });
+    assert.equal(refused.code, 10, refused.stdout);
+    const error = refused.json().error as { message: string; details?: { reason?: string } };
+    assert.equal(error.details?.reason, SESSION_BOARD_REFUSED);
+    assert.match(error.message, /only the Agent Comms app can answer where a download's files go/u);
+    assert.equal((await record(w, id))?.state, 'pending', 'left for the person to answer');
+  }
+  assert.deepEqual(
+    (await auditLines(w))
+      .filter((line) => line.operation === 'approval.app' && line.approvalId === id)
+      .map((line) => [line.outcome, line.approvedBy]),
+    [
+      ['ok', 'session-board'],
+      ['refused', 'session-board'],
+      ['refused', 'session-board'],
+    ],
+  );
+  const own = await approve(w, [id, '--app-answer', digest], { input: '{"choice":"downloads"}' });
+  assert.equal(own.code, 0, own.stdout);
+  assert.equal((await record(w, id))?.approvedBy, 'desktop-app');
 });
 
 test('nothing is shown or answered in the app to an agent, an MCP server, an unattested platform or another parent', async () => {
@@ -340,58 +388,61 @@ function sendPolicyTo(core: Core, to: 'chat' | 'never'): GatedChange<string> {
   };
 }
 
-test('a change an agent prepared is read back from its record and approved in the app with its code; the agent applies it', async () => {
-  const home = tempDir('comms-app-change-');
-  const config = liveConfig(home, {
-    changePolicy: 'confirm',
-    accounts: { 'acme/slack': { id: 'acc_AAAAAAAAAAAAAAAA', sendPolicy: 'never' } },
+for (const [app, origin, approvedBy, inWords] of APPS) {
+  test(`a change an agent prepared is read back from its record and approved in the app with its code; the agent applies it — ${app}`, async () => {
+    const home = tempDir('comms-app-change-');
+    const config = liveConfig(home, {
+      changePolicy: 'confirm',
+      accounts: { 'acme/slack': { id: 'acc_AAAAAAAAAAAAAAAA', sendPolicy: 'never' } },
+    });
+    const env = { AGENT_COMMS_CONFIG_DIR: config.dir, HOME: home, USERPROFILE: home, AGENT_COMMS_CLIENT_CLI_DIRS: '' };
+    const core = openCore({ env, caller: CORE_CALLER });
+    const w = { core, env, home, downloads: home, work: home, origin };
+    const change = sendPolicyTo(core, 'chat');
+    // The agent's call, over MCP: the change waits, with its preview.
+    const first = await gatedChange(core, change, { surface: 'mcp', channel: 'core' });
+    assert.equal(first.status, 'approval-required');
+    const approvalId = first.status === 'approval-required' ? first.prepared.approvalId : '';
+
+    const shown = await approve(w, [approvalId, '--app-show']);
+    assert.equal(shown.code, 0, shown.stdout);
+    const data = shown.json().data as { kind: string; digest: string; preview: string; challenge: string };
+    assert.equal(data.kind, 'change');
+    assert.equal(data.digest, (await record(w, approvalId))?.contentDigest);
+    assert.match(data.preview, /acme\/slack/);
+    assert.match(data.challenge, /^[A-Z]{4}$/);
+    // A change's preview never holds its code: shown again, the same text with a new code.
+    const again = (await approve(w, [approvalId, '--app-show'])).json().data as { preview: string; challenge: string };
+    assertPreviewCarriesNoCode(data, again);
+    data.challenge = again.challenge;
+
+    // The agent cannot answer it, even with the code in hand.
+    const agent = await approve(w, [approvalId, '--app-answer', data.digest], {
+      env: { CODEX_SANDBOX: 'seatbelt' },
+      input: JSON.stringify({ code: data.challenge }),
+    });
+    assert.equal((agent.json().error as { code: string }).code, 'APPROVAL_REQUIRED', agent.stdout);
+    assert.equal((await record(w, approvalId))?.state, 'pending');
+
+    const answered = await approve(w, [approvalId, '--app-answer', data.digest], {
+      input: JSON.stringify({ code: data.challenge }),
+    });
+    assert.equal(answered.code, 0, answered.stdout);
+    assert.deepEqual(answered.json().data, { approvalId, kind: 'change', state: 'approved' });
+    assert.equal((await record(w, approvalId))?.approvedVia, 'app');
+    assert.equal((await record(w, approvalId))?.approvedBy, approvedBy);
+    const line = (await auditLines(w)).find(
+      (each) => each.operation === 'change.approve' && each.outcome === 'ok' && each.approvalId === approvalId,
+    );
+    assert.equal(line?.approvedBy, approvedBy);
+    assert.equal(line?.reason, `approved in ${inWords}, with its code`);
+
+    // The agent's own call again, with the approval: under confirm, an approval given in the app is one it may claim.
+    const second = await gatedChange(core, change, { surface: 'mcp', channel: 'core', approvalId });
+    assert.equal(second.status, 'applied');
+    assert.equal(((await core.config.load()).accounts['acme/slack'] as AccountConfig).sendPolicy, 'chat');
   });
-  const env = { AGENT_COMMS_CONFIG_DIR: config.dir, HOME: home, USERPROFILE: home, AGENT_COMMS_CLIENT_CLI_DIRS: '' };
-  const core = openCore({ env, caller: CORE_CALLER });
-  const w = { core, env, home, downloads: home, work: home };
-  const change = sendPolicyTo(core, 'chat');
-  // The agent's call, over MCP: the change waits, with its preview.
-  const first = await gatedChange(core, change, { surface: 'mcp', channel: 'core' });
-  assert.equal(first.status, 'approval-required');
-  const approvalId = first.status === 'approval-required' ? first.prepared.approvalId : '';
-
-  const shown = await approve(w, [approvalId, '--app-show']);
-  assert.equal(shown.code, 0, shown.stdout);
-  const data = shown.json().data as { kind: string; digest: string; preview: string; challenge: string };
-  assert.equal(data.kind, 'change');
-  assert.equal(data.digest, (await record(w, approvalId))?.contentDigest);
-  assert.match(data.preview, /acme\/slack/);
-  assert.match(data.challenge, /^[A-Z]{4}$/);
-  // A change's preview never holds its code: shown again, the same text with a new code.
-  const again = (await approve(w, [approvalId, '--app-show'])).json().data as { preview: string; challenge: string };
-  assertPreviewCarriesNoCode(data, again);
-  data.challenge = again.challenge;
-
-  // The agent cannot answer it, even with the code in hand.
-  const agent = await approve(w, [approvalId, '--app-answer', data.digest], {
-    env: { CODEX_SANDBOX: 'seatbelt' },
-    input: JSON.stringify({ code: data.challenge }),
-  });
-  assert.equal((agent.json().error as { code: string }).code, 'APPROVAL_REQUIRED', agent.stdout);
-  assert.equal((await record(w, approvalId))?.state, 'pending');
-
-  const answered = await approve(w, [approvalId, '--app-answer', data.digest], {
-    input: JSON.stringify({ code: data.challenge }),
-  });
-  assert.equal(answered.code, 0, answered.stdout);
-  assert.deepEqual(answered.json().data, { approvalId, kind: 'change', state: 'approved' });
-  assert.equal((await record(w, approvalId))?.approvedVia, 'app');
-  const line = (await auditLines(w)).find(
-    (each) => each.operation === 'change.approve' && each.outcome === 'ok' && each.approvalId === approvalId,
-  );
-  assert.equal(line?.approvedBy, 'desktop-app');
-  assert.equal(line?.reason, 'approved in the desktop app, with its code');
-
-  // The agent's own call again, with the approval: under confirm, an approval given in the app is one it may claim.
-  const second = await gatedChange(core, change, { surface: 'mcp', channel: 'core', approvalId });
-  assert.equal(second.status, 'applied');
-  assert.equal(((await core.config.load()).accounts['acme/slack'] as AccountConfig).sendPolicy, 'chat');
-});
+}
 
 // ── A standing approval (item 3) ─────────────────────────────────────────────────────────────────────────────────
 
@@ -450,67 +501,71 @@ test('a standing approval is shown in the app from its record, and an answer for
   assert.equal((await record(w, id))?.state, 'revoked');
 });
 
-test('a standing approval approved in the app is in force: its use mints, as one approved at a terminal', async () => {
-  const home = tempDir('comms-app-standing-');
-  const ACME = 'acc_AAAAAAAAAAAAAAAA';
-  const config = liveConfig(home, { accounts: { 'acme/slack': { id: ACME, sendPolicy: 'confirm' } } });
-  const env = { AGENT_COMMS_CONFIG_DIR: config.dir, HOME: home, USERPROFILE: home, AGENT_COMMS_CLIENT_CLI_DIRS: '' };
-  const core = openCore({ env, caller: CORE_CALLER });
-  const w = { core, env, home, downloads: home, work: home };
-  const loaded = await core.config.load();
-  const { contents, warnings } = checkedContents({ reactions: ['eyes'], replies: [] });
-  const standing = await core.approvals.createStanding({
-    binding: {
-      summary: 'acknowledge in #support',
-      target: { kind: 'account', name: 'acme/slack', id: ACME },
-      contents,
-      places: {
-        kind: 'exact',
-        places: [
-          {
-            id: 'C0ROOM',
-            name: 'support',
-            members: 12,
-            shared: { extShared: false, pendingExtShared: false, externalMembers: false },
-          },
-        ],
+for (const [app, origin, approvedBy] of APPS) {
+  test(`a standing approval approved in the app is in force: its use mints, as one approved at a terminal — ${app}`, async () => {
+    const home = tempDir('comms-app-standing-');
+    const ACME = 'acc_AAAAAAAAAAAAAAAA';
+    const config = liveConfig(home, { accounts: { 'acme/slack': { id: ACME, sendPolicy: 'confirm' } } });
+    const env = { AGENT_COMMS_CONFIG_DIR: config.dir, HOME: home, USERPROFILE: home, AGENT_COMMS_CLIENT_CLI_DIRS: '' };
+    const core = openCore({ env, caller: CORE_CALLER });
+    const w = { core, env, home, downloads: home, work: home, origin };
+    const loaded = await core.config.load();
+    const { contents, warnings } = checkedContents({ reactions: ['eyes'], replies: [] });
+    const standing = await core.approvals.createStanding({
+      binding: {
+        summary: 'acknowledge in #support',
+        target: { kind: 'account', name: 'acme/slack', id: ACME },
+        contents,
+        places: {
+          kind: 'exact',
+          places: [
+            {
+              id: 'C0ROOM',
+              name: 'support',
+              members: 12,
+              shared: { extShared: false, pendingExtShared: false, externalMembers: false },
+            },
+          ],
+        },
+        limits: checkedLimits({}),
+        proposedBy: 'agent',
+        warnings,
       },
-      limits: checkedLimits({}),
-      proposedBy: 'agent',
-      warnings,
-    },
-    inboxSub: 'U_ME',
-    sendEpoch: sendEpochOf(loaded, ACME),
-    standingEpoch: standingEpochOf(loaded),
-  });
-  const id = standing.approvalId;
-  const data = (await approve(w, [id, '--app-show'])).json().data as { digest: string; challenge: string };
-  const answered = await approve(w, [id, '--app-answer', data.digest], {
-    input: JSON.stringify({ code: data.challenge }),
-  });
-  assert.equal(answered.code, 0, answered.stdout);
-  const approved = await record(w, id);
-  assert.equal(approved?.state, 'approved');
-  assert.equal(approved?.approvedVia, 'app');
-  const line = (await auditLines(w)).find((each) => each.operation === 'standing.approve' && each.outcome === 'ok');
-  assert.equal(line?.surface, 'app');
+      inboxSub: 'U_ME',
+      sendEpoch: sendEpochOf(loaded, ACME),
+      standingEpoch: standingEpochOf(loaded),
+    });
+    const id = standing.approvalId;
+    const data = (await approve(w, [id, '--app-show'])).json().data as { digest: string; challenge: string };
+    const answered = await approve(w, [id, '--app-answer', data.digest], {
+      input: JSON.stringify({ code: data.challenge }),
+    });
+    assert.equal(answered.code, 0, answered.stdout);
+    const approved = await record(w, id);
+    assert.equal(approved?.state, 'approved');
+    assert.equal(approved?.approvedVia, 'app');
+    assert.equal(approved?.approvedBy, approvedBy);
+    const line = (await auditLines(w)).find((each) => each.operation === 'standing.approve' && each.outcome === 'ok');
+    assert.equal(line?.surface, 'app');
+    assert.equal(line?.approvedBy, approvedBy);
 
-  const child = await core.approvals.createStandingChild({
-    standingId: id,
-    standingEpoch: approved?.standingEpoch as number,
-    inboxId: ACME,
-    inboxSub: 'U_ME',
-    draftId: 'reaction:C0ROOM:1760000000.000100',
-    draftMessageId: 'd'.repeat(64),
-    contentDigest: 'd'.repeat(64),
-    sendEpoch: sendEpochOf(await core.config.load(), ACME),
-    riskFlags: ['AS_AGENT', 'REACTS_AS_APP'],
-    expect: { to: ['C0ROOM'], cc: [], bcc: [], subject: ':eyes: on 1760000000.000100' },
-    use: { channel: 'C0ROOM', thread: '1760000000.000100', content: standingContentDigest('reaction', 'eyes') },
+    const child = await core.approvals.createStandingChild({
+      standingId: id,
+      standingEpoch: approved?.standingEpoch as number,
+      inboxId: ACME,
+      inboxSub: 'U_ME',
+      draftId: 'reaction:C0ROOM:1760000000.000100',
+      draftMessageId: 'd'.repeat(64),
+      contentDigest: 'd'.repeat(64),
+      sendEpoch: sendEpochOf(await core.config.load(), ACME),
+      riskFlags: ['AS_AGENT', 'REACTS_AS_APP'],
+      expect: { to: ['C0ROOM'], cc: [], bcc: [], subject: ':eyes: on 1760000000.000100' },
+      use: { channel: 'C0ROOM', thread: '1760000000.000100', content: standingContentDigest('reaction', 'eyes') },
+    });
+    assert.equal(child.state, 'approved');
+    assert.equal(child.approvedVia, 'standing');
   });
-  assert.equal(child.state, 'approved');
-  assert.equal(child.approvedVia, 'standing');
-});
+}
 
 // ── The caller first, then stdin (security review of phase 7a, LOW-1) ───────────────────────────────────────────────
 

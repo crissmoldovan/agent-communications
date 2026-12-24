@@ -797,6 +797,8 @@ Exit codes: 0 ok · 1 unexpected · 10 a send or a change was refused or needs a
               platform: context.platform,
               channel: 'resend',
               ...(deps.appOrigin === undefined ? {} : { appOrigin: deps.appOrigin }),
+              // Session Board's app shows the person this approval and hands in their answer, so it is taken here too.
+              acceptSessionBoard: true,
               send: {
                 begin: (id) => beginSendApproval(context, id),
                 finish: (id, code, approvedBy) => finishSendApproval(context, id, code, { approvedBy }),

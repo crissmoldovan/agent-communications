@@ -64,6 +64,7 @@ import {
   sameLoosening,
 } from './config.ts';
 import { connectionOfThisProcess } from './connections.ts';
+import type { AppApprover } from './desktop-origin.ts';
 import { canonicalJson, normaliseAddress, sha256Hex } from './digest.ts';
 import { CommsError, type ErrorCode } from './errors.ts';
 import { ensurePrivateDir, writeFileAtomic } from './fs.ts';
@@ -420,6 +421,13 @@ export interface ApprovalRecord {
    * `desktopAppOrigin`).
    */
   approvedVia?: ApprovalChannel | 'standing' | 'app' | undefined;
+  /**
+   * Which app the person approved in, beside `approvedVia: 'app'` and nothing else (0.39.0): `desktop-app`,
+   * `desktop-app (test build)` or `session-board`. Left out on a record from before it, which was Agent Comms' own app's;
+   * an earlier release reads a record that has it as it reads any other. Not bound: like `approvedVia`, it says how the
+   * record was approved, and decides nothing.
+   */
+  approvedBy?: AppApprover | undefined;
   /** A send's or a change's approval: when, and the binding the person approved, which must still be the record's. */
   approvedAt?: string | undefined;
   /** `approvedAt + approvedMs`: until when an approved send or change may be claimed. */
@@ -544,6 +552,14 @@ function withoutSpentExcerpt<T extends ApprovalRecord | LegacyApprovalRecord>(re
 function preparedByThisProcess(): { preparedBy?: string } {
   const id = connectionOfThisProcess();
   return id === undefined ? {} : { preparedBy: id };
+}
+
+/** The app an approval was given in, for its record: only beside `approvedVia: 'app'`, and only when the caller said. */
+function approvedByOf(
+  via: ApprovalChannel | 'app',
+  approvedBy: AppApprover | undefined,
+): { approvedBy?: AppApprover | undefined } {
+  return via === 'app' && approvedBy !== undefined ? { approvedBy } : {};
 }
 
 /**
@@ -1431,6 +1447,7 @@ export class ApprovalStore {
     liveBinding: DisclosureBinding,
     answer: string,
     via: 'terminal' | 'app',
+    options: { readonly approvedBy?: AppApprover | undefined } = {},
   ): Promise<DisclosureApprovalRecord> {
     let failure: Failure | null = null;
     const done = await this.#transition(approvalId, { kind: 'disclosure' }, 'approve', (current, outcome) => {
@@ -1481,6 +1498,7 @@ export class ApprovalStore {
         ...current,
         state: 'approved',
         approvedVia: via,
+        ...approvedByOf(via, options.approvedBy),
         approvedAt: at.toISOString(),
         usableUntil: new Date(at.getTime() + APPROVAL_LIFETIMES.approved).toISOString(),
         approvedDigest: binding.digest,
@@ -1558,7 +1576,7 @@ export class ApprovalStore {
     answer: string,
     kind: ApprovalKind = 'send',
     _platform: NodeJS.Platform = process.platform,
-    options: { usedSaid?: UsedSaid | undefined } = {},
+    options: { usedSaid?: UsedSaid | undefined; approvedBy?: AppApprover | undefined } = {},
   ): Promise<ApprovalRecord> {
     if (kind === 'disclosure') {
       throw new CommsError(
@@ -1641,6 +1659,7 @@ export class ApprovalStore {
           ...current,
           state: 'approved',
           approvedVia: via,
+          ...approvedByOf(via, options.approvedBy),
           approvedAt: at.toISOString(),
           usableUntil: new Date(at.getTime() + (current.approvedMs ?? APPROVAL_LIFETIMES.approved)).toISOString(),
           approvedBindingDigest: current.bindingDigest,
@@ -2309,6 +2328,7 @@ export class ApprovalStore {
     via: ApprovalChannel | 'app',
     answer: RecordedSaveAnswer,
     _platform: NodeJS.Platform = process.platform,
+    options: { readonly approvedBy?: AppApprover | undefined } = {},
   ): Promise<ApprovalRecord & { download: DownloadBinding }> {
     const recorded: RecordedSaveAnswer =
       answer.choice === 'other' ? { choice: 'other', folder: answer.folder } : { choice: answer.choice };
@@ -2325,6 +2345,7 @@ export class ApprovalStore {
         ...current,
         state: 'approved',
         approvedVia: via,
+        ...approvedByOf(via, options.approvedBy),
         approvedDigest: sha256Hex(canonicalJson({ bindingDigest: current.bindingDigest, answer: recorded })),
         download: { ...current.download, answer: recorded },
       };

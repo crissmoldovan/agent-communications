@@ -75,7 +75,8 @@ the approval's preview — the workflows collection starts for — and, when you
 approval with `agent-events collection approve <approval-id> --digest <digest>`, the digest its preview showed. That
 command is the app's own: it refuses an agent's shell and the event service's MCP server, and on macOS it first checks
 that the app started it (core's `desktopAppOrigin`), a speed bump against agents, not a boundary against code running as
-you. On Windows and Linux nothing attests the app, so it is refused with `APPROVAL_REQUIRED` (exit 10, reason
+you. From 0.39.0 the signed Session Board app may run it too, as it may `workflow approve`, and none of the service's other
+person-only commands. On Windows and Linux nothing attests the app, so it is refused with `APPROVAL_REQUIRED` (exit 10, reason
 `ORIGIN_UNATTESTED`), naming `approve <approval-id>`, and the app offers Do it in Terminal, where you type the challenge
 as above. **Switch off** is `disable-all`: it takes away, so it applies at once, from anywhere, and its result's `said` tells you
 in plain words what it did.
@@ -914,7 +915,8 @@ refused with
 says `desktop-app (unattested)`; the app offers Do it in Terminal instead. The same holds for
 `integration set agent-sessions`, `workflow approve` and `collection approve`. `workflow analyse` changes nothing and
 still runs from the app there.
-The result and the audit line say where you were — `desktop-app`, `desktop-app (test build)` or `terminal` — as the
+The result and the audit line say where you were — `desktop-app`, `desktop-app (test build)` or `terminal`, and for
+`workflow approve` and `collection approve` also `session-board`, the Session Board app (0.39.0) — as the
 CLI tells the event service; that label rides on a same-user control token, so it too is a speed bump. Each
 refuses an agent's shell and the event service's MCP server, and no MCP tool performs them; `events_provider_list`
 says only whether each provider has a key.

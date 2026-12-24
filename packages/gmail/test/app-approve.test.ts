@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { asV2, DESKTOP_RELEASE_IDENTIFIER, type DesktopOrigin } from '@agentcomms/core';
+import {
+  type AppOriginCheck,
+  asV2,
+  DESKTOP_RELEASE_IDENTIFIER,
+  type DesktopOrigin,
+  desktopAppOrigin,
+} from '@agentcomms/core';
+import { startedBy } from '../../../test/helpers/desktop-origins.mjs';
 import { GmailContext } from '../src/context.ts';
 import { createDraft, updateDraft } from '../src/operations/drafts.ts';
 import { executeSend, prepareSend } from '../src/operations/send.ts';
@@ -63,7 +70,12 @@ interface Shown {
   challenge: string | null;
 }
 
-async function show(harness: Harness, approvalId: string, origin = ATTESTED, env: NodeJS.ProcessEnv = {}) {
+async function show(
+  harness: Harness,
+  approvalId: string,
+  origin: AppOriginCheck = ATTESTED,
+  env: NodeJS.ProcessEnv = {},
+) {
   return cli(harness, ['approve', approvalId, '--app-show', '--json'], { appOrigin: origin, env });
 }
 
@@ -72,7 +84,7 @@ async function answer(
   approvalId: string,
   digest: string,
   code: string,
-  origin = ATTESTED,
+  origin: AppOriginCheck = ATTESTED,
   env: NodeJS.ProcessEnv = {},
 ) {
   return cli(harness, ['approve', approvalId, '--app-answer', digest, '--json'], {
@@ -149,8 +161,27 @@ test('a send is read again from its draft and shown in the app with its code, ap
   assert.equal(approveLine?.approvedBy, 'desktop-app');
   assert.equal(approveLine?.reason, 'approved via app');
 
+  assert.equal(record?.approvedBy, 'desktop-app');
+
   const sent = await executeSend(context, 'work', { draftId, approvalId });
   assert.ok(sent.sentMessageId);
+  assert.equal(sends(harness), 1);
+});
+
+test("a send approved in Session Board's app is recorded and audited as approved there, and sent as any other", async () => {
+  const { harness, context } = await confirmMailbox();
+  const { draftId, approvalId } = await prepared(context);
+  const board = startedBy('session-board', desktopAppOrigin);
+  const data = (await show(harness, approvalId, board)).envelope<Shown>().data as Shown;
+  assert.match(data.preview, /The figures you asked for/);
+  const approved = await answer(harness, approvalId, data.digest, data.challenge as string, board);
+  assert.equal(approved.code, 0, approved.stdout + approved.stderr);
+  const record = await recordOf(harness, approvalId);
+  assert.deepEqual([record?.state, record?.approvedVia, record?.approvedBy], ['approved', 'app', 'session-board']);
+  const line = (await harness.core.audit.tail({ limit: 100 })).find((each) => each.operation === 'send.approve');
+  assert.deepEqual([line?.surface, line?.approvedBy], ['app', 'session-board']);
+  assert.equal(sends(harness), 0, 'approving sends nothing');
+  await executeSend(context, 'work', { draftId, approvalId });
   assert.equal(sends(harness), 1);
 });
 

@@ -134,6 +134,26 @@ test('an approved lineage in every descendant state, with missing, invalid or co
   }
 });
 
+test('an approval in an app may say which app it was (0.39.0): only beside `app`, and one from before says none', () => {
+  for (const kind of ['send', 'change', 'download'] as const) {
+    const record = edited(v2Record({ kind, state: 'approved', via: 'terminal' }), { approvedVia: 'app' });
+    assert.equal(verdict(record), 'ok', `${kind}: approved in the app before 0.39.0, which said no more`);
+    // One this release has no name for is a later one's: still the person's approval, in an app.
+    for (const approvedBy of ['desktop-app', 'desktop-app (test build)', 'session-board', 'a-later-app']) {
+      assert.equal(verdict(edited(record, { approvedBy })), 'ok', `${kind}: ${approvedBy}`);
+    }
+    for (const approvedVia of ['terminal', 'elicitation']) {
+      corrupt(
+        edited(record, { approvedVia, approvedBy: 'session-board' }),
+        'evidence-contradictory',
+        `${kind}: an app, approved in ${approvedVia}`,
+      );
+    }
+    const pending = edited(v2Record({ kind, state: 'pending' }), { approvedBy: 'session-board' });
+    corrupt(pending, 'evidence-contradictory', `${kind}: an app, and not approved`);
+  }
+});
+
 test('direct-chat records carry no evidence: sending and used stay valid without it, and failed or unknown must not have it', () => {
   for (const state of ['sending', 'used', 'failed', 'unknown', 'revoked', 'expired'] as const) {
     const record = v2Record({ kind: 'send', state });

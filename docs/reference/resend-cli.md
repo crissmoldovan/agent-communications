@@ -399,8 +399,8 @@ agent-resend approve [options] <approvalId>
 
 | Option | What it does | Default |
 |---|---|---|
-| `--app-show` | in the Agent Comms app on a Mac: read the approval back and show it with its code (only from the app itself) | — |
-| `--app-answer <digest>` | in the Agent Comms app on a Mac: the person's answer, on stdin, to the approval shown with this digest (only from the app itself) | — |
+| `--app-show` | in the Agent Comms app, or the Session Board app, on a Mac: read the approval back and show it with its code (only from the app itself) | — |
+| `--app-answer <digest>` | in the Agent Comms app, or the Session Board app, on a Mac: the person's answer, on stdin, to the approval shown with this digest (only from the app itself) | — |
 
 ### `agent-resend mcp`
 

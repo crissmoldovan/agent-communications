@@ -1,5 +1,7 @@
 import {
+  type AppApprover,
   type ApprovalRecord,
+  appInWords,
   approvalNotFound,
   CommsError,
   ensureSendEpochConfig,
@@ -395,10 +397,25 @@ export async function finishApproval(
   deps: SessionDeps = {},
   // `app`: in the desktop app on a Mac, in a process it started (0.37.0, DA18; core's `app-approve.ts` checks that).
   via: 'terminal' | 'app' = 'terminal',
+  approvedBy?: AppApprover | undefined,
 ): Promise<void> {
   // First, as every approval does: version 3, and an earlier release's records retired.
   await ensureSendEpochConfig(context.core, { now: context.now });
   const { record, name, account } = await approvalAndWorkspace(context, approvalId);
+  /** Which app the person approved it in, for the audit log: two may answer one (0.39.0), so it says which. */
+  const auditedInApp = async () => {
+    if (via !== 'app') return;
+    await context.core.audit.append({
+      inboxId: record.inboxId,
+      alias: name,
+      operation: 'slack.approve',
+      outcome: 'ok',
+      surface: 'app',
+      approvalId,
+      reason: approvedBy === undefined ? 'approved in the app' : `approved in ${appInWords(approvedBy)}`,
+      ...(approvedBy === undefined ? {} : { approvedBy }),
+    });
+  };
   /*
    * A reaction binds the record's own digest, checked again here as `beginApproval` checked it: there is no draft
    * to read, and reading its draft id as one is what made every reaction unapprovable.
@@ -411,7 +428,9 @@ export async function finishApproval(
       answer,
       'send',
       context.platform,
+      { approvedBy },
     );
+    await auditedInApp();
     return;
   }
   const deletion = deletionOfApproval(record);
@@ -424,7 +443,9 @@ export async function finishApproval(
       answer,
       'send',
       context.platform,
+      { approvedBy },
     );
+    await auditedInApp();
     return;
   }
   const edit = editOfApproval(record);
@@ -439,7 +460,9 @@ export async function finishApproval(
     answer,
     'send',
     context.platform,
+    { approvedBy },
   );
+  await auditedInApp();
 }
 
 export async function revokeApproval(context: SlackContext, approvalId: string): Promise<void> {
