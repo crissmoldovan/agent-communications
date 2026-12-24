@@ -3,7 +3,7 @@
 All notable changes to this project are recorded here, newest first. Every package in this repository is released
 together under one version.
 
-## Unreleased
+## 0.39.0
 
 **What.** Session Board's app can approve too. On macOS, an approval that only the person may give was accepted from a
 terminal or from the signed Agent Comms app; it is now also accepted from the signed Session Board app
