@@ -22,7 +22,6 @@ const FOLDERS = {
   secretsDir: '/example/home/.config/agent-communications/secrets',
 };
 
-
 /** One of the daemon's vectors. */
 function at(name: string): { kinds: unknown[]; judges: unknown[] } {
   const found = (contract as { vectors: { name: string; kinds: unknown[]; judges: unknown[] }[] }).vectors.find(
@@ -67,7 +66,6 @@ type Recorded = { cmd: string; args: { call?: { kind: string }; command?: unknow
 async function calls(page: Page): Promise<Recorded[]> {
   return page.evaluate(() => (window as unknown as { __calls: Recorded[] }).__calls);
 }
-
 
 test('Judges: an events service older than judges asks for an update and reads nothing', async ({ page }) => {
   // Judging is set up in the workspace's settings now (screens rework design 2026-11-16, §4: `judges` → the workspace's AI
