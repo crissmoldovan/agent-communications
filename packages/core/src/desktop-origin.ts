@@ -5,9 +5,8 @@
  * app with `mcp install`, and from 0.34.0 the agent label, what agents may do, and `update`) and judge setup and AI
  * provider keys (the event service) — by running a CLI with no terminal. On
  * macOS the CLI checks that the app started this process: codesign verifies the running parent, by its pid, against
- * Agent Comms' requirement. That is a speed bump against agents, not a boundary against code running as you: a program can
- * start the CLI and then become the signed app (`exec` keeps the pid), and code running as the person can write these
- * files, or approve in-process, anyway.
+ * Agent Comms' requirement. That is a speed bump against agents, not a boundary against code running as you (SECURITY.md,
+ * "What the check of the app does not stop").
  *
  * - **The release** satisfies the owner's requirement: identifier `com.cueplusplus.agentcomms`, Apple's anchor, and the
  *   owner's team (`75K3LTUM8A`, read from the installed app's public signature; not a secret).

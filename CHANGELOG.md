@@ -24,9 +24,9 @@ It needs a place where only you can approve, and its own signed app is that plac
   or `session-board` — beside `approvedVia: app`, and so does its line in the audit log. Slack now writes that line too
   (`slack.approve`). Approvals from before read as they did, and 0.38.0 reads the new ones.
 - **Refusals say which apps may,** and when it was Session Board's app that asked, that it may only answer approvals.
-- **What this check is not:** a boundary against programs running as you. One made for it can get past the
-  check of either app. It stops an agent's ordinary shell, and that is all it is for; and it cannot see whether the app showed you the preview or asked macOS for you (SECURITY.md). That was so before,
-  with one app; now it is so with two.
+- **What this check is not:** a boundary against programs running as you. One made for it can get past the check of
+  either app. It stops an agent's ordinary shell, and that is all it is for; and it cannot see whether the app showed you
+  the preview or asked macOS for you (SECURITY.md). That was so before, with one app; now it is so with two.
 - Only Session Board's signed release counts: its Dev app and any build not signed by the team are refused, as any other
   program is. A refusal that ends with neither app costs one more `codesign` check.
 

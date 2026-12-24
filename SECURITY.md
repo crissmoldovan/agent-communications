@@ -68,7 +68,8 @@ This project reads and writes people's email and Slack workspaces. In scope, amo
   signed build of it, or anything it starts other than as its own child, to have an approval accepted.
 - **What the check of the app does not stop** — for either app. It asks whether the process that started the command is,
   at that moment, running code the team signed: a speed bump against agents, not a boundary against code running as the
-  person. A program running as the person, and made for it, can pass for the signed app, or leave the command out (below). Nor does the command see what the app did: that it showed the preview, kept the code from its
+  person. A program running as the person, and made for it, can pass for the signed app, or leave the command out
+  (below). Nor does the command see what the app did: that it showed the preview, kept the code from its
   window and had macOS authenticate the owner is the app's own duty, which nothing here checks, and any release of
   either app the team ever signed passes. What the check does stop is an agent's ordinary shell, an MCP server's process
   and any other app running the command. A way past it that needs none of the above is in scope.
