@@ -39,13 +39,13 @@
     "@agentcomms/core": "workspace:*"
   },
   "optionalDependencies": {
-    "@napi-rs/keyring": "2.1.2"
+    "@napi-rs/keyring": "2.1.3"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.3.1",
-    "@modelcontextprotocol/server": "^2.3.1",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@types/pngjs": "6.0.5",
-    "commander": "^15.0.0",
+    "commander": "^15.1.0",
     "jpeg-js": "0.4.4",
     "pngjs": "7.0.0",
     "zod": "catalog:"
